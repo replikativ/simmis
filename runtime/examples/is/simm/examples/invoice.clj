@@ -29,8 +29,21 @@
   (let [conn (db/connect cfg)]
     (try
       (let [room (discourse/make-room {:id room-id :ctx (ctx/world) :store (datahike/make conn)})]
-        (try (f (company room))
-             (finally (discourse/close-room! room))))
+        (let [repo (try (workspace/open-memory-workspace! room)
+                        (catch Throwable t
+                          (discourse/close-room! room)
+                          (throw t)))
+              repo-cfg (:config @repo)]
+          (try
+            (let [company (company room)]
+              ;; Predict the coding prompt against the same baseline the candidate forks.
+              (workspace/seed! room {"/repo/policy.clj" (:source (active-policy company))})
+              (f company))
+            (finally
+              (try (discourse/close-room! room)
+                   (finally
+                     (db/release repo)
+                     (db/delete-database repo-cfg)))))))
       (finally (db/release conn)))))
 
 (defn with-demo-company [f]

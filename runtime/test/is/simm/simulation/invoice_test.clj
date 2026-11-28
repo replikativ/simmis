@@ -2,12 +2,19 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [datahike.api :as db]
+            [dvergr.agent.roster :as roster]
+            [dvergr.chat.agent :as chat-agent]
+            [dvergr.chat.tool-schema :as tool-schema]
+            [dvergr.model.chat :as model-chat]
+            [dvergr.model.providers :as providers]
+            [is.simm.simulation :as simulation]
             [is.simm.examples.invoice.review-ui :as ui]
             [clojure.test :refer [deftest is]]
             [dvergr.agent.experiment :as experiment]
             [is.simm.examples.invoice :as invoice]
             [is.simm.examples.invoice.mcp :as mcp]
-            [jsonista.core :as json])
+            [jsonista.core :as json]
+            [konserve.memory :as memory])
   (:import [java.io StringReader StringWriter]))
 
 (def authored-source
@@ -106,3 +113,51 @@
               (is (= :adopt (:status (invoice/proposal company id)))))))
         (finally (db/delete-database cfg)))
       (finally (doseq [f (reverse (file-seq (.toFile dir)))] (io/delete-file f))))))
+
+(deftest coding-transcript-and-failing-check-survive-reopen
+  (let [cfg {:store {:backend :memory :id (random-uuid)}
+             :schema-flexibility :write :keep-history? false :max-string-length 0}
+        team (roster/make-agent (roster/make-roster)
+                                {:id :coder :tools #{:clojure_eval}
+                                 :model-policy {:provider :test :model "stub"}
+                                 :program {:kind :llm :max-model-steps 2 :auto-compact? false}})
+        ;; Deliberately mishandle equality so the recipient can diagnose a zero.
+        source "(ns invoice.policy) (defn requires-approval? [cents] (> cents 25000))"
+        code (str "(spit \"/out/policy.clj\" " (pr-str source) ")")
+        calls (atom 0)]
+    (db/create-database cfg)
+    (try
+      (let [{:keys [id scorecard]}
+            (with-redefs [providers/ensure-initialized! (constantly nil)
+                          chat-agent/messages->api-format (fn [messages _ _] messages)
+                          model-chat/chat (fn [_ _]
+                                            (if (= 1 (swap! calls inc))
+                                              {:tool-calls [{:id "edit" :name "clojure_eval" :input {:code code}}]
+                                               :content "" :usage {:input-tokens 1 :output-tokens 1} :stop-reason :tool-use}
+                                              {:content "Saved policy." :usage {:input-tokens 1 :output-tokens 1}
+                                               :stop-reason :end-turn}))]
+              (invoice/with-stored-company cfg :acme #(invoice/propose! % team 25000)))]
+        (is (= 2 @calls))
+        (invoice/with-stored-company cfg :other
+          #(is (nil? (simulation/attempt-review (:room %) scorecard id))))
+        (invoice/with-stored-company cfg :acme
+          (fn [{:keys [room]}]
+            (is (nil? (simulation/attempt-review room scorecard (random-uuid))))
+            (let [{:keys [entry evidence trajectory]} (simulation/attempt-review room scorecard id)
+                  messages (:messages trajectory)]
+              (is (= 0.0 (:reward entry)))
+              (is (= {:below true :at false :above true} (:checks trajectory)))
+              (is (= source (:source evidence)))
+              (is (= "Saved policy." (:content (last messages))))
+              (is (some #(= "edit" (:tool-use-id %)) messages))
+              (let [edit (first (filter #(= "clojure_eval" (:tool-use/name %)) (mapcat :tool-uses messages)))]
+                (is (= code (:code (tool-schema/input-entity->args (:tool-use/input edit))))))))))
+      (finally (db/delete-database cfg)))))
+
+(deftest host-releases-its-temporary-workspace
+  (let [stores #(set (keys @memory/memory-store-registry))
+        before (stores)]
+    (invoice/with-demo-company (constantly nil))
+    (is (= before (stores)))
+    (is (thrown-with-msg? Exception #"stop" (invoice/with-demo-company (fn [_] (throw (ex-info "stop" {}))))))
+    (is (= before (stores)))))
