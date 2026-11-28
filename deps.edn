@@ -355,7 +355,7 @@
                                ;; The original contains the same org.httpkit
                                ;; classes and can shadow its WebSocket fixes.
                                :exclusions [http-kit/http-kit]}}
- :paths ["src" "resources"]
+ :paths ["src" "runtime/src" "resources"]
  :aliases {;; Local up-to-date git checkouts of the whole stack. Coordinates match
            ;; the Maven ones exactly so each override REPLACES the release instead
            ;; of duplicating namespaces on the classpath.
