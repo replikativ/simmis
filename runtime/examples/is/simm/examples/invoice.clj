@@ -10,32 +10,35 @@
             [dvergr.agent.roster :as roster]
             [dvergr.catalog.checker :as checker]
             [dvergr.catalog.workspace :as workspace]
+            [is.simm.examples.invoice.review :as review]
             [is.simm.simulation :as simulation]
             [org.replikativ.spindel.blocking]
             [org.replikativ.spindel.v2.core :as v2]))
 
 (defn company [room]
-  {:room room
-   :state (atom {:revision (random-uuid)
-                 :source (slurp (io/resource "is/simm/examples/invoice/policy.clj"))
-                 :pending {}})})
+  (review/open room (slurp (io/resource "is/simm/examples/invoice/policy.clj"))))
 
-(defn with-demo-company
-  "Run f with a company and one owned in-memory Datahike store for both
-   attempts and chat traces. Embedders can pass a persistent room to company."
-  [f]
+(def active-policy review/active)
+(def proposal review/proposal)
+(def pending-ids review/pending-ids)
+(def decide! review/decide!)
+
+(defn with-stored-company
+  "Open an existing host database and close the room and connection after f."
+  [cfg room-id f]
+  (let [conn (db/connect cfg)]
+    (try
+      (let [room (discourse/make-room {:id room-id :ctx (ctx/world) :store (datahike/make conn)})]
+        (try (f (company room))
+             (finally (discourse/close-room! room))))
+      (finally (db/release conn)))))
+
+(defn with-demo-company [f]
   (let [cfg {:store {:backend :memory :id (random-uuid)}
              :keep-history? false :schema-flexibility :write :value-caps :default}]
     (db/create-database cfg)
-    (try
-      (let [conn (db/connect cfg)]
-        (try
-          (let [room (discourse/make-room {:id (keyword (str "invoice-" (random-uuid)))
-                                           :ctx (ctx/world) :store (datahike/make conn)})]
-            (try (f (company room))
-                 (finally (discourse/close-room! room))))
-          (finally (db/release conn))))
-      (finally (db/delete-database cfg)))))
+    (try (with-stored-company cfg (keyword (str "invoice-" (random-uuid))) f)
+         (finally (db/delete-database cfg)))))
 
 (defn coder [source]
   (roster/make-agent (roster/make-roster {:id :invoice/team})
@@ -75,13 +78,13 @@
   "Run the host-selected coding agent on a snapshot. The receipt identifies
    the exact source available for host review, even if another proposal wins."
   ([company team threshold] (propose! company team threshold nil))
-  ([{:keys [room state]} team threshold proposed-source]
+  ([{:keys [room] :as company} team threshold proposed-source]
    (when-not (and (integer? threshold) (<= 1 threshold 1000000000))
      (throw (ex-info "threshold-cents must be an integer between 1 and 1000000000" {})))
    (when-not (or (nil? proposed-source)
                  (and (string? proposed-source) (<= 1 (count proposed-source) 16384)))
      (throw (ex-info "proposedSource must contain 1 to 16384 characters" {})))
-   (let [{:keys [revision source]} @state
+   (let [{:keys [revision source]} (active-policy company)
          files {"workflow.edn" (slurp (io/resource "is/simm/examples/invoice/workflow.edn"))
                 "fixtures/repo/policy.clj" source
                 "fixtures/request.edn" (pr-str (cond-> {:threshold-cents threshold}
@@ -99,22 +102,4 @@
                      :checks (get-in attempt [:attempt/receipt :attempt/checks]) :passed? (:passed? entry) :reward (:reward entry)
                      :diff {:path "/repo/policy.clj" :before source
                             :after (get-in attempt [:attempt/evidence :source])}}]
-       (swap! state assoc-in [:pending id] proposal)
-       proposal))))
-
-(defn decide!
-  "Host-only. Apply precisely the reviewed file or drop the pending proposal.
-   Concurrent proposals are pinned to the active revision they started from."
-  [{:keys [state]} id decision]
-  (swap! state
-         (fn [{:keys [pending revision] :as s}]
-           (let [proposal (get pending id)]
-             (when-not proposal (throw (ex-info "Unknown proposal in this company" {:id id})))
-             (case decision
-               :discard (update s :pending dissoc id)
-               :adopt (do
-                        (when-not (and (:passed? proposal) (= revision (:base proposal)))
-                          (throw (ex-info "Adoption requires passing checks and the reviewed base" {:id id})))
-                        (-> s (assoc :source (get-in proposal [:diff :after]) :revision id)
-                            (update :pending dissoc id)))))))
-  decision)
+       (review/record! company proposal)))))

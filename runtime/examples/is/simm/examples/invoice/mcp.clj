@@ -1,6 +1,7 @@
 (ns is.simm.examples.invoice.mcp
   "A stdio MCP capability scoped by the embedding host to one company and coder."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [dvergr.mcp.json-rpc :as rpc]
             [is.simm.examples.invoice :as invoice]
             [jsonista.core :as json]))
@@ -31,8 +32,14 @@
           (.write ^java.io.Writer writer (str (json/write-value-as-string response) "\n"))
           (.flush ^java.io.Writer writer))))))
 
-(defn -main [& _]
+(defn -main [& [host-config]]
   (let [output *out*]
     (binding [*out* *err*]
-      (try (invoice/with-demo-company #(serve! % (invoice/default-coder) *in* output))
+      (try (let [serve #(serve! % (invoice/default-coder) *in* output)]
+             (if host-config
+               (let [{:keys [database company-id]} (edn/read-string (slurp host-config))]
+                 (when-not (and (map? database) (keyword? company-id))
+                   (throw (ex-info "Expected host :database and :company-id" {})))
+                 (invoice/with-stored-company database company-id serve))
+               (invoice/with-demo-company serve)))
            (finally (shutdown-agents))))))
