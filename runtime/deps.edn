@@ -1,3 +1,4 @@
 {:paths ["src"]
  :deps {org.replikativ/dvergr {:mvn/version "0.1.690-candidate.3f563ee1a728"}}
- :aliases {:test {:extra-paths ["test"]}}}
+ :aliases {:examples {:extra-paths ["examples"]}
+           :test {:extra-paths ["test" "examples"]}}}
