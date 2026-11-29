@@ -1,0 +1,8 @@
+{:paths ["src"]
+ :aliases {:test {:extra-paths ["test"]}}
+ :deps {is.simm/runtime {:local/root ".."}
+        org.replikativ/dvergr-benchmarks
+        {:git/url "https://github.com/replikativ/dvergr"
+         :git/sha "f3ed2c3a7bad3d21e32fefc2a404768ebec7e795"
+         :deps/root "benchmarks"
+         :exclusions [org.replikativ/dvergr]}}}

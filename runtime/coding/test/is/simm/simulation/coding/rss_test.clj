@@ -1,0 +1,50 @@
+(ns is.simm.simulation.coding.rss-test
+  (:require [clojure.test :refer [deftest is]]
+            [datahike.api :as db]
+            [dvergr.agent.roster :as roster]
+            [dvergr.catalog.workspace :as workspace]
+            [dvergr.discourse :as discourse]
+            [dvergr.room.store.datahike :as store]
+            [dvergr.runtime.ctx :as ctx]
+            [is.simm.simulation.coding.rss :as rss]))
+
+(defn- with-room [config id f]
+  (let [conn (db/connect config)]
+    (try
+      (let [room (discourse/make-room {:id id :ctx (ctx/world) :store (store/make conn)})]
+        (try (f room) (finally (discourse/close-room! room))))
+      (finally (db/release conn)))))
+
+(deftest failed-repair-can-be-reviewed-by-id-after-reopen
+  (let [cfg {:store {:backend :memory :id (random-uuid)}
+             :schema-flexibility :write :keep-history? false :max-string-length 0}
+        team (roster/make-agent
+              (roster/make-roster)
+              {:id :control :tools #{} :sandbox #{}
+               :program {:kind :sci :entrypoint 'control/main :args [] :timeout-ms 10000
+                         :source "(ns control) (defn main [_] (spit \"/dvergr/intake/rss.clj\" \"nil\"))"}})]
+    (db/create-database cfg)
+    (try
+      (let [repo (atom nil)
+            id (try
+                 (with-room cfg :owner
+                   (fn [room]
+                     (reset! repo (workspace/open-memory-workspace! room))
+                     (workspace/seed! room {"/README" "Coding fixture"})
+                     (rss/evaluate! room team :control)))
+                 (finally
+                   (when-let [conn @repo]
+                     (let [repo-cfg (:config @conn)]
+                       (try (db/release conn) (finally (db/delete-database repo-cfg)))))))]
+        (is (uuid? id))
+        (is (nil? (with-room cfg :another #(rss/review % id))))
+        (with-room cfg :owner
+          (fn [room]
+            (is (nil? (rss/review room (random-uuid))))
+            (let [{:keys [entry trajectory diff]} (rss/review room id)]
+              (is (= 0.0 (:reward entry) (:reward trajectory)))
+              (is (false? (get-in trajectory [:checks :evaluated?])))
+              (is (= :ok (:status diff)))
+              (is (= "nil" (:after diff)))
+              (is (re-find #"defn discover-feeds" (:before diff)))))))
+      (finally (db/delete-database cfg)))))
