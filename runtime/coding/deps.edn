@@ -3,6 +3,6 @@
  :deps {is.simm/runtime {:local/root ".."}
         org.replikativ/dvergr-benchmarks
         {:git/url "https://github.com/replikativ/dvergr"
-         :git/sha "861d52da2dae71a8ff85f1aa7c29e4bd620ac0e7"
+         :git/sha "39e28f59f6f7346e6bd13809fbf82288e3a928ae"
          :deps/root "benchmarks"
          :exclusions [org.replikativ/dvergr]}}}
