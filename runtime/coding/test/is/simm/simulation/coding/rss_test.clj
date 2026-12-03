@@ -4,6 +4,7 @@
             [dvergr.agent.roster :as roster]
             [dvergr.catalog.workspace :as workspace]
             [dvergr.chat.agent :as chat-agent]
+            [dvergr.chat.tool-schema :as tool-schema]
             [dvergr.discourse :as discourse]
             [dvergr.model.chat :as model-chat]
             [dvergr.model.providers :as providers]
@@ -64,7 +65,7 @@
                   calls (mapcat :tool-uses (:messages trajectory))]
               (is (= [["edit-rss" "clojure_eval" code]]
                      (mapv (juxt :tool-use/id :tool-use/name
-                                 #(get-in % [:tool-use/input :tool-input.clojure-eval/code]))
+                                 (comp :code tool-schema/input-entity->args :tool-use/input))
                            calls)))
               (is (some #(= "edit-rss" (:tool-use-id %)) (:messages trajectory)))
               (is (some #(= "Saved the edit." (:content %)) (:messages trajectory)))
