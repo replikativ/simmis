@@ -4,12 +4,14 @@
             [dvergr.agent.roster :as roster]
             [dvergr.catalog.workspace :as workspace]
             [dvergr.chat.agent :as chat-agent]
+            [dvergr.discourse :as discourse]
             [dvergr.model.chat :as model-chat]
             [dvergr.model.providers :as providers]
-            [dvergr.discourse :as discourse]
             [dvergr.room.store.datahike :as store]
             [dvergr.runtime.ctx :as ctx]
-            [is.simm.simulation.coding.rss :as rss]))
+            [is.simm.simulation.coding.rss :as rss])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 (defn- with-room [config id f]
   (let [conn (db/connect config)]
@@ -19,7 +21,8 @@
       (finally (db/release conn)))))
 
 (deftest failed-repair-can-be-reviewed-by-id-after-reopen
-  (let [cfg {:store {:backend :memory :id (random-uuid)}
+  (let [dir (Files/createTempDirectory "simmis-rss-" (make-array FileAttribute 0))
+        cfg {:store {:backend :file :id (random-uuid) :path (str (.resolve dir "store"))}
              :schema-flexibility :write :keep-history? false :max-string-length 0}
         team (roster/make-agent
               (roster/make-roster)
@@ -57,7 +60,12 @@
         (with-room cfg :owner
           (fn [room]
             (is (nil? (rss/review room (random-uuid))))
-            (let [{:keys [entry trajectory diff]} (rss/review room id)]
+            (let [{:keys [entry trajectory diff]} (rss/review room id)
+                  calls (mapcat :tool-uses (:messages trajectory))]
+              (is (= [["edit-rss" "clojure_eval" code]]
+                     (mapv (juxt :tool-use/id :tool-use/name
+                                 #(get-in % [:tool-use/input :tool-input.clojure-eval/code]))
+                           calls)))
               (is (some #(= "edit-rss" (:tool-use-id %)) (:messages trajectory)))
               (is (some #(= "Saved the edit." (:content %)) (:messages trajectory)))
               (is (true? (:verdict? trajectory)))
@@ -67,4 +75,6 @@
               (is (= :ok (:status diff)))
               (is (= "nil" (:after diff)))
               (is (re-find #"defn discover-feeds" (:before diff)))))))
-      (finally (db/delete-database cfg)))))
+      (finally
+        (db/delete-database cfg)
+        (Files/deleteIfExists dir)))))
