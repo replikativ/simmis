@@ -5,8 +5,10 @@
             [dvergr.agent.roster :as roster]
             [dvergr.chat.agent :as chat-agent]
             [dvergr.chat.tool-schema :as tool-schema]
+            [dvergr.discourse :as discourse]
             [dvergr.model.chat :as model-chat]
             [dvergr.model.providers :as providers]
+            [dvergr.runtime.preparation :as preparation]
             [is.simm.simulation :as simulation]
             [is.simm.examples.invoice.review-ui :as ui]
             [clojure.test :refer [deftest is]]
@@ -161,3 +163,76 @@
     (is (= before (stores)))
     (is (thrown-with-msg? Exception #"stop" (invoice/with-demo-company (fn [_] (throw (ex-info "stop" {}))))))
     (is (= before (stores)))))
+
+(deftest host-retains-both-stores-until-room-close-recovers
+  (let [stores #(set (keys @memory/memory-store-registry))
+        before (stores)
+        entered (promise)
+        unblock (promise)
+        worker (atom nil)
+        close! discourse/close-room!
+        expected-stores (atom nil)
+        policy (atom nil)
+        body-error (ex-info "stop serving" {})
+        failure (try
+                  (with-redefs [discourse/close-room! (fn [room] (close! room {:deadline-ms 10}))]
+                    (invoice/with-demo-company
+                      (fn [{:keys [room] :as company}]
+                        (reset! expected-stores (stores))
+                        (reset! policy (invoice/active-policy company))
+                        (reset! worker
+                                (future
+                                  (preparation/with-host-operation!
+                                    room
+                                    (fn [_]
+                                      (deliver entered true)
+                                      (loop []
+                                        (when (= ::interrupted
+                                                 (try (deref unblock 10000 nil)
+                                                      (catch InterruptedException _ ::interrupted)))
+                                          (recur)))
+                                      (invoice/active-policy company)))))
+                        (is (true? (deref entered 5000 false)))
+                        (throw body-error))))
+                  (catch clojure.lang.ExceptionInfo e e))
+        {:keys [type report retry-close!]} (ex-data failure)]
+    (try
+      (is (= ::invoice/close-pending type))
+      (is (= :stuck (:status report)))
+      (is (= [body-error] (vec (.getSuppressed failure))))
+      (is (= @expected-stores (stores)))
+      (is (= 2 (count (remove before (stores)))))
+      (finally
+        (deliver unblock true)
+        (is (= @policy (deref @worker 10000 ::timeout)))
+        (when retry-close! (retry-close!))))
+    (is (= before (stores)))
+    (when retry-close! (retry-close!))
+    (is (= before (stores)))))
+
+(deftest host-retries-disposal-from-the-failed-step
+  (let [stores #(set (keys @memory/memory-store-registry))
+        before (stores)
+        delete! db/delete-database
+        attempted (atom [])
+        protected (atom #{})
+        failure (ex-info "workspace deletion unavailable" {})]
+    (with-redefs [db/delete-database
+                  (fn [cfg]
+                    (let [id (get-in cfg [:store :id])]
+                      (when (contains? @protected id)
+                        (swap! attempted conj id)
+                        (when (= 1 (count @attempted)) (throw failure)))
+                      (delete! cfg)))]
+      (let [pending (try
+                      (invoice/with-demo-company
+                        (fn [_] (reset! protected (set (remove before (stores))))))
+                      (catch clojure.lang.ExceptionInfo e e))
+            retry-close! (:retry-close! (ex-data pending))]
+        (is (identical? failure (ex-cause pending)))
+        (is (= @protected (set (remove before (stores)))))
+        (when retry-close! (retry-close!))
+        (is (= 3 (count @attempted)))
+        (is (= (first @attempted) (second @attempted)))
+        (is (= @protected (set @attempted)))
+        (is (= before (stores)))))))
