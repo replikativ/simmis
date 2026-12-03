@@ -22,35 +22,64 @@
 (def pending-ids review/pending-ids)
 (def decide! review/decide!)
 
-(defn with-stored-company
-  "Open an existing host database and close the room and connection after f."
-  [cfg room-id f]
-  (let [conn (db/connect cfg)]
-    (try
-      (let [room (discourse/make-room {:id room-id :ctx (ctx/world) :store (datahike/make conn)})]
-        (let [repo (try (workspace/open-memory-workspace! room)
-                        (catch Throwable t
-                          (discourse/close-room! room)
-                          (throw t)))
-              repo-cfg (:config @repo)]
-          (try
-            (let [company (company room)]
-              ;; Predict the coding prompt against the same baseline the candidate forks.
-              (workspace/seed! room {"/repo/policy.clj" (:source (active-policy company))})
-              (f company))
-            (finally
-              (try (discourse/close-room! room)
-                   (finally
-                     (db/release repo)
-                     (db/delete-database repo-cfg)))))))
-      (finally (db/release conn)))))
+(defn- with-company [cfg room-id f after-release!]
+  (let [conn (try (db/connect cfg)
+                  (catch Throwable t
+                    (try (after-release!)
+                         (catch Throwable e (.addSuppressed t e)))
+                    (throw t)))
+        cleanup-lock (Object.)
+        cleanup (volatile! (list #(db/release conn) after-release!))]
+    (letfn [(close! []
+              (locking cleanup-lock
+                (loop []
+                  (when-let [step (first @cleanup)]
+                    (let [report (try (step)
+                                      (catch Throwable e
+                                        (throw (ex-info "Company cleanup requires recovery"
+                                                        {:type ::close-pending :room-id room-id
+                                                         :retry-close! close!} e))))]
+                      (when (= :stuck (:status report))
+                        (throw (ex-info "Company room close requires recovery"
+                                        {:type ::close-pending :room-id room-id
+                                         :report report :retry-close! close!}))))
+                    (vswap! cleanup rest)
+                    (recur)))))]
+      (let [[result body-error]
+            (try
+              (let [room (discourse/make-room {:id room-id :ctx (ctx/world) :store (datahike/make conn)})]
+                (vswap! cleanup conj #(discourse/close-room! room))
+                (let [repo (workspace/open-memory-workspace! room)
+                      repo-cfg (:config @repo)]
+                  (vswap! cleanup #(list* (first %) (fn [] (db/release repo))
+                                         (fn [] (db/delete-database repo-cfg)) (rest %))))
+                (let [company (company room)]
+                  ;; Predict the coding prompt against the same baseline the candidate forks.
+                  (workspace/seed! room {"/repo/policy.clj" (:source (active-policy company))})
+                  [(f company) nil]))
+              (catch Throwable t [nil t]))]
+        (try (close!)
+             (catch Throwable t
+               (when body-error (.addSuppressed t body-error))
+               (throw t)))
+        (when body-error (throw body-error))
+        result))))
 
-(defn with-demo-company [f]
+(defn with-stored-company
+  "Open an existing host database and close the room and connection after f.
+   If the room close needs recovery, throws with :retry-close! in ex-data.
+   Invoke that function from the host to retry close and dispose of the
+   retained resources. It is safe to call again after success."
+  [cfg room-id f]
+  (with-company cfg room-id f (constantly nil)))
+
+(defn with-demo-company
+  "Run f in a temporary company. Supports the same close recovery as with-stored-company."
+  [f]
   (let [cfg {:store {:backend :memory :id (random-uuid)}
              :keep-history? false :schema-flexibility :write :value-caps :default}]
     (db/create-database cfg)
-    (try (with-stored-company cfg (keyword (str "invoice-" (random-uuid))) f)
-         (finally (db/delete-database cfg)))))
+    (with-company cfg (keyword (str "invoice-" (random-uuid))) f #(db/delete-database cfg))))
 
 (defn coder [source]
   (roster/make-agent (roster/make-roster {:id :invoice/team})
