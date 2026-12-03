@@ -3,8 +3,8 @@ version: 2.1
 # Test gates for pull requests: JVM/Python suites, executed CLJS browser tests,
 # and a production frontend build (`release` checks :advanced compilation).
 #
-# `clojure -X:test` and not -M: the :test alias uses :exec-fn, and -M:test
-# silently opens a REPL, which in CI looks like a hang or, worse, a pass.
+# At the repository root, the :test alias uses :exec-fn. Run
+# `clojure -X:test`; `-M:test` would silently open a REPL.
 #
 # No auto-deploy. Deploying is a deliberate act.
 
@@ -52,6 +52,39 @@ jobs:
           paths:
             - ~/.m2
             - ~/.gitlibs
+
+  runtime-evaluations:
+    docker:
+      - image: cimg/openjdk:22.0
+    steps:
+      - checkout
+      - run:
+          name: Install Clojure CLI 1.12.0.1488
+          command: |
+            curl -fsSLO https://download.clojure.org/install/linux-install-1.12.0.1488.sh
+            chmod +x linux-install-1.12.0.1488.sh
+            sudo ./linux-install-1.12.0.1488.sh
+      # These fixtures execute SCI candidates and scripted model responses.
+      - run:
+          name: Test runtime evaluations
+          command: |
+            cd runtime
+            clojure -X:deps prep
+            clojure -M:test -e "
+              (require 'clojure.test 'is.simm.simulation.runtime-test 'is.simm.simulation.invoice-test)
+              (let [result (clojure.test/run-tests 'is.simm.simulation.runtime-test 'is.simm.simulation.invoice-test)]
+                (System/exit (if (clojure.test/successful? result) 0 1)))"
+          no_output_timeout: 15m
+      - run:
+          name: Test RSS coding evaluation with a scripted model
+          command: |
+            cd runtime/coding
+            clojure -X:deps prep
+            clojure -M:test -e "
+              (require 'clojure.test 'is.simm.simulation.coding.rss-test)
+              (let [result (clojure.test/run-tests 'is.simm.simulation.coding.rss-test)]
+                (System/exit (if (clojure.test/successful? result) 0 1)))"
+          no_output_timeout: 15m
 
   helpers:
     docker:
@@ -152,12 +185,14 @@ workflows:
   build-and-test:
     jobs:
       - test
+      - runtime-evaluations
       - helpers
       - worker-package
       - frontend
       - uberjar:
           requires:
             - test
+            - runtime-evaluations
             - helpers
             - worker-package
             - frontend
