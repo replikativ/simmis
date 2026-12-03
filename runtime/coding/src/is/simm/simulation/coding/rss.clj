@@ -4,8 +4,7 @@
             [dvergr.agent.roster :as roster]
             [dvergr.benchmarks.rss :as fixture]
             [is.simm.simulation :as simulation]
-            [org.replikativ.spindel.blocking]
-            [org.replikativ.spindel.v2.core :as v2]))
+            [org.replikativ.spindel.core :as spindel]))
 
 (defn evaluate!
   "Run one isolated, scored repair and return its scorecard UUID. The caller
@@ -27,8 +26,8 @@
                                                         :environments [(fixture/definition)]})
                       :metadata {:source-path fixture/source-path :source-before fixture/original-source}
                       :candidates [(roster/agent team candidate-id)]})
-         result (binding [v2/*world* (:ctx room)]
-                  (v2/value (experiment/run room team definition
+         result (binding [spindel/*world* (:ctx room)]
+                  (spindel/value (experiment/run room team definition
                                             {fixture/verifier-ref (fixture/evaluator)}
                                             {:world-setups {fixture/setup-ref (fixture/world-setup)}})))]
      (or (get-in result [:scorecard :scorecard/content-id])

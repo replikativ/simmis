@@ -12,8 +12,7 @@
             [dvergr.catalog.workspace :as workspace]
             [is.simm.examples.invoice.review :as review]
             [is.simm.simulation :as simulation]
-            [org.replikativ.spindel.blocking]
-            [org.replikativ.spindel.v2.core :as v2]))
+            [org.replikativ.spindel.core :as spindel]))
 
 (defn company [room]
   (review/open room (slurp (io/resource "is/simm/examples/invoice/policy.clj"))))
@@ -103,8 +102,8 @@
                 "fixtures/request.edn" (pr-str (cond-> {:threshold-cents threshold}
                                                   proposed-source (assoc :proposed-source proposed-source)))}
          {:keys [attempts scorecard]}
-         (binding [v2/*world* (:ctx room)]
-           (v2/value (simulation/simulate room team {:name "invoice-approval" :files files
+         (binding [spindel/*world* (:ctx room)]
+           (spindel/value (simulation/simulate room team {:name "invoice-approval" :files files
                                                       :candidates [:coder]} (evaluator threshold))))
          [attempt] attempts
          id (:attempt/id attempt)

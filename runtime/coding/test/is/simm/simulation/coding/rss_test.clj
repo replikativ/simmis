@@ -3,6 +3,9 @@
             [datahike.api :as db]
             [dvergr.agent.roster :as roster]
             [dvergr.catalog.workspace :as workspace]
+            [dvergr.chat.agent :as chat-agent]
+            [dvergr.model.chat :as model-chat]
+            [dvergr.model.providers :as providers]
             [dvergr.discourse :as discourse]
             [dvergr.room.store.datahike :as store]
             [dvergr.runtime.ctx :as ctx]
@@ -20,9 +23,18 @@
              :schema-flexibility :write :keep-history? false :max-string-length 0}
         team (roster/make-agent
               (roster/make-roster)
-              {:id :control :tools #{} :sandbox #{}
-               :program {:kind :sci :entrypoint 'control/main :args [] :timeout-ms 10000
-                         :source "(ns control) (defn main [_] (spit \"/dvergr/intake/rss.clj\" \"nil\"))"}})]
+              {:id :control :tools #{:clojure-eval}
+               :model-policy {:provider :test :model "scripted-rss"}
+               :program {:kind :llm :auto-compact? false :max-model-steps 3}})
+        code "(spit \"/dvergr/intake/rss.clj\" \"nil\")"
+        calls (atom 0)
+        chat (fn [_ _]
+               (case (swap! calls inc)
+                 1 {:content "" :tool-calls [{:id "edit-rss" :name "clojure_eval"
+                                               :input {:code code}}]
+                    :stop-reason :tool-use :usage {:input-tokens 5 :output-tokens 5}}
+                 2 {:content "Saved the edit." :stop-reason :end-turn
+                    :usage {:input-tokens 5 :output-tokens 5}}))]
     (db/create-database cfg)
     (try
       (let [repo (atom nil)
@@ -31,17 +43,25 @@
                    (fn [room]
                      (reset! repo (workspace/open-memory-workspace! room))
                      (workspace/seed! room {"/README" "Coding fixture"})
-                     (rss/evaluate! room team :control)))
+                     (with-redefs [providers/ensure-initialized! (constantly nil)
+                                   chat-agent/messages->api-format (fn [messages _ _] messages)
+                                   model-chat/chat chat]
+                       (rss/evaluate! room team :control))))
                  (finally
                    (when-let [conn @repo]
                      (let [repo-cfg (:config @conn)]
                        (try (db/release conn) (finally (db/delete-database repo-cfg)))))))]
+        (is (= 2 @calls))
         (is (uuid? id))
         (is (nil? (with-room cfg :another #(rss/review % id))))
         (with-room cfg :owner
           (fn [room]
             (is (nil? (rss/review room (random-uuid))))
             (let [{:keys [entry trajectory diff]} (rss/review room id)]
+              (is (some #(= "edit-rss" (:tool-use-id %)) (:messages trajectory)))
+              (is (some #(= "Saved the edit." (:content %)) (:messages trajectory)))
+              (is (true? (:verdict? trajectory)))
+              (is (= "complete" (:effects-status trajectory)))
               (is (= 0.0 (:reward entry) (:reward trajectory)))
               (is (false? (get-in trajectory [:checks :evaluated?])))
               (is (= :ok (:status diff)))
