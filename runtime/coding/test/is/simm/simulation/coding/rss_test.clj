@@ -1,7 +1,9 @@
 (ns is.simm.simulation.coding.rss-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
             [datahike.api :as db]
             [dvergr.agent.roster :as roster]
+            [dvergr.benchmarks.rss :as benchmark]
             [dvergr.catalog.workspace :as workspace]
             [dvergr.chat.agent :as chat-agent]
             [dvergr.chat.tool-schema :as tool-schema]
@@ -21,7 +23,7 @@
         (try (f room) (finally (discourse/close-room! room))))
       (finally (db/release conn)))))
 
-(deftest failed-repair-can-be-reviewed-by-id-after-reopen
+(defn- review-scripted-edit [source expected-reward]
   (let [dir (Files/createTempDirectory "simmis-rss-" (make-array FileAttribute 0))
         cfg {:store {:backend :file :id (random-uuid) :path (str (.resolve dir "store"))}
              :schema-flexibility :write :keep-history? false :max-string-length 0}
@@ -30,7 +32,7 @@
               {:id :control :tools #{:clojure-eval}
                :model-policy {:provider :test :model "scripted-rss"}
                :program {:kind :llm :auto-compact? false :max-model-steps 3}})
-        code "(spit \"/dvergr/intake/rss.clj\" \"nil\")"
+        code (str "(spit " (pr-str benchmark/source-path) " " (pr-str source) ")")
         calls (atom 0)
         chat (fn [_ _]
                (case (swap! calls inc)
@@ -71,11 +73,22 @@
               (is (some #(= "Saved the edit." (:content %)) (:messages trajectory)))
               (is (true? (:verdict? trajectory)))
               (is (= "complete" (:effects-status trajectory)))
-              (is (= 0.0 (:reward entry) (:reward trajectory)))
-              (is (false? (get-in trajectory [:checks :evaluated?])))
+              (is (= expected-reward (:reward entry) (:reward trajectory)))
+              (if (pos? expected-reward)
+                (do (is (seq (:checks trajectory)))
+                    (is (every? true? (vals (:checks trajectory)))))
+                (is (false? (get-in trajectory [:checks :evaluated?]))))
               (is (= :ok (:status diff)))
-              (is (= "nil" (:after diff)))
+              (is (= source (:after diff)))
               (is (re-find #"defn discover-feeds" (:before diff)))))))
       (finally
         (db/delete-database cfg)
         (Files/deleteIfExists dir)))))
+
+(deftest scripted-edits-can-be-reviewed-by-id-after-reopen
+  (review-scripted-edit "nil" 0.0)
+  (let [repaired (str/replace benchmark/original-source
+                              #"(?s)\(if \(str/starts-with\? feed-url \"http\"\).*?feed-url\)\)\)"
+                              "(str (.resolve (java.net.URI. url) feed-url))")]
+    (is (not= benchmark/original-source repaired))
+    (review-scripted-edit repaired 1.0)))
