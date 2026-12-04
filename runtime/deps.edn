@@ -1,5 +1,5 @@
 {:paths ["src"]
  :deps {org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr"
-                               :git/sha "eaea40b3d7ace0e604e1158fcce833bebac5d818"}}
+                               :git/sha "9b6d86fcd21807603a13b2d3936d893f4467dab7"}}
  :aliases {:examples {:extra-paths ["examples"]}
            :test {:extra-paths ["test" "examples"]}}}
