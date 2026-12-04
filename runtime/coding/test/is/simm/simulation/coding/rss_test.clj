@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [datahike.api :as db]
+            [datahike.versioning :as versioning]
             [dvergr.agent.roster :as roster]
             [dvergr.benchmarks.rss :as benchmark]
             [dvergr.catalog.workspace :as workspace]
@@ -52,7 +53,10 @@
                      (with-redefs [providers/ensure-initialized! (constantly nil)
                                    chat-agent/messages->api-format (fn [messages _ _] messages)
                                    model-chat/chat chat]
-                       (rss/evaluate! room team :control))))
+                       (let [id (rss/evaluate! room team :control)]
+                         (is (= #{:db} (versioning/branches @repo))
+                             "the attempt discarded its workspace branch before returning the scorecard")
+                         id))))
                  (finally
                    (when-let [conn @repo]
                      (let [repo-cfg (:config @conn)]
