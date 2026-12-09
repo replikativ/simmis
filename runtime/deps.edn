@@ -1,0 +1,4 @@
+{:paths ["src"]
+ :deps {org.replikativ/dvergr {:mvn/version "0.2.395"}}
+ :aliases {:examples {:extra-paths ["examples"]}
+           :test {:extra-paths ["test" "examples"]}}}
