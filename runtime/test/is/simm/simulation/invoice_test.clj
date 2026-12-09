@@ -4,7 +4,6 @@
             [datahike.api :as db]
             [dvergr.agent.roster :as roster]
             [dvergr.chat.agent :as chat-agent]
-            [dvergr.chat.tool-schema :as tool-schema]
             [dvergr.discourse :as discourse]
             [dvergr.model.chat :as model-chat]
             [dvergr.model.providers :as providers]
@@ -153,7 +152,7 @@
               (is (= "Saved policy." (:content (last messages))))
               (is (some #(= "edit" (:tool-use-id %)) messages))
               (let [edit (first (filter #(= "clojure_eval" (:tool-use/name %)) (mapcat :tool-uses messages)))]
-                (is (= code (:code (tool-schema/input-entity->args (:tool-use/input edit))))))))))
+                (is (= code (get-in edit [:tool-use/input "code"]))))))))
       (finally (db/delete-database cfg)))))
 
 (deftest host-releases-its-temporary-workspace

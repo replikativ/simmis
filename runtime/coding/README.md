@@ -1,6 +1,6 @@
 # RSS coding evaluations
 
-Add `is.simm/coding` as a Git dependency on this repository with `:deps/root "runtime/coding"`. The module brings in the pinned Dvergr RSS benchmark. Applications that only depend on `runtime` do not load the benchmark module.
+Add `is.simm/coding` as a Git dependency on this repository with `:deps/root "runtime/coding"`. The module gets the RSS fixture from the published `org.replikativ/dvergr-benchmarks` artifact at the same version of Dvergr as `runtime`. Applications that only depend on `runtime` do not load the benchmark module.
 
 Use a Dvergr room with a committed workspace and a file-backed scorecard store. The host owns the room, workspace, and database connection.
 

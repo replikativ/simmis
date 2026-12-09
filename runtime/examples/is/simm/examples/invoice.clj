@@ -131,9 +131,10 @@
                 "fixtures/request.edn" (pr-str (cond-> {:threshold-cents threshold}
                                                   proposed-source (assoc :proposed-source proposed-source)))}
          {:keys [attempts scorecard]}
-         (binding [spindel/*world* (:ctx room)]
-           (spindel/value (simulation/simulate room team {:name "invoice-approval" :files files
-                                                      :candidates [:coder]} (evaluator threshold))))
+         (spindel/with-world (:ctx room)
+           (spindel/value (simulation/simulate room team
+                                               {:name "invoice-approval" :files files :candidates [:coder]}
+                                               (evaluator threshold))))
          [attempt] attempts
          id (:attempt/id attempt)
          entry (first (:scorecard/entries scorecard))]

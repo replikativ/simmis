@@ -47,7 +47,7 @@
 (deftest revise-market-agent-in-running-room
   (let [room (discourse/make-room {:id :market :ctx (ctx/world) :store (memory/make)})]
     (try
-      (binding [spindel/*world* (:ctx room)]
+      (spindel/with-world (:ctx room)
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"subset"
                               (simulation/simulate room (team market-source)
                                                    {:name "market" :files market-files
@@ -65,7 +65,7 @@
   (let [conn (db/connect cfg)]
     (try
       (let [room (discourse/make-room {:id :market :ctx (ctx/world) :store (datahike/make conn)})]
-        (try (binding [spindel/*world* (:ctx room)] (f room))
+        (try (spindel/with-world (:ctx room) (f room))
              (finally (discourse/close-room! room))))
       (finally (db/release conn)))))
 

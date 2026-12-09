@@ -26,10 +26,10 @@
                                                         :environments [(fixture/definition)]})
                       :metadata {:source-path fixture/source-path :source-before fixture/original-source}
                       :candidates [(roster/agent team candidate-id)]})
-         result (binding [spindel/*world* (:ctx room)]
+         result (spindel/with-world (:ctx room)
                   (spindel/value (experiment/run room team definition
-                                            {fixture/verifier-ref (fixture/evaluator)}
-                                            {:world-setups {fixture/setup-ref (fixture/world-setup)}})))]
+                                                 {fixture/verifier-ref (fixture/evaluator)}
+                                                 {:world-setups {fixture/setup-ref (fixture/world-setup)}})))]
      (or (get-in result [:scorecard :scorecard/content-id])
          (throw (ex-info "RSS evaluation produced no certified scorecard" {:incomplete (:incomplete result)}))))))
 
