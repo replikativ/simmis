@@ -73,6 +73,7 @@ Use the [Spindel engine specification](https://github.com/replikativ/spindel/blo
 Raster uses the newer ClassFile API and the preview options in the [numerical test alias](room-dynamics.md). JDK 22 cannot load that compiler.
 
 The room tests exercise the desktop adapter in process, including read-only projection, restart and stable decision receipts.
+The [desktop rehearsal](desktop-port.md#test) also tests the production browser bundle with a fresh profile and a host restart.
 
 ## First checkpoint · 13 December 2026
 

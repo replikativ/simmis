@@ -58,7 +58,7 @@ jobs:
       - image: cimg/openjdk:22.0
     steps:
       - checkout
-      - run:
+      - run: &install-runtime-cli
           name: Install Clojure CLI 1.12.0.1488
           command: |
             curl -fsSLO https://download.clojure.org/install/linux-install-1.12.0.1488.sh
@@ -89,6 +89,24 @@ jobs:
               (let [result (clojure.test/run-tests 'is.simm.simulation.coding.rss-test)]
                 (System/exit (if (clojure.test/successful? result) 0 1)))"
           no_output_timeout: 15m
+
+  resident-desktop:
+    docker:
+      - image: cimg/openjdk:22.0
+    resource_class: large
+    steps:
+      - checkout
+      - run: *install-runtime-cli
+      - browser-tools/install_chrome
+      - node/install:
+          node-version: '22'
+      - run:
+          name: Exercise two signed-in views, interrupted approval and host restart
+          command: |
+            npm ci
+            npm ci --prefix desktop
+            ./scripts/test-resident-desktop.sh
+          no_output_timeout: 20m
 
   helpers:
     docker:
@@ -190,6 +208,7 @@ workflows:
     jobs:
       - test
       - runtime-evaluations
+      - resident-desktop
       - helpers
       - worker-package
       - frontend
@@ -197,6 +216,7 @@ workflows:
           requires:
             - test
             - runtime-evaluations
+            - resident-desktop
             - helpers
             - worker-package
             - frontend

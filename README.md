@@ -1,5 +1,7 @@
 # simmis
 
+[Run the Spindel v2 desktop with synthetic intake](doc/desktop-port.md) · [Desktop migration map](doc/desktop-migration.md)
+
 A self-hosted workspace where people and AI agents share one memory: chat
 rooms, a wiki, knowledge bases, an accounting book, and a code repository —
 all of it versioned, all of it queryable, all of it the same substrate.

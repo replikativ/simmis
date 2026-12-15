@@ -1,0 +1,6 @@
+{
+  "name": "simmis-desktop",
+  "private": true,
+  "scripts": {"test": "node test/browser.cjs"},
+  "devDependencies": {"playwright-core": "1.57.0"}
+}

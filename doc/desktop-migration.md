@@ -1,0 +1,72 @@
+# Simmis desktop migration
+
+Use the original desktop as an interaction reference. New code runs on the
+released runtime with a fresh profile. There is no import, compatibility
+layer or shared database with the old application. The workbench supplied
+examples of transaction receipts and Spindel mounting. It is not a second
+application dependency.
+
+## What owns what
+
+* Spindel supplies time, task ownership, signals and DOM updates.
+* Dvergr supplies rooms, interpreted processes, delivery, effects and grants.
+* Simmis owns the journal of business events, authorized decisions, evidence,
+  projection fields and the host that installs the room. See [programming
+  rooms](room-programs.md).
+* [The desktop](../desktop/src/is/simm/desktop) owns a session, a subscription,
+  the current presentation state and local edits. A view describes elements and
+  submits intents. Reading or remounting a view cannot admit a command.
+* A business application supplies room logic, permissions, commands,
+  projections and perspectives. Keep that description concrete until a
+  second application exercises the same interfaces.
+
+## Capability inventory
+
+The original shell on branch `engine-v2` at `4b96787` has a single entry point
+that imports the column renderer and its feature views. The new shell uses a
+small [layout model](../desktop/src/is/simm/desktop/layout.cljc) and a pane
+renderer. Only functioning perspectives appear in its navigation.
+
+| Area | Available in the new desktop | Next acceptance requirement |
+|---|---|---|
+| Identity | Generated local reviewer, session expiry, sign-out, cancelled requests | Organization membership, revocation while a pane is pinned, media read permissions |
+| Layout | Sidebar, themes, two singleton tabs, pin, split, swap, resize, browser history and saved preferences | Multiple independent rooms, tab healing, keyboard and drag interactions |
+| Reactive data | Intake room notifications, cursor reads and revision-aware edits | Authorized roster, room switching and revoked projections |
+| Commands | Assessment and decision IDs, replay after lost replies, stale review refusal | Shared command lifecycle for document, chat and journal writes |
+| Business applications | Fictional intake queue, review, enquiry history | Shared firm and matter roles, documents, outbound approval and operations |
+| Rooms and agents | Program tests exercise nested coordination, funding and cancellation | Chat and Run panes with streaming, steering, stop, resume and cost details |
+| Knowledge | Existing desktop remains the reference | Documents, Memory, files, backlinks, search and retained sources |
+| Coordination | Room programs and restart tests | Tasks, workflow editing, schedules, notifications and feed |
+| Reviews | Intake decisions only | Ancestry, rejected experiments, nested SMC, interpreter reload/reset, adoption and reconciliation |
+| Accounting | Execution grants and balances tested on the host | Kontor journal, historical corrections, long ledgers, precision and drilldown |
+| Evaluation | Offline examples and inference contracts | Reviewable scorecards and trajectories, held-out evaluation, separate adoption permissions |
+| Operations | One exclusive local host per fresh profile | Administration, model configuration, retention, backup and audited recovery |
+
+The original [desktop views](../src/is/simm/uis/web/desktop/views) retain
+the broader feature set. The temporary intake RPC, worker socket and separate
+worker launcher have been removed. The original build has no intake route.
+
+## Verification and next steps
+
+1. Run [room acceptance](room-contracts.md) and the [desktop rehearsal](desktop-port.md).
+   Check that only the host can provision funds. Verify a browser restart
+   and a host restart independently.
+2. Introduce the authenticated organization and room roster before adding
+   shared matter data. Test membership changes during load, old replies,
+   sign-out, and revocation across restored tabs. Treat an actor change as
+   a new session with a fresh projection.
+3. Bring chat and agent Runs through that boundary. Re-evaluate Spindel
+   Distributed for multiplexed streams when the roster and chat exercise
+   multiple concurrent scopes. Preserve the same command and read contracts.
+4. Port knowledge, workflows, history, accounting and administration in
+   independent changes. Compare behavior with the relevant existing pane
+   before retiring it. Keep business decisions separate from authority to
+   adopt a program or merge an experiment.
+5. Repeat the desktop pattern with invoice review before generalizing the
+   product extension API. Commercial deployment, external actions, real
+   client records and training are separate decisions.
+
+Check each slice against [the room contract](room-programs.md), document
+removed owners and residual gaps, and review the change independently.
+Rollback means switching builds and profiles. Never point the original
+server at a resident desktop store.

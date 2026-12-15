@@ -1,0 +1,121 @@
+(ns is.simm.desktop.shell
+  "Desktop chrome. The session owns navigation, persistence and subscriptions."
+  (:require [is.simm.desktop.layout :as layout]
+            [org.replikativ.spindel.dom.elements :as el]))
+
+(def ^:private titles {:intake "Intake" :history "History"})
+
+(defn- icon [kind]
+  (el/svg {:width "16" :height "16" :viewBox "0 0 24 24" :aria-hidden "true"
+           :fill "none" :stroke "currentColor" :stroke-width "1.7"
+           :stroke-linecap "round" :stroke-linejoin "round"}
+    (el/element :path
+      {:d (case kind
+            :intake "M4 4h16v16H4z M4 13h5l1 3h4l1-3h5 M12 7v5m-3-3 3 3 3-3"
+            :history "M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2"
+            :pin "M8 3h8l-1 8 3 3v1H6v-1l3-3z M12 15v6"
+            :close "M6 6l12 12M6 18 18 6"
+            :split "M3 4h18v16H3z M12 4v16"
+            :join "M3 4h18v16H3z M3 9h18"
+            :swap "M3 8h18l-4-4 M21 16H3l4 4"
+            :theme "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18")})))
+
+(defn- sidebar [{:keys [layout status actor notice]} dispatch!]
+  (let [[label tone] (case status
+                       :online ["Online" "connected"]
+                       :offline ["Offline" "disconnected"]
+                       ["Connecting" "connecting"])]
+    (el/aside {:class "nav-sidebar"}
+      (el/div {:class "nav-header"}
+        (el/div {:class "nav-logo"}
+          (el/img {:src "/logo.png" :class "nav-logo-svg" :alt ""})
+          (el/span {:class "nav-logo-text"} "Simm.is")))
+      (el/nav {:class "nav-content" :aria-label "Perspectives"}
+        (el/div {:class "nav-title"} "Perspectives")
+        (mapv (fn [k]
+                (let [active? (= k (layout/focused layout))]
+                  (el/a {:key (name k) :href (layout/href {:active k})
+                         :class (str "nav-item" (when active? " active"))
+                         :aria-current (when active? "page")
+                         :on-click (fn [e]
+                                     (when-not (or (.-ctrlKey e) (.-metaKey e)
+                                                   (.-altKey e) (.-shiftKey e))
+                                       (.preventDefault e)
+                                       (dispatch! [:layout :open k])))}
+                    (icon k)
+                    (el/span {} (titles k)))))
+              layout/perspectives))
+      (when (seq notice)
+        (el/div {:class "shell-notice" :role "alert"} notice))
+      (el/div {:class "shell-account"}
+        (el/span {:class "shell-actor" :title actor} actor)
+        (el/button {:on-click (fn [_] (dispatch! [:logout]))} "Sign out"))
+      (el/div {:class "nav-footer"}
+        (el/div {:role "status" :class (str "nav-status nav-status--" tone)}
+          (el/span {:class "nav-status-dot"})
+          (el/span {:class "nav-status-text"} label))
+        (el/button {:class "shell-theme" :title "Change theme"
+                    :on-click (fn [_] (dispatch! [:layout :theme]))}
+          (icon :theme)
+          (case (:theme layout) :light "Light" :dark "Dark" "System"))))))
+
+(defn- tool [icon-key label action]
+  (el/button {:class (str "shell-tool shell-" (name icon-key))
+              :aria-label label :title label :on-click (fn [_] (action))}
+    (icon icon-key)))
+
+(defn- tab [{:keys [tabs pins]} selected k dispatch!]
+  (let [label (titles k)
+        pinned? (contains? pins k)]
+    (el/div {:key (name k)
+             :class (str "tab" (when (= k selected) " active") (when pinned? " pinned"))}
+      (el/button {:class "tab-title" :aria-pressed (str (= k selected))
+                  :on-click (fn [_] (dispatch! [:layout :open k]))}
+        label)
+      (tool :pin (str (if pinned? "Unpin " "Pin ") label) #(dispatch! [:layout :pin k]))
+      (when (and (> (count tabs) 1) (not pinned?))
+        (tool :close (str "Close " label) #(dispatch! [:layout :close k]))))))
+
+(defn- divider [width dispatch!]
+  (el/div {:class "shell-divider" :role "separator" :tabindex 0
+           :aria-label "Left column width" :aria-orientation "vertical"
+           :aria-valuenow width :aria-valuemin 25 :aria-valuemax 75
+           :on-pointerdown (fn [e] (.setPointerCapture (.-currentTarget e) (.-pointerId e)))
+           :on-pointermove
+           (fn [e]
+             (let [handle (.-currentTarget e)]
+               (when (.hasPointerCapture handle (.-pointerId e))
+                 (let [box (.getBoundingClientRect (.-parentElement handle))]
+                   (dispatch! [:layout :width
+                               (js/Math.round (* 100 (/ (- (.-clientX e) (.-left box))
+                                                        (.-width box))))])))))
+           :on-keydown (fn [e]
+                         (when-let [change ({"ArrowLeft" -5 "ArrowRight" 5} (.-key e))]
+                           (.preventDefault e)
+                           (dispatch! [:layout :width (+ width change)])))}))
+
+(defn- column [{:keys [tabs split? active] :as layout} selected first? dispatch! render-pane]
+  (el/section {:key (if first? "first" "second") :aria-label (titles selected)
+               :class (str "column" (when (= selected active) " active"))}
+    (el/div {:class "tab-bar"}
+      (mapv #(tab layout selected % dispatch!) (if split? [selected] tabs))
+      (when first?
+        (el/div {:class "shell-tools"}
+          (when split? (tool :swap "Swap columns" #(dispatch! [:layout :swap])))
+          (tool (if split? :join :split) (if split? "Join columns" "Split columns")
+                #(dispatch! [:layout :split])))))
+    (el/div {:class "column-content" :key (name selected)
+             :on-pointerdown (fn [_]
+                               (when (not= selected active)
+                                 (dispatch! [:layout :open selected])))}
+      (render-pane selected))))
+
+(defn view [{:keys [layout] :as state} dispatch! render-pane]
+  (let [{:keys [active width split? tabs]} layout]
+    (el/div {:class "app-shell app-shell--chromeless room-desktop"}
+      (sidebar state dispatch!)
+      (el/main {:class (str "columns-container" (when split? " shell-split"))
+                :style {:--left-width (str width "%")}}
+        (column layout (if split? (first tabs) active) true dispatch! render-pane)
+        (when split? (divider width dispatch!))
+        (when split? (column layout (second tabs) false dispatch! render-pane))))))

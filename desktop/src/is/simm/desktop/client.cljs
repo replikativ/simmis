@@ -1,0 +1,145 @@
+(ns is.simm.desktop.client
+  (:require [cljs.reader :as edn]
+            [is.simm.desktop.enquiries :as q]
+            [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.panes :as panes]
+            [is.simm.desktop.shell :as shell]
+            [is.simm.desktop.transport :as transport]
+            [org.replikativ.spindel.core :as sp :include-macros true]
+            [org.replikativ.spindel.dom.browser :as browser]
+            [org.replikativ.spindel.dom.render :as render]
+            [org.replikativ.spindel.incremental.interval :as iv]
+            [org.replikativ.spindel.dom.elements :as el]))
+
+(defn- login [{:keys [busy? notice]} dispatch!]
+  (el/div {:class "landing-container"}
+    (el/div {:class "landing-hero"}
+      (el/div {:class "landing-logo"} (el/img {:src "/logo.png" :alt ""}))
+      (el/h1 {:class "landing-title"} "Simm.is")
+      (el/p {:class "landing-tagline"} "Intake workspace · Fictional enquiries only"))
+    (el/div {:class "login-card"}
+      (el/form {:class "login-form"
+                :on-submit (fn [e]
+                             (.preventDefault e)
+                             (let [data (js/FormData. (.-currentTarget e))]
+                               (dispatch! [:login {:email (.get data "email")
+                                                   :password (.get data "password")}])))}
+        (el/label {:class "login-field"} "Email"
+          (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"}))
+        (el/label {:class "login-field"} "Password"
+          (el/input {:id "login-password" :name "password" :type "password" :required true
+                     :autocomplete "current-password"}))
+        (when notice (el/p {:role "alert" :class "login-error"} notice))
+        (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} "Sign in")))))
+
+(defn- read-item [storage k]
+  (try (some-> (.getItem storage k) edn/read-string)
+       (catch :default _ nil)))
+
+(defn- save! [storage k value]
+  (try
+    (if (nil? value) (.removeItem storage k) (.setItem storage k (pr-str value)))
+    true
+    (catch :default _ false)))
+
+(defn- from-location [l]
+  (layout/from-url l (.get (js/URLSearchParams. (.-search js/location)) "workspace")))
+
+(defn- apply-theme! [theme]
+  (let [root (.-documentElement js/document)]
+    (if (or (nil? theme) (= theme :system))
+      (.removeAttribute root "data-theme")
+      (.setAttribute root "data-theme" (name theme)))))
+
+(defn- application [state dispatch!]
+  (if (:actor state)
+    (shell/view state dispatch! #(panes/view (:enquiries state) dispatch! %))
+    (login state dispatch!)))
+
+(defn init! []
+  (let [world (sp/world)
+        state (atom {})
+        projection (sp/signal world {})
+        link (atom nil)
+        session-key "simmis.desktop.session"
+        clear! (fn []
+                 (reset! link nil)
+                 (save! js/sessionStorage session-key nil)
+                 (reset! state {}))
+        transport (transport/open! clear!)]
+    (letfn [(refresh! []
+              ((:subscribe! transport) (:token @link)
+               (fn [result]
+                 (cond
+                   (:error result) (swap! state assoc :status :offline :notice "Reconnecting…")
+                   (q/gap? (:enquiries @state) result) :resync
+                   :else (swap! state #(-> % (assoc :status :online :notice nil)
+                                           (update :enquiries q/project result)))))))
+            (enter! [{:keys [token actor name] :as session}]
+              (reset! link session)
+              (save! js/sessionStorage session-key session)
+              (let [saved (read-item js/localStorage (str "simmis.layout." actor))
+                    pending (read-item js/sessionStorage (str "simmis.pending." actor))]
+                (reset! state {:actor name :layout (from-location (layout/restore saved))
+                               :status :connecting :enquiries (cond-> {} pending (assoc :pending pending))}))
+              (.replaceState js/history nil "" (layout/href (:layout @state)))
+              (refresh!))
+            (send! [action displayed]
+              (let [qs (:enquiries @state)]
+                (when-not (:sending? qs)
+                  (when-let [cmd (q/command qs action displayed (str (random-uuid)))]
+                    (let [k (str "simmis.pending." (:actor @link))]
+                      (if-not (save! js/sessionStorage k cmd)
+                        (swap! state assoc-in [:enquiries :error] :storage)
+                        (do
+                          (swap! state update :enquiries assoc :pending cmd :sending? true :error nil)
+                          ((:send! transport) (:token @link) cmd
+                           (fn [result]
+                             (swap! state update :enquiries q/complete cmd result)
+                             (when-not (get-in @state [:enquiries :pending])
+                               (save! js/sessionStorage k nil))
+                             (when (:error result) (refresh!)))))))))))
+            (dispatch! [[op x y :as event]]
+              (case op
+                :login (do (swap! state assoc :busy? true :notice nil)
+                           ((:login! transport) x
+                            (fn [result]
+                              (if (:token result) (enter! result)
+                                (reset! state {:notice (if (= :signed-out (:error result))
+                                                         "Check your email and password."
+                                                         "The desktop is unavailable.")})))))
+                :logout (do ((:logout! transport) (:token @link))
+                            (clear!))
+                :layout (let [[old next] (swap-vals! state update :layout layout/step (subvec event 1))]
+                          (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
+                            (.pushState js/history nil "" (layout/href (:layout next)))))
+                :change (swap! state assoc-in [:enquiries :draft x] y)
+                :edit (swap! state update :enquiries q/edit x)
+                :inspect (do (dispatch! [:edit x]) (dispatch! [:layout :open :intake]))
+                :refresh (refresh!)
+                :send (send! x y)))
+            (popstate [_] (when @link (swap! state update :layout from-location)))]
+      (add-watch state ::project
+                 (fn [_ _ old next]
+                   (when (not= (:layout old) (:layout next))
+                     (apply-theme! (get-in next [:layout :theme]))
+                     (when-let [l (:layout next)]
+                       (save! js/localStorage (str "simmis.layout." (:actor @link)) l)))
+                   (sp/write! projection next)))
+      (let [root (sp/with-world world (sp/spin (application (iv/get-new (sp/track projection)) dispatch!)))
+            mount (render/render! (.getElementById js/document "app") root
+                                  (browser/make-dom-discharge js/document) {:world world})
+            dispose! (fn dispose! [event]
+                       (when-not (.-persisted event)
+                         (.removeEventListener js/window "pagehide" dispose!)
+                         (.removeEventListener js/window "popstate" popstate)
+                         ((:stop! transport))
+                         (remove-watch state ::project)
+                         (render/unmount! mount)
+                         (sp/release! root)
+                         (sp/release! projection)
+                         (sp/release-world! world)))]
+        (.addEventListener js/window "popstate" popstate)
+        (.addEventListener js/window "pagehide" dispose!)
+        (when-let [session (read-item js/sessionStorage session-key)]
+          (enter! session))))))

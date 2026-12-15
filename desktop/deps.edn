@@ -1,0 +1,9 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.5"}
+        org.replikativ/spindel {:mvn/version "0.2.214"}}
+ :aliases
+ {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}}
+           :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
+  :test {:extra-paths ["test"]}
+  :build {:extra-deps {org.clojure/clojurescript {:mvn/version "1.12.134"}
+                       thheller/shadow-cljs {:mvn/version "3.5.5"}}}}}

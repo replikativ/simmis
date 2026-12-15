@@ -1,5 +1,7 @@
 # A programmable intake desk
 
+For the signed-in, persistent version, see [Intake in the Simmis desktop](desktop-port.md). The standalone fixture is described below.
+
 This is a synthetic demonstration of a contact request. The standalone form has a single local workspace and keeps one draft in memory. Use fictional data. It has no sign-in, case database, outbound delivery, conflict check, deadline monitoring or legal decision. Everyone with access to the local listener shares the same page.
 
 ## Rehearse the demo
