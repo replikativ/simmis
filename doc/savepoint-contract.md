@@ -1,5 +1,7 @@
 # Savepoints: state, continuation, ownership and recovery
 
+See also [room experiment history](room-history.md) for the engine-v2 review archive.
+
 Status: cross-layer contract and verification plan, 2026-10-20. Requirements
 below are not a claim that every current path satisfies them. This document
 separates the intended model from source-confirmed limitations and executable

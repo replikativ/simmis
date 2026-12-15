@@ -87,8 +87,11 @@
                       :program {:kind :sci :source source :entrypoint 'invoice.coder/main
                                 :args [] :timeout-ms 30000}}))
 
+(defn coder-source []
+  (slurp (io/resource "is/simm/examples/invoice/coder.clj")))
+
 (defn default-coder []
-  (coder (slurp (io/resource "is/simm/examples/invoice/coder.clj"))))
+  (coder (coder-source)))
 
 (defn requires-approval?
   "Execute a captured policy in Dvergr's bounded checker SCI context."
@@ -115,6 +118,21 @@
                             :above (passes? (inc threshold) true)}]
                 {:checks checks :reward (if (every? true? (vals checks)) 1.0 0.0)}))}))
 
+(defn- experiment-value! [task]
+  ;; The company world has its own scope. Interrupting this host read alone
+  ;; would leave the experiment running after its payer has been released.
+  (try
+    (let [result (spindel/value task)]
+      (spindel/await-joined task)
+      result)
+    (catch Throwable e
+      (when (instance? InterruptedException e) (spindel/cancel-task! task))
+      (loop []
+        (when-not (try (spindel/await-joined task)
+                       (catch InterruptedException _ (spindel/cancel-task! task) false))
+          (recur)))
+      (throw e))))
+
 (defn propose!
   "Run the host-selected coding agent on a snapshot. The receipt identifies
    the exact source available for host review, even if another proposal wins."
@@ -132,7 +150,7 @@
                                                   proposed-source (assoc :proposed-source proposed-source)))}
          {:keys [attempts scorecard]}
          (spindel/with-world (:ctx room)
-           (spindel/value (simulation/simulate room team
+           (experiment-value! (simulation/simulate room team
                                                {:name "invoice-approval" :files files :candidates [:coder]}
                                                (evaluator threshold))))
          [attempt] attempts

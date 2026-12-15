@@ -1,0 +1,114 @@
+(ns is.simm.desktop.intake-test
+  (:require [clojure.test :as t :refer [deftest is]]
+            [dvergr.resource :as r]
+            [is.simm.desktop.intake :as adapter]
+            [is.simm.desktop.ledger :as ledger]
+            [is.simm.intake.host :as host]
+            [is.simm.intake.process :as process]
+            [is.simm.intake.room-test :as fixture]))
+
+(deftest desktop-commands
+  (fixture/funded! {host/unit 2M}
+    (fn [control run]
+      (let [actor (random-uuid)
+            opts {:control control :run run :workflow (random-uuid)
+                  :route :stub :revision :desktop-v1 :handler host/stub
+                  :authorized? (fn [who _ _] (= actor who))}
+            desk (process/open! opts)
+            send! #(adapter/execute! desk actor %)
+            id (str (random-uuid))
+            request {:op :assess :event id :fields {:name "Example" :summary "Consultation"}}
+            revision (str (random-uuid))
+            edit (-> request (assoc :event revision :case id :revision id)
+                     (assoc-in [:fields :contact] "example@example.invalid"))
+            decision {:op :decide :case id :revision revision :decision :approved}]
+        (try
+          (process/start! desk)
+          (is (empty? (:cases (send! {:op :list}))))
+          (is (thrown? Exception (send! (assoc request :party actor))))
+          (is (thrown? Exception (send! (assoc-in request [:fields :grant] "99"))))
+          (let [first-pass (send! request)]
+            (is (= [:contact] (get-in first-pass [:cases 0 :missing])))
+            (is (= first-pass (send! request))))
+          (is (= :review (get-in (send! edit) [:cases 0 :status])))
+          (is (thrown? Exception (send! (assoc decision :revision id))))
+          (is (thrown? Exception (send! (assoc edit :event (str (random-uuid))))))
+          (is (thrown? Exception (adapter/execute! desk (random-uuid) decision)))
+          (let [result (send! decision)]
+            (is (= (str actor) (get-in result [:receipt :actor])))
+            (is (= revision (get-in result [:receipt :id])))
+            (is (= :approved (get-in result [:cases 0 :status])))
+            (is (= [:decision :result :submit :result :submit]
+                   (mapv :kind (get-in result [:cases 0 :history]))))
+            (is (= result (send! decision)))
+            (is (thrown? Exception (adapter/execute! desk (random-uuid) decision))))
+          (is (empty? (r/run-balance control run)))
+          (finally (process/close! desk)))
+        (let [restored (process/open! opts)]
+          (try
+            (is (= :approved (get-in (adapter/execute! restored actor decision) [:cases 0 :status])))
+            (is (thrown-with-msg? Exception #"closed"
+                                  (process/decide! desk actor (parse-uuid id) (parse-uuid revision) :approved)))
+            (let [next-desk (process/open! (assoc opts :replace (get-in restored [:ticket :generation])))]
+              (try
+                (process/submit! next-desk (parse-uuid id) {:id (random-uuid) :name "Correction"})
+                (let [before (process/journal next-desk)
+                      retry (adapter/execute! next-desk actor decision)
+                      command (get-in retry [:receipt :command])]
+                  (is (= :pending (get-in retry [:cases 0 :status])))
+                  (is (= revision (get-in retry [:receipt :id])))
+                  (is (= retry (adapter/execute! next-desk actor (assoc decision :command command))))
+                  (is (thrown-with-msg? Exception #"conflict"
+                                        (adapter/execute! next-desk actor
+                                                          (assoc decision :command command :decision :rejected))))
+                  (is (= before (process/journal next-desk))))
+                (doseq [retry [decision edit]]
+                  (is (thrown-with-msg? Exception #"stale" (adapter/execute! restored actor retry))))
+                (finally (process/close! next-desk))))
+            (finally (process/close! restored))))))))
+
+(deftest scoped-host-restores-commands-without-another-grant
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "simmis-intake-" (make-array java.nio.file.attribute.FileAttribute 0)))
+        actor (random-uuid) other (random-uuid)
+        id (str (random-uuid))
+        submit {:op :assess :event id :fields {:name "Synthetic" :summary "Enquiry"
+                                              :contact "test@example.invalid"}}
+        decide {:op :decide :case id :revision id :decision :approved :command (str (random-uuid))}
+        committed (promise)
+        notify! (fn [workflow position]
+                  (when (= 4 position) (deliver committed workflow)))
+        retained (atom nil)
+        result (atom nil)]
+    (try
+      (adapter/with-host root false notify!
+        (fn [dispatch!]
+          (reset! retained dispatch!)
+          (is (= {:error :invalid} (dispatch! nil submit)))
+          (is (= {:error :invalid} (dispatch! actor (assoc submit :party other))))
+          (is (= {:position 0 :cases []} (dispatch! actor {:op :list})))
+          (let [a (future (dispatch! actor submit))
+                b (future (dispatch! (str actor) submit))]
+            (is (= :review (get-in @a [:cases 0 :status])))
+            (is (= @a @b)))
+          (is (= {:position 0 :cases []} (dispatch! other {:op :list})))
+          (is (= {:error :invalid} (dispatch! other decide)))
+          (is (= {:error :invalid} (dispatch! actor (assoc-in submit [:fields :name] "Changed"))))
+          (is (= :stale (:error (dispatch! actor (assoc decide :revision (str (random-uuid)))))))
+          (reset! result (dispatch! actor decide))
+          (is (= (str actor) (get-in @result [:receipt :actor])))
+          (is (= (adapter/workflow-id actor) (deref committed 5000 nil)))))
+      (is (= {:error :unavailable} (@retained other submit)))
+      (adapter/with-host root true
+        (fn [dispatch!]
+          (is (= @result (dispatch! actor decide)))
+          (is (= :approved (get-in (dispatch! actor {:op :list}) [:cases 0 :status])))
+          (is (= {:position 0 :cases []} (dispatch! other {:op :list})))))
+      (ledger/with-profile root
+        (fn [control run]
+          (is (= {host/unit 499M} (r/run-balance control run)))))
+      (finally
+        (doseq [file (reverse (file-seq root))] (clojure.java.io/delete-file file true))))))
+
+(defn -main []
+  (System/exit (if (t/successful? (t/run-tests 'is.simm.desktop.intake-test)) 0 1)))
