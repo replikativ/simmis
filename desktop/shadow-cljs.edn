@@ -1,0 +1,6 @@
+{:deps {:aliases [:build]}
+ :builds {:app {:target :browser
+                :output-dir "target/js"
+                :asset-path "/js"
+                :modules {:app {:init-fn is.simm.desktop.client/init!}}
+                :devtools {:enabled false}}}}

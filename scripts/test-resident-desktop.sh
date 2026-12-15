@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Isolate the browser rehearsal from every user profile, including the demo.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+profile=$(mktemp -d)
+export XDG_STATE_HOME="$profile"
+export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"
+server=
+stop() {
+  if [[ -n $server ]]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" || [[ $? == 143 ]]
+    server=
+    grep -qx 'Simmis desktop closed' "$profile/host.log" || {
+      echo "Desktop failed to close cleanly." >&2
+      tail -n 15 "$profile/host.log" >&2
+      return 1
+    }
+  fi
+}
+cleanup() {
+  stop || true
+  rm -rf -- "$profile"
+}
+trap cleanup EXIT
+[[ -n $CHROME_BIN ]] || { echo "Set CHROME_BIN to a Chrome or Chromium executable." >&2; exit 1; }
+trap 'exit 130' INT TERM
+start() {
+  SIMMIS_DESKTOP_PORT=0 ./scripts/intake-desktop.sh --built >"$profile/host.log" 2>&1 &
+  server=$!
+  for ((n=0; n<420; n++)); do
+    if ! kill -0 "$server" 2>/dev/null; then break; fi
+    port=$(sed -n 's|^Simmis desktop ready at http://127.0.0.1:\([0-9]*\)/$|\1|p' "$profile/host.log")
+    if [[ -n $port ]]; then
+      export SIMMIS_DESKTOP_PORT="$port"
+      return
+    fi
+    sleep 1
+  done
+  tail -n 15 "$profile/host.log" >&2
+  exit 1
+}
+if [[ ${1:-} != --built ]]; then
+  ./scripts/build-resident-desktop.sh release
+fi
+(cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+start
+node desktop/test/browser.cjs
+stop
+start
+node desktop/test/browser.cjs --restore
+stop
