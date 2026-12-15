@@ -105,6 +105,23 @@
                                   [:db/add company-ref :invoice/source source-ref]))
       [])))
 
+(defn publish-decision!
+  "Keep the artifact rooted through the caller's transaction. A new
+   command cannot appropriate an older decision, even with equal status."
+  [{:keys [company-ref artifacts] :as company} id decision write!]
+  (let [p (proposal company id)
+        publish (fn [source-ref]
+                  (write!
+                   (fn [db]
+                     (let [tx (decision-tx db company-ref (select-keys p [:id :base :passed?])
+                                           decision source-ref)]
+                       (when-not (seq tx) (throw (ex-info "Proposal already decided" {:id id})))
+                       [tx decision]))))]
+    (validate! p decision)
+    (if (= :adopt decision)
+      (artifact/publish-value! artifacts (get-in p [:diff :after]) publish)
+      (publish nil))))
+
 (defn decide! [{:keys [conn company-ref state artifacts] :as company} id decision]
   (if conn
     (let [p (proposal company id)
