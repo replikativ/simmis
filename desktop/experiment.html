@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simmis · Case 014</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,#192b33);font:14px/1.5 var(--font-sans,system-ui,sans-serif)}
+main{max-width:940px;margin:10px auto;--line:var(--border,#dbe2e6);--dim:var(--muted-foreground,#536570);--ink:var(--foreground,#192b33);--tint:color-mix(in srgb,var(--chart-2,#138676) 9%,transparent);--sea:var(--chart-2,#11756a)}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:7px;padding:6px 11px;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:var(--tint);color:var(--sea);border-color:var(--sea)}
+button:disabled{opacity:.35;cursor:default}
+header,nav,.row,.tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,.row{justify-content:space-between}
+header{padding-bottom:13px;border-bottom:1px solid var(--line)}
+.brand{font-size:16px;font-weight:650;letter-spacing:-.4px}.logo{display:inline-grid;place-items:center;background:var(--sea);color:var(--background,#fff);width:25px;height:25px;border-radius:8px;margin-right:7px}
+small,.hint{color:var(--dim);font-size:12px}.k{font:600 11px/1.5 var(--font-mono,monospace);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+h2{font-size:21px;line-height:1.25;letter-spacing:-.6px;margin:7px 0}p{margin:6px 0 12px}
+section{padding:15px 0 0}article,.panel{border:1px solid var(--line);border-radius:var(--radius,12px);padding:15px;min-width:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:13px}
+.rail{display:flex;gap:4px;margin:0 0 14px}.rail button{flex:1;min-width:0;border:0;border-top:4px solid var(--line);border-radius:2px;padding:6px 0;font-size:12px;color:var(--dim)}
+.rail .done{border-color:var(--sea)}.rail [aria-pressed=true]{color:var(--ink);font-weight:650}
+.tags{margin:10px 0}.tag{font-size:12px;padding:4px 8px;border-radius:5px;background:var(--tint)}
+.note{padding:11px;background:var(--tint);border-left:3px solid var(--sea);border-radius:4px;margin-top:12px}
+.msg{padding:9px 0;font-size:13px}.msg+.msg{border-top:1px solid var(--line)}
+.msg b{font-size:12px;display:block;margin-bottom:2px}.msg:last-child{padding-bottom:0}
+pre{font:12px/1.55 var(--font-mono,monospace);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px}
+footer{border-top:1px solid var(--line);margin-top:14px;padding-top:10px;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.bar{height:10px;background:var(--tint);border-radius:4px;margin:6px 0 17px;overflow:hidden}.bar i{display:block;height:100%;background:var(--sea)}
+#traffic .panel{margin:14px 0}.metric{font-variant-numeric:tabular-nums;font-weight:600}
+@media(max-width:560px){.grid{grid-template-columns:1fr}.rail button{font-size:10px;letter-spacing:-.35px}nav button{padding:5px 9px}h2{font-size:19px}}
+</style></head><body><main>
+<header><div class="brand"><span class="logo">S</span>Case 014 <small> / Operator replay</small></div><nav id="tabs"></nav></header>
+<section id="replay">
+<div class="rail" id="steps"></div>
+<div class="row"><span class="k" id="position"></span><div><button id="back">← Back</button> <button id="next">Next →</button></div></div>
+<div aria-live="polite"><h2 id="title"></h2><p id="description"></p></div>
+<div class="tags" id="metrics"></div>
+<div class="grid"><article><div class="row"><span class="k">Memory · Checklist</span><small id="version"></small></div>
+<p id="page"></p><div id="proposal"></div>
+<div style="margin-top:15px;border-top:1px solid var(--line);padding-top:11px"><span class="k">Ben’s workspace</span>
+<div id="reader"></div></div></article>
+<article><span class="k">Room conversation</span><div id="messages"></div></article></div>
+</section>
+<section id="traffic" hidden>
+<div class="row"><span class="k">Replication experiment</span><div id="panes" class="row"></div></div>
+<h2>How much data would each client receive?</h2>
+<p>Each pair of panes shares a 24-row window. Compare the JSON bytes encoded for the same visible rows as unrelated history grows.</p>
+<div id="charts"></div>
+<p class="hint">Synthetic rows, uncompressed response bodies. A range is a simulated 64-row page. Counts exclude headers, transport, caches and server query time.</p>
+</section>
+<section id="evidence" hidden><div class="row"><span class="k">Recorded evidence</span><small id="cut"></small></div>
+<p>Inspect the selected step, including the command ID, debit reference and retained experiment when present.</p><pre id="raw"></pre></section>
+<footer><small>Synthetic data · Read-only · No provider calls</small><small id="wallet"></small></footer>
+</main>
+<script type="application/json" id="data">__REPORT__</script>
+<script>
+const $=id=>document.getElementById(id), report=JSON.parse($('data').textContent),frames=report.frames;
+const fmt=n=>n.toLocaleString('en-US'), labels=['Write','Link','Propose','Adopt','Retry','Revoke','Restore','Reject'];
+let step=2;
+function add(parent,tag,text,cls=''){const el=document.createElement(tag);el.textContent=text;el.className=cls;parent.append(el);return el}
+function choices(target,items,active,click){target.replaceChildren();items.forEach((v,i)=>{const b=add(target,'button',v);b.setAttribute('aria-pressed',i===active);b.onclick=()=>click(i)})}
+function tab(i){choices($('tabs'),['Room','Traffic','Evidence'],i,tab);['replay','traffic','evidence'].forEach((id,j)=>$(id).hidden=i!==j)}
+function draw(i){
+ step=i;const f=frames[i];choices($('steps'),labels,i,draw);
+ [...$('steps').children].forEach((b,j)=>b.classList.toggle('done',j<=i));
+ $('back').disabled=!i;$('next').disabled=i===frames.length-1;
+ $('position').textContent='Step '+(i+1)+' / '+frames.length;$('cut').textContent='Through step '+(i+1);
+ for(const k of ['title','description','page'])$(k).textContent=f[k];
+ $('version').textContent='Revision '+f.version;
+ $('reader').textContent=f.ben?f.lobby+' · Checklist revision '+f.ben.version+(f.ben.task?' · Review visible':''):f.lobby+' only · Pinned checklist cleared';
+ $('metrics').replaceChildren();
+ for(const s of ['Ben · '+(f['reader?']?'access granted':'withdrawn'),'Generation '+f.epoch,(f.task?'1 open task':'No open tasks'),f.left===report.initial?'No spend':(report.initial-f.left)+' unit spent'])add($('metrics'),'span',s,'tag');
+ $('wallet').textContent='Assessment balance  '+f.left+' / '+report.initial;
+ $('proposal').replaceChildren();const alt=f.task||f.experiment;
+ if(alt){const box=add($('proposal'),'div','','note');add(box,'b',f.task?'Awaiting review':'Rejected fork');add(box,'div',alt.text);if(alt.reason)add(box,'p',alt.reason,'hint')}
+ else if(f.version>1)add($('proposal'),'div','✓ Approved by Ana','note');
+ $('messages').replaceChildren();if(!f.chat.length)add($('messages'),'p','No messages yet.','hint');
+ const name=s=>s[0].toUpperCase()+s.slice(1);
+ for(const m of f.chat){const box=add($('messages'),'div','','msg');add(box,'b',name(m.from)+' → '+name(m.to));add(box,'span',m.content)}
+ $('raw').textContent=JSON.stringify({run:report.run,workflow:report.workflow,...f},null,2)
+}
+function charts(i){choices($('panes'),['1 pane','20 panes'],i,charts);$('charts').replaceChildren();
+ for(const m of report.measurements.filter(m=>m.panes===[1,20][i])){
+ const box=add($('charts'),'div','','panel');add(box,'p',fmt(m.history)+' rows in history · '+m.wanted+' visible','metric');
+ for(const [k,label] of [['whole','Entire dataset'],['window','Shared windows'],['page','64-row pages']]){
+ const stat=m[k],line=add(box,'div','','row');add(line,'span',label);add(line,'span',fmt(stat.bytes)+' B · '+stat.requests+(stat.requests===1?' read':' reads'),'metric');
+ const bar=add(box,'div','','bar');add(bar,'i','').style.width=(100*stat.bytes/m.whole.bytes)+'%'}
+ }}
+$('back').onclick=()=>draw(step-1);$('next').onclick=()=>draw(step+1);
+draw(step);charts(0);tab(0);
+</script></body></html>

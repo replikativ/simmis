@@ -190,6 +190,18 @@ on close or withdrawal. No per-frame RPC. Headless execution and evaluation
 must share the same domain transitions as interactive use. A privileged action
 must remain independently inspectable through trusted host UI or MCP.
 
+### Human inspection
+
+Every experiment must have a human-readable account from the same evidence
+used by the headless client. Show the input revision, proposed change, acting
+principal, authorization or refusal, resource impact, outcome and retained
+alternatives. Distinguish measured values from estimates. Let a person inspect
+a decision at its original cut and follow its links to the current result.
+Replays cannot rerun work. An operator's audit view and the projection visible
+to a participant are separately authorized. Mark missing evidence explicitly.
+
+The [synthetic replay](experiment-replay.md) is the first inspection fixture.
+
 ## S7. Reference scenario
 
 Two people open a team room. One writes a Memory page, the other links its
