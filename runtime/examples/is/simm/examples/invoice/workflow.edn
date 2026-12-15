@@ -1,0 +1,3 @@
+{:title "Tailor invoice approval"
+ :doc "Apply one company's requested approval threshold to its existing Clojure policy."
+ :task "Read /request.edn and /repo/policy.clj. Keep requires-approval? as a predicate of an integer amount in cents. Amounts equal to or above :threshold-cents require approval. If the caller supplied :proposed-source, submit that exact revision for review. Write the complete source to /out/policy.clj."}
