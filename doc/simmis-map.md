@@ -1,0 +1,101 @@
+# Replacement map and acceptance gates
+
+[Draft specification](simmis-spec.md) · [Formal model](../formal/README.md) ·
+[What ships today](desktop-migration.md)
+
+## A. Ownership inventory
+
+Baseline at 1431c5a. The [reference desktop](../src/is/simm/uis/web/desktop)
+has 42,058 Clojure-family source lines, the [intake desktop](../desktop/src)
+747. Track production, tests, generated code and proofs separately. Record
+removed namespaces and duplicated owners at each replacement checkpoint.
+The adjacent experimental workbench at 4d659cd is a design reference only.
+No branch import, legacy data compatibility or second production client.
+
+The table allocates all 44 original [view entry points](../src/is/simm/uis/web/desktop/views).
+Keep behavior unless marked deferred. Names point to references for tests,
+without committing to a one-for-one port.
+
+| Reference views | Target owner and decisions | Acceptance |
+|---|---|---|
+| core, nav, columns, status_bar | S3, S6 workspace. Reuse intake layout transformations and theme. Replace singleton tabs with scoped references. | Deep link, keyboard, split, pin, resize, restore and heal after withdrawal. |
+| workspace_creation, new_contact, new_room, room_settings, profile, settings, admin, personal_connections, model_picker | S1–2 organization and host. Keep scoped settings and provisioning. | Actor switch cancels work owned by the session. Role changes affect open and restored views. |
+| chat, agent_inspector, run_inspector, run_history | S1–4 Dvergr conversation and run projections. Preserve group conversation, thread, attachment, streaming, cost, steering and cancellation. | Two humans and one SCI participant. Reconnect during a tool group. One transcript and one charge. |
+| memory, memory_navigation, files, types, new_kb, kb_settings, mermaid | S1, S3, S6 Memory. Geschichte tree and content, Datahike metadata and backlinks. Keep exact source, blocks, Rich/Outline, typed views and search. | Open beside chat. Rename, stale edit, link, historical read and revoked blob. |
+| add_source, conversation_capture, room_digest, github_sync, mail | S2, S4 source ingestion. Keep evidence and capture. Defer connector-specific UI. | Imported material cannot invoke effects. Repeated ingestion preserves source identity. |
+| feed, tasks, schedules, workflow_setup, workflows | S1–4 cross-room perspectives and room programs. | Same item and status locally and globally. Schedule survives restart and respects current grants. |
+| accounting, book | S2–4 Kontor and business books. Retain exact precision, date ranges, transaction time, correction and drilldown. | Long ledger paging, balanced posting, lost reply, partial coverage. Distinguish compute usage and business entries. |
+| proposals, retained_source, history_subway, timelines | S5 review and history. Preserve graph, evidence and contextual cuts. Defer permanent global timeline. | Changed source or target refuses adoption. Rejected child remains discoverable after fork cleanup. |
+| attempt_board, benchmark_result, leaderboard, sandbox_panel | S5–6 scenario lab and programmable panes. | Reproduce a scored attempt, inspect variants, isolate compute and egress, compare held-out results. |
+
+### Reuse below the views
+
+| Existing implementation | Keep and validate | Replace or retire |
+|---|---|---|
+| [Access](../src/is/simm/model/access.clj), [authority rules](authority.md), [MCP](../src/is/simm/runtimes/mcp.clj) | Default deny, credential scope, trusted principal, explicit tool ceilings. Check [invoice MCP](../runtime/examples/is/simm/examples/invoice/mcp.clj) as a narrow headless example. | Duplicate policy logic across routes, MCP and widgets. Generate adapters only where two real callers agree. |
+| [Roster](../src/is/simm/uis/web/desktop/user_rooms_sync.cljs), [database signal](../src/is/simm/uis/web/desktop/db_signal.cljc), [replica ownership](../src/is/simm/uis/web/desktop/replica_io.cljs) | Subscribe before initial load, local reactive queries, optimistic edits and disposal. Memory file content already loads on demand. | Always acquiring an entire store for a small query. Workbench refresh-before-subscribe and manual cache reset lists. |
+| [Transport](../desktop/src/is/simm/desktop/transport.cljs), [enquiries](../desktop/src/is/simm/desktop/enquiries.cljc) | Preserve drafts on conflict, interrupted command identity and passive refresh. | URL-keyed cancellation, one observation timer, single local reviewer and workflow identity as platform assumptions. |
+| [Document semantics](semantic-interfaces.md), [room apps](../src/is/simm/runtimes/room_apps.clj), [widgets](../src/is/simm/uis/web/desktop/widget_sandbox.cljs) | Shared typed writer, controlled SCI and independent app lifetime. Check workbench wiki, transcript and store boundaries. | Separate writers for the same property and ad hoc privileged view APIs. |
+| [Resident rooms](../runtime/resident/is/simm/rooms), [simulation](../runtime/src/is/simm/simulation), [intake](../runtime/resident/is/simm/intake) | Real Spindel programs, Dvergr delivery and grants, Foerster campaigns, evidence, checkpoint and branch operations. | Promoting application-specific routing, accounts and grading policy into the platform. |
+| [Desktop intake](../runtime/resident/is/simm/desktop), workbench book and review | Keep receipt and conflict behavior, scoped workbench operations and preexisting ledger semantics. | Per-click retry IDs, fixed history limits, separate aggregate stores, application-specific grants in generic sessions. |
+
+Retire a path only after its acceptance case runs against the replacement or a
+scope decision defers it. Preserve original code in Git. Use one integration
+branch and review the collaborative scenario before switching the default build.
+
+## B. Infrastructure decisions and outstanding checks
+
+### State placement
+
+Default candidate is a session with a bounded set of named interests. Use a
+single authenticated connection with multiplexed requests and a session-owned
+change channel. Unsubscribe individual interests explicitly on the host.
+A change envelope identifies the interest, generation, predecessor, successor
+and bounded payload or invalidation. The owner controls the epoch. Remote data
+cannot issue a replacement or grant. Maintain a separate local signal per
+interest. Derive visible rows, counts and filters in local spins. Keep drafts
+separate from confirmed data. Batch simultaneous opens and coalesce repeated
+invalidations per interest. A command has its own ID and acknowledgement path.
+
+Spindel Distributed 4659202 reserves each signal topic once per authenticated
+session in `reserve-subscription!`. Its `subscribe-session-signal!` checks
+connection activity. Neither is a per-pane authorization generation. A new
+topic for each tab lifetime risks unbounded reservations. Test one stable
+session channel with disposable logical interests first. Avoid a shared
+broadcast of protected data. If release cannot be bounded, implement and test
+owned subscription release in Spindel Distributed before depending on it.
+
+The Datahike branches at 3af8d498 and a54341ee distinguish warm synchronous
+reads from asynchronous storage and thread options through index operations.
+They do not settle query planning, authorization granularity or wire costs.
+Compare three implementations against identical fixtures before choosing a
+default for large Memory collections.
+
+| Candidate | Best case | Reject when |
+|---|---|---|
+| Entire permitted partition | Small, frequently queried, stable access and repeated local joins | First paint depends on unrelated data, or partition contains unauthorized data. |
+| Bounded materialized windows | Large chat, files, tasks, books and scenes | Refresh amplification or server query load dominates. |
+| Async range cache | Exploratory joins over authorized indexes with high reuse | Cold dependent seeks serialize, access is finer than a block, or eviction cannot be bounded. |
+
+Measure cold/warm time to usable content, round trips, encoded bytes, server
+query count/CPU, peak client heap, retained interests and catch-up latency.
+Vary unrelated history by 100× with the same active window. Test local and
+delayed links, 1 and 20 panes including duplicates, slow consumers and repeated
+close/reopen. Require zero remote work for local selection, sorting loaded rows
+and animation frames. No unrelated file bodies at bootstrap. Report page limits,
+compression and hardware with results. No end-to-end performance claim yet.
+
+### Verification register
+
+| Check | Evidence or next test | Status |
+|---|---|---|
+| B1 stale projection and live effect admission | [Ansatz checks](../formal/README.md) and compiled event examples | Model only |
+| B2 connection recovery and suspended delivery | Distributed authenticated WebSocket, signal and bidirectional suites plus [receive probe](../formal/probe/simmis/transport.clj) | JVM component checks. Exercise browser teardown and per-session routing next. |
+| B3 delivery, review, accounting and inference | `./scripts/room-contracts.sh simulation programs` | Existing component suites. Still need combined actor/branch checks. |
+| B4 state placement | Run workloads above after implementing a common test adapter. | Open |
+| B5 permission and transport integration | Two authenticated actors, two rooms, shared pin, same-session withdrawal, late packet, renewed membership, revoked media and MCP. | Open |
+| B6 complete S7 | One fixture drives desktop intents and MCP, reorders replies, interrupts after commit, compares evidence and settlement. Include an isolated simulation branch. | Open |
+
+Prioritize B5 and the smallest B4 experiment before implementing the desktop.
+Use S7 as the integration gate. When a counterexample crosses a library
+boundary, reproduce it in that library before changing the abstraction.

@@ -1,0 +1,203 @@
+# Simmis collaborative system specification
+
+Draft for the replacement. [Component map and acceptance gates](simmis-map.md).
+The [existing architecture](architecture.md) describes the original product.
+This document defines observable behavior for the future desktop, headless
+clients and room programs. It makes no claim that the intake demo implements it.
+
+## S1. One organization, many interfaces
+
+An organization owns membership, scoped resources, books and installed programs.
+A team includes people and agents. A room is a Dvergr execution and conversation
+context. A team can use many rooms and a room can coordinate children. A matter,
+invoice or game can refer to several rooms. These relationships convey no
+implicit permission. A resource reference names its organization, scope, kind,
+stable ID and branch. A source revision fixes an immutable version of that ref.
+Renaming a file preserves links or produces an explicit missing reference.
+
+Humans, delegated agents, headless clients and installed views use the same
+operations. The host authenticates the caller and resolves the principal,
+delegation chain and installation. Only the following distinctions matter:
+
+| Operation | Input | Observable outcome |
+|---|---|---|
+| Discover | scope | currently available operations, schemas and limits |
+| Observe | named projection, bounded arguments, optional cut | authorized data, basis, coverage and next cursor |
+| Subscribe | active interests and last accepted cursors | changes, resets or withdrawals under S3 |
+| Command | operation, target, request ID, payload and required basis | refusal, conflict, receipt or durable pending ID |
+| Inspect | authorized operation or evidence reference | current status, retained result or explicit absence |
+
+Discovery is advisory. A room program can express loops, concurrency, tools,
+nested simulations and coordination in ordinary Spindel and Dvergr SCI.
+Business vocabulary extends named queries and commands, e.g. record a matter,
+request review, post a journal, run a scenario. Avoid a second workflow engine.
+MCP tools adapt the same schemas, results and errors. A headless session must
+be able to complete a permitted workflow without mounting a view, driving a
+browser or receiving a blanket evaluator. Long operations return handles.
+Steering, cancelling, adopting and changing a grant are separate commands.
+
+### Example of a shared application contract
+
+A firm installs a version of intake that supplies a matter schema, a room
+program, a review queue, an optional form and a benchmark. An agent can propose
+a new version of any of those artifacts. The existing host decides which
+capabilities the proposed version can exercise in an experiment. Changing a
+schema or rendered action cannot add permission. An operator can use the
+following domain operations in a room, from a form or through MCP. These names
+illustrate the contract and are not published endpoints.
+
+| Intent | Inputs beyond the target | Result |
+|---|---|---|
+| Observe pending reviews | page limit and cursor | rows with proposal refs, source revisions, coverage and next cursor |
+| Request assessment | request ID, matter revision and selected document revisions | receipt and run ref |
+| Evaluate candidate | request ID, candidate revision, scenario and declared grader refs | experiment ref, progress and evidence |
+| Decide proposal | request ID, target basis, candidate and evidence revisions, disposition | durable decision and resulting revision if adopted |
+
+A new business can replace the form, field schema, room logic and grading
+criteria while keeping the same lifecycle for references, evidence, review
+and funding. A port must explicitly map its source identities, permissions,
+historical cuts and side effects before accepting writes.
+
+## S2. Authority and effects
+
+Effective authority is the intersection of current policy on the target,
+principal rights, each delegation, installed capabilities and execution mode.
+Deny unknown actions and targets. Separate read, propose, decide, execute,
+fund, administer, install and external dispatch. A role name, opaque ID,
+cached row, page link, parent membership or visible button proves none.
+A tool argument cannot choose the acting identity, native runtime, credentials
+or payer. Hosts resolve references and check the whole path including blobs,
+search hits, backlinks, exports, historical reads and aggregate contributions.
+
+Serialize policy changes with command admission and check again at each
+irreversible boundary. If authority and the destination do not share a
+transaction, use a host-owned generation and fenced admission, or refuse the
+operation. Check current access before emitting each response or stream chunk,
+including replay. No newly authorized output may rely on an obsolete decision.
+A previously emitted packet may already be in flight. Client withdrawal takes
+effect on learning the change. No protocol can retract already disclosed data.
+
+A run spends only transferred resources through Dvergr's host. Approval of a
+proposal does not authorize sending mail, booking funds or calling a model.
+An already dispatched effect can complete after revocation. Retain its evidence,
+settle against the original payer and fence publication. Never refund merely
+because a client disconnected.
+
+## S3. Local reactivity and bounded replication
+
+Keep the V1 ability to derive many views locally. Replicate an authorized
+working set. Each interest names a projection version, canonical parameters,
+scope and branch, window and cut. Its owner also binds principal, session,
+permission generation and subscription incarnation. Use fresh identities on
+reconnect, policy change, replacement, close/reopen and branch switch. Never
+reuse an old identity after regrant. The client never authors an authority grant.
+
+1. Keep focus, drafts, selection, layout, game frames and local sorting local.
+   Restore references only after resolving the current roster. Scope drafts
+   to actor and resource. Clear withdrawn data, derived caches and media handles.
+2. Acquire one shared interest per equivalent active query. Register for changes
+   before snapshotting or establish an atomic snapshot plus replay cursor.
+   Buffer/coalesce concurrent invalidations. Releasing the last owner cancels
+   pending work and bounds retention. An inactive pin is a reference only.
+3. Bootstrap with a paged roster and summaries. Open a bounded chat tail,
+   document region, ledger page or scene tile on demand. Cap encoded bytes,
+   rows, simultaneous interests, queued changes and outstanding reads per
+   session. Chunk oversized items or refuse explicitly. No silent truncation.
+   Page cursors bind query, scope, authorization and basis. Never ship an
+   unrestricted storage index to filter it in the browser.
+4. Each snapshot has a basis. A delta has an exact predecessor and successor.
+   Within an incarnation accept a complete snapshot at or above the current
+   basis, or a delta from the current basis to a strictly newer one. Ignore
+   duplicates and late replies. A gap, overflow or incompatible cursor triggers
+   one coalesced resnapshot of that interest. A reset fences earlier replies.
+   A slow consumer must not accumulate an unbounded log. Resume after fresh
+   authentication with revalidated cursors or a new snapshot.
+5. On withdrawal or loss of trusted session, invalidate the incarnation before
+   disposing listeners. Clear affected local materializations including search,
+   aggregate totals, inspector, previews and embedded apps. Hide protected data
+   offline by default. A no-longer-authorized client may receive a generic
+   withdrawal without resource details. Regrant requires a fresh observation.
+
+Within an interest a basis identifies exactly one immutable result. Conflicting
+payloads at the same basis are a protocol error requiring a fresh snapshot.
+A basis orders changes within one source. Cross-store projections carry a vector
+of source cuts and coverage. Label missing/stale contributions without exposing
+unauthorized scopes. Never present partial accounting as a complete total.
+Use the same per-scope query for local and global views. Historical reads are
+read-only and subject to current permission. A timeline slider is optional.
+
+Choose representation by workload. Small fully authorized datasets may use a
+Datahike replica. Default to bounded materialized data in Spindel signals with
+local indexes as needed. Async Datahike range reads are an optional optimization
+for authorized partitions. Batch adjacent demand and prefetch within budget.
+The synchronous render path must never issue a remote query per field.
+A renderer can integrate a scene locally between authoritative simulation ticks.
+
+## S4. Writes and recovery
+
+Generate one durable request ID per intent before sending. Bind its receipt to
+organization, principal, target including branch, operation, basis and canonical
+payload digest. Reauthorize before returning any prior receipt. Identical retry
+returns the original outcome even after the basis moved. A changed fingerprint
+under the same key conflicts. A new intent against an obsolete basis conflicts.
+Record the domain change and receipt atomically, or atomically enqueue a
+recoverable obligation. Losing a response leaves the same ID pending. Distinct
+commands must never cancel each other because they share an endpoint.
+
+For external work retain separate admission, debit, dispatch, answer, publication
+and settlement evidence. A missing answer after possible dispatch is uncertain.
+Reconcile before retry. Mounting, replaying projections, reconnecting or opening
+history must never execute, spend or decide. Use Dvergr's delivery contracts
+and [room programming guidance](room-programs.md). A chat cursor is insufficient
+proof of business completion.
+
+## S5. Simulation and review
+
+A scenario pins input cuts, room graph, source, interpreter policy, model and
+handler versions, seed where meaningful, budget, grader and evaluation set.
+A child inherits the selected state at the cut and a fresh identity. Clear
+live handles, subscription incarnations, pending approvals and dispatch rights.
+A copied wallet value is historical data. Simulated business postings and
+external effects go to isolated stores and handlers. Explicitly funded inference
+may consume real compute from a separate experiment grant. Resampling,
+self-modification and nested forks do not multiply that grant. A branch cannot
+turn itself live. A live host must separately admit any adoption.
+
+Record ancestry, candidates, scores and their interpretation, retained evidence,
+cost, rejection and retention policy. Distinguish likelihood from a heuristic
+grade. Separate training from held-out evaluation. Candidate source, grader,
+workflow, form and visualization are all reviewable artifacts. Recheck target
+basis, exact candidate and binding revisions, permission and evidence at decision.
+Allow only declared merge semantics per resource, including suitable CRDTs.
+Choose interpreter reload or reset explicitly. Never merge arbitrary running
+continuations. Adoption cannot replay simulated egress. Retain rejected history
+until authorized collection, independently of releasing a live fork.
+
+## S6. Programmable surfaces
+
+A reviewed application version declares named projections, commands, schemas,
+scene or form assets and limits. A tab receives scoped observable values, a
+local state owner and intent functions. A minimal intake form need show only its
+fields and relevant actions. A simulation can fill the pane. Use shared property
+and revision semantics for documents, tables and custom forms.
+
+SCI may compose supported components. A rich renderer such as Three.js can
+consume versioned scene data through a host adapter. Untrusted executable
+bundles require an isolated surface with a narrow message protocol, resource
+limits and termination. No ambient session, DOM of the host, credential,
+network, evaluator or store access. Dispose work, subscriptions and GPU resources
+on close or withdrawal. No per-frame RPC. Headless execution and evaluation
+must share the same domain transitions as interactive use. A privileged action
+must remain independently inspectable through trusted host UI or MCP.
+
+## S7. Reference scenario
+
+Two people open a team room. One writes a Memory page, the other links its
+revision in chat. An SCI agent proposes a change against that revision. The same
+task appears locally and globally. An authorized reviewer adopts it through MCP
+or the desktop. Drop the reply and retry through the other interface. Expect one
+revision, one decision, one authorized compute charge and matching evidence.
+Revoke a reader during a pinned reload, deliver old packets after regrant, and
+verify fresh access only. Fork the same case for a benchmark, modify the policy
+and scene, and reject the result. Live state and external dispatch are unchanged,
+experiment costs and rejected ancestry remain inspectable by authorized actors.

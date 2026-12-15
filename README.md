@@ -1,5 +1,7 @@
 # simmis
 
+[Replacement specification (draft)](doc/simmis-spec.md) · [Component map and validation](doc/simmis-map.md)
+
 [Run the Spindel v2 desktop with synthetic intake](doc/desktop-port.md) · [Desktop migration map](doc/desktop-migration.md)
 
 A self-hosted workspace where people and AI agents share one memory: chat

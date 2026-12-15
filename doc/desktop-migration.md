@@ -1,5 +1,8 @@
 # Simmis desktop migration
 
+This page describes the intake prototype. The [replacement specification](simmis-spec.md)
+and [acceptance gates](simmis-map.md) guide the next implementation.
+
 Use the original desktop as an interaction reference. New code runs on the
 released runtime with a fresh profile. There is no import, compatibility
 layer or shared database with the old application. The workbench supplied
