@@ -18,7 +18,7 @@ without committing to a one-for-one port.
 
 | Reference views | Target owner and decisions | Acceptance |
 |---|---|---|
-| core, nav, columns, status_bar | S3, S6 workspace. Reuse intake layout transformations and theme. Replace singleton tabs with scoped references. | Deep link, keyboard, split, pin, resize, restore and heal after withdrawal. |
+| core, nav, columns, status_bar | S3, S6 workspace. Reuse intake layout transformations and theme. Room and Memory tabs use scoped references. Extend these to other resources. | Deep link, keyboard, split, pin, resize, restore and heal after withdrawal. |
 | workspace_creation, new_contact, new_room, room_settings, profile, settings, admin, personal_connections, model_picker | S1–2 organization and host. Keep scoped settings and provisioning. | Actor switch cancels work owned by the session. Role changes affect open and restored views. |
 | chat, agent_inspector, run_inspector, run_history | S1–4 Dvergr conversation and run projections. Preserve group conversation, thread, attachment, streaming, cost, steering and cancellation. | Two humans and one SCI participant. Reconnect during a tool group. One transcript and one charge. |
 | memory, memory_navigation, files, types, new_kb, kb_settings, mermaid | S1, S3, S6 Memory. Geschichte tree and content, Datahike metadata and backlinks. Keep exact source, blocks, Rich/Outline, typed views and search. | Open beside chat. Rename, stale edit, link, historical read and revoked blob. |
@@ -124,8 +124,8 @@ compression and hardware with results. No end-to-end performance claim yet.
 | B1 stale projection and live effect admission | [Ansatz checks](../formal/README.md) and compiled event examples | Model only |
 | B2 connection recovery and suspended delivery | Distributed authenticated WebSocket, signal and bidirectional suites plus [receive probe](../formal/probe/simmis/transport.clj) | JVM component checks. Exercise browser teardown and per-session routing next. |
 | B3 delivery, review, accounting and inference | `./scripts/room-contracts.sh simulation programs` | Existing component suites. Still need combined actor/branch checks. |
-| B4 state placement | Run workloads above after implementing a common test adapter. | [JSON sizing](experiment-replay.md) measured. Engine and link performance open. |
-| B5 permission and transport integration | Two authenticated actors, two rooms, shared pin, same-session withdrawal, late packet, renewed membership, revoked media and MCP. | [Local Chromium and stdio MCP](desktop-port.md) cover two accounts and pinned withdrawal in one team. Two-room isolation, media and delegation open. |
+| B4 state placement | Run workloads above after implementing a common test adapter. | [IndexedDB probe](browser-replica.md) measured cold and warm queries. Delayed transport and eviction open. |
+| B5 permission and transport integration | Two authenticated actors, two rooms, shared pin, same-session withdrawal, late packet, renewed membership, revoked media and MCP. | [Local Chromium and stdio MCP](desktop-port.md) cover two accounts and pinned withdrawal in one team. Private studio ACL and roster tested separately. Dynamic room revocation, media and delegation open. |
 | B6 complete S7 | One fixture drives desktop intents and MCP, reorders replies, interrupts after commit, compares evidence and settlement. Include an isolated simulation branch. | [Inspectable rehearsal](experiment-replay.md) with conversation fork. Browser approval recovered via MCP. Full workspace fork and combined settlement open. |
 
 Prioritize B5 and the smallest B4 experiment before expanding the desktop.

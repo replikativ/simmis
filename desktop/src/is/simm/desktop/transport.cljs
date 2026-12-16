@@ -20,7 +20,9 @@
 (defn open! [on-expired!]
   (let [requests (atom {})
         timer (atom nil)
+        generation (atom 0)
         clear! (fn []
+                 (swap! generation inc)
                  (js/clearTimeout @timer)
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
@@ -35,16 +37,20 @@
                            (if (and token (= :signed-out (:error response)))
                              (do (clear!) (on-expired!))
                              (reply! response)))))))
-            (observe! [token subscription apply!]
+            (observe! [token interest subscription apply!]
               (js/clearTimeout @timer)
-              (request! token "/observe" subscription
+              (let [epoch (swap! generation inc)]
+                (request! token "/observe" (merge interest subscription)
                         (fn [{:keys [error cursor] :as result}]
-                          (cond
-                            (= :resync (apply! result)) (observe! token {} apply!)
-                            (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token {} apply!) 2000))
-                            :else (observe! token {:cursor cursor :after (:position result)} apply!)))))]
+                          ;; Roster reconciliation can subscribe again during apply!.
+                          (let [status (apply! result)]
+                            (when (= epoch @generation)
+                              (cond
+                                (= :resync status) (observe! token interest {} apply!)
+                                (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token interest {} apply!) 2000))
+                                :else (observe! token interest {:cursor cursor :after (:position result)} apply!))))))))]
       {:stop! clear!
        :login! (fn [credentials reply!] (request! nil "/login" credentials reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
-       :subscribe! (fn [token apply!] (observe! token {} apply!))
+       :subscribe! (fn [token interest apply!] (observe! token interest {} apply!))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

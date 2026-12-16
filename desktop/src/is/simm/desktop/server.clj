@@ -73,8 +73,19 @@
                                         :mcp (mcp/session host actor)})))
         {:token id :actor actor :name name}))))
 
-(defn- api! [{:keys [state sessions stream] :as host} ^HttpExchange exchange uri]
+(defn- snapshot [host actor data cursor]
+  (let [rooms (ops/roster host actor)
+        requested (when (vector? (:rooms data)) (set (:rooms data)))
+        loaded (into {} (for [room rooms :when (contains? requested room)]
+                          [room (ops/invoke! host actor :workspace {:room room})]))]
+    (cond-> (assoc (ops/invoke! host actor :list (select-keys data [:after]))
+                   :cursor cursor :rooms rooms :loaded loaded
+                   :actions (mapv :name (ops/tools #(ops/can? host actor %))))
+      (:study? data) (assoc :study (ops/invoke! host actor :study {})))))
+
+(defn- api! [{:keys [state sessions streams] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
+        stream (get streams (:actor (get @sessions token)))
         data (payload exchange)
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
@@ -100,10 +111,7 @@
         (respond
           (locking state
             (when-let [{:keys [actor]} (active host token)]
-              (cond-> (assoc (ops/invoke! host actor :list (select-keys data [:after]))
-                            :cursor cursor :workspace (ops/invoke! host actor :workspace {})
-                            :actions (mapv :name (ops/tools #(ops/can? host actor %))))
-                (nil? (:after data)) (assoc :study (ops/invoke! host actor :study {})))))))
+              (snapshot host actor data cursor)))))
       :else
       (respond
         (locking state
@@ -151,34 +159,45 @@
         (ready! (.getPort (.getAddress server)))
         (finally
           (reset! (:sessions host) {})
-          (channel/invalidate! (:stream host))
+          (run! channel/invalidate! (vals (:streams host)))
           (.stop server 0)
           (.shutdownNow executor))))))
+
+(defn- with-team [path accounts streams serve]
+  (let [owner (:actor (first accounts))
+        people (into {} (map (juxt :actor :name) accounts))
+        workflow (intake/workflow-id (parse-uuid owner))
+        notify! #(run! channel/invalidate! (vals streams))
+        private! #(channel/invalidate! (get streams owner))]
+    (ledger/with-profile path
+      (fn [control run]
+        (intake/with-desks control run true
+          (fn [id _] (when (= workflow id) (notify!)))
+          (fn [dispatch!]
+            (ops/with-workspace control run owner people dispatch! notify!
+              (fn [team]
+                (ledger/with-studio path
+                  (fn [studio]
+                    (ops/with-workspace studio nil owner (select-keys people [owner]) nil private!
+                      #(serve (assoc team :studio %)))))))))))))
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))
         accounts [account (edn/read-string (slurp (io/file path "colleague.edn")))]
-        stream (channel/stream)
-        workflow (intake/workflow-id (parse-uuid (:actor account)))
+        streams (into {} (map (fn [{:keys [actor]}] [actor (channel/stream)]) accounts))
         stop (promise)
         closed (promise)]
     (.addShutdownHook (Runtime/getRuntime)
                       (Thread. ^Runnable (fn [] (deliver stop true) @closed)))
     (try
-      (ledger/with-profile path
-        (fn [control run]
-          (intake/with-desks control run true
-            (fn [id _] (when (= workflow id) (channel/invalidate! stream)))
-            (fn [dispatch!]
-              (ops/with-workspace control run (:actor account) (into {} (map (juxt :actor :name) accounts))
-                dispatch! #(channel/invalidate! stream)
-                (fn [workspace]
-                  (serve! (assoc workspace :accounts accounts :sessions (atom {}) :stream stream)
-                          (parse-long port)
-                          (fn [bound]
-                            (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))
-                            (flush)
-                            @stop))))))))
+      (with-team path accounts streams
+        (fn [workspace]
+          (serve! (assoc workspace :accounts accounts :sessions (atom {}) :streams streams)
+                  (parse-long port)
+                  (fn [bound]
+                    (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))
+                    (flush)
+                    @stop))))
       (println "Simmis desktop closed")
       (flush)
       (finally (deliver closed true)))))

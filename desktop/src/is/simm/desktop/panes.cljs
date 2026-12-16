@@ -1,5 +1,6 @@
 (ns is.simm.desktop.panes
   (:require [clojure.string :as str]
+            [is.simm.desktop.layout :as layout]
             [is.simm.desktop.team :as team]
             [is.simm.desktop.enquiries :as q]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -122,5 +123,10 @@
     (case perspective
       :history (history state dispatch!)
       :intake (intake state dispatch!)
-      (team/view state dispatch! perspective))
+      (let [scope (or (layout/room perspective) "team")
+            k (layout/kind perspective)
+            loaded (get-in state [:loaded scope])]
+        (if (if (= k :campaigns) (:study state) loaded)
+          (team/view (assoc state :workspace loaded :pane perspective) dispatch! k)
+          (el/p {:class "tasks-view"} "Loading workspace…"))))
     (el/p {:class "tasks-view"} "Loading enquiries…")))

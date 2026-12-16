@@ -33,8 +33,8 @@ renderer. Only functioning perspectives appear in its navigation.
 | Area | Available in the new desktop | Next acceptance requirement |
 |---|---|---|
 | Identity | Two local identities, withdrawal of pinned views, session expiry and sign-out | Organization membership, delegated identity, media read permissions |
-| Layout | Sidebar, themes, seven singleton tabs, pin, split, swap, resize, browser history and saved preferences | Multiple independent rooms, tab healing, keyboard and drag interactions |
-| Reactive data | Shared team snapshots, intake room notifications, cursor reads and revision-aware edits | Authorized roster, room switching and revoked projections |
+| Layout | Sidebar, themes, scoped panes, independent drafts, pin, split, swap, drag, resize, history and saved preferences | General column groups, keyboard movement and scroll restoration |
+| Reactive data | Authorized roster, requested room snapshots, cursor reads and revision-aware edits | Dynamic membership and bounded, versioned projections |
 | Commands | Shared desktop and MCP operations, assessment and decision IDs, replay after lost replies, stale review refusal | Shared command lifecycle for document, chat and journal writes |
 | Business applications | Fictional inbox, intake queue, history, recorded campaign comparisons | Shared firm and matter roles, documents, outbound approval and operations |
 | Rooms and agents | Team chat and recent activity, program tests for nested coordination and funding | Run panes with streaming, steering, stop, resume and cost details |

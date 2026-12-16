@@ -1,6 +1,7 @@
 (ns is.simm.desktop.team
   "Shared room projections. All writes use the host's operation catalog."
-  (:require [clojure.string :as str]
+  (:require [is.simm.desktop.layout :as layout]
+            [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn allowed? [state op]
@@ -13,26 +14,26 @@
 (defn- nav [dispatch! label destination]
   (button dispatch! label [:layout :open destination] false))
 
-(defn- compose [{:keys [workspace drafts waiting]} dispatch! op]
+(defn- compose [{:keys [workspace drafts waiting pane]} dispatch! op]
   (let [memory? (= op :propose)
         {:keys [basis page]} workspace
-        draft (or (get drafts op) (when memory? {:basis basis :text page}))
+        draft (or (get drafts pane) (when memory? {:basis basis :text page}))
         stale? (and memory? (not= basis (:basis draft)))]
     (el/div {:class "team-stack"}
       (el/element :textarea
         {:aria-label (if memory? "Checklist revision" "Team message")
          :placeholder "Write to the team…" :value (or (:text draft) "")
          :rows (if memory? 4 2) :maxlength 4000 :disabled (boolean waiting)
-         :on-input #(dispatch! [:draft op (assoc draft :text (.. % -target -value))])})
+         :on-input #(dispatch! [:draft pane (assoc draft :text (.. % -target -value))])})
       (if stale?
-        (button dispatch! "Checklist changed · reload latest" [:draft op nil] waiting)
+        (button dispatch! "Checklist changed · reload latest" [:draft pane nil] waiting)
         (button dispatch! (if memory? "Propose revision" "Post message")
-                [:act (assoc draft :op op)]
+                [:act (assoc draft :op op :room (layout/room pane)) pane]
                 (or waiting (str/blank? (:text draft)) (and memory? (= page (:text draft)))))))))
 
 (defn- review [{:keys [waiting] :as state} dispatch! id stale?]
   (when (allowed? state :resolve)
-    (let [act #(vector :act {:op :resolve :proposal id :decision %})]
+    (let [act #(vector :act {:op :resolve :room (or (layout/room (:pane state)) "team") :proposal id :decision %})]
       (el/div {:class "intake-actions"}
         (button dispatch! "Approve proposal" (act :approved) (or waiting stale?))
         (button dispatch! "Reject proposal" (act :rejected) waiting)))))
@@ -41,7 +42,8 @@
   (let [{:keys [page basis pending people]} workspace]
     (el/div {:class "team-stack"}
       (el/h2 {} "Memory")
-      (el/h3 {} (str "Consultation checklist · revision " basis))
+      (el/h3 {} (str (if (:units workspace) "Consultation checklist" "Research checklist")
+                     " · revision " basis))
       (el/p {:class "team-note"} page)
       (compose state dispatch! :propose)
       (el/h3 {} (str "Proposed revisions · " (count pending)))
@@ -55,11 +57,12 @@
 (defn- room [{:keys [workspace waiting] :as state} dispatch!]
   (let [{:keys [chat enabled generation recent people units]} workspace]
     (el/div {:class "team-stack"}
-      (el/h2 {} "Team room")
-      (el/p {} (str "Fictional workspace · " units " assessment units remaining"))
+      (el/h2 {} (if units "Team room" "Research studio"))
+      (el/p {} (if units (str "Fictional workspace · " units " assessment units remaining")
+                   "Private room · reviewer only"))
       (el/div {:class "intake-actions"}
-        (nav dispatch! "Open checklist" :memory)
-        (when (allowed? state :access)
+        (nav dispatch! "Open checklist" (layout/pane :memory (layout/room (:pane state))))
+        (when (and units (allowed? state :access))
           (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
                   [:act {:op :access :enabled (not enabled) :basis generation}] waiting)))
       (compose state dispatch! :post)
@@ -94,7 +97,7 @@
         (when (allowed? state :import)
           (button dispatch! "Assess email" [:act {:op :import}] waiting)))
       (el/h3 {} "Open work")
-      (nav dispatch! (str "Checklist proposals · " (count (:pending workspace))) :memory)
+      (nav dispatch! (str "Checklist proposals · " (count (:pending workspace))) (layout/pane :memory "team"))
       (nav dispatch! (str "Campaign proposals · " (count (remove :review experiments))) :research)
       (mapv (fn [row]
               (button dispatch! (str (get-in row [:fields :name] "Enquiry") " · "
@@ -151,6 +154,21 @@
               (el/div {} (button dispatch! "Branch comparison" [:branch command] waiting))))
           (:experiments workspace))))
 
+(defn- context [{:keys [workspace pane]} dispatch!]
+  (let [{:keys [basis pending people enabled]} workspace
+        memory? (= :memory (layout/kind pane))
+        private? (= "studio" (layout/room pane))]
+    (el/details {:class "room-context" :key (layout/route pane)}
+      (el/summary {} (if memory? "Document context" "Room context"))
+      (el/div {:class "team-stack"}
+        (el/span {} (if private? "Research studio · private" "Legal team · shared workspace"))
+        (if memory?
+          (el/span {} (str "Revision " basis " · " (count pending) " open proposals"))
+          (el/span {} (str "Participants · " (str/join ", " (sort (vals people)))
+                           (when-not enabled " · colleague access withdrawn"))))
+        (nav dispatch! (if memory? "Open conversation" "Open Memory")
+             (layout/pane (if memory? :room :memory) (layout/room pane)))))))
+
 (defn view [{:keys [issue waiting working? recovered] :as state} dispatch! perspective]
   (el/div {:class "team-view tasks-view"}
     (when (and waiting (not working?))
@@ -163,5 +181,6 @@
     (when issue
       (el/p {:role "alert"} (if waiting "Outcome unknown. Retry to check the original receipt."
                               (str "Action refused · " (name issue)))))
+    (when (layout/room (:pane state)) (context state dispatch!))
     ((case perspective :room room :memory memory :inbox inbox :campaigns campaigns :research research)
      state dispatch!)))

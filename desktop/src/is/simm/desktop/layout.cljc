@@ -1,9 +1,25 @@
 (ns is.simm.desktop.layout
-  "A perspective is a singleton tab. Split mode shows two tabs side by side.
-   Only presentation preferences belong in the actor's saved layout.")
+  "A resource and a pane instance have separate identities. Persist only
+   validated presentation preferences. Authority comes from the live roster.")
 
-(def perspectives [:inbox :room :memory :intake :history :campaigns :research])
-(def ^:private known (set perspectives))
+(def perspectives [:inbox :intake :history :campaigns :research])
+(defn pane [kind room] [kind room 0])
+(defn kind [tab] (if (vector? tab) (first tab) tab))
+(defn room [tab] (when (vector? tab) (second tab)))
+(defn- known [tab]
+  (or (some #{tab} perspectives)
+      (and (vector? tab) (= 3 (count tab)) (#{:room :memory} (kind tab))
+           (#{"team" "studio"} (room tab)) (nat-int? (last tab)) (<= (last tab) 9999))))
+
+(defn showing [{:keys [split? active tabs]}]
+  (if split? (take 2 tabs) [active]))
+
+(defn interests [layout]
+  (let [visible (showing layout)]
+    {:rooms (->> visible
+                 (keep #(or (room %) (when (#{:research :inbox} %) "team")))
+                 distinct sort vec)
+     :study? (boolean (some #{:campaigns} visible))}))
 (def ^:private themes {:system :light :light :dark :dark :system})
 
 (defn initial []
@@ -32,12 +48,31 @@
        :width (bounded-width width)
        :theme (if (contains? themes theme) theme :system)})))
 
+(defn reconcile [layout roster]
+  (let [allowed? (set roster)]
+    (restore (update layout :tabs
+                     #(filterv (fn [tab] (or (nil? (room tab)) (allowed? (room tab)))) %)))))
+
 (defn step
-  "Apply a layout event. No tab can be duplicated, closed while pinned,
+  "Apply a layout event. A tab cannot be closed while pinned,
    or closed if it is the last pane."
-  [{:keys [tabs pins split?] :as layout} [op arg]]
+  [{:keys [tabs pins split?] :as layout} [op arg target]]
   (let [open? (some #{arg} tabs)]
     (case op
+      :exchange
+      (let [movable (set (if split? (showing layout) tabs))]
+        (if (and (movable arg) (movable target) (not= arg target))
+          (let [swap-pair {arg target target arg}]
+            (update layout :tabs #(mapv (fn [k] (get swap-pair k k)) %)))
+          layout))
+      :duplicate
+      (if (and open? (room arg))
+        (let [copy (some (fn [i] (let [k (assoc arg 2 i)] (when-not (some #{k} tabs) k)))
+                         (range 1 10000))]
+          (if copy
+            (assoc layout :tabs (into [arg copy] (remove #{arg}) tabs) :split? true :active copy)
+            layout))
+        layout)
       :open (if (known arg)
               (cond-> (assoc layout :active arg)
                 (not open?) (update :tabs conj arg)
@@ -59,10 +94,19 @@
       :theme (update layout :theme themes)
       layout)))
 
-(defn href [layout]
-  (str "?workspace=" (name (focused layout))))
+(defn route [tab]
+  (if (room tab)
+    (str (name (kind tab)) (when-not (= "team" (room tab)) (str "." (room tab)))
+         (when (pos? (last tab)) (str "~" (last tab))))
+    (name tab)))
+
+(defn href [layout] (str "?workspace=" (route (focused layout))))
 
 (defn from-url [layout workspace]
-  (if-let [perspective (some #(when (= workspace (name %)) %) perspectives)]
-    (step layout [:open perspective])
-    layout))
+  (let [[_ dest copy] (re-matches #"([a-z.]+)(?:~([1-9][0-9]{0,3}))?" (or workspace ""))
+        choices (for [k [:room :memory] r ["team" "studio"]] (pane k r))
+        found (some #(when (= dest (route %)) %) (concat choices perspectives))]
+    (cond
+      (room found) (step layout [:open (assoc found 2 (if copy (parse-long copy) 0))])
+      (and found (nil? copy)) (step layout [:open found])
+      :else layout)))

@@ -47,8 +47,34 @@
 
 (deftest split-keeps-new-focus-visible
   (let [layout (reduce layout/step (layout/initial)
-                       [[:split] [:pin :history] [:open :room] [:open :memory] [:swap]])]
-    (is (= [:memory :intake :room :history] (:tabs layout)))
+                       [[:split] [:pin :history] [:open [:room "team" 0]] [:open [:memory "team" 0]] [:swap]])]
+    (is (= [[:memory "team" 0] :intake [:room "team" 0] :history] (:tabs layout)))
     (is (= layout (layout/restore layout)))
-    (is (= [:memory :history] (take 2 (:tabs (layout/from-url layout "history")))))
+    (is (= [[:memory "team" 0] :history] (take 2 (:tabs (layout/from-url layout "history")))))
     (is (= #{:history} (:pins layout)))))
+
+(deftest scoped-copies-share-one-interest-and-heal-on-withdrawal
+  (let [page (layout/pane :memory "studio")
+        split (reduce layout/step (layout/initial) [[:open page] [:pin page] [:duplicate page]])
+        copy (layout/focused split)
+        healed (layout/reconcile split ["team"])]
+    (is (not= page copy))
+    (is (= [page copy] (layout/showing split)))
+    (is (= ["studio"] (:rooms (layout/interests split))))
+    (is (= "?workspace=memory.studio~1" (layout/href split)))
+    (is (= copy (layout/focused (layout/from-url (layout/initial) "memory.studio~1"))))
+    (is (= split (layout/restore split)))
+    (is (= [:intake] (:tabs healed)))
+    (is (empty? (:pins healed)))
+    (is (= (layout/initial) (layout/from-url (layout/initial) "memory.unknown")))))
+
+(deftest dragging-can-only-exchange-visible-tabs
+  (let [room (layout/pane :room "team")
+        l (reduce layout/step (layout/initial) [[:open room] [:open :history] [:pin room]])
+        moved (layout/step l [:exchange room :intake])
+        split (layout/step moved [:split])]
+    (is (= [room :intake :history] (:tabs moved)))
+    (is (= #{room} (:pins moved)))
+    (is (= moved (layout/step moved [:exchange :unknown room])))
+    (is (= split (layout/step split [:exchange room :intake])))
+    (is (= (layout/step split [:swap]) (layout/step split [:exchange room :history])))))

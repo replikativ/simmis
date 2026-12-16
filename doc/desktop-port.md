@@ -1,6 +1,6 @@
 # Run the Simmis resident desktop
 
-The Spindel v2 desktop connects a fictional team to a Dvergr room and a
+The Spindel v2 desktop connects a fictional team to two Dvergr rooms and a
 durable intake process. A reviewer and a colleague can use the same workspace
 through the browser or a local MCP client. See the [migration map](desktop-migration.md)
 for what is still missing.
@@ -35,6 +35,23 @@ The reviewer uses `account.edn`. Open an independent browser session for
 the reviewer can assess, decide and change membership. Withdrawing access
 ends the colleague's session. A fresh login is needed after restoration.
 
+## Room panes
+
+The reviewer sees **Team room** and **Memory** in the shared team, plus
+**Research studio** and **Studio notes** in a separate private store.
+The colleague sees only the shared room. The private studio has its own
+conversation, checklist and receipts, with no intake worker or assessment
+grant. Campaign comparisons under **Research** remain shared.
+
+Open **Studio notes**, use **Duplicate Studio notes** in the tab bar, edit
+both copies and swap columns. Drag a tab onto another to exchange their
+positions. Expand **Document context** to see the revision and jump to chat. Each pane retains its own draft and both
+observe the same committed revision. Switching tabs changes the set of rooms
+requested by the subscription. A restored or linked tab must survive a fresh
+roster check. A link such as `?workspace=memory.studio~1` identifies a copy,
+and contains no access grant. The browser stores layout preferences locally.
+The [IndexedDB experiment](browser-replica.md) is a separate test build.
+
 ## Walk through the team workspace
 
 * **Inbox** shows a fictional consultation email and open work. Assess the
@@ -67,7 +84,10 @@ uses the **colleague** account. For tests only, `--reviewer` gives the client
 the full demo reviewer identity. There is no separate delegated agent identity.
 A program with local filesystem access to both accounts can read both.
 
-Discover tools with `tools/list`. Read `simmis_workspace` for the checklist
+Discover tools with `tools/list` and accessible rooms with `simmis_rooms`.
+Pass `"room": "studio"` to workspace, post, propose, resolve and receipt
+for the reviewer-only room. Omitting the room selects `team`. The room scopes
+the command ID, so always retry against the original room. Read `simmis_workspace` for the checklist
 basis, then submit `simmis_propose` with that basis, a new UUID in `command`
 and the replacement `text`. Keep the exact request for retry. The human sees
 the proposal in Memory. `simmis_receipt` checks the caller's own team command

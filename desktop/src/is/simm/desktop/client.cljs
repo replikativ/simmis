@@ -53,9 +53,11 @@
 
 (defn- application [state dispatch!]
   (if (:actor state)
-    (shell/view state dispatch! #(if (= :online (:status state))
-                                   (panes/view (:enquiries state) dispatch! %)
-                                   (el/p {:class "tasks-view"} "Waiting for a fresh view…")))
+    (if (= :online (:status state))
+      (shell/view state dispatch! #(panes/view (:enquiries state) dispatch! %))
+      (el/div {:class "tasks-view"}
+        (el/p {} (if (= :offline (:status state)) "Offline" "Connecting…"))
+        (el/button {:on-click (fn [_] (dispatch! [:logout]))} "Sign out")))
     (login state dispatch!)))
 
 (defn init! []
@@ -69,20 +71,21 @@
                    ;; Drop draft text on expiry. Reconcile an opaque ID only.
                    (when-let [cmd (get-in @state [:enquiries :waiting])]
                      (save! js/sessionStorage (str "simmis.team." actor)
-                            (if-let [id (:command cmd)] {:op :receipt :command id} cmd))))
+                            (if-let [id (:command cmd)] (assoc (select-keys cmd [:room]) :op :receipt :command id) cmd))))
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
                  (reset! state {}))
         transport (transport/open! clear!)]
     (letfn [(refresh! []
-              ((:subscribe! transport) (:token @link)
+              ((:subscribe! transport) (:token @link) (layout/interests (:layout @state))
                (fn [result]
                  (cond
                    (:error result) (swap! state assoc :status :offline :notice "Reconnecting…")
                    (q/gap? (:enquiries @state) result) :resync
                    :else (swap! state #(-> % (assoc :status :online :notice nil)
                                            (update :enquiries q/project result)
-                                           (update :enquiries merge (select-keys result [:actions :workspace :study]))))))))
+                                           (update :layout layout/reconcile (:rooms result))
+                                           (update :enquiries merge (select-keys result [:actions :loaded :rooms :study]))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
@@ -108,8 +111,9 @@
                              (when-not (get-in @state [:enquiries :pending])
                                (save! js/sessionStorage k nil))
                              (when (:error result) (refresh!)))))))))))
-            (act! [action]
-              (let [{:keys [waiting working?]} (:enquiries @state)
+            (act! [action source]
+              (let [{:keys [waiting working? origin]} (:enquiries @state)
+                    pane (or source origin)
                     token (:token @link)
                     k (str "simmis.team." (:actor @link))
                     cmd (or waiting (cond-> action
@@ -118,7 +122,7 @@
                   (if-not (save! js/sessionStorage k cmd)
                     (swap! state assoc-in [:enquiries :issue] :storage)
                     (do
-                      (swap! state update :enquiries assoc :working? true :waiting cmd :issue nil)
+                      (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane :issue nil :recovered nil)
                       ((:send! transport) token cmd
                        (fn [{:keys [error recorded]}]
                          (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused} error)))]
@@ -127,9 +131,10 @@
                                   (fn [qs]
                                     (cond-> (assoc qs :issue error :working? false)
                                       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
-                                      (not unknown?) (dissoc :waiting)
+                                      (not unknown?) (dissoc :waiting :origin)
                                       (and (nil? error) (= :experiment (:op cmd))) (update :drafts dissoc :parent)
-                                      (nil? error) (update :drafts dissoc (:op cmd)))))
+                                      (and (nil? error) pane (= (:text cmd) (get-in qs [:drafts pane :text])))
+                                      (update :drafts dissoc pane))))
                            (refresh!)))))))))
             (dispatch! [[op x y :as event]]
               (case op
@@ -142,21 +147,31 @@
                                                          "The desktop is unavailable.")})))))
                 :logout (do ((:logout! transport) (:token @link))
                             (clear!))
-                :layout (let [[old next] (swap-vals! state update :layout layout/step (subvec event 1))]
+                :layout (let [[old next] (swap-vals! state
+                                            (fn [s]
+                                              (let [next (layout/step (:layout s) (subvec event 1))]
+                                                (cond-> (assoc s :layout next)
+                                                  (= :close x) (update-in [:enquiries :drafts] dissoc y)))))]
                           (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                             (.pushState js/history nil "" (layout/href (:layout next)))))
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
-                :act (act! x)
+                :act (act! x y)
                 :draft (swap! state assoc-in [:enquiries :drafts x] y)
                 :change (swap! state assoc-in [:enquiries :draft x] y)
                 :edit (swap! state update :enquiries q/edit x)
                 :inspect (do (dispatch! [:edit x]) (dispatch! [:layout :open :intake]))
                 :refresh (refresh!)
                 :send (send! x y)))
-            (popstate [_] (when @link (swap! state update :layout from-location)))]
+            (popstate [_] (when @link
+                            (swap! state #(update % :layout
+                                           (fn [l] (layout/reconcile (from-location l)
+                                                                     (get-in % [:enquiries :rooms])))))))]
       (add-watch state ::project
                  (fn [_ _ old next]
                    (when (not= (:layout old) (:layout next))
+                     (when (and (= :online (:status next))
+                                (not= (layout/interests (:layout next)) (layout/interests (:layout old))))
+                       (refresh!))
                      (apply-theme! (get-in next [:layout :theme]))
                      (when-let [l (:layout next)]
                        (save! js/localStorage (str "simmis.layout." (:actor @link)) l)))

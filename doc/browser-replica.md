@@ -32,7 +32,7 @@ Two IndexedDB databases model cache and origin. The eager control copies
 all origin blobs into the cache. The projected control encodes just the
 result rows and document in JSON.
 
-One development build in Chromium 158 produced the following counts.
+Two development builds in Chromium 158 produced the same counts.
 Blob sizes may vary with the fixture and encoding.
 
 | Messages | Projected JSON bytes | Cold origin gets | Cold origin bytes | Warm origin gets | All blobs | All bytes |

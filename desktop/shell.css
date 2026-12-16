@@ -106,3 +106,14 @@
   font-variant-numeric: tabular-nums;
 }
 .team-plan .btn { white-space: normal; }
+.shell-room { margin-top: 16px; border-top: 1px solid var(--mono-border); padding-top: 12px; }
+.room-desktop .tab-bar { overflow-x: auto; }
+.room-desktop .shell-tools { position: sticky; right: 0; background: var(--mono-bg-base); }
+@media (max-width: 800px) {
+  .shell-room { display: flex; padding: 0; margin: 0; border: none; }
+  .room-desktop .nav-content { overflow-x: auto; }
+}
+.room-context { margin-bottom: 18px; color: var(--mono-text-secondary); font-size: var(--text-sm); }
+.room-context summary { cursor: pointer; }
+.room-context .team-stack { padding: 12px 0; gap: 6px; border-bottom: 1px solid var(--mono-border); }
+.room-desktop .tab[draggable="true"] { cursor: grab; }

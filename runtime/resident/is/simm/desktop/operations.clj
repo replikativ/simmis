@@ -27,7 +27,7 @@
                  p (:plans s) :when (== budget (:budget p))]
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
-(def catalog
+(def ^:private operations
   {:list ["Observe enquiries and their history." :read {:after {:type "integer" :minimum 0}} []]
    :assess ["Submit a fictional enquiry or a correction for metered assessment." :assess
             {:event id-field :case id-field :revision id-field
@@ -52,6 +52,12 @@
    :access ["Change the demo colleague's workspace membership." :admin
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
+
+(def room-ops #{:workspace :post :propose :resolve :receipt})
+
+(def catalog
+  (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
+          (assoc operations :rooms ["List accessible rooms." :read {} []]) room-ops))
 
 (defn- valid? [{:keys [type format enum properties required minimum minLength]} v]
   (case type
@@ -129,18 +135,18 @@
 
 (defn- observe [{:keys [state control run owner people]}]
   (let [s @state]
-    (assoc (select-keys s [:page :basis :generation :enabled])
+    (cond-> (assoc (select-keys s [:page :basis :generation :enabled])
            :journal-position (:position s) :chat-limit 50
-           :mail (assoc mail :case (mail-id owner))
            :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
            :experiments (vec (sort-by :position > (vals (:experiments s))))
            :people people
            :recent (vec (take-last 12 (sort-by :position (vals (:receipts s)))))
-           :units (str (get (r/run-balance control run) intake/unit 0M))
            :chat (into [] (comp (filter #(= :team (:to %)))
                                 (map (fn [{:keys [from id content]}]
                                        {:author (get people (name from)) :id (str id) :text content})))
-                       (d/messages control {:limit 50})))))
+                       (d/messages control {:limit 50})))
+      run (assoc :mail (assoc mail :case (mail-id owner))
+                 :units (str (get (r/run-balance control run) intake/unit 0M))))))
 
 (defn can? [{:keys [owner people state delivery]} actor action]
   (and (not @(:closed? delivery)) (contains? people actor)
@@ -148,7 +154,12 @@
          (contains? #{:read :assess :decide :contribute :admin} action)
          (and (:enabled @state) (contains? #{:read :contribute} action)))))
 
-(defn invoke! [{:keys [dispatch! owner state] :as host} actor op args]
+(defn roster [host actor]
+  (cond-> []
+    (can? host actor :read) (conj "team")
+    (and (:studio host) (can? (:studio host) actor :read)) (conj "studio")))
+
+(defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
   (locking state
     (try
       (let [[_ action props required] (get catalog op)]
@@ -159,6 +170,7 @@
           (let [cmd (cond-> (assoc args :op op) (:decision args) (update :decision keyword))
                 id (mail-id owner)]
             (case op
+              :rooms {:rooms (roster host actor)}
               :workspace (observe host)
               :receipt (let [prior (get-in @state [:receipts (:command cmd)])]
                          {:recorded (if prior (= actor (:actor prior))
@@ -178,6 +190,19 @@
               :list (dispatch! owner cmd)))))
       (catch Exception e {:error (or (:reason (ex-data e)) :unavailable)}))))
 
+(defn invoke! [host actor op args]
+  ;; The team monitor orders all admissions with membership changes. The
+  ;; selected room owns its journal, receipts, policy and Dvergr message log.
+  (locking (:state host)
+    (let [target (case (get args :room "team")
+                   "team" host
+                   "studio" (:studio host)
+                   nil)]
+      (if (and (map? args) target (can? host actor :read)
+               (or (not (contains? args :room)) (room-ops op)))
+        (execute! target actor op (dissoc args :room))
+        {:error :denied}))))
+
 (defn with-workspace [control run owner people dispatch! notify! serve]
   (let [conn (get-in control [:store :conn])
         workflow (hasch/uuid [::workspace owner])]
@@ -188,7 +213,10 @@
           delivery (delivery/owner state)
           desk {:ticket ticket :workflow workflow :conn conn}]
       (try
-        (reset! state (reduce fold initial (journal/events desk)))
+        (reset! state (reduce fold (cond-> initial
+                                     (= :desktop-studio (:id control))
+                                     (assoc :page "Record the hypothesis, baseline and evidence for each experiment."))
+                              (journal/events desk)))
         (serve (assoc desk :control control :run run :owner owner :people people
                       :state state :delivery delivery
                       :dispatch! dispatch! :notify! notify!))

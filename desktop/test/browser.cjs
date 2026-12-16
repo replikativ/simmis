@@ -21,8 +21,44 @@ function mcp(calls, reviewer = false) {
 }
 
 async function team(context, page, button, restored) {
-  const nav = (p, name) => p.locator('a.nav-item').filter({hasText:name}).click();
+  const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
   const checklist = 'Confirm the callback time before assessment.';
+  const privateNote = 'Private hypothesis 17';
+  await nav(page, 'Research studio');
+  if (!restored) {
+    await page.getByLabel('Team message').fill(privateNote);
+    await button('Post message').click();
+    await page.getByText(privateNote,{exact:true}).waitFor();
+    await button('Open checklist').click();
+    await button('Duplicate Studio notes').click();
+    const drafts = page.getByLabel('Checklist revision');
+    await page.locator('section.column[aria-label="Studio notes · 2"]').waitFor();
+    await drafts.nth(1).waitFor();
+    await drafts.first().fill('First draft');
+    await drafts.last().fill('Second draft');
+    assert.deepEqual(await drafts.evaluateAll(fields => fields.map(f => f.value)), ['First draft', 'Second draft']);
+    await button('Swap columns').click();
+    await page.locator('section.column:first-child[aria-label="Studio notes · 2"]').waitFor();
+    assert.equal(await drafts.first().inputValue(),'Second draft');
+    assert.equal(await drafts.last().inputValue(),'First draft');
+    const tabs = page.locator('.tab-bar .tab');
+    await tabs.first().dragTo(tabs.last());
+    await page.locator('section.column:first-child[aria-label="Studio notes"]').waitFor();
+    assert.equal(await drafts.first().inputValue(),'First draft');
+    await page.getByText('Document context', {exact:true}).first().click();
+    await button('Open conversation').waitFor();
+    await button('Join columns').click();
+  } else {
+    await page.getByText(privateNote,{exact:true}).waitFor();
+  }
+  const [studio] = mcp([['workspace',{room:'studio'}]],true);
+  assert.equal(studio.chat.length,1);
+  assert.equal(studio.chat[0].text,privateNote);
+  const [roster, refused, teamView] = mcp([['rooms',{}],['workspace',{room:'studio'}],['workspace',{}]]);
+  assert.deepEqual(roster.rooms,['team']);
+  assert.equal(refused.error,'denied');
+  assert.ok(!JSON.stringify(teamView).includes(privateNote));
+  console.log('Private studio, independent drafts and scoped MCP access passed');
   await nav(page, 'Team room');
   if (!restored) {
     const colleague = fs.readFileSync(home + '/simmis/team-desktop/colleague.edn', 'utf8');
@@ -31,6 +67,16 @@ async function team(context, page, button, restored) {
     await peer.locator('#login-email').fill('colleague@example.invalid');
     await peer.locator('#login-password').fill(colleague.match(/:password "([^"]+)"/)[1]);
     await peer.getByText('Sign in', {exact:true}).click();
+    await peer.getByLabel('Team message').waitFor();
+    assert.equal(await peer.getByRole('link',{name:'Research studio'}).count(), 0);
+    await peer.getByRole("button",{name:"Close Intake",exact:true}).click();
+    await peer.getByRole("button",{name:"Close Intake",exact:true}).waitFor({state:"detached"});
+    // Restore an unauthorized deep link over a saved team tab. Reconciliation
+    // must retire the old subscription and resume the surviving room.
+    await peer.goto(origin + '/?workspace=room.studio');
+    await peer.reload();
+    await peer.getByLabel('Team message').waitFor();
+    assert.equal(await peer.getByText(privateNote,{exact:true}).count(), 0);
     await peer.route('**/command', async route => {
       const response = await route.fetch();
       assert.equal(response.status(), 200);
