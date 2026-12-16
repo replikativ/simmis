@@ -24,6 +24,24 @@ these phases. S7 remains the joint release gate. Keep the existing desktop
 available until its acceptance cases pass. Run independent reviews at the
 authorization boundary and before enabling a real source or effect.
 
+## Replacement work inside the rollout phases
+
+1. **Domain model.** Use the [independent entry points and Memory relations](simmis-spec.md#independent-use-and-composition).
+   Exercise two rooms with distinct defaults and one shared reference.
+   Share a default, change it during an edit and revoke one attachment.
+   Confirm the other room still works. Check Clojure, MCP and UI parity.
+2. **Storage.** Extend the [browser probe](browser-replica.md) through real
+   connection startup and Geschichte content access before choosing a cache.
+3. **Desktop.** Give Teams and Memories independent trees, restore the
+   Accounting destination with real book data, and split the root projection
+   into scoped Spindel signals. Test that typing does not re-evaluate an
+   unrelated document, transcript or book. Preserve draft ownership and tabs.
+4. **Collaboration and Memory.** Restore group conversation, agent runs,
+   document editing, source history, links and proposals against those scopes.
+5. **Accounting and applications.** Verify book drilldown, historical reporting
+   and settlement. Reuse those operations in intake and marketing. Recover
+   calls and screen sharing under the media lifetime contracts in S6.
+
 ## Staging inside one customer
 
 1. **Observe** a permitted subset. Reconcile source versions, deletes and

@@ -59,3 +59,32 @@ and root metadata, without admitting a synchronous cold read or any writes.
 Test mutation of the selected head during loading and revocation during a
 fill. Compare actual delayed transport, heap, eviction, eager synchronization
 and 1 versus 20 panes before enabling persistent browser replicas.
+
+## Next experiment with Geschichte
+
+The local desktop server classpath at Simmis 437cde9 resolves Datahike
+0.8.1910, Konserve 0.9.394 and Geschichte 0.1.25 through Dvergr. The original
+Simmis project declares Geschichte 0.1.48. The probe uses a different,
+pinned Datahike revision and Konserve 0.9.419. It has no Geschichte fixture.
+Resolve compatible versions together and record them before drawing any
+conclusions about the deployed client.
+
+Source inspection of Geschichte 0.1.48 shows that
+`geschichte.content/consume-range-by-id!` uses a snapshot and a manifest.
+Its content metadata lookup calls ordinary `d/q`. Test a cold manifest as
+well as cold bytes. The payload fetch can be asynchronous while the metadata
+query still assumes warm indexes. Chunked files can select overlapping
+chunks. Full and delta values can require complete reconstruction. Git
+pack and index payloads need separate coverage. Datahike's Kabel walker
+follows store-ref values for complete replication, so a full walk can also
+transfer payload bytes. Preserve that behavior for complete replicas.
+
+Use one synthetic repository with small text, successive edits, a multi-chunk
+file, identical content at two paths and a Git import. Trace storage keys and
+bytes at each step. Require no file or pack payloads while listing a directory.
+Open a range inside one chunk and across a boundary. Repeat warm, move the
+branch during a read, then revoke one room while a fill is outstanding.
+Check hashes, basis, cancellation, retained roots, isolation across grants
+and transfer sizes. Compare a bounded server response with an authorized
+read-only partition. Measure the full replica separately. Keep all writes
+on the server throughout this experiment.

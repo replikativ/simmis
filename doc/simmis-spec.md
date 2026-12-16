@@ -38,6 +38,54 @@ be able to complete a permitted workflow without mounting a view, driving a
 browser or receiving a blanket evaluator. Long operations return handles.
 Steering, cancelling, adopting and changing a grant are separate commands.
 
+### Independent use and composition
+
+Publish domain operations as Clojure functions over host-supplied handles.
+The host owns authorization, lifetime, accounting and writes. A deployment
+may install only the domains it uses. Declare dependencies explicitly and
+omit unavailable operations from discovery. A headless installation must
+start without browser assets, demo accounts or an intake workflow. A custom
+frontend can consume the same authorized observations and commands as the
+stock desktop. MCP adapts those operations without requiring a browser.
+A local Clojure caller still needs a scoped principal. Room SCI receives
+only the installed capabilities. Neither a renderer nor a transport owns
+business rules.
+
+Test one document proposal through a Clojure client, MCP and the desktop.
+Drop the first acknowledgement, inspect the same receipt through another
+client as the same subject, then try a changed payload and a withdrawn grant.
+Repeat with only the Memory domain installed. The stock application adds
+navigation, sessions and presentation to those same domains.
+
+### Teams, rooms and Memories
+
+Team membership and room participation are distinct relations. A team can
+use several rooms. A room can involve participants from several teams.
+The common one-team, one-room case needs only one navigation entry.
+A Memory has its own stable identity, owner, branches and revision history.
+A room may attach several Memories and a Memory may serve several rooms.
+An attachment names the exact Memory and branch, permission ceiling and
+grant generation. It does not grant access to any other attached room.
+
+Provision a new room with a default Memory and attachment unless given an
+authorized existing target. The default is an explicit choice among current
+attachments. Sharing the default does not duplicate its contents. Setting a
+default never expands permission. Resolve an omitted target once at admission
+and retain the resolved target, revision and grant context on the command.
+A retry, open draft or pending proposal must never follow a changed default.
+Unknown, ambiguous or withdrawn targets fail explicitly. A read-only default
+does not authorize writes. Detaching revokes a path, preserves the Memory
+and leaves any independently authorized attachments intact.
+
+Expose both navigation directions subject to current access. A room lists
+attached Memories with permissions and a default marker. A Memory lists only
+rooms the caller may discover. A pane names the Memory, branch, document,
+optional revision and originating access path separately from its instance.
+An experiment can fork the default while pinning a shared reference read-only.
+Record both choices in the review basis. Keep business books separate from
+agent funding. Global Accounting uses the same authorized per-book projections
+as a team view and reports incomplete coverage.
+
 ### Example of a shared application contract
 
 A firm installs a version of intake that supplies a matter schema, a room
@@ -134,6 +182,23 @@ local indexes as needed. Async Datahike range reads are an optional optimization
 for authorized partitions. Batch adjacent demand and prefetch within budget.
 The synchronous render path must never issue a remote query per field.
 A renderer can integrate a scene locally between authoritative simulation ticks.
+
+### Memory replication
+
+Separate branch heads, Datahike index pages, document metadata and immutable
+payload bytes. Resolve a path at a fixed revision and authorize that path
+before serving a payload or range. A content ID verifies identity and confers
+no permission. The storage reachability walk used for GC or complete replica
+sync is not a browser demand list. Keep complete replicas and partial caches
+distinct. Never advertise a partial cache as a recoverable full replica.
+
+Pin the selected revision for the read lifetime. Validate manifests and
+selected chunks. Bound reconstruction work for full and delta encodings,
+which may need much more than the requested byte range. A Git pack, a file
+chunk and a Datahike index page have separate access and transfer costs.
+Where a block may reveal unrelated content, perform resolution and bounded
+range serving on the host. Fence late results and cache fills on revocation.
+Refreshing a branch must not splice new chunks into an earlier read.
 
 ## S4. Writes and recovery
 
