@@ -15,7 +15,8 @@ const path = require('node:path');
     });
     await page.addInitScript(() => {
       const results = [];
-      let sample, start, row;
+      let sample, start, row, payloads;
+      window.trackPayloads = keys => { payloads = keys; };
       const open = name => new Promise((resolve,reject) => {
         const req = indexedDB.open(name);
         req.onsuccess = () => resolve(req.result);
@@ -29,6 +30,7 @@ const path = require('node:path');
       };
       window.startRead = mode => {
         row = sample[mode] = {originGets:0, originBytes:0, cacheGets:0};
+        if (payloads) row.payloads = [];
         start = performance.now();
       };
       window.endRead = () => { row.ms = +(performance.now()-start).toFixed(2); row = null; };
@@ -38,6 +40,8 @@ const path = require('node:path');
         if (row && this.transaction.db.name.startsWith('origin-')) {
           const target = row;
           target.originGets++;
+          const index = payloads?.indexOf(args[0]);
+          if (index >= 0 && !target.payloads.includes(index)) target.payloads.push(index);
           req.addEventListener('success', () => {target.originBytes += req.result?.size || 0;});
         } else if (row) row.cacheGets++;
         return req;
@@ -66,7 +70,21 @@ const path = require('node:path');
     await page.waitForFunction(() => window.report, null, {timeout:120000});
     const report = await page.evaluate(() => window.report);
     console.log(JSON.stringify(report));
-    if (report.error || report.results.length !== 2 ||
+    if (report.error) throw new Error(report.error);
+    if (process.argv[3] === 'memory') {
+      const assert = require('node:assert/strict');
+      const [sample] = report.results;
+      assert.ok(sample.cold.originGets > 0 && sample.warm.cacheGets > 0);
+      assert.equal(sample.warm.originGets, 0);
+      for (const mode of ['cold','warm']) {
+        for (const [key, ids] of Object.entries({'':[], Single:[1], Range:[0,1], History:[3], Full:[0,1,2]})) {
+          const reads = sample[mode+key].payloads;
+          // Allow future binary read-through caching on repeat visits.
+          assert.ok(reads.every(i => ids.includes(i)));
+          if (mode === 'cold' && key === 'Single') assert.deepEqual(reads, ids);
+        }
+      }
+    } else if (report.results.length !== 2 ||
         report.results.some(r => !r.cold.originBytes || !r.warm.cacheGets || r.warm.originGets || r.eager.originGets))
       throw new Error('Replica assertions failed');
   } finally { await browser.close(); }

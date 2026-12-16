@@ -48,43 +48,58 @@ It does not exercise konserve-sync or the network. A get count measures
 local storage requests, not sequential network round trips. The script also
 prints single-run timings as diagnostics. No latency conclusion follows.
 
-## Remaining dependency
+## Immutable Memory snapshots
 
-The standard Datahike CLJS tiered connection still requires initial
-population at the tested revision. The benchmark uses Datahike's own
-cold-index test helpers to bypass connection startup in a disposable fixture.
-Do not ship those internals as a Simmis connection adapter. The next upstream
-experiment should open a read-only snapshot asynchronously, including schema
-and root metadata, without admitting a synchronous cold read or any writes.
-Test mutation of the selected head during loading and revocation during a
-fill. Compare actual delayed transport, heap, eviction, eager synchronization
-and 1 versus 20 panes before enabling persistent browser replicas.
+Run `CHROME_BIN=/path/to/chrome ./scripts/test-replica.sh memory` with the
+same npm dependencies. The [script](../scripts/test-replica.sh) extracts
+the following commits from sibling checkouts. The environment variables
+can point at any local checkout containing the respective commit.
 
-## Next experiment with Geschichte
+| Source | Checkout | Purpose |
+| --- | --- | --- |
+| [Datahike #1291](https://github.com/replikativ/datahike/pull/1291) at 4ea9ce1a | `SNAPSHOT_DIR` or `../datahike-snapshot` | Await schema metadata on a cold commit or branch |
+| [Geschichte #45](https://github.com/replikativ/geschichte/pull/45) at 27628b1 | `GESCHICHTE_DIR` or `../geschichte` | Optional CPS views, file manifests and selective historical reads |
+| [Konserve #222](https://github.com/replikativ/konserve/pull/222) at fe572de | `KONSERVE_DIR` or `../konserve-binary` | Overlay the two changed reader files on 0.9.419 to skip the IndexedDB header |
 
-The local desktop server classpath at Simmis 437cde9 resolves Datahike
-0.8.1910, Konserve 0.9.394 and Geschichte 0.1.25 through Dvergr. The original
-Simmis project declares Geschichte 0.1.48. The probe uses a different,
-pinned Datahike revision and Konserve 0.9.419. It has no Geschichte fixture.
-Resolve compatible versions together and record them before drawing any
-conclusions about the deployed client.
+The [Memory fixture](../desktop/bench/memory_replica.cljs) publishes two
+synthetic immutable database records to an IndexedDB origin. The second
+tier starts empty. Each pass evicts the schema cache and opens the same
+commit ID with `d/commit-as-db`. Only fixture creation uses Datahike writer
+internals. No writer connection, branch scan or initial population is needed
+to read. In a live application the host must resolve the authorized commit.
+A frontend-first cache can return stale values for mutable branch names.
 
-Source inspection of Geschichte 0.1.48 shows that
-`geschichte.content/consume-range-by-id!` uses a snapshot and a manifest.
-Its content metadata lookup calls ordinary `d/q`. Test a cold manifest as
-well as cold bytes. The payload fetch can be asynchronous while the metadata
-query still assumes warm indexes. Chunked files can select overlapping
-chunks. Full and delta values can require complete reconstruction. Git
-pack and index payloads need separate coverage. Datahike's Kabel walker
-follows store-ref values for complete replication, so a full walk can also
-transfer payload bytes. Preserve that behavior for complete replicas.
+One clean Chromium run recorded the following distinct payloads. Origin
+bytes sum IndexedDB result blob sizes, including repeated gets and record
+headers. These figures measure local storage activity, not network traffic.
 
-Use one synthetic repository with small text, successive edits, a multi-chunk
-file, identical content at two paths and a Git import. Trace storage keys and
-bytes at each step. Require no file or pack payloads while listing a directory.
-Open a range inside one chunk and across a boundary. Repeat warm, move the
-branch during a read, then revoke one room while a fill is outstanding.
-Check hashes, basis, cancellation, retained roots, isolation across grants
-and transfer sizes. Compare a bounded server response with an authorized
-read-only partition. Measure the full replica separately. Keep all writes
-on the server throughout this experiment.
+| Operation in order | Payloads | First pass origin bytes | Repeat origin bytes |
+| --- | --- | ---: | ---: |
+| Open snapshot, list worktree and Git pack manifests | None | 11,479 | 0 |
+| Two bytes within chunk 1 | 1 | 9,751 | 8,476 |
+| Five bytes across a boundary | 0 and 1 | 16,952 | 16,952 |
+| Read earlier revision by logical commit and path | Earlier text | 5,270 | 308 |
+| Read and hash the complete 12 KiB file | 0, 1 and 2 | 25,428 | 25,428 |
+
+The Git pack and index shard have synthetic store-refs. Listing them reads
+neither payload. This does not test Git import or pack reconstruction.
+Chunked range reads validate the manifest and selected chunks. Full or
+delta representations may require reconstruction of the complete file.
+
+Tiered Konserve caches index pages. Its frontend-first binary fallback
+currently reads missing payloads from the origin again on every pass.
+Before adding a cache for selected immutable blobs, measure a real transport
+and define its capacity, retention, invalidation and grant isolation.
+Complete Kabel replicas intentionally follow store-refs.
+
+## Desktop adoption
+
+The desktop still uses server projections. Its deployed dependency set
+differs from this probe. Retain server-side writes and scoped projections
+for any partially authorized database. A lazy snapshot is suitable only
+when the reader may access all reachable data, including history, indexes,
+shared content and pack bytes. Before rollout test head movement during a
+read, revocation during a fill, eviction, retained roots and simultaneous
+panes. Compare a bounded server response, a complete small replica and
+a lazy partition under delayed transport. Recheck released dependency
+pins together before wiring this into Memory.
