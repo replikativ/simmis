@@ -1,13 +1,13 @@
 # Run the Simmis resident desktop
 
-This is the first Spindel v2 desktop slice. It runs the intake room directly
-in the application JVM and renders **Intake** and **History**. See the
-[migration map](desktop-migration.md) for the remaining original features.
+The Spindel v2 desktop connects a fictional team to a Dvergr room and a
+durable intake process. A reviewer and a colleague can use the same workspace
+through the browser or a local MCP client. See the [migration map](desktop-migration.md)
+for what is still missing.
 
-**Use fictional enquiries only.** One local reviewer, a simulated suggestion
-handler and 500 synthetic units are provisioned for a fresh profile. Approval
-records a decision. It makes no legal determination, sends no message and
-calls no external model.
+**Use fictional data only.** A fresh profile starts with 500 synthetic units.
+The host installs a simulated suggestion handler. Approval records a decision.
+It makes no legal determination, sends no message and calls no external model.
 
 ## Launch
 
@@ -20,17 +20,62 @@ npm ci
 ```
 
 The first build and JVM startup can take several minutes. The launcher prints
-the path to the private local account and the server prints the ready URL.
-Open [the desktop](http://127.0.0.1:47295/?workspace=intake). Use the email
+the path to the private reviewer account and the server prints the ready URL.
+Open [the desktop](http://127.0.0.1:47295/?workspace=inbox). Use the email
 and password from the local account file. Ctrl-C stops the server. Reuse
 the bundle with `./scripts/intake-desktop.sh --built` after an unchanged build.
 Set `SIMMIS_DESKTOP_PORT` to use a different loopback port.
 
-The profile is `${XDG_STATE_HOME:-$HOME/.local/state}/simmis/resident-desktop`.
+The profile is `${XDG_STATE_HOME:-$HOME/.local/state}/simmis/team-desktop`.
 Keep this directory private and at a stable path. It is independent of the
 older desktop and workbench. No old accounts, budgets or data are imported.
 
-## Rehearse
+The reviewer uses `account.edn`. Open an independent browser session for
+`colleague.edn`. Both can see all fictional enquiries in this team. Only
+the reviewer can assess, decide and change membership. Withdrawing access
+ends the colleague's session. A fresh login is needed after restoration.
+
+## Walk through the team workspace
+
+* **Inbox** shows a fictional consultation email and open work. Assess the
+  email and open the resulting enquiry. The source and version determine
+  its identity. Repeating the import recovers the existing case.
+* **Team room** shows chat, recent decisions, available assessment units
+  and membership controls. Propose a checklist change in **Memory** from
+  the colleague session. Approve it as reviewer and observe both screens.
+* **Campaigns** compares weekly budgets in EUR for Kettle & Pine. A blocked
+  warehouse changes the profit estimate. Save a candidate. In **Research**,
+  reject it, branch a comparison and save another plan. Inspect the evidence
+  and the parent ID. Neither approval nor rejection purchases advertising.
+
+The [study fixture](../runtime/resident/is/simm/desktop/warehouse.json)
+extracts scenarios and demand draw count from
+[Foerster Marketing's recorded report](https://github.com/replikativ/foerster-marketing/blob/6214db991e8e29512cb7fe85174d25f1eddef5c2/results/kettle-and-pine/warehouse/report.json)
+under the [Apache 2.0 license](licenses/foerster-marketing.txt). Simmis adds
+the source commit and report digest. Run `python3 scripts/warehouse-fixture.py`
+with that repository adjacent to verify the projection. The comparison uses
+four weeks of spending and five of carryover. The upstream study pairs the
+1,000 demand draws with capacity samples in 4,000 simulations per state
+(seed 101). This desktop does not refit the model.
+
+## Local MCP
+
+With the desktop host running, configure a stdio client to execute
+`python3` with the absolute path to [desktop-mcp.py](../scripts/desktop-mcp.py).
+Use the same state directory and port as the launcher. By default this
+uses the **colleague** account. For tests only, `--reviewer` gives the client
+the full demo reviewer identity. There is no separate delegated agent identity.
+A program with local filesystem access to both accounts can read both.
+
+Discover tools with `tools/list`. Read `simmis_workspace` for the checklist
+basis, then submit `simmis_propose` with that basis, a new UUID in `command`
+and the replacement `text`. Keep the exact request for retry. The human sees
+the proposal in Memory. `simmis_receipt` checks the caller's own team command
+ID. Enquiry assessment and decision have their own journal. Retry those with
+the original event or command and revision. The host rechecks rights for
+every operation. No arbitrary interpreter or network access is offered.
+
+## Rehearse intake corrections
 
 1. Choose **New enquiry**. Enter a fictional name and reason for consultation,
    leave contact blank and choose **Check enquiry**.
@@ -54,7 +99,7 @@ balance. A paused desk needs supervised recovery. See [delivery and
 recovery](intake-room.md#continuous-intake-and-restart).
 
 The local [server](../desktop/src/is/simm/desktop/server.clj) derives the actor
-from the local session. It accepts same-origin EDN requests on loopback.
+from the local session. It accepts same-origin EDN requests and local JSON MCP calls on loopback.
 Sessions expire after eight hours or a host restart. The browser keeps the
 session and unresolved synthetic command in tab storage. Layout preferences
 are saved per actor. A pending command can survive sign-out in that tab
@@ -73,9 +118,9 @@ Run `npm ci` at the repository root. Install browser test dependencies with `npm
 if Chrome or Chromium is outside the PATH. Run
 `./scripts/test-resident-desktop.sh` to build the production bundle. Use
 `--built` to exercise existing assets instead. The rehearsal
-creates a fresh temporary profile, signs in twice, exercises live updates,
-loses an approval reply after commit, reloads, retries, restarts the host and
-checks persistence. The regular demo profile is untouched.
+creates a temporary profile and checks live updates, a lost approval
+recovered through MCP, interrupted chat, membership withdrawal, campaign
+lineage, host restart and duplicate email import. The regular demo profile is untouched.
 
 For pure state, layout and notification tests only, run
 `clojure -M:test -m is.simm.desktop.test-runner` from `desktop/`.

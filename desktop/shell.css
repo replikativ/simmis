@@ -76,3 +76,33 @@
   .room-desktop .shell-split { grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
   .room-desktop .column-content { padding: var(--spacing-md); }
 }
+
+.team-view {
+  overflow: auto;
+  height: 100%;
+  padding: clamp(16px, 4vw, 48px);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.team-stack { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); max-width: 860px; }
+.team-stack > .btn, .team-plan > .btn { justify-self: start; }
+.team-stack h2, .team-stack p { margin: 0; }
+.team-stack h3 { margin: 14px 0 0; }
+.team-stack textarea, .team-note {
+  white-space: pre-wrap;
+  background: var(--mono-bg-overlay);
+  color: inherit;
+  font: inherit;
+  padding: 14px;
+  border: 1px solid var(--mono-border);
+  border-radius: var(--radius-sm);
+}
+.team-item { display: grid; gap: 8px; border-top: 1px solid var(--mono-border); padding-top: 12px; }
+.team-plan {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr 1.6fr;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.team-plan .btn { white-space: normal; }

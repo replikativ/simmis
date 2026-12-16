@@ -1,8 +1,8 @@
 (ns is.simm.desktop.layout
-  "A perspective is a singleton tab. Split mode shows both tabs side by side.
+  "A perspective is a singleton tab. Split mode shows two tabs side by side.
    Only presentation preferences belong in the actor's saved layout.")
 
-(def perspectives [:intake :history])
+(def perspectives [:inbox :room :memory :intake :history :campaigns :research])
 (def ^:private known (set perspectives))
 (def ^:private themes {:system :light :light :dark :dark :system})
 
@@ -14,6 +14,10 @@
 (defn- bounded-width [width]
   (if (integer? width) (min 75 (max 25 width)) 50))
 
+(defn- visible [tabs active]
+  (if (some #{active} (take 2 tabs)) tabs
+      (into [(first tabs) active] (remove #{active}) (rest tabs))))
+
 (defn restore
   "Project even stale browser data onto the current set of supported tabs."
   [{:keys [tabs active pins split? width theme]}]
@@ -21,7 +25,7 @@
         shown (set tabs)]
     (if (empty? tabs)
       (initial)
-      {:tabs tabs
+      {:tabs (if (and split? (shown active)) (visible tabs active) tabs)
        :active (if (shown active) active (first tabs))
        :pins (if (set? pins) (into #{} (filter shown) pins) #{})
        :split? (and (true? split?) (> (count tabs) 1))
@@ -36,7 +40,8 @@
     (case op
       :open (if (known arg)
               (cond-> (assoc layout :active arg)
-                (not open?) (update :tabs conj arg))
+                (not open?) (update :tabs conj arg)
+                split? (update :tabs visible arg))
               layout)
       :close (if (and open? (not (pins arg)) (> (count tabs) 1))
                (restore (update layout :tabs #(into [] (remove #{arg}) %)))
@@ -46,8 +51,10 @@
              layout)
       :split (if split?
                (assoc layout :split? false)
-               (assoc layout :split? true :tabs (into tabs (remove (set tabs)) perspectives)))
-      :swap (if split? (update layout :tabs #(vec (reverse %))) layout)
+               (assoc layout :split? true :tabs (if (= 1 (count tabs))
+                                                 (conj tabs (if (= [:history] tabs) :intake :history))
+                                                 (visible tabs (:active layout)))))
+      :swap (if split? (update layout :tabs #(assoc % 0 (second %) 1 (first %))) layout)
       :width (assoc layout :width (bounded-width arg))
       :theme (update layout :theme themes)
       layout)))

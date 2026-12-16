@@ -4,7 +4,95 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295');
 const home = process.env.XDG_STATE_HOME || process.env.HOME + '/.local/state';
-const config = fs.readFileSync(home + '/simmis/resident-desktop/account.edn', 'utf8');
+const config = fs.readFileSync(home + '/simmis/team-desktop/account.edn', 'utf8');
+
+const {execFileSync} = require('node:child_process');
+function mcp(calls, reviewer = false) {
+  const messages = [
+    {id:1, method:'initialize', params:{protocolVersion:'2025-11-25', capabilities:{}, clientInfo:{name:'desktop-test',version:'1'}}},
+    {method:'notifications/initialized'},
+    ...calls.map(([name, args], i) => ({id:i+2, method:'tools/call', params:{name:'simmis_' + name, arguments:args}}))
+  ];
+  const input = messages.map(m => JSON.stringify({jsonrpc:'2.0', ...m})).join('\n') + '\n';
+  const output = execFileSync('./scripts/desktop-mcp.py', reviewer ? ['--reviewer'] : [], {input, encoding:'utf8'});
+  const replies = output.trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(replies.length, calls.length + 1);
+  return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
+}
+
+async function team(context, page, button, restored) {
+  const nav = (p, name) => p.locator('a.nav-item').filter({hasText:name}).click();
+  const checklist = 'Confirm the callback time before assessment.';
+  await nav(page, 'Team room');
+  if (!restored) {
+    const colleague = fs.readFileSync(home + '/simmis/team-desktop/colleague.edn', 'utf8');
+    const peer = await context.newPage();
+    await peer.goto(origin + '/?workspace=room');
+    await peer.locator('#login-email').fill('colleague@example.invalid');
+    await peer.locator('#login-password').fill(colleague.match(/:password "([^"]+)"/)[1]);
+    await peer.getByText('Sign in', {exact:true}).click();
+    await peer.route('**/command', async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort();
+    }, {times:1});
+    await peer.getByLabel('Team message').fill('Can we confirm callback times?');
+    await peer.getByText('Post message', {exact:true}).click();
+    await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
+    await peer.getByText('Retry post', {exact:true}).waitFor();
+    await peer.getByRole('button', {name:'Sign out',exact:true}).click();
+    await peer.locator('#login-email').fill('colleague@example.invalid');
+    await peer.locator('#login-password').fill(colleague.match(/:password "([^"]+)"/)[1]);
+    await peer.getByText('Sign in', {exact:true}).click();
+    await peer.getByText('Check interrupted command', {exact:true}).click();
+    await peer.getByText('The interrupted command was recorded.').waitFor();
+    await nav(peer, 'Memory');
+    await peer.getByLabel('Checklist revision').fill(checklist);
+    await peer.getByText('Propose revision', {exact:true}).click();
+    await nav(page, 'Memory');
+    await button('Approve proposal').click();
+    await peer.locator('.team-note').filter({hasText:checklist}).first().waitFor();
+    assert.equal(await peer.getByText('Approve proposal', {exact:true}).count(), 0);
+    await peer.getByRole('button',{name:'Pin Memory',exact:true}).click();
+    await nav(page, 'Team room');
+    await button('Withdraw colleague access').click();
+    await peer.locator('#login-email').waitFor();
+    await button('Restore colleague access').click();
+    await button('Withdraw colleague access').waitFor();
+    await peer.close();
+    console.log('Colleague chat, Memory proposal, approval and pinned withdrawal passed');
+    await nav(page, 'Campaigns');
+    await button('Save €2,500').click();
+    await nav(page, 'Research');
+    await button('Reject proposal').click();
+    await page.getByText('rejected by Intake reviewer').waitFor();
+    await button('Branch comparison').click();
+    await button('Save €3,750').click();
+    await nav(page, 'Research');
+  } else {
+    await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
+    await nav(page, 'Memory');
+    await page.getByText(checklist, {exact:true}).first().waitFor();
+    await nav(page, 'Research');
+  }
+  await page.getByText('Branched from', {exact:false}).waitFor();
+  const [snapshot] = mcp([['workspace', {}]]);
+  assert.equal(snapshot.page, checklist);
+  assert.equal(snapshot.experiments.length, 2);
+  assert.equal(snapshot.experiments[0].parent, snapshot.experiments[1].command);
+  assert.equal(snapshot.experiments[1].review.decision, 'rejected');
+  if (restored) {
+    await nav(page, 'Inbox');
+    await button('Assess email').click();
+    await button('Open enquiry').waitFor();
+    const [duplicate, after] = mcp([['import', {}], ['workspace', {}]], true);
+    assert.equal(duplicate.cases.filter(c => c.case === after.mail.case).length, 1);
+    assert.equal(Number(after.units), Number(snapshot.units) - 1);
+    await button('Open enquiry').click();
+    await page.getByRole('button', {name:'Approve for follow-up',exact:true}).waitFor();
+  }
+  console.log('Campaign evidence, branching and MCP state agree');
+}
 
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
@@ -62,6 +150,12 @@ const config = fs.readFileSync(home + '/simmis/resident-desktop/account.edn', 'u
       });
       await button('Approve for follow-up').click();
       await button('Retry submission').waitFor();
+      const args = Object.fromEntries([...commands[0].matchAll(/:(case|revision|command) "([^"]+)"/g)].map(m => [m[1], m[2]]));
+      const [retry, conflict] = mcp([['decide', {...args, decision:'approved'}],
+                                     ['decide', {...args, decision:'rejected'}]], true);
+      assert.equal(retry.receipt.command, args.command);
+      assert.equal(retry.receipt.decision, 'approved');
+      assert.ok(['invalid', 'conflict'].includes(conflict.error));
       await page.reload();
       await button('Retry submission').click();
       await status('Approved for follow-up');
@@ -92,6 +186,7 @@ const config = fs.readFileSync(home + '/simmis/resident-desktop/account.edn', 'u
     await page.getByRole('heading', {name:'Enquiry history'}).waitFor();
     await page.goBack();
     await status('Approved for follow-up');
+    await team(context, page, button, process.argv.includes('--restore'));
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

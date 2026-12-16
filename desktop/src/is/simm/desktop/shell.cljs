@@ -3,7 +3,8 @@
   (:require [is.simm.desktop.layout :as layout]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(def ^:private titles {:intake "Intake" :history "History"})
+(def ^:private titles {:intake "Intake" :history "History" :room "Team room" :memory "Memory"
+                         :inbox "Inbox" :campaigns "Campaigns" :research "Research"})
 
 (defn- icon [kind]
   (el/svg {:width "16" :height "16" :viewBox "0 0 24 24" :aria-hidden "true"
@@ -13,6 +14,11 @@
       {:d (case kind
             :intake "M4 4h16v16H4z M4 13h5l1 3h4l1-3h5 M12 7v5m-3-3 3 3 3-3"
             :history "M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2"
+            :inbox "M3 5h18v14H3z M3 6l9 7 9-7"
+            :room "M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6"
+            :memory "M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h4"
+            :campaigns "M3 4v16h18 M7 16v-4 M12 16V6 M17 16V9"
+            :research "M5 5v14 M5 15Q17 15 17 6 M2 3h6v4H2z M14 2h6v4h-6z"
             :pin "M8 3h8l-1 8 3 3v1H6v-1l3-3z M12 15v6"
             :close "M6 6l12 12M6 18 18 6"
             :split "M3 4h18v16H3z M12 4v16"

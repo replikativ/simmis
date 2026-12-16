@@ -44,3 +44,11 @@
     (doseq [bad [nil "" "admin"]]
       (is (= other (layout/from-url other bad))))
     (is (= pinned (layout/step other [:close :history])))))
+
+(deftest split-keeps-new-focus-visible
+  (let [layout (reduce layout/step (layout/initial)
+                       [[:split] [:pin :history] [:open :room] [:open :memory] [:swap]])]
+    (is (= [:memory :intake :room :history] (:tabs layout)))
+    (is (= layout (layout/restore layout)))
+    (is (= [:memory :history] (take 2 (:tabs (layout/from-url layout "history")))))
+    (is (= #{:history} (:pins layout)))))

@@ -16,7 +16,7 @@
     (el/div {:class "landing-hero"}
       (el/div {:class "landing-logo"} (el/img {:src "/logo.png" :alt ""}))
       (el/h1 {:class "landing-title"} "Simm.is")
-      (el/p {:class "landing-tagline"} "Intake workspace · Fictional enquiries only"))
+      (el/p {:class "landing-tagline"} "Team workspace · Fictional data only"))
     (el/div {:class "login-card"}
       (el/form {:class "login-form"
                 :on-submit (fn [e]
@@ -53,7 +53,9 @@
 
 (defn- application [state dispatch!]
   (if (:actor state)
-    (shell/view state dispatch! #(panes/view (:enquiries state) dispatch! %))
+    (shell/view state dispatch! #(if (= :online (:status state))
+                                   (panes/view (:enquiries state) dispatch! %)
+                                   (el/p {:class "tasks-view"} "Waiting for a fresh view…")))
     (login state dispatch!)))
 
 (defn init! []
@@ -63,6 +65,11 @@
         link (atom nil)
         session-key "simmis.desktop.session"
         clear! (fn []
+                 (when-let [actor (:actor @link)]
+                   ;; Drop draft text on expiry. Reconcile an opaque ID only.
+                   (when-let [cmd (get-in @state [:enquiries :waiting])]
+                     (save! js/sessionStorage (str "simmis.team." actor)
+                            (if-let [id (:command cmd)] {:op :receipt :command id} cmd))))
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
                  (reset! state {}))
@@ -74,14 +81,16 @@
                    (:error result) (swap! state assoc :status :offline :notice "Reconnecting…")
                    (q/gap? (:enquiries @state) result) :resync
                    :else (swap! state #(-> % (assoc :status :online :notice nil)
-                                           (update :enquiries q/project result)))))))
+                                           (update :enquiries q/project result)
+                                           (update :enquiries merge (select-keys result [:actions :workspace :study]))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
               (let [saved (read-item js/localStorage (str "simmis.layout." actor))
                     pending (read-item js/sessionStorage (str "simmis.pending." actor))]
                 (reset! state {:actor name :layout (from-location (layout/restore saved))
-                               :status :connecting :enquiries (cond-> {} pending (assoc :pending pending))}))
+                               :status :connecting :enquiries (cond-> {:waiting (read-item js/sessionStorage (str "simmis.team." (:actor @link)))}
+                                                                pending (assoc :pending pending))}))
               (.replaceState js/history nil "" (layout/href (:layout @state)))
               (refresh!))
             (send! [action displayed]
@@ -99,6 +108,29 @@
                              (when-not (get-in @state [:enquiries :pending])
                                (save! js/sessionStorage k nil))
                              (when (:error result) (refresh!)))))))))))
+            (act! [action]
+              (let [{:keys [waiting working?]} (:enquiries @state)
+                    token (:token @link)
+                    k (str "simmis.team." (:actor @link))
+                    cmd (or waiting (cond-> action
+                                      (not= :import (:op action)) (assoc :command (str (random-uuid)))))]
+                (when (and (not working?) (if waiting (= action :retry) (map? action)))
+                  (if-not (save! js/sessionStorage k cmd)
+                    (swap! state assoc-in [:enquiries :issue] :storage)
+                    (do
+                      (swap! state update :enquiries assoc :working? true :waiting cmd :issue nil)
+                      ((:send! transport) token cmd
+                       (fn [{:keys [error recorded]}]
+                         (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused} error)))]
+                           (when-not unknown? (save! js/sessionStorage k nil))
+                           (swap! state update :enquiries
+                                  (fn [qs]
+                                    (cond-> (assoc qs :issue error :working? false)
+                                      (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
+                                      (not unknown?) (dissoc :waiting)
+                                      (and (nil? error) (= :experiment (:op cmd))) (update :drafts dissoc :parent)
+                                      (nil? error) (update :drafts dissoc (:op cmd)))))
+                           (refresh!)))))))))
             (dispatch! [[op x y :as event]]
               (case op
                 :login (do (swap! state assoc :busy? true :notice nil)
@@ -113,6 +145,9 @@
                 :layout (let [[old next] (swap-vals! state update :layout layout/step (subvec event 1))]
                           (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                             (.pushState js/history nil "" (layout/href (:layout next)))))
+                :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
+                :act (act! x)
+                :draft (swap! state assoc-in [:enquiries :drafts x] y)
                 :change (swap! state assoc-in [:enquiries :draft x] y)
                 :edit (swap! state update :enquiries q/edit x)
                 :inspect (do (dispatch! [:edit x]) (dispatch! [:layout :open :intake]))

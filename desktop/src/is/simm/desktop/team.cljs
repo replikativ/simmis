@@ -1,0 +1,167 @@
+(ns is.simm.desktop.team
+  "Shared room projections. All writes use the host's operation catalog."
+  (:require [clojure.string :as str]
+            [org.replikativ.spindel.dom.elements :as el]))
+
+(defn allowed? [state op]
+  (some #{(str "simmis_" (name op))} (:actions state)))
+
+(defn- button [dispatch! title event disabled]
+  (el/button {:class "btn btn-primary" :disabled (boolean disabled)
+              :on-click (fn [_] (dispatch! event))} title))
+
+(defn- nav [dispatch! label destination]
+  (button dispatch! label [:layout :open destination] false))
+
+(defn- compose [{:keys [workspace drafts waiting]} dispatch! op]
+  (let [memory? (= op :propose)
+        {:keys [basis page]} workspace
+        draft (or (get drafts op) (when memory? {:basis basis :text page}))
+        stale? (and memory? (not= basis (:basis draft)))]
+    (el/div {:class "team-stack"}
+      (el/element :textarea
+        {:aria-label (if memory? "Checklist revision" "Team message")
+         :placeholder "Write to the team…" :value (or (:text draft) "")
+         :rows (if memory? 4 2) :maxlength 4000 :disabled (boolean waiting)
+         :on-input #(dispatch! [:draft op (assoc draft :text (.. % -target -value))])})
+      (if stale?
+        (button dispatch! "Checklist changed · reload latest" [:draft op nil] waiting)
+        (button dispatch! (if memory? "Propose revision" "Post message")
+                [:act (assoc draft :op op)]
+                (or waiting (str/blank? (:text draft)) (and memory? (= page (:text draft)))))))))
+
+(defn- review [{:keys [waiting] :as state} dispatch! id stale?]
+  (when (allowed? state :resolve)
+    (let [act #(vector :act {:op :resolve :proposal id :decision %})]
+      (el/div {:class "intake-actions"}
+        (button dispatch! "Approve proposal" (act :approved) (or waiting stale?))
+        (button dispatch! "Reject proposal" (act :rejected) waiting)))))
+
+(defn- memory [{:keys [workspace] :as state} dispatch!]
+  (let [{:keys [page basis pending people]} workspace]
+    (el/div {:class "team-stack"}
+      (el/h2 {} "Memory")
+      (el/h3 {} (str "Consultation checklist · revision " basis))
+      (el/p {:class "team-note"} page)
+      (compose state dispatch! :propose)
+      (el/h3 {} (str "Proposed revisions · " (count pending)))
+      (mapv (fn [{:keys [command actor text] from :basis}]
+              (el/div {:class "team-item" :key command}
+                (el/strong {} (str (people actor) " · from " from (when (not= from basis) " · superseded")))
+                (el/p {:class "team-note"} text)
+                (review state dispatch! command (not= from basis))))
+            pending))))
+
+(defn- room [{:keys [workspace waiting] :as state} dispatch!]
+  (let [{:keys [chat enabled generation recent people units]} workspace]
+    (el/div {:class "team-stack"}
+      (el/h2 {} "Team room")
+      (el/p {} (str "Fictional workspace · " units " assessment units remaining"))
+      (el/div {:class "intake-actions"}
+        (nav dispatch! "Open checklist" :memory)
+        (when (allowed? state :access)
+          (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
+                  [:act {:op :access :enabled (not enabled) :basis generation}] waiting)))
+      (compose state dispatch! :post)
+      (el/h3 {} "Conversation · latest 50")
+      (if (seq chat)
+        (mapv (fn [{:keys [author text id]}]
+                (el/div {:key id :class "team-item"}
+                  (el/strong {} author) (el/p {:class "team-note"} text))) (reverse chat))
+        (el/p {} "Start a conversation with your colleague."))
+      (el/h3 {} "Recent team decisions and proposals")
+      (mapv (fn [{:keys [position actor op decision enabled]}]
+              (el/p {:key (str position)}
+                    (str "#" position " · " (people actor) " · "
+                         (case op
+                           :resolve (name decision)
+                           :access (if enabled "restored access" "withdrew access")
+                           :experiment "saved a campaign"
+                           :propose "proposed a checklist"))))
+            (reverse recent)))))
+
+(defn- inbox [{:keys [workspace cases waiting pending] :as state} dispatch!]
+  (let [{:keys [mail experiments]} workspace
+        source (some #(when (= (:case mail) (:case %)) %) cases)
+        {:keys [contact summary]} (:fields mail)]
+    (el/div {:class "team-stack"}
+      (el/h2 {} "Inbox")
+      (el/h3 {} "Consultation request · fictional email")
+      (el/p {} (str contact " · " (:source mail) " · version " (:revision mail)))
+      (el/p {:class "team-note"} summary)
+      (if source
+        (button dispatch! "Open enquiry" [:inspect source] pending)
+        (when (allowed? state :import)
+          (button dispatch! "Assess email" [:act {:op :import}] waiting)))
+      (el/h3 {} "Open work")
+      (nav dispatch! (str "Checklist proposals · " (count (:pending workspace))) :memory)
+      (nav dispatch! (str "Campaign proposals · " (count (remove :review experiments))) :research)
+      (mapv (fn [row]
+              (button dispatch! (str (get-in row [:fields :name] "Enquiry") " · "
+                                     (if (= :review (:status row)) "Review" "Needs details"))
+                      [:inspect row] pending))
+            (filter #(#{:review :clarify} (:status %)) cases)))))
+
+(defn- money [n] (str (when (neg? n) "−") "€" (.toLocaleString (js/Math.round (js/Math.abs n)) "en-CA")))
+
+(defn- campaigns [{:keys [study waiting drafts]} dispatch!]
+  (let [parent (:parent drafts)]
+    (el/div {:class "team-stack"}
+      (el/h2 {} "Kettle & Pine")
+      (el/p {} (str "Recorded warehouse simulation · " (:draws study)
+                    " demand draws. Profit covers four campaign weeks and five carryover weeks. Saving a plan commits no spend."))
+      (nav dispatch! "Review experiments" :research)
+      (when parent (button dispatch! (str "Branching from " parent " · cancel") [:draft :parent nil] waiting))
+      (mapv
+        (fn [{:keys [name plans reference-budget start-backlog reduced-weeks best-budget]}]
+          (el/div {:key name :class "team-stack"}
+            (el/h3 {} (str "Warehouse " name " · " start-backlog " orders waiting · " reduced-weeks " reduced weeks"))
+            (el/p {} (str "Baseline " (money reference-budget) " / week · highest mean profit at " (money best-budget)))
+            (el/div {:class "team-plan"}
+              (el/strong {} "Weekly") (el/strong {} "Mean profit") (el/strong {} "Change") (el/strong {} "P05 – P95 profit"))
+            (mapv (fn [{:keys [budget profit versus-reference]}]
+                    (el/div {:key (str budget) :class "team-plan"}
+                      (button dispatch! (str "Save " (money budget))
+                              [:act (cond-> {:op :experiment :scenario name :budget budget :study-id (:sha256 study)}
+                                      parent (assoc :parent parent))] waiting)
+                      (el/span {} (money (:mean profit)))
+                      (el/span {} (money (:mean versus-reference)))
+                      (el/span {} (str (money (:p05 profit)) " – " (money (:p95 profit))))))
+                  plans)))
+        (:states study)))))
+
+(defn- research [{:keys [workspace waiting] :as state} dispatch!]
+  (el/div {:class "team-stack"}
+    (el/h2 {} "Research")
+    (el/p {} "Saved comparisons retain their original evidence. Review records a recommendation only.")
+    (nav dispatch! "Compare campaigns" :campaigns)
+    (mapv (fn [{:keys [command actor parent scenario budget evidence review study-id position] :as row}]
+            (el/div {:key command :class "team-item"}
+              (el/h3 {} (str "#" position " · " scenario " · " (money budget) " / week"))
+              (el/p {} (str ((:people workspace) actor) " · " command))
+              (when parent (el/p {} (str "Branched from " parent)))
+              (el/p {} (str "Mean profit change " (money (get-in evidence [:versus-reference :mean]))
+                            " vs " (money (:baseline evidence)) " / week · " (:draws evidence) " draws"))
+              (el/details {} (el/summary {} "Recorded evidence")
+                (el/p {} (str "SHA-256 " study-id))
+                (el/p {} (pr-str (:evidence row))))
+              (if review
+                (el/strong {} (str (name (:decision review)) " by " ((:people workspace) (:actor review))))
+                (is.simm.desktop.team/review state dispatch! command false))
+              (el/div {} (button dispatch! "Branch comparison" [:branch command] waiting))))
+          (:experiments workspace))))
+
+(defn view [{:keys [issue waiting working? recovered] :as state} dispatch! perspective]
+  (el/div {:class "team-view tasks-view"}
+    (when (and waiting (not working?))
+      (button dispatch! (if (= :receipt (:op waiting)) "Check interrupted command"
+                            (str "Retry " (name (:op waiting)))) [:act :retry] false))
+    (when recovered
+      (el/p {:role "status"} (if (= :recorded recovered)
+                               "The interrupted command was recorded."
+                               "No receipt found. Review the latest state before submitting.")))
+    (when issue
+      (el/p {:role "alert"} (if waiting "Outcome unknown. Retry to check the original receipt."
+                              (str "Action refused · " (name issue)))))
+    ((case perspective :room room :memory memory :inbox inbox :campaigns campaigns :research research)
+     state dispatch!)))

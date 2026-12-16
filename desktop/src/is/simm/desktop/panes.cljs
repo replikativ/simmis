@@ -1,5 +1,6 @@
 (ns is.simm.desktop.panes
   (:require [clojure.string :as str]
+            [is.simm.desktop.team :as team]
             [is.simm.desktop.enquiries :as q]
             [org.replikativ.spindel.dom.elements :as el]))
 
@@ -58,25 +59,28 @@
         (= :review status)
         (el/div {}
           (el/p {} suggestion)
-          (el/div {:class "intake-actions"}
+          (when (team/allowed? state :decide)
+           (el/div {:class "intake-actions"}
             (button "Approve for follow-up" busy [:send :approved (q/basis state)] dispatch!)
-            (button "Decline" busy [:send :rejected (q/basis state)] dispatch!)))
+            (button "Decline" busy [:send :rejected (q/basis state)] dispatch!))))
         :else (el/p {} "Recorded locally. No message was sent.")))))
 
 (defn- intake [{:keys [draft cases pending sending? error] :as state} dispatch!]
   (let [selected (q/selected state)
+        readonly? (not (team/allowed? state :assess))
         busy (boolean pending)]
     (el/div {:class "intake-view tasks-view"}
       (el/div {:class "tasks-header"}
         (el/h2 {} "Immigration intake")
         (el/div {:class "intake-actions"}
           (button "Refresh" false [:refresh] dispatch!)
-          (button "New enquiry" busy [:edit nil] dispatch!)))
+          (when-not readonly? (button "New enquiry" busy [:edit nil] dispatch!))))
       (el/p {:class "intake-note"} "Local demonstration · Fictional enquiries only · No external delivery")
       (when error
         (el/p {:class "proposal-error" :role "alert"}
           (case error
             :storage "Local storage unavailable. No command sent."
+            (:denied :conflict) "This command was refused. Refresh and review your access."
             :invalid "Check the enquiry fields and try again."
             :stale "The enquiry changed. Review the latest version."
             :paused "Assessment paused. Ask the operator to check the room."
@@ -99,12 +103,12 @@
             (el/p {} "Checked enquiries appear here.")))
         (el/div {:class "intake-editor"}
           (el/h3 {} (if selected "Enquiry details" "New enquiry"))
-          (field draft busy dispatch! :name "Name")
-          (field draft busy dispatch! :contact "Email or phone")
-          (field draft busy dispatch! :summary "Reason for consultation")
+          (field draft (or readonly? busy) dispatch! :name "Name")
+          (field draft (or readonly? busy) dispatch! :contact "Email or phone")
+          (field draft (or readonly? busy) dispatch! :summary "Reason for consultation")
           (el/div {:class "intake-actions"}
-            (button (if selected "Check changes" "Check enquiry")
-                    (or busy (not (q/dirty? state)) (q/stale? state)) [:send :assess (q/basis state)] dispatch!)
+            (when-not readonly? (button (if selected "Check changes" "Check enquiry")
+                    (or busy (not (q/dirty? state)) (q/stale? state)) [:send :assess (q/basis state)] dispatch!))
             (when selected (button (if (q/stale? state) "Use latest revision" "Undo edits")
                                    busy [:edit selected] dispatch!)))
           (when selected (assessment state selected dispatch!))
@@ -117,5 +121,6 @@
   (if (:cases state)
     (case perspective
       :history (history state dispatch!)
-      :intake (intake state dispatch!))
+      :intake (intake state dispatch!)
+      (team/view state dispatch! perspective))
     (el/p {:class "tasks-view"} "Loading enquiries…")))

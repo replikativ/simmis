@@ -5,7 +5,7 @@
 Draft for the replacement. [Component map and acceptance gates](simmis-map.md).
 The [existing architecture](architecture.md) describes the original product.
 This document defines observable behavior for the future desktop, headless
-clients and room programs. It makes no claim that the intake demo implements it.
+clients and room programs. The [rollout checkpoint](rollout.md#local-checkpoint-on-the-collaborative-branch) tracks partial implementation.
 
 ## S1. One organization, many interfaces
 

@@ -81,7 +81,7 @@
     state
     (let [done (dissoc state :pending :sending?)]
       (cond
-        (#{:invalid :stale :paused} (:error result)) (assoc done :error (:error result))
+        (#{:invalid :stale :paused :denied :conflict} (:error result)) (assoc done :error (:error result))
         (and (vector? (:cases result)) (integer? (:position result)))
         (let [next (project done result)
               id (or (:case sent) (:event sent))]

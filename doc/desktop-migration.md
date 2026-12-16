@@ -1,6 +1,6 @@
 # Simmis desktop migration
 
-This page describes the intake prototype. The [replacement specification](simmis-spec.md)
+This page describes the local team prototype. The [replacement specification](simmis-spec.md)
 and [acceptance gates](simmis-map.md) guide the next implementation.
 
 Use the original desktop as an interaction reference. New code runs on the
@@ -32,15 +32,15 @@ renderer. Only functioning perspectives appear in its navigation.
 
 | Area | Available in the new desktop | Next acceptance requirement |
 |---|---|---|
-| Identity | Generated local reviewer, session expiry, sign-out, cancelled requests | Organization membership, revocation while a pane is pinned, media read permissions |
-| Layout | Sidebar, themes, two singleton tabs, pin, split, swap, resize, browser history and saved preferences | Multiple independent rooms, tab healing, keyboard and drag interactions |
-| Reactive data | Intake room notifications, cursor reads and revision-aware edits | Authorized roster, room switching and revoked projections |
-| Commands | Assessment and decision IDs, replay after lost replies, stale review refusal | Shared command lifecycle for document, chat and journal writes |
-| Business applications | Fictional intake queue, review, enquiry history | Shared firm and matter roles, documents, outbound approval and operations |
-| Rooms and agents | Program tests exercise nested coordination, funding and cancellation | Chat and Run panes with streaming, steering, stop, resume and cost details |
-| Knowledge | Existing desktop remains the reference | Documents, Memory, files, backlinks, search and retained sources |
-| Coordination | Room programs and restart tests | Tasks, workflow editing, schedules, notifications and feed |
-| Reviews | Intake decisions only | Ancestry, rejected experiments, nested SMC, interpreter reload/reset, adoption and reconciliation |
+| Identity | Two local identities, withdrawal of pinned views, session expiry and sign-out | Organization membership, delegated identity, media read permissions |
+| Layout | Sidebar, themes, seven singleton tabs, pin, split, swap, resize, browser history and saved preferences | Multiple independent rooms, tab healing, keyboard and drag interactions |
+| Reactive data | Shared team snapshots, intake room notifications, cursor reads and revision-aware edits | Authorized roster, room switching and revoked projections |
+| Commands | Shared desktop and MCP operations, assessment and decision IDs, replay after lost replies, stale review refusal | Shared command lifecycle for document, chat and journal writes |
+| Business applications | Fictional inbox, intake queue, history, recorded campaign comparisons | Shared firm and matter roles, documents, outbound approval and operations |
+| Rooms and agents | Team chat and recent activity, program tests for nested coordination and funding | Run panes with streaming, steering, stop, resume and cost details |
+| Knowledge | Shared checklist with revision review | Documents, multiple pages, files, backlinks, search and retained sources |
+| Coordination | Open work from pending reviews, room programs and restart tests | Tasks, workflow editing, schedules, notifications and feed |
+| Reviews | Intake decisions, checklist proposals, retained campaign branches | Ancestry, rejected experiments, nested SMC, interpreter reload/reset, adoption and reconciliation |
 | Accounting | Execution grants and balances tested on the host | Kontor journal, historical corrections, long ledgers, precision and drilldown |
 | Evaluation | Offline examples and inference contracts | Reviewable scorecards and trajectories, held-out evaluation, separate adoption permissions |
 | Operations | One exclusive local host per fresh profile | Administration, model configuration, retention, backup and audited recovery |
@@ -58,7 +58,7 @@ worker launcher have been removed. The original build has no intake route.
    shared matter data. Test membership changes during load, old replies,
    sign-out, and revocation across restored tabs. Treat an actor change as
    a new session with a fresh projection.
-3. Bring chat and agent Runs through that boundary. Re-evaluate Spindel
+3. Bring multi-room chat and agent Runs through that boundary. Re-evaluate Spindel
    Distributed for multiplexed streams when the roster and chat exercise
    multiple concurrent scopes. Preserve the same command and read contracts.
 4. Port knowledge, workflows, history, accounting and administration in

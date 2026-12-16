@@ -93,10 +93,10 @@ compression and hardware with results. No end-to-end performance claim yet.
 | B2 connection recovery and suspended delivery | Distributed authenticated WebSocket, signal and bidirectional suites plus [receive probe](../formal/probe/simmis/transport.clj) | JVM component checks. Exercise browser teardown and per-session routing next. |
 | B3 delivery, review, accounting and inference | `./scripts/room-contracts.sh simulation programs` | Existing component suites. Still need combined actor/branch checks. |
 | B4 state placement | Run workloads above after implementing a common test adapter. | [JSON sizing](experiment-replay.md) measured. Engine and link performance open. |
-| B5 permission and transport integration | Two authenticated actors, two rooms, shared pin, same-session withdrawal, late packet, renewed membership, revoked media and MCP. | Synthetic sessions and in-process MCP checked. Network, browser and media open. |
-| B6 complete S7 | One fixture drives desktop intents and MCP, reorders replies, interrupts after commit, compares evidence and settlement. Include an isolated simulation branch. | [Inspectable rehearsal](experiment-replay.md) with conversation fork. Full workspace fork and live clients open. |
+| B5 permission and transport integration | Two authenticated actors, two rooms, shared pin, same-session withdrawal, late packet, renewed membership, revoked media and MCP. | [Local Chromium and stdio MCP](desktop-port.md) cover two accounts and pinned withdrawal in one team. Two-room isolation, media and delegation open. |
+| B6 complete S7 | One fixture drives desktop intents and MCP, reorders replies, interrupts after commit, compares evidence and settlement. Include an isolated simulation branch. | [Inspectable rehearsal](experiment-replay.md) with conversation fork. Browser approval recovered via MCP. Full workspace fork and combined settlement open. |
 
-Prioritize B5 and the smallest B4 experiment before implementing the desktop.
+Prioritize B5 and the smallest B4 experiment before expanding the desktop.
 Use S7 as the integration gate. When a counterexample crosses a library
 boundary, reproduce it in that library before changing the abstraction.
 

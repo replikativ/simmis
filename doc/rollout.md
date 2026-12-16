@@ -70,3 +70,33 @@ Broad enterprise rollout, arbitrary bidirectional merges, a visual process
 designer, public peer discovery and unrestricted programmable views. Revisit
 Ansatz when a concrete cross-source freshness or delegation invariant can be
 expressed and checked against a trace from the implementation.
+
+## Local checkpoint on the collaborative branch
+
+Use the [desktop and MCP rehearsal](desktop-port.md) to inspect this checkpoint.
+The original desktop stays available. This branch uses a separate team profile.
+
+| Phase | Evidence in this build | Still open |
+|---|---|---|
+| A | Ownership inventory, staged adoption and source authority contracts | Revalidate the map at every replacement |
+| B | One operation catalog, server-bound identities, authorization on admission and response handoff, intake replay from MCP, ambiguous membership commit fencing | Delegated agent identity, resource-scoped ReBAC and installation changes |
+| C | One room, two users, chat, a shared checklist, open work, pinned withdrawal and fresh login | Multiple rooms, assignment, full Memory, bounded interests, cross-room activity and S7 |
+| D | Pinned fictional email, stable source identity, metered assessment, corrections and review history | Real mail ingestion, document access, editable outgoing drafts and delivery reconciliation |
+| E | Compare recorded warehouse scenarios, inspect uncertainty and save plans without spending | Fresh model runs and a customer-approved dataset |
+| F | Pinned report digest, parent IDs, retained evidence and rejection across restart | Re-executing the model, whole-room branches, nested inference, grader and installation review |
+| G | Isolated profiles, local shutdown and restart tests | Approved directory and scoped source, two-site exercise and operational controls |
+
+**Next checkpoint** is B and C across two rooms. Give a colleague access to
+only one room. Delegate only proposal rights to an agent. Verify identical
+visibility from MCP, pinned tabs, search and the global inbox. Revoke during a
+read, restore membership, then replay the old request. Require fresh admission
+and retain the original receipt. Compare the trace to S2–S4 before expanding
+the connector surface. Use the same test for a second installation later.
+
+**Limits of the current projection.** Intake uses a delta cursor. The team
+journal position only orders team decisions and proposals. Chat is a tail of
+up to 50 messages. Balance is a separate current read. The host sends these
+together on invalidation without promising a shared atomic cut. A full
+observation includes the small study fixture. The history, proposals and
+saved studies still assume a small fixture. Add bounded, separately versioned
+interests before pointing this surface at a large or partially shared store.

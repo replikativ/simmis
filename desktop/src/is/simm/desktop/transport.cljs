@@ -25,12 +25,13 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    old (get (first (swap-vals! requests assoc path abort)) path)]
+                    key (if (= path "/command") abort path)
+                    old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (post! token path data abort)
                        (fn [response]
-                         (when (identical? abort (get @requests path))
-                           (swap! requests dissoc path)
+                         (when (identical? abort (get @requests key))
+                           (swap! requests dissoc key)
                            (if (and token (= :signed-out (:error response)))
                              (do (clear!) (on-expired!))
                              (reply! response)))))))
