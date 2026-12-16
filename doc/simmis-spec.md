@@ -1,5 +1,7 @@
 # Simmis collaborative system specification
 
+[Delivery agenda](rollout.md) · [Component map](simmis-map.md)
+
 Draft for the replacement. [Component map and acceptance gates](simmis-map.md).
 The [existing architecture](architecture.md) describes the original product.
 This document defines observable behavior for the future desktop, headless
@@ -213,3 +215,47 @@ Revoke a reader during a pinned reload, deliver old packets after regrant, and
 verify fresh access only. Fork the same case for a benchmark, modify the policy
 and scene, and reject the result. Live state and external dispatch are unchanged,
 experiment costs and rejected ancestry remain inspectable by authorized actors.
+
+## S8. External sources, federation and staged adoption
+
+[Rollout and acceptance agenda](rollout.md) defines the order of delivery.
+
+Every external binding identifies the owning organization, connector instance,
+upstream tenant, stable resource ID, revision, purpose and mode. A mirror
+records its source checkpoint, policy generation and last successful coverage.
+A path or email address is a label. A regrant creates a new generation.
+The host chooses a mode per resource.
+
+* **Reference** fetches on demand under current rights.
+* **Mirror** reconciles server-side copies and tombstones. Only the source
+  advances its canonical revision. Local interpretation is a separate artifact.
+* **Bidirectional** records an explicit proposed change and expected upstream
+  basis. Concurrent change requires reconciliation. Writeback is an S4 effect.
+* **Migration** transfers ownership only after an audited cutover with a final
+  source checkpoint and an explicit plan for in-flight commands.
+
+One sync owner advances a checkpoint only after durable application. Replays
+of the same source identity and revision cannot repeat business work. On a
+gap, rebuild a bounded snapshot before claiming completeness. Never treat
+omission in a partial response as deletion. Withdraw stale or unprovable
+source rights from reads, search, summaries, prompt assembly, cached panes,
+experiments and exports. Retention of restricted evidence conveys no read grant.
+Keep simulation inputs pinned while enforcing current access to those inputs.
+
+A peer installation can offer a service, an online resource or a separately
+approved replica. Identify both organizations and the delegated actor. Each
+host enforces its own policy, budget and receipt. Discovery, connection,
+participation and replica possession confer no additional permissions.
+A copy grant must cover the entire disclosed partition and history. Its
+withdrawal stops future transfers. Do not promise recall of data already sent.
+
+## S9. Applications and evidence
+
+Use the same S1 operations for legal intake, marketing decisions and research.
+Each application supplies domain rules and projections. Record whether evidence
+is observed, inferred, simulated or imported. Separate model uncertainty from
+a host's spending limit. A recommendation, human decision, live dispatch and
+a confirmed destination result are distinct events. A simulator cannot acquire
+live dispatch rights through an application version or inherited room state.
+A recorded study can be inspected without rerunning it. A new run records its
+own input cut, model and program revisions, parameters, resource use and lineage.

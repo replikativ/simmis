@@ -99,3 +99,14 @@ compression and hardware with results. No end-to-end performance claim yet.
 Prioritize B5 and the smallest B4 experiment before implementing the desktop.
 Use S7 as the integration gate. When a counterexample crosses a library
 boundary, reproduce it in that library before changing the abstraction.
+
+## Integration owners for the [rollout](rollout.md)
+
+| Responsibility | Reuse and boundary | Next evidence |
+|---|---|---|
+| Identity and policy | Original [access](../src/is/simm/model/access.clj) and authorized operation table supply semantics. Keep one Simmis policy gate for UI, MCP and agents. Directory adapters contribute relations. | Withdraw a group without disconnecting and refuse a late receipt. |
+| Mail and documents | One Briefkasten sync owner per account. Dvergr intake reads local messages. Reuse [account grants](../src/is/simm/model/mail_accounts.clj) and [GitHub Memory](github-memory.md) provenance. | Begin with synthetic mail. Verify duplicate ingestion, source withdrawal and changed upstream basis before live use. |
+| Transport | Kabel sessions and Spindel Distributed 555a51c support bounded page RPC. A follow reader polls empty pages. Prefer one invalidation channel per session. Netz is optional for peer discovery and repair. | Check rights again after suspended reads. Authorize full partition replication separately. |
+| Storage | Datahike owns facts and Geschichte revisions. A server command owns writes. Async reads help inside a fully authorized partition. A small result can still fetch unrelated leaf data. | Preserve B4 and B5. No browser transactor dependency. |
+| Intelligence | Dvergr executes room programs and owns grants. Foerster Marketing and Raster supply model outputs. Simmis owns projections, decision records and visibility. | Show the same source and outcome in the task, room, desktop and MCP. |
+| Federation | Each installation owns local policy and receipts. A peer can expose a service without a database replica. | Exchange a synthetic translation request and selected document revision, then withdraw access. |
