@@ -47,8 +47,7 @@
     (require! false :invalid)))
 
 (defn- apply-command! [desk actor {:keys [op case revision event fields decision] :as command}]
-  (let [id (when case (identifier case))
-        prior (get-in @(:view desk) [:cases id])]
+  (let [id (when case (identifier case))]
     (condp = op
       :list (view desk (:after command))
       :decide
@@ -64,12 +63,11 @@
       (let [eid (identifier event)
             target (or id eid)
             input (assoc (into {} (remove (comp str/blank? val) fields)) :id eid)]
-        (require! (or (and (nil? id) (nil? revision))
-                      (= eid (:revision prior))
-                      (and prior (= revision (str (:revision prior))))) :stale)
         (require! (not (process/stopped? desk)) :paused)
-        (process/submit! desk target input)
-        ;; Preserve the fast demo response. Delivery outlives the RPC.
+        (process/submit! desk target input
+                         {:actor actor :target id :basis (when revision (identifier revision))})
+        ;; A retry can arrive while its earlier delivery is still pending.
+        ;; The wait returns immediately for superseded or settled revisions.
         (process/await-revision! desk target eid 5000)
         (view desk nil))
       (require! false :invalid))))

@@ -62,7 +62,8 @@
                   :handler stub :authorized? (constantly false)}
             seed! (fn [options]
                     (let [desk (process/open! options)]
-                      (try (process/submit! desk id {:id id :name "Example"})
+                      (try (process/submit! desk id {:id id :name "Example"}
+                                            {:actor actor :target nil :basis nil})
                            (finally (process/close! desk)))))
             workflow (adapter/workflow-id actor)
             foreign (random-uuid)

@@ -2,6 +2,8 @@
   (:require [clojure.test :as t :refer [deftest is]]
             [dvergr.resource :as r]
             [is.simm.desktop.intake :as adapter]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.rooms.journal :as journal]
             [is.simm.desktop.ledger :as ledger]
             [is.simm.intake.host :as host]
             [is.simm.intake.process :as process]
@@ -31,6 +33,8 @@
             (is (= [:contact] (get-in first-pass [:cases 0 :missing])))
             (is (= first-pass (send! request))))
           (is (= :review (get-in (send! edit) [:cases 0 :status])))
+          (is (= revision (get-in (send! request) [:cases 0 :revision])))
+          (is (thrown? Exception (send! (assoc edit :revision revision))))
           (is (thrown? Exception (send! (assoc decision :revision id))))
           (is (thrown? Exception (send! (assoc edit :event (str (random-uuid))))))
           (is (thrown? Exception (adapter/execute! desk (random-uuid) decision)))
@@ -109,6 +113,32 @@
           (is (= {host/unit 499M} (r/run-balance control run)))))
       (finally
         (doseq [file (reverse (file-seq root))] (clojure.java.io/delete-file file true))))))
+
+(deftest withdrawal-after-lost-acknowledgement
+  (fixture/funded! {host/unit 1M}
+    (fn [control run]
+      (let [owner (str (random-uuid))
+            peer (str (random-uuid))
+            open #(ops/with-workspace control run owner {owner "Owner" peer "Colleague"}
+                                      nil (constantly nil) %)
+            args {:basis 0 :command (str (random-uuid)) :enabled false}
+            append! journal/append!]
+        (open
+          (fn [workspace]
+            (is (= :denied (:error (ops/invoke! workspace peer :access args))))
+            (is (= :invalid (:error (ops/invoke! workspace peer :workspace {:actor owner}))))
+            (with-redefs [journal/append! (fn [desk row]
+                                            (append! desk row)
+                                            (throw (ex-info "lost reply" {})))]
+              (is (= :unavailable (:error (ops/invoke! workspace owner :access args)))))
+            (doseq [actor [peer owner]]
+              (is (not (ops/can? workspace actor :read)))
+              (is (= :denied (:error (ops/invoke! workspace actor :workspace {})))))))
+        (open
+          (fn [workspace]
+            (is (not (ops/can? workspace peer :read)))
+            (is (= 1 (get-in (ops/invoke! workspace owner :access args) [:receipt :position])))
+            (is (= :conflict (:error (ops/invoke! workspace owner :access (assoc args :enabled true)))))))))))
 
 (defn -main []
   (System/exit (if (t/successful? (t/run-tests 'is.simm.desktop.intake-test)) 0 1)))

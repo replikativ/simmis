@@ -18,6 +18,9 @@
 
 (def initial {:position 0 :cursor 0 :cases {} :seen {} :pending clojure.lang.PersistentQueue/EMPTY})
 
+(defn- fingerprint [case-id request context]
+  (hasch/uuid (cond-> [case-id request] context (conj context))))
+
 (defn- advance [state {:keys [position op case-id id request draft actor decision] :as event}]
   (check (= position (inc (:position state))) ::gap)
   ;; Keep only compact revision metadata. A single signal publication gives
@@ -30,7 +33,7 @@
     (case op
       :open (assoc state :origin (:origin event))
       :submit (-> state
-                  (assoc-in [:seen id] (hasch/uuid [case-id request]))
+                  (assoc-in [:seen id] (fingerprint case-id request (:context event)))
                   (update :pending conj event)
                   (assoc-in path {:revision id :status :pending :request request}))
       (:result :abandon)
@@ -102,19 +105,26 @@
     (log/claim! conn workflow {:origin origin :model model} replace
                 #(build! (assoc opts :ticket %) source origin))))
 
-(defn submit! [{:keys [state] :as desk} case-id request]
-  (let [id (:id request)]
-    (check (and (uuid? case-id) (uuid? id) (map? request)
-                (every? #{:id :name :contact :summary} (keys request))
-                (every? #(and (string? %) (not (str/blank? %))) (vals (dissoc request :id))))
-           ::invalid-input)
-    (locking state
-      (delivery/ensure-open! (:delivery desk))
-      (if-let [prior (get-in @state [:seen id])]
-        (do (check (= prior (hasch/uuid [case-id request])) ::conflict) (log/acknowledge-duplicate! desk))
-        (do (record! desk {:op :submit :case-id case-id :id id :request request})
-            (delivery/wake! (:delivery desk))
-            :accepted)))))
+(defn submit!
+  ([desk case-id request] (submit! desk case-id request nil))
+  ([{:keys [state] :as desk} case-id request context]
+     (let [id (:id request)]
+       (check (and (uuid? case-id) (uuid? id) (map? request)
+                   (every? #{:id :name :contact :summary} (keys request))
+                   (every? #(and (string? %) (not (str/blank? %))) (vals (dissoc request :id))))
+              ::invalid-input)
+       (locking state
+         (delivery/ensure-open! (:delivery desk))
+         (if-let [prior (get-in @state [:seen id])]
+           (do (check (= prior (fingerprint case-id request context)) ::conflict) (log/acknowledge-duplicate! desk))
+           (do (when context
+                 (let [current (get-in @state [:cases case-id :revision])]
+                   (check (and (= current (:basis context))
+                               (= (some? current) (some? (:target context)))) ::stale)))
+               (record! desk (cond-> {:op :submit :case-id case-id :id id :request request}
+                               context (assoc :context context)))
+               (delivery/wake! (:delivery desk))
+               :accepted))))))
 
 (defn decide!
   "Return the original journal receipt on an authorized retry, even if a
