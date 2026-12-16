@@ -28,6 +28,20 @@ without committing to a one-for-one port.
 | proposals, retained_source, history_subway, timelines | S5 review and history. Preserve graph, evidence and contextual cuts. Defer permanent global timeline. | Changed source or target refuses adoption. Rejected child remains discoverable after fork cleanup. |
 | attempt_board, benchmark_result, leaderboard, sandbox_panel | S5–6 scenario lab and programmable panes. | Reproduce a scored attempt, inspect variants, isolate compute and egress, compare held-out results. |
 
+### Behaviors outside the view inventory
+
+Counting the view files misses nested components and session-owned resources.
+Treat these as acceptance cases for S2, S3 and S6. The single-room prototype
+has yet to pass them. Media implementation can follow the core workspace.
+
+| Reference | Replacement exercise |
+|---|---|
+| [Navigation](../src/is/simm/uis/web/desktop/views/nav.cljc), [tab healing](../src/is/simm/uis/web/desktop/tab_heal.cljc), [columns](../src/is/simm/uis/web/desktop/views/columns.cljc) | Open two rooms and duplicate a page beside a thread. Move, pin, deep link and restore them in either roster arrival order. Test a context panel for members and pins, backlinks and outline, or filters. Withdrawing one room leaves the others usable. |
+| [Message renderer](../src/is/simm/uis/web/desktop/views/chat.cljc), [composer](../src/is/simm/uis/web/desktop/chat_tiptap_input.cljs), [host calls](../src/is/simm/uis/web/desktop/chat_remote.cljc) | The old composer, optimistic list and fork controls also live in columns. Reconcile a local send with the canonical Dvergr message. Preserve unread position, follow a thread, jump to a linked page revision and inspect a run. Reading a transcript cannot settle business work. |
+| [Memory targets](../src/is/simm/uis/web/desktop/memory_owner.cljc), [drafts](../src/is/simm/uis/web/desktop/memory_edit_owners.cljc), [saved views](../src/is/simm/uis/web/desktop/memory_saved_views.cljc) | Open one document twice, edit independently and rename it. Preserve drafts across a competing write, recheck the target on save, and render the same properties in a saved table and an application form. |
+| [Jitsi call hosts](../src/is/simm/uis/web/desktop/views/columns.cljc), [meeting authorization](../src/is/simm/runtimes/auth_config.clj) | Preserve one connected call through tab changes and column moves. Verify explicit leave, fresh authorization on rejoin and withdrawal during a call. No automatic rejoin from layout restore. |
+| [Capture](../src/is/simm/uis/web/desktop/screen_share.cljs), [grants](../src/is/simm/model/screen_grants.clj), [intake](../src/is/simm/runtimes/screen_intake.clj), [recordings](../src/is/simm/runtimes/screen_recording.clj) | Share one source with two rooms. Revoke one while processing a frame, expire the other by losing its heartbeat, verify stop and test private replay and deletion independently. Require explicit recording opt-in in the replacement. |
+
 ### Reuse below the views
 
 | Existing implementation | Keep and validate | Replace or retire |
@@ -65,11 +79,29 @@ session channel with disposable logical interests first. Avoid a shared
 broadcast of protected data. If release cannot be bounded, implement and test
 owned subscription release in Spindel Distributed before depending on it.
 
-The Datahike branches at 3af8d498 and a54341ee distinguish warm synchronous
-reads from asynchronous storage and thread options through index operations.
-They do not settle query planning, authorization granularity or wire costs.
-Compare three implementations against identical fixtures before choosing a
-default for large Memory collections.
+[Datahike #1285](https://github.com/replikativ/datahike/pull/1285) landed
+experimental embedded CLJS suspendable reads. Use `:sync? false` on the
+request map for q, pull or pull-many. A cold read suspends outside the render
+path. This capability alone provides neither pagination nor authorization.
+
+For B4, use one Spindel interest per distinct authorized target and window.
+Read a chat tail and a page tree at explicit heads. Page older messages by a
+stable ordered key with a tie breaker. Insert new messages while paging and
+check for omissions, duplicates and scroll jumps. Compare the same results
+through the three placements below. Keep domain writes on the server.
+
+Try Konserve tiered storage with IndexedDB in front of an authorized read
+backend, `:frontend-first` reads and `:frontend-only` cache writes. Treat
+mutable heads and membership as supervised inputs. Fetch immutable pages
+by version. Test a cold miss, head advance, eviction, reconnect and revocation
+during a fill. A late fill must never repopulate the withdrawn active cache.
+Key caches by organization, subject, partition and grant generation. Purge
+retired data. Previously disclosed bytes cannot be recalled.
+
+Allow eager konserve-sync only for a small, wholly readable partition including
+its reachable history and indexes. Warm the same cache when feasible. No raw
+store access for a mixed-permission partition, even behind a filtered query.
+Use server windows there. Compare these placements before choosing defaults.
 
 | Candidate | Best case | Reject when |
 |---|---|---|

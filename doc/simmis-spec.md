@@ -192,6 +192,31 @@ on close or withdrawal. No per-frame RPC. Headless execution and evaluation
 must share the same domain transitions as interactive use. A privileged action
 must remain independently inspectable through trusted host UI or MCP.
 
+### Workspace composition and media
+
+A pane has its own instance ID and a typed destination identifying the
+organization, room, resource and optional branch or revision. Two panes may
+show the same destination. Share authorized reads at the same basis while
+keeping selections, scroll anchors, edit buffers and focus local to the pane.
+A room can offer conversation, Memory, calls and installed applications.
+A business perspective can combine authorized references from several rooms.
+Opening a reference must preserve its target and source context. Restore saved
+destinations only after reconciliation with current membership.
+
+A mounted pane, a live call, a screen capture and a recording have distinct
+lifetimes. A human explicitly joins a meeting. Changing tabs or moving columns
+must preserve the call and keep a visible indicator and leave control. Restoring
+a layout cannot rejoin a meeting, activate a microphone or start a capture.
+A meeting grant conveys no permission to let agents observe the screen.
+
+The capture belongs to the person. Each room needs its own revocable,
+expiring grant. Show the active audiences and a global stop control. Losing one
+grant stops delivery to that room, including queued frames and derived
+descriptions. Stop capture after the final grant closes. Recording requires
+a separate visible choice and owner-scoped replay, retention and deletion.
+Closing, signing out and losing permission must dispose the corresponding
+resources. Test provider-side removal separately from hiding local controls.
+
 ### Human inspection
 
 Every experiment must have a human-readable account from the same evidence
