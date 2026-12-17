@@ -128,6 +128,7 @@
         edited (assoc-in pending [:editors p :draft :text] "A")
         result (session/finish-command edited cmd {:receipt {:revision "v2"}} false)]
     (is (= :save-file (:op cmd)))
+    (is (true? (:inline (save (assoc-in q [:editors p :draft :region] {:start 0 :end 1})))))
     (is (nil? (save (assoc q :waiting {:op :post}))))
     (is (nil? (save (assoc-in q [:editors p :draft :id] 2))))
     (is (= ["A" "B" "v2"] ((juxt :text :saved :basis) (get-in result [:editors p :draft]))))))
@@ -148,3 +149,18 @@
     (is (= "pinned" (:revision (:files (data state)))))
     (is (nil? (:files (data (assoc-in state [:enquiries :directory 0 :memories 0 :generation] 4)))))
     (is (empty? (:browsers (session/interests (assoc-in state [:enquiries :directory] [])))))))
+
+(deftest block-selection-does-not-replace-the-page-or-reuse-another-form
+  (let [pane (layout/attachment "owned" {:id "m" :generation 1})
+        base {:path "note.md" :memory "m" :generation 1}
+        state {:status :online :layout (layout/step (layout/initial) [:open pane])
+               :enquiries {:editors {pane {:path "note.md" :block {:id "second"}}}
+                           :browsers {(layout/route pane)
+                                      {:request (assoc base :block-id "first")
+                                       :data {:document {:text "same page"} :block-model {:record {:id "first"}}}}}}}
+        files #(get-in (session/render-items nil %) [0 :data :files])]
+    (is (= {:document {:text "same page"} :refreshing? true} (files state)))
+    (is (nil? (files (assoc-in state [:enquiries :editors pane :path] "other.md"))))
+    (is (nil? (files (assoc-in state [:enquiries :editors pane :revision] "older"))))
+    (is (= {:op :file-receipt :memory "m" :generation 1 :command "cmd"}
+           (session/interrupted (assoc base :op :edit-block :command "cmd" :text "private"))))))

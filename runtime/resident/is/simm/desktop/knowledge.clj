@@ -125,8 +125,8 @@
        (map #(str (:kg/target %) (when-let [fragment (:kg/fragment %)] (str "#" fragment))))
        distinct vec))
 
-(defn- replacement [db path rows]
-  (let [prior (into {} (map (juxt :kg/id identity)) (by db :kg/file path))
+(defn- replacement [db paths rows]
+  (let [prior (into {} (map (juxt :kg/id identity)) (mapcat #(by db :kg/file %) paths))
         wanted (set (map :kg/id rows))]
     (check (= (count rows) (count wanted)) :conflict)
     (doseq [{id :kg/id :as row} rows]
@@ -149,17 +149,23 @@
                [row])))
           rows)))
 
-(defn changes [db path text content]
-  (if (markdown? path)
-    (replacement db path (project (:geschichte.repo/id (query/repository db)) path text content))
-    ;; Exact non-Markdown paths shadow extensionless wiki links too.
-    (when-not (d/entity db [:kg/asset path]) [{:kg/asset path}])))
+(defn changes [db documents]
+  ;; Check ownership over all affected pages. A moved group keeps its
+  ;; entity, while an ID outside this set is still a conflict.
+  (let [repository (:geschichte.repo/id (query/repository db))
+        pages (filterv (comp markdown? key) documents)
+        rows (mapcat (fn [[path [text content]]] (project repository path text content)) pages)]
+    (into (replacement db (map key pages) rows)
+          ;; Exact non-Markdown paths shadow extensionless wiki links too.
+          (for [p (keys documents)
+                :when (and (not (markdown? p)) (not (d/entity db [:kg/asset p])))]
+            {:kg/asset p}))))
 
 (defn at [db revision]
   (when-let [cut (first (d/datoms db :avet :kg/cut revision))]
     (d/as-of db (:tx cut))))
 
-(defn- resolve-id [db id]
+(defn resolve-id [db id]
   (let [e (d/entity db [:kg/id id])]
     (when (:kg/explicit e) e)))
 

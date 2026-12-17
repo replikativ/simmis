@@ -471,3 +471,17 @@
 .cell-receipt { display:inline-block; vertical-align:middle; font-size:12px; color:var(--mono-text-secondary); margin-inline-start:10px; }
 .cell-receipt summary { cursor:pointer; }
 .cell-receipt[open] { display:block; margin:6px 0; }
+.note-section { position: relative; scroll-margin: 4rem; }
+.note-section.chosen, .note-section[data-jump] { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.room-desktop .note-section .block-handle {
+  position: absolute; inset: 0 auto auto -24px; width: 23px; height: 28px;
+  padding: 0; border: 0; font-size: 13px; opacity: 0; color: var(--mono-text-secondary);
+}
+.room-desktop .note-section:hover .block-handle, .room-desktop .note-section:focus-within .block-handle,
+.room-desktop .note-section.chosen .block-handle { opacity: 1; }
+@media (hover: none) { .room-desktop .note-section .block-handle { opacity: .65; } }
+.block-panel { padding-bottom: 12px; border-bottom: 1px solid var(--mono-border); }
+.block-panel input, .block-panel select { max-width: 100%; }
+.block-panel summary { cursor: pointer; }
+.context-body .notebook { margin: 0; padding: 0; border: 0; min-width: 0; }
+.context-body .notebook pre { white-space: pre-wrap; }

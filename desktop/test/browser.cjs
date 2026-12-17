@@ -132,6 +132,7 @@ async function notebook(p,restored,open) {
   assert.equal(stale.error,'stale');
   assert.equal(mcp([['knowledge',{...ref,path}]])[0].error,'denied');
   await p.getByRole('button',{name:'Done',exact:true}).click();
+  const context=p.getByRole("button",{name:"Document context"}); if(await context.getAttribute("aria-expanded")!=="true") await context.click();
   await p.getByText('Personal REPL',{exact:true}).click();
   await p.evaluate(()=>{
     const selectors=['.document-title h1','.notebook-page','.saved-cell','.saved-cell .cm-content','.notebook details','.notebook .cm-content'];
@@ -212,6 +213,62 @@ async function notebook(p,restored,open) {
   assert.equal(mcp([['files',{...ref,path:multi}]],true)[0].document.text,expected);
   console.log('Direct code and prose editing, wiki navigation and draft restoration passed');
 
+}
+
+async function blocks(p,ref) {
+  const call=(op,args)=>mcp([[op,{...ref,...args}]],true)[0];
+  const read=path=>call('files',{path});
+  const write=(op,args)=>{
+    const result=call(op,{basis:call('files',{}).head, command:require('crypto').randomUUID(),...args});
+    assert.ok(result.receipt,JSON.stringify(result));
+  };
+  const path='Blocks/Method.md', dest='Blocks/Results.md';
+  const prefix='---\ntag: example # preserved\n---\n# Method\n\n';
+  const text=prefix+'Measure carefully.\n\nOther text.';
+  write('save-file',{path,text});
+  write('save-file',{path:dest,text:'# Results\n\nTarget.'});
+  if (!call('files',{}).files.some(f=>f.path==='Schema/managed.edn'))
+    write('install-crm',{path:'Schema/managed.edn'});
+  const go=file=>p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(file));
+  await go(path);
+  const button=name=>p.getByRole('button',{name,exact:true}).first();
+  const hit=name=>button(name).click();
+  const note=p.locator('.notebook-page');
+  await p.getByRole('heading',{name:'Method',exact:true}).waitFor();
+  assert.doesNotMatch(await note.innerText(),/tag: example/);
+  await hit('Block actions');await hit('Make block');
+  await button('Block details').waitFor();
+  const id=read(path).document.sections.flatMap(s=>s.groups)[0];assert.ok(id);
+  assert.equal(call('edit-block',{path,kind:'promote',position:0,basis:'empty',command:require('crypto').randomUUID()}).error,'stale');
+  assert.doesNotMatch(await note.innerText(),/simmis:block/);
+  await p.getByText('Measure carefully.',{exact:true}).click();
+  const inline=note.locator('.cm-content');
+  await inline.press('Control+End');await p.keyboard.insertText(' Yes.');
+  assert.doesNotMatch(await inline.innerText(),/simmis:|Other text/);
+  await hit('Save file');await hit('Done');
+  const source=read(path).document.text;
+  assert.ok(source.startsWith(prefix));assert.ok(source.includes(id));assert.ok(source.includes('carefully. Yes.'));
+  await hit('Block details');
+  await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
+  await hit('Copy block reference');
+  await p.waitForFunction(async id=>(await navigator.clipboard.readText())==='[[#^'+id+'|block]]',id);
+  await hit('Add block properties');
+  await hit('Customer');
+  await p.getByLabel('Party · Name',{exact:false}).fill('Demo customer');
+  await hit('Save properties');
+  await p.locator('.block-panel').waitFor({state:'hidden'});
+  await hit('Block details');
+  await button('Edit block properties').waitFor();
+  await p.locator('.block-panel').getByText('Move block',{exact:true}).click();
+  await p.getByLabel('Destination file').fill(dest);await hit('Move here');
+  await p.locator('.block-panel').waitFor({state:'hidden'});
+  assert.ok(read(dest).document.text.includes(id));assert.ok(!read(path).document.text.includes(id));
+  write('save-file',{path:'Blocks/Link.md',text:'Read [[#^'+id+'|the method]].'});
+  await go('Blocks/Link.md');await hit('the method');
+  await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
+  await hit('Block details');await hit('Edit block properties');
+  assert.equal(await p.getByLabel('Party · Name',{exact:false}).inputValue(),'Demo customer');
+  console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
 }
 
 async function collaboration(page, restored) {
@@ -805,6 +862,7 @@ async function team(context, page, button, restored) {
     await collaboration(page, process.argv.includes('--restore'));
     await notebook(page, process.argv.includes('--restore'), open);
     if (process.argv.includes('--restore')) await transcript(page);
+    else await blocks(page,{room:'studio',memory:'studio',generation:2});
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

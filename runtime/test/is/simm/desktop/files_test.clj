@@ -3,6 +3,10 @@
             [clojure.test :refer [deftest is]]
             [geschichte.repo :as repo]
             [is.simm.documents.markdown :as markdown]
+            [is.simm.desktop.block-editor :as block]
+            [is.simm.desktop.collections :as coll]
+            [is.simm.desktop.outline :as outline]
+            [jsonista.core :as json]
             [is.simm.desktop.files :as files])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -47,7 +51,9 @@
              (let [current (get-in (linked update) [:receipt :revision])]
                (is (not= revision current))
                (is (= [current revision] (mapv :revision (:history (files/history c)))))
-               (is (= {:revision revision :path path :text text :links ["Home" "Review#Status"]}
+               (is (= {:revision revision :path path :text text :body-from 0 :sections [{:from 0 :to 9 :kind :Heading :groups []}
+                                                 {:from 11 :to 56 :kind :Paragraph :groups []}]
+                       :links ["Home" "Review#Status"]}
                       (files/document c {:revision revision :path path})))
                (is (= "Edited" (:text (files/document c {:path path}))))
                (is (= [path] (mapv :path (:files (files/tree c revision)))))
@@ -242,3 +248,83 @@
            (is (empty? (:incoming (inspect "Note.md.md"))))
            (is (empty? (:incoming (inspect "Code.txt.md"))))
            (is (= #{"First.md" "Second.md"} (set (files/backlinks c (files/head c) "Note.md"))))))))))
+
+(deftest structural-edits
+  (rehearsal
+   (fn [root]
+     (files/with-store root "studio"
+       (fn [c]
+         (let [head #(files/head c)
+               read! #(files/document c {:path %})
+               write! #(files/save! c "editor" (edit (head) %1 %2))
+               command #(merge {:command (id) :basis (head) :path "A.md" :op :edit-block} %)
+               apply! #(block/write! c "editor" %)
+               prefix "\uFEFF---\r\ntag: example # preserve\r\n---\r\n# Title 🎨\r\n\r\n"
+               original (str prefix "Prose.\r\n\r\nOther.\r\n")
+               _ (write! "A.md" original)
+               _ (write! "B.md" "# Destination\n")
+               promote (command {:kind "promote" :position (count prefix)})
+               receipt (apply! promote)
+               doc (read! "A.md")
+               group (first (mapcat :groups (:sections doc)))
+               group-at #(get-in (files/knowledge c (merge {:identity group} %)) [:root :file])]
+           (is group)
+           (is (= receipt (apply! promote)))
+           (is (= "A.md" (group-at {})))
+           (is (.startsWith (:text doc) prefix))
+           (is (not (.contains (pr-str (:sections doc)) "simmis:")))
+           (is (thrown? Exception (outline/check-inline! (:text doc) (str "```\n" (:text doc)))))
+           (is (= :invalid (result #(files/save! c "editor" (assoc (edit (head) "A.md" original) :inline true)))))
+           (is (= :stale (result #(apply! (assoc promote :command (id))))))
+           (coll/write! c "editor" (command {:op :install-crm :path "Schema/managed.edn"}))
+           (let [model #(:block-model (block/browse c {:path % :block-id group}))
+                 field (some #(when (= "party" (:role %)) (:id %)) (:fields (model "A.md")))
+                 payload #(json/write-value-as-string {:roles ["customer"] :body "" :values %})
+                 props #(command {:kind "properties" :identity group :text (payload %)})]
+             (is (thrown? Exception (apply! (props {}))))
+             (is (:receipt (apply! (props {field "Ada"}))))
+             (is (.contains (:text (read! "A.md")) "tag: example # preserve\r\n"))
+             (is (= {field "Ada"} (get-in (model "A.md") [:record :values])))
+             (is (nil? (:block-model (block/browse c {:path "A.md" :block-id group :revision (head)}))))
+             (is (:receipt (apply! (props {field "Lin"}))))
+             (write! "Link.md" (str "[[A#^" group "|example]]"))
+             (let [prior (head)
+                   move (command {:kind "move" :identity group :destination "B.md"})
+                   history (count (:history (files/history c)))]
+               (is (= :missing (result #(apply! (assoc move :destination "Missing.md")))))
+               (is (= prior (head)))
+               (is (= (apply! move) (apply! move)))
+               (is (= (inc history) (count (:history (files/history c)))))
+               (is (= "A.md" (group-at {:revision prior})))
+               (is (= "B.md" (group-at {})))
+               (is (= "B.md" (get-in (files/browse c {:path "Link.md"}) [:document :anchors group])))
+               (is (not (.contains (:text (read! "A.md")) group)))
+               (is (.contains (:text (read! "B.md")) "Prose."))
+               (is (= {field "Lin"} (get-in (model "B.md") [:record :values])))
+               (is (= :conflict (result #(apply! (assoc move :destination "A.md")))))))))))))
+
+(deftest hidden-boundaries-and-nested-transfers
+  (let [outer (random-uuid) inner (random-uuid)
+        group (fn [id s] (str "<!-- simmis:block " id " -->\n\n" s "\n\n<!-- /simmis:block -->\n"))
+        content (group outer (str "Parent\n\n" (group inner "Child")))
+        prefix (str "---\nname: 🪶 # keep\nsimmis:\n  version: 1\n  blocks:\n    " inner
+                    ":\n      values: {stage: review}\ntags: [notes]\n---\n")
+        src (outline/parse (str prefix content))
+        moved (outline/transfer {"a" src "b" (outline/parse "# Target\n")} "a" outer "b" nil)
+        target (outline/parse (moved "b"))
+        example (str content "---\nsimmis-id: " (id) "\n---\n# Heading")]
+    (is (= [(str outer) (str inner)] (:groups (last (outline/sections target)))))
+    (is (= (:scopes src) (:scopes target)))
+    (is (.contains (moved "a") "name: 🪶 # keep"))
+    (is (.contains (moved "a") "tags: [notes]"))
+    (is (empty? (:scopes (outline/parse (moved "a")))))
+    (is (thrown? Exception (outline/transfer {"a" (outline/parse example) "b" (outline/parse "")}
+                                              "a" outer "b" nil)))
+    (is (thrown? Exception (outline/transfer {"a" src} "a" outer "a" inner)))
+    (is (thrown? Exception (outline/check-inline! content (str "```\n" content))))
+    (is (= :FencedCodeBlock (:kind (first (outline/sections (outline/parse (str "```\n" content "```")))))))
+    (let [target-id (random-uuid)
+          second-block (group target-id "Second")
+          source (outline/parse (str second-block "\n" content))
+          reordered (outline/transfer {"a" source} "a" outer "a" target-id)]
+      (is (= [outer inner target-id] (mapv :id (:groups (outline/parse (reordered "a")))))))))

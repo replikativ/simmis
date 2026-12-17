@@ -7,27 +7,21 @@
             [dvergr.room.ownership :as own]
             [dvergr.sandbox :as sandbox]
             [hasch.core :as hasch]
-            [sci.core :as sci])
-  (:import [com.vladsch.flexmark.parser Parser]
-           [com.vladsch.flexmark.ast FencedCodeBlock]))
+            [is.simm.documents.markdown :as md]
+            [sci.core :as sci]))
 
-(def ^:private parser (delay (.build (Parser/builder))))
-
-(defn units [path text]
-  (let [unit (fn [offset code]
-               {:offset offset :id (str (hasch/uuid [path offset code])) :code code})]
-    (cond
-      (re-find #"(?i)\.(clj|cljc|bb)$" path) [(unit 0 text)]
-      (re-find #"(?i)\.(md|markdown)$" path)
-      (into [] (keep (fn [node]
-                       (when (and (instance? FencedCodeBlock node)
-                                  (contains? #{"clojure" "clj"} (str/trim (str (.getInfo ^FencedCodeBlock node))))
-                                  (pos? (.length (.getClosingMarker ^FencedCodeBlock node))))
-                         (assoc (unit (.getStartOffset ^FencedCodeBlock node)
-                                      (str (.getContentChars ^FencedCodeBlock node)))
-                                :end (.getEndOffset ^FencedCodeBlock node)))))
-            (.getDescendants (.parse ^Parser @parser text)))
-      :else [])))
+(defn units
+  ([path text] (units path text (when (re-find #"(?i)\.(md|markdown)$" path) (md/parse text))))
+  ([path text doc]
+   (let [unit (fn [offset code]
+                {:offset offset :id (str (hasch/uuid [path offset code])) :code code})]
+     (if (re-find #"(?i)\.(clj|cljc|bb)$" path)
+       [(unit 0 text)]
+       (into [] (keep (fn [{:keys [kind closed? language literal from to]}]
+                        (when (and (= :FencedCodeBlock kind) closed?
+                                   (#{"clojure" "clj"} (str/trim language)))
+                          (assoc (unit from literal) :end to))))
+             (:nodes doc))))))
 
 (def ^:private schema
   [{:db/ident :notebook/id :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one

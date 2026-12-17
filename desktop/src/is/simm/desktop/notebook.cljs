@@ -123,7 +123,7 @@
         start (+ offset (count opener))]
     (if (and body (or (zero? offset) (= "\n" (subs text (dec offset) offset))))
       (edit! true (min caret (count body)) {:cell id :start start :end (+ start (count body)) :body-start body-start
-                     :original (select-keys document [:text :path :revision :units])})
+                     :original (select-keys document [:text :path :revision :units :sections])})
       (edit! false start))))
 
 (defn switch-region
@@ -140,11 +140,22 @@
                       (-> next-region
                           (update :start shift) (update :end shift)
                           (assoc :original (assoc original :text text
+                                                  :sections (mapv #(-> % (update :from shift) (update :to shift))
+                                                                  (:sections original))
                                                   :units (mapv adjust (:units original))))))
         pos (if next-region caret (shift caret))]
     (assoc draft :inline? inline? :region next-region :selection {:anchor pos :head pos})))
 
-(defn page [state dispatch! wiki body-start {:keys [text units] :as document} edit! & [active]]
+(defn- follow-block! [node]
+  (let [scroll! (fn []
+                  (when-let [target (.querySelector node "[data-jump]")]
+                    (.scrollIntoView target #js {:block "center" :behavior "instant"})))
+        observer (js/MutationObserver. scroll!)]
+    (.observe observer node #js {:attributes true :subtree true :attributeFilter #js ["data-jump"]})
+    (js/requestAnimationFrame scroll!)
+    #(.disconnect observer)))
+
+(defn page [state dispatch! wiki body-start {:keys [text units sections] :as document} edit! & [active]]
   ;; Keep exact original boundaries throughout an edit, including after
   ;; autosave moves the head. Only the active region contributes new bytes.
   (let [prose (fn [from to]
@@ -158,18 +169,37 @@
                                          (when (and edit! (not= start (:at active)) (.-isCollapsed (js/getSelection)))
                                            (edit! true (clicked-offset e part)
                                                   {:start start :end end :body-start body-start
-                                                   :original (select-keys document [:text :path :revision :units])})))}
+                                                   :original (select-keys document [:text :path :revision :units :sections])})))}
                       (if (= start (:at active)) ((:editor active) nil) (markdown/view part wiki))))))]
-    (el/div {:class "notebook-page"}
-      (mapv (fn [start unit]
-              (el/div {:key (:id unit)}
-                (prose start (:offset unit))
-                (cell state dispatch! document unit
-                      (when edit! #(edit-code! edit! document body-start unit %)) active)))
-            (cons body-start (map :end units)) units)
-      (prose (or (:end (last units)) body-start) (count text)))))
+    (let [cells (into {} (map (juxt :offset identity)) units)
+          {:keys [select-block! jump selection]} state
+          target (some #(when (some #{(:id jump)} (:groups %)) (:from %)) sections)]
+      (el/div {:class "notebook-page" :ref follow-block!}
+        (mapv
+         (fn [{:keys [from to groups kind] :as section}]
+           (let [id (peek groups)
+                 chosen? (and selection (if (:id selection)
+                                          (some #{(:id selection)} groups)
+                                          (= from (:from selection))))
+                 title (cond id "Block details" (#{:BulletList :OrderedList} kind) "List actions"
+                             :else "Block actions")]
+             (el/div {:key from :class (str "note-section" (when chosen? " chosen"))
+                      :data-jump (when (= from target) (:token jump))}
+               (when (and select-block! (or id (not= :Heading kind)))
+                 (el/button {:class "block-handle" :aria-label title :title title
+                             :on-click #(select-block! (assoc section :id id))}
+                   (if id "◆" "⠿")))
+               (if-let [unit (cells from)]
+                 (cell state dispatch! document unit
+                       (when edit! #(edit-code! edit! document body-start unit %)) active)
+                 (prose from to)))))
+         (filterv #(>= (:from %) body-start) sections))))))
 
-(defn controls [{:keys [pane workspace waiting editor] :as state} dispatch! document]
+(defn file-control [state dispatch! document]
+  (when-let [unit (first (:units document))]
+    (when-not (:end unit) (cell state dispatch! document unit))))
+
+(defn controls [{:keys [pane workspace waiting editor]} dispatch!]
   (let [rows (:executions workspace)
         busy? (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
         scratch (:scratch editor)
@@ -177,8 +207,6 @@
         run! #(when (and (not busy?) (not (str/blank? %)))
                 (dispatch! [:act {:op :repl :room (layout/room pane) :text %} pane]))]
     (el/div {:class "notebook"}
-      (when-let [unit (first (:units document))]
-        (when-not (:end unit) (cell state dispatch! document unit)))
       (el/details {}
         (el/summary {} "Personal REPL")
         (el/p {} "Private to you in this room · session resets on restart. Saved files and scratch input share definitions.")

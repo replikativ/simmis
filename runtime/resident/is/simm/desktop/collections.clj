@@ -107,6 +107,21 @@
      :next (when (> (count rows) 50) (:id (nth rows 49)))
      :property filter-id :equals filter-value}))
 
+(defn editor-model [{:keys [ids schema] :as definition} plan db cmd]
+  (let [fs (fields definition plan)
+      roles (mapv (fn [t] {:id (name t) :label (label t)
+                           :includes (mapv name (sort (get-in plan [:memberships t])))}) (:objects schema))
+      editing (some-> (:editing-roles cmd) (str/split #",") set)
+      applicable (set (mapcat :includes (filter #(contains? editing (:id %)) roles)))
+      needle (some-> (:reference-search cmd) str/lower-case)
+      options (into {} (for [target (distinct (keep :target (filter #(applicable (:role %)) fs)))]
+                         [target (->> (members db (ids (keyword target)))
+                                      (map #(summary % plan))
+                                      (filter #(or (nil? needle) (str/includes? (str/lower-case (:title %)) needle)
+                                                   (str/includes? (:id %) needle)))
+                                      (take 101) vec)]))]
+    {:roles roles :fields fs :options options}))
+
 (defn browse [conn {:keys [revision path if-head] :as cmd}]
   (let [snapshot (atom @conn) head (files/head snapshot) rev (or revision head)]
     (if (= head if-head)
@@ -114,19 +129,8 @@
       (let [{:keys [ids schema] :as definition} (ensure! (m/read-definition snapshot rev) :missing)
             plan (m/compile-definition definition)
             db (if (= rev head) @snapshot (:db (m/reconstruct snapshot rev)))
-            fs (fields definition plan)
-            roles (mapv (fn [t] {:id (name t) :label (label t)
-                                 :includes (mapv name (sort (get-in plan [:memberships t])))}) (:objects schema))
-            editing (some-> (:editing-roles cmd) (str/split #",") set)
-            applicable (set (mapcat :includes (filter #(contains? editing (:id %)) roles)))
-            needle (some-> (:reference-search cmd) str/lower-case)
-            options (into {} (for [target (distinct (keep :target (filter #(applicable (:role %)) fs)))]
-                               [target (->> (members db (ids (keyword target)))
-                                            (map #(summary % plan))
-                                            (filter #(or (nil? needle) (str/includes? (str/lower-case (:title %)) needle)
-                                                         (str/includes? (:id %) needle)))
-                                            (take 101) vec)]))
-            model {:roles roles :fields fs :options options}
+            {:keys [fields] :as model} (editor-model definition plan db cmd)
+            fs fields
             doc {:revision rev :path path}
             id (entity-id path)
             aliases (set/map-invert ids)
@@ -152,7 +156,7 @@
                 :files (mapv (fn [p] {:path p}) (filter (set (keys (repo/tree-at snapshot (parse-uuid rev))))
                                                       (files/link-targets (:links document))))})))))
 
-(defn- parse-record [definition text]
+(defn parse-record [definition text]
   (let [{:strs [roles values body] :as raw} (forms/parse-json text)
         _ (ensure! (and (= #{"roles" "values" "body"} (set (keys raw))) (vector? roles)
                         (every? string? roles) (map? values) (string? body)) :invalid)

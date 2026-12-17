@@ -294,7 +294,7 @@
           (and wiki inline? (not (.-altKey event)) (not (.-shiftKey event))
                (.-isCollapsed (js/getSelection)))
           (when-let [target (some-> (.-target event) (.closest "[data-wiki]") (.getAttribute "data-wiki"))]
-            (when-let [dest (md/wiki-path (:paths wiki) target)]
+            (when-let [dest (md/destination wiki target)]
               (.preventDefault event)
               (.stopPropagation event)
               ((:open! wiki) dest))))))

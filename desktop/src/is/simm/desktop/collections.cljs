@@ -13,7 +13,7 @@
 (defn- applicable [roles selected]
   (set (mapcat :includes (filter #(contains? (set selected) (:id %)) roles))))
 
-(defn- edit-record [{:keys [roles fields options]} draft update! save! cancel! open! blocked?]
+(defn edit-record [{:keys [roles fields options]} draft update! save! cancel! open! blocked?]
   (let [{:keys [id values body basis]} draft
         selected (set (:roles draft))
         effective (applicable roles selected)
@@ -63,11 +63,12 @@
                values blocked? set-value! nil #(open! (entity-path %)))) visible)
       (when (some #(> (count (get options (:target %))) 100) visible)
         (el/p {} "Showing the first 100 matching references."))
-      (el/element :textarea {:aria-label "Record notes" :placeholder "Markdown notes and [[wiki links]]"
+      (when-not (:block? draft)
+        (el/element :textarea {:aria-label "Record notes" :placeholder "Markdown notes and [[wiki links]]"
                             :value body :disabled blocked? :rows 5
-                            :on-input #(update! (assoc draft :body (.. % -target -value)))})
+                            :on-input #(update! (assoc draft :body (.. % -target -value)))}))
       (el/div {:class "file-toolbar"}
-        (el/button {:type "submit" :disabled (boolean (or blocked? (empty? selected)))} "Save record")
+        (el/button {:type "submit" :disabled (boolean (or blocked? (empty? selected)))} (if (:block? draft) "Save properties" "Save record"))
         (el/button {:type "button" :on-click cancel!} "Discard changes")))))
 
 (defn- cells [xs open!]
@@ -75,7 +76,7 @@
                   (el/button {:key (:id x) :on-click #(open! (entity-path (:id x)))} (:title x))
                   (el/span {:key x} x))) xs))
 
-(defn- record-card [{:keys [fields record roles]} open! wiki]
+(defn record-card [{:keys [fields record roles]} open! wiki]
   (let [effective (applicable roles (:roles record))]
     (el/div {:class "collection-card"}
       (el/div {:class "role-list"}

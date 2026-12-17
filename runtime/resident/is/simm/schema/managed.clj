@@ -200,6 +200,10 @@
              [:db/add [:simmis.row/id id] a v])]
     (assoc model :db (if (seq tx) (d/db-with seeded (vec tx)) seeded))))
 
+(defn describe-record [definition plan id record]
+  (let [{:keys [roles values]} (get (decoded definition plan {id record}) id)]
+    (assoc (crm/describe plan roles) :values values)))
+
 (defn- write-record! [conn actor route command basis id record]
   (files/commit-source!
    conn actor (merge route {:command command :basis basis :path (record-path id) :text (record-text record)})
@@ -213,9 +217,7 @@
            old (read-record snapshot basis id)
            entity (d/entity db [:simmis.row/id id])
            _ (check (= (some? old) (some? entity)) :binding-missing)
-           describe (fn [r]
-                      (let [{:keys [roles values]} (get (decoded definition plan {id r}) id)]
-                        (assoc (crm/describe plan roles) :values values)))
+           describe (partial describe-record definition plan id)
            prior (when old (describe old))
            row (describe record)
            targets (fn [target]

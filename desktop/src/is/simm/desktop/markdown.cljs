@@ -27,9 +27,14 @@
     (let [page (first (str/split target #"#" 2))]
       (some paths [page (str page ".md")]))))
 
-(defn- wiki-link [{:keys [paths open!]} token]
+(defn destination [{:keys [paths anchors]} target]
+  (if-let [id (second (re-find #"#\^([0-9a-f-]{36})$" target))]
+    (when-let [path (get anchors id)] {:path path :id id})
+    (wiki-path paths target)))
+
+(defn- wiki-link [{:keys [open!] :as wiki} token]
   (let [target (.-target token)]
-    (if-let [path (wiki-path paths target)]
+    (if-let [path (destination wiki target)]
       (el/button {:class "wiki-link" :type "button" :title target
                   :on-click (fn [e] (.stopPropagation e) (open! path))}
         (.-text token))

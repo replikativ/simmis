@@ -132,12 +132,30 @@ Revision history opens separately. For notes with a leading Markdown
 
 For an Obsidian vault, treat this as a Markdown subset. A link label works
 independently of YAML aliases. Front matter is preserved as text. There is
-no basename search across folders, block navigation, attachment import or
+no basename search across folders, short Obsidian block IDs, attachment import or
 GitHub synchronization in this desktop. The text write limit is 32 KiB per file.
 
 Use the plus row under each section to create a private resource at the root.
 Use the plus beside a parent to preselect it. A child Memory is independent
 of both a folder inside a Memory and a read-only attachment to a room.
+
+### Give a paragraph its own identity
+
+Hover or tab to the left margin of an ordinary note. Select the handle
+beside a paragraph, list or fenced cell. **Make block** saves an identity
+in the file. The diamond opens its details in **Document context**. Use
+**Copy block reference** to paste a link into another note in this Memory.
+Replace the word `block` after the pipe with a human label. Save the note
+and click the link to jump to its target. **Move block** moves the whole
+group, including nested groups, into an existing file. The same link
+continues to work. A path-only link still opens its original file.
+
+For typed annotations use **All files → Schemas → Set up CRM** in a Memory
+without a managed schema. Select a diamond and **Add block properties**.
+For example, selecting Customer exposes inherited Person and Party
+properties. These annotations describe a passage. To create a business
+record, use **Contacts & matters**. See [the editing contract](memory-identity.md)
+for the Clojure and MCP operations and limits.
 
 ### Edit and run a notebook
 
@@ -192,7 +210,7 @@ or nested fences can open the whole file for editing instead.
 
 Saving never evaluates code. The personal REPL history retains recent
 receipts after a draft is closed. For the original example expect a
-bar chart and 12. During a rerun the previous result stays visible when available. In **Personal REPL**, enter
+bar chart and 12. During a rerun the previous result stays visible when available. In **Document context → Personal REPL**, enter
 `(simmis.report/table ["Queue" "Cases"] queue)` and press Ctrl+Enter. Open
 the result in the history. The cell and scratch prompt share your private
 Dvergr document session for this room. Other rooms and Guide have separate

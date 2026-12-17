@@ -10,6 +10,7 @@
             [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.notebook :as notebook]
+            [is.simm.desktop.outline :as outline]
             [is.simm.desktop.properties :as properties])
   (:import [java.nio.charset StandardCharsets]))
 
@@ -166,8 +167,10 @@
     (check text :missing)
     (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
       {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
-      (let [units (notebook/units path text)]
+      (let [parsed (when (kg/markdown? path) (outline/parse text))
+            units (notebook/units path text parsed)]
         (cond-> {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
+          parsed (assoc :sections (outline/sections parsed) :body-from (:body-from parsed))
           (seq units) (assoc :units (vec (take 24 units))))))))
 
 (defn- enrich [snapshot doc cmd]
@@ -184,6 +187,14 @@
         _ (when (and (or (:property cmd) (:equals cmd)) (not type?)) (check false :invalid))]
     (cond-> (assoc doc :incoming (properties/incoming @snapshot entries path))
       (and (nil? form) (kg/markdown? path)) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
+      (some #(str/includes? % "#^") (:links doc))
+      (assoc :anchors (let [db (projection snapshot revision)]
+                        (into {} (for [link (:links doc)
+                                       :let [id (second (re-find #"#\^([0-9a-f-]{36})$" link))]
+                                       :when (uuid-text? id)
+                                       :let [target (kg/resolve-id db (parse-uuid id))]
+                                       :when target]
+                                   [id (:kg/file target)]))))
       shape (assoc :form shape)
       type? (assoc :table (properties/table @snapshot entries shape cmd))
       (some #(= "ref" (:type %)) (:fields shape))
@@ -224,33 +235,30 @@
 (defn- publish [db plan row additions]
   (into (conj (repo/prepared-commit-tx db plan) row) additions))
 
-(defn- prepare! [conn actor path bytes]
+(defn- prepare! [conn actor path writes]
   ;; An interrupted preparation can leave private stages or untracked content.
   ;; Restore exactly the unpublished paths, including on an unborn branch.
   (let [{:keys [staged unstaged untracked]} (repo/status conn)
         dirty (distinct (concat staged unstaged untracked))]
     (when (seq dirty)
       (repo/restore-paths! conn dirty {:source :head :staged? true :worktree? true})))
-  (doseq [p (keys (repo/index-tree conn))]
+  (doseq [p (keys (repo/index-tree conn)) path (keys writes)]
     (check (not (or (str/starts-with? path (str p "/")) (str/starts-with? p (str path "/"))))
            :conflict))
-  (repo/write! conn path bytes)
-  (repo/stage! conn [path])
+  (doseq [[p bytes] writes] (repo/write! conn p bytes))
+  (repo/stage! conn (vec (keys writes)))
   (repo/prepare-commit conn {:author actor :message (str "Save " path)}))
 
-(defn commit-source!
-  "Trusted host helper. The caller admits the exact path and supplies an
-   admission function from snapshot to (content-id -> additional tx-data).
-   Serialize preparation per Memory. Publish its receipt and Geschichte ref
-   in one transaction. Replays refer to the original revision, even after
-   further commits. Including the admitted attachment binds a retry to it."
-  [conn actor {:keys [command basis path text room memory generation]} admit]
+(defn publish-files!
+  "Under the caller’s policy fence, plan from one admitted cut. Prepare all
+   paths together. Never recompute a successful command against a later head."
+  [conn actor {:keys [command basis path] :as cmd} plan!]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
-              (or (= "empty" basis) (uuid-text? basis)) (utf8? text)) :invalid)
+              (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [id (parse-uuid command)
-        bytes (.getBytes ^String text StandardCharsets/UTF_8)
-        _ (check (<= (alength bytes) 32768) :limit)
-        digest (hasch/uuid [actor room memory generation basis path text])]
+        digest (hasch/uuid (if (= :edit-block (:op cmd))
+                             [actor cmd]
+                             [actor (:room cmd) (:memory cmd) (:generation cmd) basis path (:text cmd)]))]
     (locking conn
       (let [revision
             (if-let [prior (d/entity @conn [:file-save/id id])]
@@ -258,20 +266,33 @@
                   (:file-save/revision prior))
               (do (check (= basis (head conn)) :stale)
                   (let [snapshot (atom @conn)
-                        additions (admit snapshot)
-                        plan (prepare! conn actor path bytes)
+                        [sources additions] (plan! snapshot)
+                        writes (into {} (for [[p text] sources]
+                                          (do (path! p)
+                                              (check (utf8? text) :invalid)
+                                              (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
+                                                (check (<= (alength bytes) 32768) :limit)
+                                                [p bytes]))))
+                        plan (prepare! conn actor path writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row {:file-save/id id :file-save/actor actor
-                             :file-save/digest digest :file-save/revision target}]
+                             :file-save/digest digest :file-save/revision target}
+                        index (repo/index-tree conn)
+                        docs (into {} (for [[p text] sources
+                                           :let [content (get-in index [p :content])]]
+                                       (do (check content :unavailable) [p [text content]])))
+                        facts (into (vec (additions (second (docs path))))
+                                    (kg/changes @snapshot docs))]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
-                    (let [content (get-in (repo/index-tree conn) [path :content])]
-                      (check content :unavailable)
-                      (let [facts (into (vec (additions content)) (kg/changes @snapshot path text content))]
-                        (d/transact conn [[:db.fn/call publish plan row
-                                           (cond-> facts
-                                             (not= target (:head plan)) (conj {:kg/cut (str target)}))]])))
+                    (d/transact conn [[:db.fn/call publish plan row
+                                       (cond-> facts
+                                         (not= target (:head plan)) (conj {:kg/cut (str target)}))]])
                     target)))]
         {:receipt {:command command :path path :revision (str revision)}}))))
+
+(defn commit-source! [conn actor {:keys [path text] :as cmd} admit]
+  (check (utf8? text) :invalid)
+  (publish-files! conn actor cmd (fn [snapshot] [{path text} (admit snapshot)])))
 
 (defn save! [conn actor {:keys [path text basis] :as cmd}]
   (path! path)
@@ -279,6 +300,9 @@
   (commit-source!
    conn actor cmd
    (fn [snapshot]
+     (when (:inline cmd)
+       (check (kg/markdown? path) :invalid)
+       (outline/check-inline! (source snapshot path basis) text))
      (let [form (when (kg/markdown? path)
                   (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
        (fn [content]

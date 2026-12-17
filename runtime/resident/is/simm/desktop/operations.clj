@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
+            [is.simm.desktop.block-editor :as block-editor]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.evaluation :as evaluation]
             [dvergr.room.delivery :as delivery]
@@ -36,7 +37,7 @@
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
 (def directory-ops #{:create-room :create-memory :link-memory})
-(def file-ops #{:evaluate :files :knowledge :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
+(def file-ops #{:evaluate :files :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
 (def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
@@ -52,7 +53,7 @@
    :files ["Read a Memory tree, optional Markdown file and revision history. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries. Omit room for direct ownership." :read
            (assoc file-fields :path text-field :revision text-field :if-head text-field
                   :as-type text-field :property text-field :equals text-field
-                  :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
+                  :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
                   :focused {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
    :install-crm ["Install the contact and matter vocabulary at Schema/managed.edn in this Memory." :admin
                  collection-command [:memory :generation :path :command :basis]]
@@ -71,8 +72,13 @@
    :repl ["Run scratch Clojure in your private Room SCI session. The result is private to the operator." :admin
           {:text text-field :command id-field} [:room :text :command]]
    :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
+   :edit-block ["Promote a section by UTF-16 position, move identity to destination (optional before UUID), or set properties using the managed record JSON with empty body. Supply the observed Memory basis." :admin
+                (assoc collection-command :kind {:type "string" :enum ["promote" "move" "properties"]}
+                       :position {:type "integer" :minimum 0} :identity id-field :before id-field
+                       :destination text-field :text (assoc text-field :maxLength 32768))
+                [:memory :generation :path :kind :command :basis]]
    :save-file ["Commit a Markdown or text source file to an owned or native Memory at the observed revision." :admin
-               (assoc file-fields :path text-field :text (assoc text-field :maxLength 32768 :minLength 0)
+               (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 32768 :minLength 0)
                       :command id-field :basis text-field) [:memory :generation :path :text :command :basis]]
    :file-receipt ["Check a file command after interruption." :admin
                   (assoc file-fields :command id-field) [:memory :generation :command]]
@@ -297,11 +303,12 @@
         :knowledge (files/knowledge conn cmd)
         :files (if (collections/managed? path)
                  (collections/browse conn cmd)
-                 (files/browse conn cmd))
+                 (block-editor/browse conn cmd))
         :file-receipt {:recorded (files/receipt conn actor command)}
-        (:save-file :save-entity :install-crm :extend-crm :save-collection)
-        (let [result (if (= op :save-file)
-                       (files/save! conn actor (dissoc cmd :op))
+        (:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection)
+        (let [result (case op
+                       :edit-block (block-editor/write! conn actor cmd)
+                       :save-file (files/save! conn actor (dissoc cmd :op))
                        (collections/write! conn actor cmd))]
           ((:notify! host))
           result)))))
@@ -318,7 +325,7 @@
                 id (mail-id owner)]
             (case op
               :rooms (describe host actor)
-              (:evaluate :files :knowledge :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
+              (:evaluate :files :knowledge :edit-block :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
               :execution (notebook/lookup host actor (:command cmd))
               :repl (notebook/submit! host actor cmd #(hash-map :code (:text cmd))
                                       #(require! (can? host actor :admin) :denied))

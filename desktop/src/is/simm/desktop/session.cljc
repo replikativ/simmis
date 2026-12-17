@@ -22,7 +22,7 @@
                           (= pane (:origin q)) (dissoc :origin)))))
             (assoc state :layout next-layout) removed)))
 
-(def file-writes #{:save-file :save-entity :install-crm :extend-crm :save-collection})
+(def file-writes #{:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
@@ -85,7 +85,8 @@
                (:auto? draft) id (= id (:id draft)) (= text (:text draft)) (not= text (:saved draft))
                (= (:path draft) (get-in result [:data :document :path]))
                (= (:basis draft) (get-in result [:data :head])))
-      (merge request (select-keys draft [:basis :path :text]) {:op :save-file}))))
+      (cond-> (merge request (select-keys draft [:basis :path :text]) {:op :save-file})
+        (:region draft) (assoc :inline true)))))
 
 (defn- window-for [q pane]
   (merge (get-in q [:windows pane]) (select-keys (panes/resource pane) [:thread])))
@@ -126,6 +127,7 @@
       (when-let [request (file-request (:directory q) pane)]
         (let [{:keys [entity] :as editor} (editor-for q pane)]
           (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
+            (and (not (:revision editor)) (get-in editor [:block :id])) (assoc :block-id (get-in editor [:block :id]))
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
             (seq (:search entity)) (assoc :reference-search (:search entity)))))))
 
@@ -162,8 +164,17 @@
                                   :source-file (get-in q [:sources pane])
                                   :editor editor
                                   :cell-runs (get-in q [:cell-runs pane])
-                                  :files (when (= (:request result) (file-interest q pane))
-                                           (:data result))})
+                                  :files (let [wanted (file-interest q pane)
+                                               prior (:request result)
+                                               base #(dissoc % :block-id :editing-roles :reference-search)]
+                                           (cond
+                                             (= prior wanted) (:data result)
+                                             ;; A property picker changes only its own options.
+                                             ;; Retain the same admitted page while those arrive.
+                                             (and (or (:block-id prior) (:block-id wanted))
+                                                  (= (base prior) (base wanted)))
+                                             (cond-> (assoc (:data result) :refreshing? true)
+                                               (not= (:block-id prior) (:block-id wanted)) (dissoc :block-model))))})
         (= :inbox kind) (merge (select-keys q [:cases :pending]))
         (= :campaigns kind) (assoc :study (:study q) :evaluation (:evaluation q) :scorecard-id (:scorecard-id q) :drafts (select-keys (:drafts q) [:parent]))
         (not= :campaigns kind) (assoc :workspace (cond (= room "owned") {:files-only? true :memory (second path)}

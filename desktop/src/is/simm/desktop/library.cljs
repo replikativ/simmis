@@ -76,7 +76,7 @@
 (defn- title-line [document]
   (when (and (:text document) (not (:form document))
              (= "markdown" (source/language (:path document))))
-    (re-find #"^# [^\r\n]+(?:\r?\n|$)" (:text document))))
+    (re-find #"^# [^\r\n]+(?:\r?\n|$)" (subs (:text document) (or (:body-from document) 0)))))
 
 (defn view [{:keys [pane directory files editor waiting actions] :as state} dispatch!]
   (let [{:keys [path draft]} editor
@@ -90,18 +90,25 @@
         select! #(dispatch! [:editor pane %])
         addressed? (layout/resource pane)
         visit! #(dispatch! [:follow pane %])
-        open! #(visit! (assoc (select-keys editor [:revision]) :path %))
-        wiki {:paths paths :open! open!}
+        open! #(visit! (merge (select-keys editor [:revision]) (if (map? %) % {:path %})))
+        wiki {:paths paths :open! open! :anchors (:anchors document)}
         edit! #(select! (assoc editor :draft %))
         save! (fn [data]
                 (dispatch! [:act (merge (session/file-request directory pane)
                                        (select-keys data [:path :text :basis])
-                                       {:op :save-file}) pane]))
+                                       (cond-> {:op :save-file} (:region data) (assoc :inline true))) pane]))
         write! #(dispatch! [:act (merge (session/file-request directory pane) %) pane])
         stale? (and draft (not= revision (:basis draft)))
-        locked? (boolean (or draft waiting (:form-draft editor) (:entity editor)))
+        locked? (boolean (or draft waiting (:refreshing? files) (:form-draft editor) (:entity editor)))
         md? (= "markdown" (source/language path))
         heading (when addressed? (title-line document))
+        body-start (+ (or (:body-from document) 0) (count heading))
+        state (assoc state :jump (:jump editor)
+                     :selection (:block editor)
+                     :select-block! (when-not locked?
+                                      (fn [section]
+                                        (select! (assoc editor :block (assoc section :basis revision)))
+                                        (when-not (:context? state) (dispatch! [:layout :context pane])))))
         begin! (fn [inline? & [offset region]]
                  (edit! {:id (random-uuid) :path path :text (:text document) :saved (:text document)
                          :basis revision :inline? inline? :region region
@@ -178,8 +185,10 @@
                                  (and new? (paths (:path draft))))]
                 (el/div {:class "document-editor"}
                   (el/div {:class "file-toolbar edit-actions"}
-                    (when markdown?
-                      (el/button {:on-click #(edit! (-> draft (update :inline? not) (dissoc :region :selection)))}
+                    (when (and markdown? (or inline? (not dirty?) new?))
+                      (el/button {:on-click #(if (or inline? new?)
+                                               (edit! (-> draft (update :inline? not) (dissoc :region :selection)))
+                                               (select! (dissoc editor :draft :source?)))}
                         (if inline? "Markdown" "Inline")))
                     (when-not new?
                       (el/label {:class "autosave"}
@@ -246,11 +255,11 @@
                   (markdown/view body wiki)
                   (when-not (:form document)
                     (if md?
-                      (notebook/page state dispatch! wiki (count heading)
+                      (notebook/page state dispatch! wiki body-start
                                      (if executable? document (dissoc document :units))
                                      (when-not (or readonly? locked?) begin!))
                       (source/view {:id (layout/route pane) :path path :value (:text document)
                                     :label "Source preview" :read-only? true})))))
               (when executable?
-                (notebook/controls state dispatch! document)))
+                (notebook/file-control state dispatch! document)))
             :else (el/p {} (if (seq paths) "Select a file." "This Memory has no files yet."))))))))

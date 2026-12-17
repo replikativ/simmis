@@ -35,8 +35,9 @@ at a particular generation. A UUID, file path or database value grants no access
    internal references or be rejected. A split must explicitly choose the
    successor of the old ID. Deletion removes current locations and leaves
    incoming references unresolved. Historical references resolve at their
-   original cut. A future move command must submit source, destination,
-   changed path references and metadata as one expected-head publication.
+   original cut. A move command must submit source, destination and metadata as one
+   expected-head publication. Path-only links continue to name the page.
+   UUID links resolve from the index even if their hint names the old page.
    A sequence of single-file saves is not a move transaction.
 6. A command is authorized before admission and replay. Its publication
    checks the expected head and commits source, derived facts and receipt
@@ -98,15 +99,47 @@ See [[Procedures/Follow-up|next steps]].
 
 A canonical `#^UUID` fragment in a wiki reference selects an explicit group
 or page in the same Memory. The path is only a hint for that spelling.
-The desktop keeps these links inert pending block navigation. Normal links
-still follow paths. The index does not implement automatic renames, basename
+The desktop resolves these links at the requested cut, including the
+pathless form `[[#^UUID|label]]`. Normal links still follow paths. The index does not implement automatic renames, basename
 search or short Obsidian anchors. This development format requires fresh
 stores. There is no import or automatic backfill from older profiles.
 
-## Subsequent work for discussion
+## C · Editing and moving blocks
 
-* C — continuous editing, nested selection, durable block creation, metadata
-  forms and atomic structural gestures, including moves and copies.
+The server returns exact top-level Markdown section ranges with their stack
+of containing group IDs. The desktop renders only those ranges. The first
+title moves into the heading. In an inline edit only the selected range is
+replaced. An inline save, including autosave, checks the original frontmatter
+and identity tree again. Deliberate source edits are a separate operation.
+Only closed top-level Clojure fences in the body are executable cells.
+
+Use `simmis_edit-block` or the admitted Clojure operation `:edit-block` with
+the same Memory coordinates as a file write, plus `:path`, the observed
+`:basis`, and a fresh `:command` UUID. Retry the same command on uncertainty.
+
+* `:kind "promote"` takes `:position` from a section’s `:from` in
+  `simmis_files`. It wraps one whole syntax node, including a complete list
+  or fence, and assigns a UUID. Individual nested list items remain ordinary
+  Markdown. A heading alone cannot become a group because it scopes other
+  content. Read the resulting sections to get the ID.
+* `:kind "properties"` takes `:identity` and `:text` containing the managed
+  record JSON format with an empty body. Request `simmis_files` with
+  `:block-id` for the editor model. The managed vocabulary supplies inherited
+  fields, constraints and reference targets. The server checks the values
+  before writing declarations, assigning a page UUID if necessary. This
+  does not create a trusted business row. The schema writer remains the
+  authority for business records. Unknown imported bindings require source
+  editing. Edits to reserved YAML may normalize the blocks mapping. The host
+  refuses ambiguous rewrites and checks the resulting metadata.
+* `:kind "move"` takes `:identity` and `:destination`, an existing ordinary
+  Markdown path in the same Memory. Supply `:before` with another group UUID
+  to insert before it, otherwise append. Moving a group carries its subtree
+  and declarations. The writer checks ownership over both projections and
+  publishes the staged files, index, cut and receipt in one transaction.
+  A copied UUID is still rejected. Automatic cloning and link remapping are
+  deferred.
+
+## Subsequent work for discussion
 * D — navigation, backlink UI and authorized citations between documents,
   runs and messages. Preserve the chat work in [reference review](reference-review.md).
 * E — bounded search via server-side Scriptum and authorized query placement

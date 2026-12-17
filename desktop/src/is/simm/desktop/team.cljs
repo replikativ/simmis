@@ -3,6 +3,7 @@
   (:require [is.simm.desktop.layout :as layout]
             [is.simm.desktop.session :as session]
             [is.simm.desktop.library :as library]
+            [is.simm.desktop.block-panel :as block-panel]
             [is.simm.desktop.timeline :as timeline]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.markdown :as markdown]
@@ -423,6 +424,9 @@
           (el/strong {} (:title (navigation/room-info directory id)))
           (if memory?
             (el/div {:class "memory-links"}
+              (block-panel/view state dispatch!)
+              (when (and (allowed? state :repl) (not= id "owned") (not (layout/document pane)))
+                (notebook/controls state dispatch!))
               (library/references state dispatch!)
               (when basis (el/span {} (str "Revision " basis (when pending (str " · " (count pending) " proposals")))))
               (when-not (= id "owned") (nav dispatch! "Open conversation" (layout/pane :room id)))

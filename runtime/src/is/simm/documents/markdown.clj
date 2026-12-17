@@ -144,6 +144,7 @@
       (instance? Code node) (assoc :literal (str (.getText ^Code node)))
       (instance? FencedCodeBlock node)
       (assoc :literal (str (.getContentChars ^FencedCodeBlock node))
+             :closed? (pos? (.length (.getClosingMarker ^FencedCodeBlock node)))
              :language (str (.getInfo ^FencedCodeBlock node)))
       (instance? IndentedCodeBlock node) (assoc :literal (str (.getContentChars ^IndentedCodeBlock node)))
       (instance? OrderedList node) (assoc :start (.getStartNumber ^OrderedList node))
