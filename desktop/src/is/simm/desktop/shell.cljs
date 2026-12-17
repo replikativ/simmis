@@ -1,8 +1,11 @@
 (ns is.simm.desktop.shell
   "Desktop chrome. The session owns navigation, persistence and subscriptions."
   (:require [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.separator :as separator]
             [is.simm.desktop.navigation :as nav]
             [clojure.string :as str]
+            [is.simm.desktop.panes :as panes]
+            [org.replikativ.spindel.dom.foreach :refer [ifor-each]]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (def ^:private titles {:intake "Intake" :history "History" :room "Team room" :memory "Memory"
@@ -38,10 +41,11 @@
     (el/a {:key (layout/route tab) :href (str "?workspace=" (layout/route tab))
            :class (str "nav-item" (when active? " active"))
            :aria-current (when active? "page")
+           :title (str (title names tab) " · Shift-click to open alongside")
            :on-click (fn [e]
-                       (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e) (.-shiftKey e))
+                       (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e))
                          (.preventDefault e)
-                         (dispatch! [:layout :open tab])))}
+                         (dispatch! [:layout (if (.-shiftKey e) :alongside :open) tab])))}
       (icon (layout/kind tab))
       (el/span {} (title names tab)))))
 
@@ -50,7 +54,13 @@
                        :online ["Online" "connected"]
                        :offline ["Offline" "disconnected"]
                        ["Connecting" "connecting"])]
-    (el/aside {:class "nav-sidebar"}
+    (el/aside {:class (str "nav-sidebar" (when (:menu? state) " menu-open"))
+               :on-keydown (fn [e]
+                             (when (and (:menu? state) (= "Escape" (.-key e)))
+                               (dispatch! [:menu])
+                               (.focus (.querySelector (.-currentTarget e) ".menu-toggle"))))}
+      (el/button {:class "menu-toggle" :aria-expanded (str (boolean (:menu? state)))
+                  :on-click #(dispatch! [:menu])} (if (:menu? state) "Close menu" "Menu"))
       (el/div {:class "nav-header"}
         (el/div {:class "nav-logo"}
           (el/img {:src "/logo.png" :class "nav-logo-svg" :alt ""})
@@ -106,28 +116,14 @@
         (tool :close (str "Close " label) #(dispatch! [:layout :close k]))))))
 
 (defn- divider [cuts i dispatch!]
-  (let [width (nth cuts i)]
-  (el/div {:key (str "divider" i) :class "shell-divider" :role "separator" :tabindex 0
-           :aria-label (if (zero? i) "Left column width" "Middle column boundary") :aria-orientation "vertical"
-           :aria-valuenow width :aria-valuemin (+ 20 (get cuts (dec i) 0)) :aria-valuemax (- (get cuts (inc i) 100) 20)
-           :on-pointerdown (fn [e] (.setPointerCapture (.-currentTarget e) (.-pointerId e)))
-           :on-pointermove
-           (fn [e]
-             (let [handle (.-currentTarget e)]
-               (when (.hasPointerCapture handle (.-pointerId e))
-                 (let [box (.getBoundingClientRect (.-parentElement handle))]
-                   (dispatch! [:layout :width i
-                               (js/Math.round (* 100 (/ (- (.-clientX e) (.-left box))
-                                                        (.-width box))))])))))
-           :on-keydown (fn [e]
-                         (when-let [change ({"ArrowLeft" -5 "ArrowRight" 5} (.-key e))]
-                           (.preventDefault e)
-                           (dispatch! [:layout :width i (+ width change)])))})))
+  (separator/control (if (zero? i) "Left column width" "Middle column boundary")
+                     true (nth cuts i) (+ 20 (get cuts (dec i) 0)) (- (get cuts (inc i) 100) 20)
+                     #(dispatch! [:layout :width i %])))
 
-(defn- column [{:keys [columns focus] :as layout} names i dispatch! render-pane]
+(defn- column [{:keys [columns focus] :as layout} names i dispatch! data]
   (let [{:keys [tabs selected]} (nth columns i)
         n (count columns)]
-    (el/section {:key (str "column" i) :aria-label (title names selected)
+    (el/section {:aria-label (title names selected)
                  :class (str "column" (when (= i focus) " active"))}
       (el/div {:class "tab-bar"}
         (mapv #(tab layout names i selected % dispatch!) tabs)
@@ -142,17 +138,19 @@
       (el/div {:class "column-content" :key (layout/route selected)
                :on-pointerdown (fn [_] (when (not= i focus) (dispatch! [:layout :open selected])))
                :on-focusin (fn [_] (when (not= i focus) (dispatch! [:layout :open selected])))}
-        (render-pane selected)))))
+        (panes/view data dispatch! selected)))))
 
-(defn view [{:keys [layout enquiries] :as state} dispatch! render-pane]
-  (let [{:keys [columns cuts]} layout
-        sizes (map (fn [[a b]] (str "minmax(0," (- b a) "fr)"))
-                   (partition 2 1 (concat [0] cuts [100])))]
-    (el/div {:class "app-shell app-shell--chromeless room-desktop"}
-      (sidebar state dispatch!)
-      (el/main {:class (str "columns-container" (when (seq cuts) " shell-split"))
-                :style {:--stacks (str/join " 0 " sizes)}}
-        (into [] cat (mapv (fn [i]
-                       (cond-> [(column layout (:names enquiries) i dispatch! render-pane)]
-                         (< i (count cuts)) (conj (divider cuts i dispatch!))))
-                     (range (count columns))))))))
+(defn view [{:keys [layout items] :as state} dispatch!]
+  (el/component
+    (let [cuts (:cuts layout)
+          sizes (map (fn [[a b]] (str "minmax(0," (- b a) "fr)"))
+                     (partition 2 1 (concat [0] cuts [100])))]
+      (el/div {:class "app-shell app-shell--chromeless room-desktop"}
+        (sidebar state dispatch!)
+        (el/main {:class (str "columns-container" (when (seq cuts) " shell-split"))
+                  :style {:--stacks (str/join " 0 " sizes)}}
+          (ifor-each :key items
+            (fn [item]
+              (if (:cuts item)
+                (divider (:cuts item) (:index item) dispatch!)
+                (column (:layout item) (:names item) (:index item) dispatch! (:data item))))))))))

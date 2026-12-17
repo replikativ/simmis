@@ -119,16 +119,10 @@
               (events (:history selected)))))))))
 
 (defn view [state dispatch! perspective]
-  (if (:cases state)
-    (case perspective
-      :history (history state dispatch!)
-      :intake (intake state dispatch!)
-      (let [scope (or (layout/room perspective) "team")
-            k (layout/kind perspective)
-            loaded (if-let [path (layout/document perspective)]
-                     (get-in state [:documents path])
-                     (get-in state [:loaded scope]))]
-        (if (if (= k :campaigns) (:study state) loaded)
-          (team/view (assoc state :workspace loaded :pane perspective) dispatch! k)
-          (el/p {:class "tasks-view"} "Loading workspace…"))))
-    (el/p {:class "tasks-view"} "Loading enquiries…")))
+  (case perspective
+    :history (history state dispatch!)
+    :intake (intake state dispatch!)
+    (let [k (layout/kind perspective)]
+      (if (if (= k :campaigns) (:study state) (:workspace state))
+        (team/view (assoc state :pane perspective) dispatch! k)
+        (el/p {:class "tasks-view"} "Loading workspace…")))))

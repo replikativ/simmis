@@ -48,6 +48,10 @@ async function sharedMemory(page, restored) {
   assert.equal(receipt.recorded,true);
   await link('Case review').click();
   await click('Room context');
+  await click('Dock below');
+  await page.getByRole('separator',{name:'Context height'}).waitFor();
+  await click('Dock at right');
+  await page.getByRole('separator',{name:'Context height'}).waitFor({state:'hidden'});
   await click('Attach from Team room · read only');
   await click('Use Memory by default');
   await page.locator('.path-row').filter({hasText:'Memory'}).getByText('Default',{exact:true}).waitFor();
@@ -101,16 +105,35 @@ async function team(context, page, button, restored) {
     await drafts.first().fill('First draft');
     await drafts.last().fill('Second draft');
     assert.deepEqual(await drafts.evaluateAll(fields => fields.map(f => f.value)), ['First draft', 'Second draft']);
+    await drafts.first().evaluate(f => {f.setSelectionRange(1, 4); window.movingEditor = f;});
     await button('Swap columns').click();
     await page.locator('section.column:first-child[aria-label="Studio notes · 2"]').waitFor();
     assert.equal(await drafts.first().inputValue(),'Second draft');
     assert.equal(await drafts.last().inputValue(),'First draft');
+    assert.deepEqual(await drafts.last().evaluate(f => [f === window.movingEditor, f.selectionStart, f.selectionEnd]),
+                     [true, 1, 4]);
     const tabs = page.locator('.tab-bar .tab.active');
     await tabs.first().dragTo(tabs.last());
     await page.locator('section.column:first-child[aria-label="Studio notes"]').waitFor();
     assert.equal(await drafts.first().inputValue(),'First draft');
     await page.getByText('Document context', {exact:true}).first().click();
     await button('Open conversation').waitFor();
+    await page.getByRole('button',{name:'Document context',exact:true}).last().click();
+    assert.equal(await page.locator('.context-body').count(),2);
+    const heights = page.getByRole('separator',{name:'Context height'});
+    await heights.first().press('ArrowUp');
+    await page.locator('.context-divider[aria-valuenow="41"]').waitFor();
+    assert.equal(await heights.last().getAttribute('aria-valuenow'),'36');
+    await page.setViewportSize({width:390,height:800});
+    await button('Menu').click();
+    await page.getByRole('link',{name:'Intake',exact:true}).waitFor();
+    await button('Close menu').press('Escape');
+    await button('Menu').waitFor();
+    assert.ok(await page.locator('.column .team-view').evaluateAll(nodes =>
+      nodes.length===2 && nodes.every(n=>n.clientHeight>220)));
+    await page.getByRole('button',{name:'Document context',exact:true}).first().press('Escape');
+    await page.locator('.context-body').nth(1).waitFor({state:'detached'});
+    await page.setViewportSize({width:1420,height:980});
     await button('Join columns').click();
   } else {
     await page.getByText(privateNote,{exact:true}).waitFor();

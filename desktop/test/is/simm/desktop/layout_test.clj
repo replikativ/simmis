@@ -78,3 +78,14 @@
     (is (= #{room} (:contexts moved)))
     (is (= room (layout/focused moved)))
     (is (= moved (layout/step moved [:exchange :unknown room])))))
+
+(deftest alongside-and-column-moves-preserve-inactive-siblings
+  (let [l (run [:open :history] [:open room] [:alongside studio] [:bottom studio])
+        swapped (layout/step l [:swap])]
+    (is (= [room studio] (layout/showing l)))
+    (is (= [:intake :history room] (get-in swapped [:columns 1 :tabs])))
+    (is (= studio (layout/focused swapped)))
+    (is (= #{studio} (:bottom (layout/restore swapped))))
+    (is (= l (layout/step swapped [:swap])))
+    (is (= [room studio] (layout/showing (layout/step l [:exchange :history room]))))
+    (is (= 3 (count (layout/showing (layout/step l [:alongside studio])))))))

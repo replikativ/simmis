@@ -1,6 +1,7 @@
 (ns is.simm.desktop.team
   "Shared room projections. All writes use the host's operation catalog."
   (:require [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.separator :as separator]
             [is.simm.desktop.navigation :as navigation]
             [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -20,10 +21,10 @@
         {:keys [basis page]} workspace
         draft (or (get drafts pane) (when memory? {:basis basis :text page}))
         stale? (and memory? (not= basis (:basis draft)))]
-    (el/div {:class "team-stack"}
+    (el/div {:class (if memory? "team-stack" "team-stack message-composer")}
       (el/element :textarea
         {:aria-label (if memory? "Checklist revision" "Team message")
-         :placeholder "Write to the team…" :value (or (:text draft) "")
+         :placeholder (if memory? "Write a revision…" "Write a message…") :value (or (:text draft) "")
          :rows (if memory? 4 2) :maxlength 4000 :disabled (boolean waiting)
          :on-input #(dispatch! [:draft pane (assoc draft :text (.. % -target -value))])})
       (if stale?
@@ -58,37 +59,51 @@
                 (review state dispatch! command (not= from basis))))
             pending))))
 
+(defn- activity [{:keys [recent people]}]
+  (when (seq recent)
+    (el/div {:class "room-activity"}
+      (el/strong {} "Recent activity")
+      (mapv (fn [{:keys [position actor op decision enabled]}]
+              (el/p {:key (str position)}
+                (str (people actor) " · "
+                     (case op
+                       :resolve (name decision)
+                       :access (if enabled "restored access" "withdrew access")
+                       :experiment "saved a campaign"
+                       :propose "proposed a revision"))))
+            (reverse recent)))))
+
 (defn- room [{:keys [workspace waiting] :as state} dispatch!]
-  (let [{:keys [chat enabled generation recent people units]} workspace
+  (let [{:keys [chat enabled generation units chat-limit]} workspace
         id (layout/room (:pane state))
         info (navigation/room-info (:directory state) id)
         target (some #(when (:default? %) %) (:memories info))]
-    (el/div {:class "team-stack"}
-      (el/h2 {} (:title info))
-      (el/p {} (if units (str "Fictional workspace · " units " assessment units remaining")
-                   "Private room · reviewer only"))
-      (el/div {:class "intake-actions"}
-        (when target (nav dispatch! "Open checklist" (layout/attachment id target)))
-        (when (and units (allowed? state :access))
-          (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
-                  [:act {:op :access :enabled (not enabled) :basis generation}] waiting)))
-      (compose state dispatch! :post)
-      (el/h3 {} "Conversation · latest 50")
-      (if (seq chat)
-        (mapv (fn [{:keys [author text id]}]
-                (el/div {:key id :class "team-item"}
-                  (el/strong {} author) (el/p {:class "team-note"} text))) (reverse chat))
-        (el/p {} "Start a conversation with your colleague."))
-      (el/h3 {} "Recent team decisions and proposals")
-      (mapv (fn [{:keys [position actor op decision enabled]}]
-              (el/p {:key (str position)}
-                    (str "#" position " · " (people actor) " · "
-                         (case op
-                           :resolve (name decision)
-                           :access (if enabled "restored access" "withdrew access")
-                           :experiment "saved a campaign"
-                           :propose "proposed a checklist"))))
-            (reverse recent)))))
+    (el/div {:class "conversation"}
+      (el/div {:class "conversation-heading"}
+        (el/div {}
+          (el/h2 {} (:title info))
+          (el/span {} (if units (str "Shared · " units " assessment units remaining")
+                          "Private · Only you")))
+        (el/div {:class "conversation-tools"}
+          (when target (nav dispatch! "Open checklist" (layout/attachment id target)))
+          (when (and units (allowed? state :access))
+            (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
+                    [:act {:op :access :enabled (not enabled) :basis generation}] waiting))))
+      (el/div {:class "conversation-scroll" :aria-label "Room messages" :role "log"}
+        (if (seq chat)
+          (el/div {:class "conversation-log"}
+            (when (= (count chat) chat-limit) (el/span {} (str "Latest " chat-limit " messages")))
+            (mapv (fn [{:keys [author text id]}]
+                    (el/div {:key id :class "message-row"}
+                      (el/span {:class "message-avatar" :aria-hidden "true"}
+                        (some-> author first str/upper-case))
+                      (el/div {} (el/strong {} author) (el/p {} text))))
+                  chat))
+          (el/div {:class "conversation-empty"}
+            (el/strong {} (if units "Start a conversation" "Start a private discussion"))
+            (el/p {} (if target (str "Default memory · " (:title target))
+                         "Choose a default memory in Room context.")))))
+      (compose state dispatch! :post))))
 
 (defn- inbox [{:keys [workspace cases waiting pending] :as state} dispatch!]
   (let [{:keys [mail experiments]} workspace
@@ -166,13 +181,18 @@
         memory? (= :memory (layout/kind pane))
         id (layout/room pane)
         source (or (:memory workspace) id)]
-    (el/aside {:class "pane-context"}
+    (el/aside {:class "pane-context" :style {:--context-height (str (:height state) "cqh")}}
+      (when context?
+        (separator/control "Context height" false (:height state) 20 65
+                           #(dispatch! [:layout :height pane %])))
       (el/button {:class "context-toggle" :aria-label (if memory? "Document context" "Room context")
                   :aria-expanded (str (boolean context?))
                   :on-click #(dispatch! [:layout :context pane])}
         (if memory? "Document context" "Room context"))
       (when context?
         (el/div {:class "context-body"}
+          (el/button {:class "dock-choice" :on-click #(dispatch! [:layout :bottom pane])}
+            (if (:bottom? state) "Dock at right" "Dock below"))
           (el/strong {} (:title (navigation/room-info directory id)))
           (if memory?
             (el/div {:class "memory-links"}
@@ -185,10 +205,11 @@
             (el/div {:class "memory-links"}
               (el/span {} (str "Participants · " (str/join ", " (sort (vals people)))
                                (when-not enabled " · colleague access withdrawn")))
-              (navigation/links state dispatch!))))))))
+              (navigation/links state dispatch!)
+              (activity workspace))))))))
 
 (defn view [{:keys [issue waiting working? recovered pane context?] :as state} dispatch! perspective]
-  (el/div {:class (str "pane-frame" (when (and context? (layout/room pane)) " context-open"))
+  (el/div {:class (str "pane-frame" (when (:bottom? state) " dock-bottom") (when (and context? (layout/room pane)) " context-open"))
            :on-keydown (fn [event]
                          (when (and context? (= "Escape" (.-key event)))
                            (when-let [opener (.querySelector (.-currentTarget event) ".context-toggle")]

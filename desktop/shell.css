@@ -48,7 +48,7 @@
 .room-desktop .tab svg { width: 13px; height: 13px; }
 .shell-tools { margin-left: auto; }
 .room-desktop .column { min-width: 0; }
-.room-desktop .shell-split {
+.room-desktop .columns-container.shell-split {
   display: grid;
   grid-template-columns: var(--stacks);
   grid-template-rows: minmax(0, 1fr);
@@ -70,10 +70,10 @@
   }
   .room-desktop .nav-sidebar { flex-direction: row; align-items: center; flex-wrap: wrap; }
   .room-desktop .nav-header, .room-desktop .nav-footer { border: 0; padding: 6px; }
-  .room-desktop .nav-content { display: flex; flex: auto; padding: 4px; }
+
   .room-desktop .nav-title, .room-desktop .nav-logo-text, .shell-divider { display: none; }
   .shell-account { max-width: 50%; padding: 6px; }
-  .room-desktop .shell-split { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: minmax(0, 1fr); }
+  .room-desktop .columns-container.shell-split { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: minmax(360px, 1fr); overflow-y: auto; }
   .room-desktop .column-content { padding: var(--spacing-md); }
 }
 
@@ -168,11 +168,11 @@
 }
 .room-desktop .tab-title { max-width: 180px; }
 @container pane (min-width: 900px) and (min-height: 480px) {
-  .columns-container:not(.shell-split) .pane-frame.context-open {
+  .columns-container:not(.shell-split) .pane-frame.context-open:not(.dock-bottom) {
     grid-template-columns: minmax(0, 1fr) 280px;
     grid-template-rows: minmax(0, 1fr);
   }
-  .columns-container:not(.shell-split) .context-open .pane-context {
+  .columns-container:not(.shell-split) .context-open:not(.dock-bottom) .pane-context {
     border: 0; border-left: 1px solid var(--mono-border); max-height: none;
   }
 }
@@ -182,10 +182,92 @@
     box-shadow: 0 -8px 30px #0002;
   }
 }
+.menu-toggle, .dock-choice { display: none; }
+@container pane (min-width: 900px) and (min-height: 480px) {
+  .columns-container:not(.shell-split) .dock-choice { display: block; align-self: flex-start; }
+}
 @media (max-width: 800px) {
-  .room-desktop .nav-content { max-height: 130px; overflow: auto; }
-  .room-desktop .nav-content > div { display: flex; align-items: flex-start; }
-  .directory { margin: 0; border: 0; padding: 0; display: flex; gap: 10px; }
-  .directory input { min-width: 140px; }
-  .directory details { margin: 0; min-width: 135px; }
+  .room-desktop .nav-sidebar { justify-content: space-between; }
+  .room-desktop .nav-sidebar .nav-header, .room-desktop .nav-content { display: none; }
+  .room-desktop .menu-toggle {
+    display: block; padding: 10px; border: none; background: transparent; color: inherit;
+  }
+  .room-desktop .menu-open .nav-content {
+    display: block; position: absolute; inset: 42px 0 auto; max-height: calc(100dvh - 42px);
+    background: var(--mono-bg-base); overflow-y: auto; z-index: 6;
+    box-shadow: 0 8px 12px #0002;
+  }
+}
+/* Keep the transcript and the composer accessible as context opens. */
+.room-desktop .team-view:has(.conversation) {
+  display: flex; flex-direction: column; padding: 0; min-height: 0;
+}
+.conversation {
+  flex: 1; min-height: 0; display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  --room-gutter: clamp(12px, 3cqi, 32px);
+}
+.conversation-heading, .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.conversation-heading {
+  padding: 14px var(--room-gutter); justify-content: space-between;
+  border-bottom: 1px solid var(--mono-border);
+}
+.conversation-heading h2 { font-size: 16px; margin: 0; letter-spacing: -.02em; }
+.conversation-heading span, .conversation-empty p, .conversation-log > span {
+  color: var(--mono-text-secondary); font-size: var(--text-sm);
+}
+.room-desktop .conversation-tools button {
+  padding: 5px 10px; background: transparent; color: var(--mono-text-secondary);
+  border: 1px solid var(--mono-border); font-size: var(--text-sm);
+}
+.room-desktop .conversation-tools button:hover { background: var(--mono-bg-overlay); color: var(--mono-text-primary); }
+.conversation-scroll {
+  padding: 0 var(--room-gutter); overflow-y: auto; min-height: 0;
+  display: flex; flex-direction: column-reverse;
+}
+.conversation-empty { text-align: center; margin: auto; padding: 18px; }
+.conversation-empty p { margin: 5px 0; }
+.conversation-log, .message-composer { max-width: 780px; width: 100%; margin: 0 auto; }
+.conversation-log { padding: 20px 0; display: grid; gap: 20px; }
+.message-row { display: grid; grid-template-columns: 30px minmax(0,1fr); gap: 12px; }
+.message-row p { margin: 4px 0; white-space: pre-wrap; }
+.message-avatar {
+  width: 30px; height: 30px; display: grid; place-items: center;
+  border-radius: 9px; background: var(--accent-muted); color: var(--accent); font-weight: bold;
+}
+.room-desktop .message-composer {
+  width: calc(100% - var(--room-gutter) * 2); padding: 10px; gap: 4px;
+  margin-bottom: var(--room-gutter);
+  background: var(--mono-bg-base); border: 1px solid var(--mono-border);
+  border-radius: 14px; box-shadow: 0 3px 12px #00000009;
+}
+.room-desktop .message-composer:focus-within { border-color: var(--accent); }
+.room-desktop .message-composer textarea {
+  border: none; outline: none; background: transparent; padding: 4px;
+  resize: vertical; min-height: 36px; max-height: 30cqh;
+}
+.room-desktop .message-composer .btn {
+  justify-self: end; font-size: var(--text-sm); padding: 6px 14px; border-radius: 9px;
+}
+.room-desktop .conversation { min-height: 280px; }
+.room-desktop .tab-bar .tab { flex-shrink: 0; }
+.room-desktop .tab:not(.active):not(:focus-within):not(:hover) .shell-tool { opacity: .6; }
+.room-desktop .path-action { color: var(--accent); }
+.directory summary { font-size: 12px; }
+.directory input { font-size: 12px; padding: 8px; border: 1px solid var(--mono-border); }
+.context-divider {
+  flex: 0 0 6px; cursor: row-resize; touch-action: none;
+}
+.context-divider:is(:focus-visible, :hover, :active) { background: var(--accent-muted); }
+@container pane (min-height: 361px) {
+  .pane-frame.context-open .pane-context { height: var(--context-height); max-height: 65cqh; }
+}
+@container pane (min-width: 900px) and (min-height: 480px) {
+  .columns-container:not(.shell-split) .context-open:not(.dock-bottom) .pane-context {
+    height: auto; max-height: none;
+  }
+  .columns-container:not(.shell-split) .context-open:not(.dock-bottom) .context-divider { display: none; }
+}
+@container pane (max-height: 360px) {
+  .context-divider { display: none; }
 }

@@ -3,7 +3,6 @@
             [is.simm.desktop.enquiries :as q]
             [is.simm.desktop.layout :as layout]
             [is.simm.desktop.navigation :as nav]
-            [is.simm.desktop.panes :as panes]
             [is.simm.desktop.session :as session]
             [is.simm.desktop.shell :as shell]
             [is.simm.desktop.transport :as transport]
@@ -53,21 +52,18 @@
       (.removeAttribute root "data-theme")
       (.setAttribute root "data-theme" (name theme)))))
 
-(defn- application [state dispatch!]
+(defn- disconnected [state dispatch!]
   (if (:actor state)
-    (if (= :online (:status state))
-      (shell/view state dispatch! #(panes/view (assoc (:enquiries state)
-                                                  :context? (contains? (get-in state [:layout :contexts]) %))
-                                           dispatch! %))
-      (el/div {:class "tasks-view"}
-        (el/p {} (if (= :offline (:status state)) "Offline" "Connecting…"))
-        (el/button {:on-click (fn [_] (dispatch! [:logout]))} "Sign out")))
+    (el/div {:class "tasks-view"}
+      (el/p {} (case (:status state) :offline "Offline" :incompatible "This server needs the updated desktop host." "Connecting…"))
+      (el/button {:on-click (fn [_] (dispatch! [:logout]))} "Sign out"))
     (login state dispatch!)))
 
 (defn init! []
   (let [world (sp/world)
         state (atom {})
         projection (sp/signal world {})
+        visible (volatile! nil)
         link (atom nil)
         session-key "simmis.desktop.session"
         clear! (fn []
@@ -87,6 +83,8 @@
                  (cond
                    (= :changed (:error result)) :resync
                    (:error result) (swap! state assoc :status :offline :notice "Reconnecting…")
+                   (not (vector? (:directory result))) (do ((:stop! transport))
+                                                            (swap! state assoc :status :incompatible))
                    (q/gap? (:enquiries @state) result) :resync
                    :else (swap! state #(-> % (assoc :status :online :notice nil)
                                            (update :enquiries q/project result)
@@ -150,8 +148,10 @@
                                                          "The desktop is unavailable.")})))))
                 :logout (do ((:logout! transport) (:token @link))
                             (clear!))
-                :layout (let [[old next] (swap-vals! state session/change-layout
-                                                    layout/step (subvec event 1))]
+                :menu (swap! state update :menu? not)
+                :layout (let [[old next] (swap-vals! state
+                                            #(session/change-layout (dissoc % :menu?)
+                                                                    layout/step (subvec event 1)))]
                           (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                             (.pushState js/history nil "" (layout/href (:layout next)))))
                 :filter (swap! state assoc :filter x)
@@ -186,8 +186,13 @@
                      (apply-theme! (get-in next [:layout :theme]))
                      (when-let [l (:layout next)]
                        (save! js/localStorage (str "simmis.layout." (:actor @link)) l)))
-                   (sp/write! projection next)))
-      (let [root (sp/with-world world (sp/spin (application (iv/get-new (sp/track projection)) dispatch!)))
+                   (let [items (vswap! visible session/render-items next)]
+                     (sp/write! projection (assoc next :items items)))))
+      (let [root (sp/with-world world (sp/spin
+                     (let [s (iv/get-new (sp/track projection))]
+                       (if (:items s)
+                         (el/div {:class "workspace-root"} (sp/await (shell/view s dispatch!)))
+                         (disconnected s dispatch!)))))
             mount (render/render! (.getElementById js/document "app") root
                                   (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]

@@ -29,9 +29,9 @@
       (some document visible) (assoc :documents (vec (distinct (keep document visible)))))))
 
 (def ^:private themes {:system :light :light :dark :dark :system})
-(defn- stack [k] {:tabs [k] :selected k})
+(defn- stack [k] {:tabs [k] :selected k :height 36})
 (defn initial []
-  {:columns [(stack :intake)] :focus 0 :pins #{} :contexts #{} :cuts [] :theme :system})
+  {:columns [(stack :intake)] :focus 0 :pins #{} :contexts #{} :bottom #{} :cuts [] :theme :system})
 (defn- index-of [columns k]
   (first (keep-indexed #(when (some #{k} (:tabs %2)) %1) columns)))
 
@@ -39,11 +39,12 @@
   (let [{:keys [columns focus cuts theme]} layout
         original (when (vector? columns) (take 3 columns))
         active (when (nat-int? focus) (:selected (get columns focus)))
-        cols (reduce (fn [out {:keys [tabs selected]}]
+        cols (reduce (fn [out {:keys [tabs selected height]}]
                        (let [ks (when (vector? tabs)
                                   (into [] (comp (filter allowed?) (remove #(index-of out %)) (distinct)) tabs))]
                          (cond-> out
-                           (seq ks) (conj {:tabs ks :selected (or (some #{selected} ks) (first ks))}))))
+                           (seq ks) (conj {:tabs ks :selected (or (some #{selected} ks) (first ks))
+                                               :height (if (integer? height) (min 65 (max 20 height)) 36)}))))
                      [] (filter map? original))
         open (set (mapcat :tabs cols))
         keep-open #(if (set? %) (into #{} (filter open) %) #{})
@@ -55,6 +56,7 @@
     (assoc (initial) :columns (if (seq cols) cols [(stack :intake)])
            :cuts cuts :focus (or (index-of cols active) 0)
            :pins (keep-open (:pins layout)) :contexts (keep-open (:contexts layout))
+           :bottom (keep-open (:bottom layout))
            :theme (if (contains? themes theme) theme :system))))
 
 (defn restore [layout] (normalize layout known))
@@ -67,7 +69,7 @@
 (defn- toggle [s k] ((if (contains? s k) disj conj) s k))
 (defn- remove-tab [column k]
   (let [ks (filterv #(not= % k) (:tabs column))]
-    {:tabs ks :selected (if (= k (:selected column)) (first ks) (:selected column))}))
+    (assoc column :tabs ks :selected (if (= k (:selected column)) (first ks) (:selected column)))))
 (defn- select-tab [l i k]
   (-> l (assoc :focus i) (assoc-in [:columns i :selected] k)))
 
@@ -82,6 +84,7 @@
       :close (if (and i (not (pins k)) (> (count (tabs l)) 1))
                (restore (update-in l [:columns i] remove-tab k)) l)
       :pin (if i (update l :pins toggle k) l)
+      :bottom (if (and i (room k)) (update l :bottom toggle k) l)
       :context (if (and i (room k)) (update l :contexts toggle k) l)
       :duplicate (if-let [copy (and i (room k)
                                     (some (fn [j] (let [c (assoc k 2 j)]
@@ -90,6 +93,15 @@
                      (restore (-> l (update :columns conj (stack copy)) (assoc :focus n)))
                      (-> l (update-in [:columns (mod (inc i) n) :tabs] conj copy)
                          (select-tab (mod (inc i) n) copy))) l)
+      :alongside (cond
+                   (not (known k)) l
+                   (and i (= k active) (room k)) (step l [:duplicate k])
+                   (and i (not= i focus)) (select-tab l i k)
+                   (= k active) l
+                   (< n 3) (restore (cond-> (-> l (update :columns conj (stack k)) (assoc :focus n))
+                                      i (update-in [:columns i] remove-tab k)))
+                   i (step l [:move k (mod (inc focus) n)])
+                   :else (step (assoc l :focus (mod (inc focus) n)) [:open k]))
       :split (let [column (get columns focus)
                    other (first (remove #{active} (:tabs column)))]
                (cond (>= n 3) l
@@ -97,7 +109,7 @@
                                         (update :columns conj (stack other))))
                      (room active) (step l [:duplicate active])
                      :else l))
-      :join (restore (assoc l :columns [{:tabs (vec (tabs l)) :selected active}] :focus 0))
+      :join (restore (assoc l :columns [(assoc (nth columns focus) :tabs (vec (tabs l)))] :focus 0))
       :swap (if (> n 1)
               (assoc l :columns (assoc columns 0 (second columns) 1 (first columns))
                      :focus (get {0 1 1 0} focus focus)) l)
@@ -114,6 +126,8 @@
               (restore (-> l (update-in [:columns i] remove-tab k)
                            (update-in [:columns target :tabs] conj k)
                            (select-tab target k))) l)
+      :height (if (and i (integer? target))
+                (assoc-in l [:columns i :height] (min 65 (max 20 target))) l)
       :width (if (and (nat-int? k) (< k (count cuts)) (integer? target))
                (assoc-in l [:cuts k] (min (- (get cuts (inc k) 100) 20)
                                           (max (+ (get cuts (dec k) 0) 20) target))) l)

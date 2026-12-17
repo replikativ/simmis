@@ -28,3 +28,15 @@
     (let [withdrawn (session/change-layout state layout/reconcile [{:id "team"}])]
       (is (= {:parent "campaign"} (get-in withdrawn [:enquiries :drafts])))
       (is (nil? (get-in withdrawn [:enquiries :origin]))))))
+
+(deftest visible-render-inputs-are-owned-by-pane
+  (let [pane (layout/pane :memory "studio")
+        layout (reduce layout/step (layout/initial) [[:open pane] [:duplicate pane]])
+        s {:status :online :layout layout :enquiries {:loaded {"studio" {:page "Original"}}}}
+        before (session/render-items nil s)
+        after (session/render-items before (assoc-in s [:enquiries :drafts pane] {:text "Edited"}))]
+    (is (not (identical? (first before) (first after))))
+    (is (identical? (second before) (second after)))
+    (is (identical? (last before) (last after)))
+    (is (nil? (session/render-items after {})))
+    (is (= 1 (count (session/render-items after (update s :layout layout/step [:join])))))))
