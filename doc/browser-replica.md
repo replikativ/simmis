@@ -84,43 +84,59 @@ neither payload. This does not test Git import or pack reconstruction.
 Chunked range reads validate the manifest and selected chunks. Full or
 delta representations may require reconstruction of the complete file.
 
-Tiered Konserve caches index pages. Its frontend-first binary fallback
-currently reads missing payloads from the origin again on every pass.
-Before adding a cache for selected immutable blobs, measure a real transport
-and define its capacity, retention, invalidation and grant isolation.
-Complete Kabel replicas intentionally follow store-refs.
+That release caches index pages and passes binary reads through. The
+remote probe below also caches whole materialized binary objects. A
+streaming backend still retains control of the stream and its lifetime.
 
-## Pulling a JVM snapshot over HTTP
+## Pulling a JVM snapshot over Kabel
 
-Run `scripts/test-replica.sh remote` with Chrome and the same Playwright
-dependencies as the Memory probe. Set `KONSERVE_SYNC_DIR` and `KONSERVE_DIR`
-to checkouts with the on-demand read adapter and bounded binary cache
-respectively. The defaults are sibling konserve-sync and konserve-binary.
-The probe overlays only tiered.cljc on the released Konserve dependency.
+Run `scripts/test-replica.sh remote` with the same Chromium and Playwright
+dependencies. Set `SLOW_LINK=1` for a loopback TCP proxy that adds 20 ms
+each way and limits each direction to 20 Mbps. Set `CONCURRENT=1` for a
+second simultaneous 16 MiB object. The fixture uses sibling checkouts
+konserve-sync, konserve-binary and kabel. Override via `KONSERVE_SYNC_DIR`,
+`KONSERVE_DIR` and `KABEL_DIR`. Only tiered.cljc and client.cljs overlay
+the released Konserve and Kabel jars. `RELEASED_KABEL=1` skips the client
+overlay for comparison.
 
-One isolated JVM file store holds two versions of a synthetic note. The
-host pins the room's default Memory to a Datahike commit, checks the
-attachment and grant epoch, and exposes individual UUID objects on loopback.
-The browser receives IDs, opens the commit through the normal async API
-and lists the worktree before requesting file bytes. It resolves history
-through a Geschichte commit, distinct from the current Datahike root.
+One JVM file store holds two versions of a synthetic note. The host pins
+the room's default Memory to a Datahike commit. A short-lived JWT binds a
+single reader to a Kabel connection. The same socket carries RPCs and
+immutable object reads. The browser receives IDs and opens the commit
+using the normal asynchronous APIs. It lists the worktree before fetching
+file bytes and resolves history through a separate Geschichte commit.
+The loopback HTTP page only loads the test bundle.
 
-A Chromium run fetched four objects (14,974 response body bytes) for the
-listing and six more (9,372 bytes) to read both versions. Listing fetched
-no file payloads. Repeating both operations in the same page with a fresh
-snapshot handle made zero HTTP requests. With the binary cache disabled,
-repeated content reads made two requests (20 bytes). This fixture uses
-a 1 MiB per-object cache limit. It does not measure a total storage quota,
-large repositories, page reload or network latency.
+The listing took four inbound messages (15,372 bytes), with no file
+payloads. Reading both versions took six more (9,965 bytes). Repeating
+both with a fresh snapshot handle in the same page made zero remote reads.
+The bulk probe separately requests distinct objects directly from the
+transport and checks every byte. It times RPC round trips during transfer,
+including client processing. Transfer time includes verification.
 
-Use a host projection for a mixed-visibility room. For a wholly readable
-partition, push a fresh authorized head and fetch immutable objects on
-demand. The fixture enumerates an isolated store once to simulate its
-object allowlist. Never derive permissions by listing a shared store.
-Production needs a reader-specific cache namespace and a fresh host
-admission before using it. A warm cache can serve bytes without contacting
-the server. Retire its handles and fence outstanding reads on withdrawal.
-This test has no production route, credentials or live client data.
+| Link and workload | Transfer | Idle RPC median | Loaded median | Loaded p95 |
+|---|---:|---:|---:|---:|
+| Loopback, one object | 1.01 s | 3.5 ms | 8.1 ms | 10.4 ms |
+| Paced, one object | 7.32 s | 46.1 ms | 74.1 ms | 82.6 ms |
+| Paced, two objects | 15.11 s | 55.7 ms | 78.7 ms | 93.0 ms |
+
+These are individual development runs. The proxy models delay and bandwidth
+without packet loss. With independent three-frame windows the two-object
+run took 13.97 s and loaded median RPC latency rose to 152.4 ms. Sharing
+three 64 KiB credits across reads reduced queuing. A separate earlier
+four-frame run exposed a 100 ms wait in the released browser sender even
+on a tiny ACK. Allowing a bounded send buffer reduced that loopback transfer
+from 32.93 s to 1.02 s.
+
+Use a host projection for mixed visibility. For a wholly readable partition,
+push an authorized head and fetch immutable objects on demand. The fixture
+enumerates its isolated store once to simulate an allowlist. Never derive
+permissions by listing a shared store. The host rechecks the retained basis
+before serving data. The transport bounds individual objects at 32 MiB and
+assembles one complete object before the browser's binary callback. Budget
+for simultaneous assemblies and cache copies, and chunk larger files in
+Geschichte. No arbitrary streaming cache, disk quota, production endpoint
+or revocation of previously downloaded bytes is implied.
 
 ## Desktop adoption
 

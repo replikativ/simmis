@@ -1,19 +1,31 @@
-// Only the remote fixture uses HTTP. Serve the browser bundle locally.
+// Chromium needs a loopback page origin for the loopback WebSocket.
 const {chromium} = require('playwright-core');
 const path = require('node:path');
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless:true});
+  let loopback, link;
   try {
     const page = await browser.newPage();
     const remote = process.argv[3] === 'remote';
+    if (remote) page.on('console', msg => { if (/^(bulk|idle)/.test(msg.text()) || process.env.VERBOSE) console.log(msg.text().slice(0,300)); });
     const [port, ...fixture] = remote ? require('node:fs').readFileSync(path.join(process.argv[2], 'ready'), 'utf8').split(' ') : [];
-    const origin = remote ? `http://127.0.0.1:${port}` : 'https://replica.invalid';
+    let origin = 'https://replica.invalid';
+    if (remote) {
+      loopback = require('node:http').createServer((req,res) => {
+        res.writeHead(200, {'Content-Type':'text/html'});
+        res.end('<script src="/out/test.js"></script>');
+      });
+      await new Promise(resolve => loopback.listen(0,'127.0.0.1', resolve));
+      origin = `http://127.0.0.1:${loopback.address().port}`;
+      if (process.env.SLOW_LINK) link = await require('./link.cjs')(Number(port), 20, 20);
+      fixture.push(link ? String(link.address().port) : port, Boolean(process.env.CONCURRENT));
+    }
     await page.addInitScript(data => { window.fixture = data; }, fixture);
     page.on('pageerror', err => console.error(err.message));
     await page.route('**/*', r => {
       const url = new URL(r.request().url());
       if (url.origin !== origin) return r.abort();
-      if (remote && url.pathname.startsWith('/read/')) return r.continue();
+      if (remote && url.pathname === '/') return r.continue();
       if (url.pathname === '/') return r.fulfill({contentType:'text/html',body:'<script src="/out/test.js"></script>'});
       if (!url.pathname.startsWith('/out/')) return r.abort();
       return r.fulfill({path:path.join(process.argv[2],url.pathname)});
@@ -39,15 +51,17 @@ const path = require('node:path');
         start = performance.now();
       };
       window.endRead = () => { row.ms = +(performance.now()-start).toFixed(2); row = null; };
-      const fetch = window.fetch;
-      window.fetch = async (...args) => {
-        const target = row;
-        const response = await fetch(...args);
-        if (target) {
-          target.originGets++;
-          target.originBytes += Number(response.headers.get('content-length'));
+      const socket = window.WebSocket;
+      window.WebSocket = class extends socket {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', ({data}) => {
+            if (row) {
+              row.originGets++;
+              row.originBytes += data.size ?? data.byteLength;
+            }
+          });
         }
-        return response;
       };
       const get = IDBObjectStore.prototype.get;
       IDBObjectStore.prototype.get = function(...args) {
@@ -109,5 +123,5 @@ const path = require('node:path');
     } else if (report.results.length !== 2 ||
         report.results.some(r => !r.cold.originBytes || !r.warm.cacheGets || r.warm.originGets || r.eager.originGets))
       throw new Error('Replica assertions failed');
-  } finally { await browser.close(); }
+  } finally { link?.close(); loopback?.close(); await browser.close(); }
 })().catch(e => {console.error(e); process.exitCode = 1;});

@@ -1,7 +1,9 @@
 ;; Synthetic, isolated database only. The entire store belongs to one reader.
 (require '[is.simm.memory :as memory] '[datahike.api :as d] '[geschichte.repo :as repo] '[konserve.core :as k]
-         '[konserve-sync.http :as http] '[konserve-sync.pull :as pull])
-(import '[com.sun.net.httpserver HttpServer HttpHandler] '[java.net InetSocketAddress])
+         '[konserve-sync.kabel :as wire] '[superv.async :refer [S <??]]
+         '[kabel.auth.websocket :as auth] '[kabel.auth.jwt :as jwt]
+         '[kabel.middleware.fressian :refer [fressian]] '[kabel.remote :as rpc]
+         '[kabel.peer :as peer] '[kabel.http-kit :as http-kit])
 
 (let [id (random-uuid)
       cfg {:store {:backend :file :path (str "disk-" id) :id id}
@@ -16,6 +18,10 @@
       _ (repo/write! c path (.getBytes "New note"))
       store (:store @c)
       revision (d/commit-id @c)
+      bulk (random-uuid)
+      other (random-uuid)
+      _ (k/bassoc store other (byte-array (* 16 1024 1024) (byte 77)) {:sync? true})
+      _ (k/bassoc store bulk (byte-array (* 16 1024 1024) (byte 42)) {:sync? true})
       objects (into {} (for [{:keys [key type]} (k/keys store {:sync? true})
                              :when (uuid? key)] [key type]))
       target [:notes :main]
@@ -27,27 +33,26 @@
                    (try (memory/recheck! catalog current basis)
                         (objects key)
                         (catch clojure.lang.ExceptionInfo _ nil)))
-      authorize (partial authorized scope)
-      server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
-      port (.getPort (.getAddress server))]
-  (.createContext server "/read/"
-                  (reify HttpHandler
-                    (handle [_ exchange]
-                      (with-open [e exchange]
-                        (try
-                          (let [suffix (subs (.getPath (.getRequestURI e)) 5)
-                                {:keys [body status headers]} (http/response store authorize suffix)]
-                            (println suffix status)
-                            (doseq [[k v] headers] (.set (.getResponseHeaders e) k v))
-                            (.sendResponseHeaders e status (if body (alength body) -1))
-                            (when body (.write (.getResponseBody e) ^bytes body)))
-                          (catch Exception error (.printStackTrace error) (.sendResponseHeaders e 500 -1)))))))
-  (.start server)
+      secret (str (random-uuid) (random-uuid))
+      token (jwt/sign-hs256 secret {:sub "reader" :exp (+ 600 (quot (System/currentTimeMillis) 1000))})
+      port (with-open [socket (java.net.ServerSocket. 0)] (.getLocalPort socket))
+      url (str "ws://127.0.0.1:" port "/reads")
+      host (random-uuid)
+      handler (http-kit/create-http-kit-handler! S url host (atom {}) (atom {})
+                                                 {:server-opts {:ip "127.0.0.1"}})
+      serve (wire/serve store (fn [principal key]
+                                (when (= "reader" (:sub principal))
+                                  (authorized scope key))))
+      server (peer/server-peer S handler host
+                               (comp rpc/middleware serve
+                                     (auth/validate-middleware {:jwt {:secret secret :alg :HS256}}))
+                               fressian)]
+  (assert (nil? (authorized (assoc-in scope [:grants [:case target] :epoch] 2) revision)))
+  (rpc/register! 'fixture/ping (fn [{:keys [n]}] n))
+  (rpc/serve server {:authorize (fn [{:keys [principal fn-name]}]
+                                  (and (= "reader" (:sub principal)) (= 'fixture/ping fn-name)))})
+  (<?? S (peer/start server))
   (try
-    (let [remote (pull/store (http/fetcher (str "http://127.0.0.1:" port "/read")))]
-      (let [authorize (partial authorized (assoc-in scope [:grants [:case target] :epoch] 2))]
-        (assert (= 403 (:status (http/response store authorize (str "/edn/" revision))))))
-      (assert (map? (k/get (assoc remote :serializers (:serializers store)) revision nil {:sync? true}))))
-    (spit "ready" (str port " " id " " revision " " commit))
+    (spit "ready" (clojure.string/join " " [port id revision commit token bulk other]))
     @(promise)
-    (finally (.stop server 0) (d/release c))))
+    (finally (<?? S (peer/stop server)) (d/release c))))
