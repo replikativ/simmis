@@ -35,7 +35,9 @@ covered Memory, team interaction, and the shell and business perspectives.
 The inventory spans 528 source files, 578 test-tree files, 98 example files,
 73 resources, 30 scripts, 9 public files and 8 extension files. It counts all
 44 view entry points. These counts measure search scope only. No end-to-end
-parity is certified here. All exercises below are outstanding on the replacement.
+parity is certified here. The [attachment tests](../runtime/test/is/simm/memory_test.clj) now cover
+default changes, visibility, branch selection and path revocation in isolation.
+The integrated exercises below remain outstanding.
 
 ### Room and Memory ownership · S1–4
 

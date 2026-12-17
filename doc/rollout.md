@@ -31,7 +31,9 @@ to trace the original behavior through its callers and tests. Review independent
 slices in parallel where useful. Record differences before retiring an old path.
 A matching view name alone cannot close an acceptance case.
 
-1. **Domain model.** Use the [independent entry points and Memory relations](simmis-spec.md#independent-use-and-composition).
+1. **Domain model.** The [attachment model](simmis-spec.md#executable-attachment-model) tests
+   selection and revalidation in isolation. Connect durable grants to the
+   [independent entry points](simmis-spec.md#independent-use-and-composition).
    Exercise two rooms with distinct defaults and one shared reference.
    Share a default, change it during an edit and revoke one attachment.
    Confirm the other room still works. Check Clojure, MCP and UI parity.

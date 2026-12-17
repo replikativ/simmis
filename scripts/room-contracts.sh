@@ -113,6 +113,10 @@ run() (
         exit 1
       fi
       wait "$first" ;;
+    memory)
+      cd runtime
+      clojure -M:test -e "(require 'is.simm.memory-test)
+        (System/exit (if (clojure.test/successful? (clojure.test/run-tests 'is.simm.memory-test)) 0 1))" ;;
     simulation) cd runtime; clojure -M:test -m is.simm.simulation.suite ;;
     programs) cd runtime; ./resident/run.sh programs ;;
     restart) cd runtime; ./resident/intake.sh restart ;;
@@ -129,7 +133,7 @@ run() (
 groups=()
 for selection in "${@:-baseline}"; do
   case "$selection" in
-    baseline) groups+=(spindel runtime simulation programs restart takeover team desktop browser) ;;
+    baseline) groups+=(spindel runtime memory simulation programs restart takeover team desktop browser) ;;
     *) groups+=("$selection") ;;
   esac
 done

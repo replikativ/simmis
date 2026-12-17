@@ -86,6 +86,42 @@ Record both choices in the review basis. Keep business books separate from
 agent funding. Global Accounting uses the same authorized per-book projections
 as a team view and reports incomplete coverage.
 
+#### Executable attachment model
+
+The [Clojure model](../runtime/src/is/simm/memory.clj) covers target selection.
+The host installs attachments only after authorizing their creation. It supplies
+a scope for the current organization and actor with grants keyed by
+`[room [memory branch]]`. Each grant includes current rights, a policy epoch
+that changes on regrant, and an immutable revision. An attachment limits
+rights further. The first attachment sets the default. Detaching a default
+leaves any remaining attachments without a default until explicitly selected.
+
+```clojure
+(require '[is.simm.memory :as memory])
+
+(def rooms
+  (-> (memory/catalog :firm)
+      (memory/attach :legal [:cases :main] #{:read :propose :decide})
+      (memory/attach :studio [:research :main] #{:read :propose})
+      (memory/attach :studio [:cases :main] #{:read})))
+
+;; A synthetic host snapshot for one principal.
+(def scope
+  {:organization :firm :actor :alex
+   :grants {[:legal [:cases :main]] {:rights #{:read :propose} :epoch 1 :revision :c1}
+            [:studio [:cases :main]] {:rights #{:read :propose} :epoch 2 :revision :c1}}})
+
+(memory/paths rooms scope {:memory :cases}) ; two paths, only legal can propose
+(def basis (memory/admit rooms scope :legal nil :propose))
+(memory/recheck! rooms scope basis) ; in production use a fresh host scope
+```
+
+Run `scripts/room-contracts.sh memory` for the [selection tests](../runtime/test/is/simm/memory_test.clj).
+The model is pure. A client cannot supply the grant map or certify its own
+basis. The host still needs durable provisioning, admission and receipt
+storage, serialized policy changes and a final check at effect and response
+boundaries. The current desktop and MCP still expose room checklists.
+
 ### Example of a shared application contract
 
 A firm installs a version of intake that supplies a matter schema, a room
