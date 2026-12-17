@@ -297,6 +297,20 @@ on close or withdrawal. No per-frame RPC. Headless execution and evaluation
 must share the same domain transitions as interactive use. A privileged action
 must remain independently inspectable through trusted host UI or MCP.
 
+### Schema and view consistency
+
+A domain field keeps its identity, value contract, provenance and authorized
+edit target across generated controls, agent-authored panes, room programs
+and MCP. Resolve shared fields once for entities with several types. Display
+names are mutable. A type assignment cannot grant access. A declaration must
+identify its domain, value type or target, cardinality and owner before use
+as a managed property. Check installation separately from editing data.
+
+Keep certified results read-only across reports, chat and tables. Every
+projection identifies its source and revision. Opening one cannot launch
+work. See the [design options](semantic-interfaces.md#resident-desktop-proposal-for-discussion)
+for type composition, room databases and physical storage choices.
+
 ### Workspace composition and media
 
 A pane has its own instance ID and a typed destination identifying the

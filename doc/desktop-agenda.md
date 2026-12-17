@@ -169,6 +169,37 @@ to exercise complete tasks. Keep the remaining C–G scope below.
 | D edit | Edit the same file twice through different paths. Move a tab during rename. Type past autosave, duplicate the acknowledgement, delete remotely and reopen. Preserve newer text and expose conflict without recreating the file. Include properties, declarations and pending moves. Compare exact source with Rich and Outline round trips. |
 | D read | Exercise Geschichte file and historical reads, cold and warm, with eviction, moving head and withdrawal during fill. Reject obsolete results. Test source, Office preview and typed fields before claiming parity. Reproduce a saved table and chart. Bind cell outputs to evaluated source and receipts. |
 
+## Next cross-cutting exercises
+
+These proposed exercises link D (Memory), E (business perspectives) and F
+(programmable applications). Keep their existing scope, including Accounting.
+Use the [review](reference-review.md#schema-and-workflow-review) and
+[interface options](semantic-interfaces.md#resident-desktop-proposal-for-discussion).
+
+1. **Specify the CRM example.** Demonstrate one Person who is both Customer
+   and Partner. Resolve shared fields once, distinguish identical labels,
+   remove one role and reject a cycle. Include a company with two dated
+   relationships. Compare explicit typing and implied membership. Decide
+   identity, validation and source ownership before changing persistence.
+2. **Compare bindings.** Prototype against the same fixture in isolation.
+   Rename a page, change a field label, fork a definition, then read both
+   revisions. Verify query parity and measure cost. Inspect and install a
+   property from room eval. Reject unauthorized installation and stale plans.
+3. **Exercise one UI language.** Open the same contact as a wiki page, a
+   table row and an agent-authored card. Edit email once and compare with MCP.
+   Revoke access during a read. Show an exact archived Scorecard through the
+   same table with no edit or execution authority. Verify chat and report
+   cells agree and report retry creates no second report.
+4. **Install and observe a workflow.** Distinguish saving, inspecting,
+   installing, funding and starting. Use the same admission for scheduled
+   and interactive work. Restart between execution and filing. Follow a
+   nested Run to its source and evidence without exposing private inputs.
+5. **Evaluate two candidates.** Repeat synthetic cases under a coordinator.
+   Retain failed and successful Attempts, distinguish settlement from grading,
+   inspect uncertainty and exclusions, and reconcile child grants after cleanup.
+   Retry publication with zero additional execution. Review adoption separately.
+   Repeat with a second domain before extracting more abstractions.
+
 ## Follow-through
 
 * **E · Business perspectives.** Restore Accounting with real balanced

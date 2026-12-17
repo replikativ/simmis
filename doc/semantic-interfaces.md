@@ -249,3 +249,94 @@ HTML escaping, real canonical page/block models, and two independent DOM
 mounts of the same entity. Static output has no commands or editable controls.
 This is component infrastructure: it does not yet publish a website editor,
 replace the legacy type editor, or expose a general SCI component API.
+
+## Resident desktop proposal for discussion
+
+The [current writer](memory-properties.md) supports one type per page and
+path-based references. The implementation boundary above describes legacy
+code. See the [review](reference-review.md#schema-and-workflow-review) for
+what was exercised there. The choices below are proposals.
+
+### One identity, several roles
+
+Use the same person in a contact card, a customer list and a partner
+directory. The following sketch uses readable aliases for stable IDs.
+
+```clojure
+{:types {:person {}
+         :customer {:requires #{:person}}
+         :partner {:requires #{:person}}}
+ :properties {:person/email {:from :person :to :email :cardinality :one}
+              :customer/since {:from :customer :to :date :cardinality :one}
+              :partner/territories {:from :partner :to :region :cardinality :many}}}
+```
+
+* Explicit tags alone match the old Markdown model. They let a Customer
+  lack Person unless every writer checks that combination.
+* Acyclic requirements let assigning Customer imply Person. This is the
+  proposed default for a vocabulary of individual contacts. Compute effective
+  membership once for validation, query selection, relationship targets,
+  discovery and forms. Keep asserted types separate from their closure.
+  Removing Customer retains Person through Partner or an explicit assertion.
+  Preview affected fields and require a migration decision before orphaning
+  values. A role never grants access.
+* If a company can also be a customer, define a common Party type or model
+  a relationship with its own identity, parties, dates and status. Use a
+  relationship when the same party has different terms with two firms.
+  A saved view can present either model as a customer list.
+
+Use stable IDs for entities, blocks, types and properties. Qualify references
+with their source and world. A label, a path and a Datahike entity number are
+all unsuitable for portable identity. Merge inherited properties by ID.
+Reject cycles and contradictory definitions. Disambiguate two distinct
+properties labelled Status by declaring type. Give refinements like Email a
+versioned validator shared by every writer. Unsupported refinements must be
+visible and unavailable for editing.
+
+### From a schema to an interface
+
+Resolve the installed schema and selected source revision into a bounded
+projection. Preserve the declared type, effective memberships, field identities,
+value kinds, constraints, reference targets, provenance, completeness and
+available operations. Resolve a field's edit target independently of layout.
+A field from a join can be displayed even when there is no unique edit target.
+
+| Meaning | Default presentation | Customization boundary |
+|---|---|---|
+| One scalar | Typed value and compatible editor | Labels, grouping, formatting |
+| Typed reference | Linked title and scoped picker | Card or compact link |
+| Many references | Linked collection | List, table or graph |
+| Entity | Form or card with shared fields once | Sections and field order |
+| Collection | Paged table with stable column IDs | Board, chart or custom pane |
+| Certified evidence | Read-only result cells and links | Same values in chat, report and inspector |
+
+Try an ordinary declaration first. An agent can compose those same projections
+and intents in a Spindel/SCI pane when a declaration is insufficient. A new
+source needs an authorized reader and explicit commands. A new visual treatment
+alone should require neither. Derive MCP discovery from the same contract.
+Opening a view cannot execute a cell, install a schema, fund a Run or post a
+report.
+
+### One installation path
+
+Allow a human or room program to describe a logical change, inspect its effect
+and request installation against an exact schema version. Separate the ability
+to propose, install, edit data and publish. Recheck authority, dependencies and
+basis at installation. Include affected records, saved columns and incompatible
+bindings in the preview. Record a durable receipt. Resolve old documents under
+their original definition and require an explicit plan for incompatible changes.
+
+For room eval, allow direct Datahike work on separately granted application
+databases. Offer scoped reads for managed data. A raw connection with writable
+access to the managed Memory would bypass the Geschichte writer. Publish an
+application database through a reviewed mapping of identities, properties,
+constraints, ownership and commands before relying on its fields in standard
+views. A mapping cannot create a second authority for Markdown or ledger data.
+
+Separate this logical decision from storage. Compare the current typed fact
+index to host-installed native attributes with stable identities. Use identical
+CRM fixtures, query results, revision and fork tests. Measure writes, index
+growth, point reads, selective joins, reverse links and cold/warm page reads.
+Test a divergent schema edit on two branches before recommending a migration.
+Check whether the original katzen projection can express these contracts
+without a second editable definition. Choose one production binding per source.

@@ -299,3 +299,40 @@ The latter now closes the old page before injecting session expiry so that
 an earlier long poll cannot consume the single simulated response. The
 standalone fixture also exercised a chat citation through a historical
 Markdown file to a wiki destination with rendered headings and lists.
+
+## Schema and workflow review
+
+Four static reviews at resident desktop `e8f8a73a`. The inventory check
+accounts for all 44 legacy view names. Test links identify cases to reproduce.
+No legacy suite was run for this review.
+
+* **Types and storage.** [Alice](../test/is/simm/uis/type_queries_test.clj)
+  carries Page and Person. The [seed](../src/is/simm/model/seed.clj) defines
+  Person contact properties and scalar refinements. The [file contract](data-model.md#portable-typed-declarations)
+  accepts explicit types without ancestry inference. No seeded Customer or
+  Partner hierarchy was found in this checkout. Compare the [agent declaration](../src/is/simm/model/attributes.clj)
+  with the [file reader](../src/is/simm/documents/properties.clj). Installing
+  an attribute could omit the source and category needed by the reader.
+  Preserve [constraints](../test/is/simm/documents/constraints_test.clj)
+  and [intersection queries](../test/is/simm/documents/page_views_test.clj).
+* **Views.** The [timeline code](../src/is/simm/uis/web/desktop/timeline_source.cljs)
+  records removal of unused UI functor mappings. The working [saved view](../src/is/simm/uis/web/desktop/saved_view_component.cljs)
+  used shared tables and property editors for fixed sources. Keep the
+  [saved source checks](../test/is/simm/ops/owned_saved_views_test.clj).
+  The [widget sandbox](../src/is/simm/uis/web/desktop/widget_sandbox.cljs)
+  exposed viewer-scoped KB helpers. Keep explicit [cell execution](../src/is/simm/ops/owned_cells.clj)
+  separate from viewing. Reconcile [Markdown charts](../src/is/simm/documents/chart_spec.clj)
+  and block charts through typed data and host renderers.
+* **Workflows.** Use [owned admission](../src/is/simm/ops/owned_workflow_admission.clj)
+  and [schedule cases](../test/is/simm/ops/owned_schedule_occurrences_test.clj)
+  as behavior references. Avoid carrying forward the dual dispatch in
+  [work API](../src/is/simm/ops/work_api.clj). Verify pinned code, live versus
+  pinned knowledge and one filing per occurrence on the resident runtime.
+* **Evaluation.** [Coordinator cases](../test/is/simm/ops/coordinator_benchmark_test.clj)
+  cover recursive funding and offer isolation. [Recovery](../test/is/simm/ops/worker_benchmark_recovery_test.clj)
+  delays refunds through cleanup. Dvergr still provides subexperiments. The
+  [resident catalog](../runtime/resident/is/simm/desktop/operations.clj)
+  offers a recorded study, with general Attempt and Scorecard access outstanding.
+  Retain [cost distinctions](../test/is/simm/uis/attempt_board_test.clj),
+  [comparisons](../test/is/simm/uis/leaderboard_test.clj) and
+  [notification retries](../test/is/simm/ops/benchmark_notifications_test.clj).
