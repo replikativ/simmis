@@ -210,6 +210,19 @@
                                      {:id (:id y) :token (str (random-uuid))})))
                 :window (swap! state assoc-in [:enquiries :windows x] y)
                 :editor (swap! state assoc-in [:enquiries :editors x] y)
+                :preview-markdown
+                (let [k [:enquiries :editors x :draft]
+                      request (assoc (select-keys y [:path :text]) :op :preview-markdown)]
+                  ((:send! transport) (:token @link) request
+                   (fn [result]
+                     ;; A late response cannot resurrect an editor or overwrite new input.
+                     (when (= y (get-in @state k))
+                       (swap! state update-in k
+                              (fn [draft]
+                                (if (:sections result)
+                                  (-> draft (assoc :inline? true :preview (merge result (select-keys draft [:path :text])))
+                                      (dissoc :selection :preview-error))
+                                  (assoc draft :preview-error true))))))))
                 :source (let [request (merge {:op :source :room (layout/room x)} y)]
                           (swap! state assoc-in [:enquiries :sources x] request)
                           ((:send! transport) (:token @link) request

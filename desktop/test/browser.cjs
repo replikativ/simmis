@@ -215,6 +215,36 @@ async function notebook(p,restored,open) {
 
 }
 
+async function backToNote(p,ref) {
+  const path='Experiments/Return.md';
+  const call=(op,args)=>mcp([[op,{...ref,...args}]],true)[0];
+  const text='# Return\n\n<!-- simmis:block '+require('crypto').randomUUID()+' -->\n\nVisible.\n\n<!-- /simmis:block -->\n';
+  assert.ok(call('save-file',{basis:call('files',{}).head,command:require('crypto').randomUUID(),path,text}).receipt);
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
+  const hit=name=>p.getByRole('button',{name,exact:true}).first().click();
+  const menu=()=>p.locator('summary[aria-label="Document actions"]').first().click();
+  const note=p.locator('.notebook-page');
+  await menu();await hit('View source');
+  await hit('Back to note'); await note.waitFor();
+  await menu();await hit('View source');await menu();await hit('Edit file');await hit('Done');await note.waitFor();
+  await note.locator('p').click();await hit('Markdown');await hit('Back to note');await note.waitFor();
+  await menu();await hit('Edit file');
+  const source=p.locator('.cm-content[aria-label="Markdown source"]');
+  await source.press('Control+End');await source.press('Enter');await p.keyboard.insertText('New **thought**.');
+  await hit('Back to note');
+  await note.locator('strong').filter({hasText:'thought'}).waitFor();
+  assert.doesNotMatch(await note.innerText(),/simmis:block/);
+  await note.locator('p').first().click();
+  await source.press('Control+End');await p.keyboard.insertText(' Edited.');
+  await hit('Markdown');
+  const raw=await p.locator('.source-editor[data-language=markdown]').getAttribute('data-source');
+  assert.equal(raw,text.replace('Visible.','Visible. Edited.')+'\nNew **thought**.');
+  assert.equal(call('files',{path}).document.text,text);
+  await hit('Back to note'); await note.waitFor();await hit('Discard draft');
+  await p.getByText('Visible.',{exact:true}).waitFor();
+  console.log('Source preview, Done and unsaved Markdown round trips passed');
+}
+
 async function blocks(p,ref) {
   const call=(op,args)=>mcp([[op,{...ref,...args}]],true)[0];
   const read=path=>call('files',{path});
@@ -862,7 +892,11 @@ async function team(context, page, button, restored) {
     await collaboration(page, process.argv.includes('--restore'));
     await notebook(page, process.argv.includes('--restore'), open);
     if (process.argv.includes('--restore')) await transcript(page);
-    else await blocks(page,{room:'studio',memory:'studio',generation:2});
+    else {
+      const studio={room:'studio',memory:'studio',generation:2};
+      await blocks(page,studio);
+      await backToNote(page,studio);
+    }
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

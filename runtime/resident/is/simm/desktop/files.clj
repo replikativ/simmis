@@ -159,6 +159,15 @@
     (check db :unavailable)
     (assoc (kg/inspect db path identity) :revision r :head (head snapshot))))
 
+(defn preview
+  "Derive editor ranges for supplied text only. No store access or evaluation."
+  [path text]
+  (let [parsed (when (kg/markdown? path) (outline/parse text))
+        units (notebook/units path text parsed)]
+    (cond-> {}
+      parsed (assoc :sections (outline/sections parsed) :body-from (:body-from parsed))
+      (seq units) (assoc :units (vec (take 24 units))))))
+
 (defn document [conn {:keys [path revision]}]
   (path! path)
   (let [snapshot (atom @conn)
@@ -167,11 +176,8 @@
     (check text :missing)
     (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
       {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
-      (let [parsed (when (kg/markdown? path) (outline/parse text))
-            units (notebook/units path text parsed)]
-        (cond-> {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
-          parsed (assoc :sections (outline/sections parsed) :body-from (:body-from parsed))
-          (seq units) (assoc :units (vec (take 24 units))))))))
+      (merge {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
+             (preview path text)))))
 
 (defn- enrich [snapshot doc cmd]
   (let [{:keys [revision path form text]} doc

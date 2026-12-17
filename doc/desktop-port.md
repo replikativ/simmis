@@ -175,7 +175,10 @@ with its children, Enter to continue and ordinary undo to reverse an edit.
 On a blank or plain line Tab indents and Shift+Tab removes indentation.
 Press Escape followed by Tab to move focus out of the editor.
 **Markdown** switches to the entire draft with line numbers, including the
-title and fences. Use **Edit file** to start directly in that mode. Type `[[` for suggestions from the first 100 paths.
+title and fences. **Back to note** returns to the rendered note. With
+unsaved text the server parses the draft for display without committing
+it. You can continue editing inline. If a block delimiter is incomplete,
+correct it in source before switching back. Use **Edit file** to start directly in that mode. Type `[[` for suggestions from the first 100 paths.
 Use tree search for other paths. **Save file** commits to Geschichte.
 **Autosave** is opt-in for an existing file and waits for its preceding
 receipt. A changed head stops autosave. Review the other version before

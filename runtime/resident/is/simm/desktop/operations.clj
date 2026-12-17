@@ -72,6 +72,9 @@
    :repl ["Run scratch Clojure in your private Room SCI session. The result is private to the operator." :admin
           {:text text-field :command id-field} [:room :text :command]]
    :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
+   :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
+                      {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 32768 :minLength 0)}
+                      [:path :text]]
    :edit-block ["Promote a section by UTF-16 position, move identity to destination (optional before UUID), or set properties using the managed record JSON with empty body. Supply the observed Memory basis." :admin
                 (assoc collection-command :kind {:type "string" :enum ["promote" "move" "properties"]}
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
@@ -325,6 +328,7 @@
                 id (mail-id owner)]
             (case op
               :rooms (describe host actor)
+              :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:evaluate :files :knowledge :edit-block :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
               :execution (notebook/lookup host actor (:command cmd))
               :repl (notebook/submit! host actor cmd #(hash-map :code (:text cmd))
