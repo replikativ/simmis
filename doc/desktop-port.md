@@ -178,13 +178,21 @@ These are fabricated counts for a staffing exercise.
 ```
 ~~~~
 
-Click the code or choose **Edit cell** to change the code inside an ordinary
-Clojure fence without editing the surrounding Markdown. An empty or nested
-fence can open the whole file instead. Save and choose **Done** before running
-the saved revision. Editing or saving will never execute the code.
-For the original example, explicitly run the saved cell. Expect a
-bar chart and 12. During a rerun the cell marks the previous result as such
-and keeps it visible when available for that revision. In **Personal REPL**, enter
+Click directly in an ordinary Clojure cell. Press Ctrl+Enter (Cmd+Enter on
+macOS) or click **Run cell** to evaluate it without closing the editor. Empty
+or nested fences can open the whole file for editing instead.
+
+* **Run cell · private draft** sends the displayed code to the personal room
+  REPL. Its private execution receipt retains the code. Running does not save
+  the file. If enabled, autosave continues independently. For drafts over
+  4,000 characters, save first.
+* **Run cell · line …** runs the unit admitted at the saved revision.
+  **Show executed code** reveals the exact input behind a result. Editing
+  the input marks the earlier output as a previous result.
+
+Saving never evaluates code. The personal REPL history retains recent
+receipts after a draft is closed. For the original example expect a
+bar chart and 12. During a rerun the previous result stays visible when available. In **Personal REPL**, enter
 `(simmis.report/table ["Queue" "Cases"] queue)` and press Ctrl+Enter. Open
 the result in the history. The cell and scratch prompt share your private
 Dvergr document session for this room. Other rooms and Guide have separate

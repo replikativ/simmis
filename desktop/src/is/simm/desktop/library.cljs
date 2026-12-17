@@ -202,9 +202,10 @@
                                :wiki wiki :links (or (:completions files) (mapv :path (:files files)))
                                :read-only? (or readonly? (and new? waiting))
                                :label (if cell "Edit Clojure cell" "Markdown source") :auto-focus? (not new?)}
-                        render! (fn [prefix suffix]
+                        render! (fn [prefix suffix evaluate!]
                                   (source/view
                                    (assoc props
+                                          :on-evaluate evaluate!
                                           :value (subs text (count prefix) (- (count text) (count suffix)))
                                           :on-change (fn [v selection]
                                                        (edit! (assoc draft :selection selection
@@ -214,9 +215,11 @@
                                      (when-not readonly?
                                        (fn [inline? caret & [next-region]]
                                          (edit! (notebook/switch-region draft inline? caret next-region))))
-                                     {:at start :cell cell :editor (render! (subs (:text original) 0 start)
-                                                                (subs (:text original) end))})
-                      (render! "" ""))))))
+                                     {:at start :cell cell :executable? executable?
+                                      :editor (fn [evaluate!]
+                                                (render! (subs (:text original) 0 start)
+                                                         (subs (:text original) end) evaluate!))})
+                      (render! "" "" nil))))))
             (:domain document)
             (el/div {:class "file-editor"}
               (collections/view document editor select! open! write! readonly? waiting wiki))

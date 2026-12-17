@@ -186,9 +186,9 @@
                                    (autocompletion #js {:override #js [#(complete el %)]})
                                    (.of keymap (.concat
                                                 #js [#js {:key "Mod-Enter"
-                                                          :run (fn [_]
+                                                          :run (fn [^js view]
                                                                  (if (= "true" (.getAttribute el "data-evaluate"))
-                                                                   (do (.dispatchEvent el (js/CustomEvent. "input" #js {:bubbles true :composed true :detail #js {:evaluate true}})) true)
+                                                                   (do (.dispatchEvent el (js/CustomEvent. "input" #js {:bubbles true :composed true :detail #js {:evaluate true :source (.toString (.. view -state -doc))}})) true)
                                                                    false))}]
                                                 defaultKeymap historyKeymap))
                                    (syntaxHighlighting defaultHighlightStyle)
@@ -305,7 +305,7 @@
                            (.-detail event) (not read-only?))
                   (let [^js detail (.-detail event)]
                     (if (.-evaluate detail)
-                      (when on-evaluate (on-evaluate))
+                      (when on-evaluate (on-evaluate (.-source detail)))
                       (on-change (.-source detail)
                                  {:anchor (.. detail -selection -anchor)
                                   :head (.. detail -selection -head)})))))}))

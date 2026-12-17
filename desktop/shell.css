@@ -468,3 +468,6 @@
 .notebook-page { font:16px/1.75 system-ui,sans-serif; }
 .notebook-page .saved-cell { font-size:14px; }
 .source-editor .md-wiki { cursor:pointer; color:var(--mono-accent, #2563b9); text-decoration:underline; text-underline-offset:3px; }
+.cell-receipt { display:inline-block; vertical-align:middle; font-size:12px; color:var(--mono-text-secondary); margin-inline-start:10px; }
+.cell-receipt summary { cursor:pointer; }
+.cell-receipt[open] { display:block; margin:6px 0; }

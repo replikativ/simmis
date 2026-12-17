@@ -79,7 +79,9 @@ async function notebook(p,restored,open) {
   const text='# Test\n\nText **bold**\n\n```clojure\n(def x 40)\n(simmis.report/bars ["Status" "Count"] [["Ready" x] ["Review" 2]])\n(+ x 2)\n```';
   if (restored) {
     const [workspace]=mcp([['workspace',{room:'studio'}]],true);
-    assert.deepEqual(workspace.executions.map(x=>x.value),['41','42']);
+    assert.deepEqual(workspace.executions.map(x=>x.value),['41','42','43','42']);
+    assert.ok(workspace.executions[1].basis);
+    assert.ok(workspace.executions.slice(2).every(run=>!run.basis && !run.unit));
     assert.deepEqual(workspace.executions[1].report,{kind:'bars',columns:['Status','Count'],rows:[['Ready',40],['Review',2]]});
     assert.equal(mcp([['files',{...ref,path}]],true)[0].document.text,text.replace('**bold**','**bold**\nMore text'));
     return;
@@ -103,11 +105,24 @@ async function notebook(p,restored,open) {
   await p.getByRole('checkbox',{name:'Autosave'}).check();
   await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
   await p.getByRole('button',{name:'Done',exact:true}).click();
-  await p.getByRole('button',{name:'Edit cell',exact:true}).click();
+  assert.equal(await p.getByRole('button',{name:'Edit cell',exact:true}).count(),0);
+  await p.locator('.saved-cell .cm-content').click();
   const code=p.locator('.cm-content[aria-label="Edit Clojure cell"]');
   await code.press('Control+Home');await code.press('End');await code.press('ArrowLeft');
   await code.press('Backspace');await code.press('Backspace');await p.keyboard.insertText('40');
-  assert.equal(await p.getByRole('button',{name:/Run cell/}).count(),0);
+  const draftRun=p.getByRole('button',{name:/Run cell · private draft/});
+  await code.evaluate(el=>window.originalCode=el);
+  await code.press('Control+Enter');
+  await p.locator('.saved-cell').getByText('⇒ 42',{exact:true}).waitFor();
+  assert.ok(await code.evaluate(el=>el===window.originalCode && el===document.activeElement));
+  await code.press('Control+End'); await code.press('Enter'); await p.keyboard.insertText('(+ x 3)');
+  await p.getByText(/Previous result/).first().waitFor();
+  await draftRun.click();
+  await p.locator('.saved-cell').getByText('⇒ 43',{exact:true}).waitFor();
+  await p.locator('.cell-receipt summary').click();
+  assert.match(await p.locator('.cell-receipt pre').innerText(),/\(\+ x 3\)/);
+  assert.ok(mcp([['files',{...ref,path}]],true)[0].document.text.includes('def x 39'));
+  await code.press('Control+End'); await code.press('Shift+Home'); await code.press('Backspace'); await code.press('Backspace');
   await p.getByRole('button',{name:'Save file',exact:true}).click();
   await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
   const [result,graph,stale]=mcp([['files',{...ref,path}],['knowledge',{...ref,path}],['knowledge',{...ref,path,generation:ref.generation+1}]],true);

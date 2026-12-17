@@ -16,6 +16,7 @@
                         (cond-> q
                           (:drafts q) (update :drafts dissoc pane)
                           (:editors q) (update :editors dissoc pane)
+                          (:cell-runs q) (update :cell-runs dissoc pane)
                           (:sources q) (update :sources dissoc pane)
                           (:windows q) (update :windows dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
@@ -160,6 +161,7 @@
                                   :citation (citation-request q pane)
                                   :source-file (get-in q [:sources pane])
                                   :editor editor
+                                  :cell-runs (get-in q [:cell-runs pane])
                                   :files (when (= (:request result) (file-interest q pane))
                                            (:data result))})
         (= :inbox kind) (merge (select-keys q [:cases :pending]))

@@ -38,26 +38,69 @@
       nil)
     (when (or value-truncated? stdout-truncated? stderr-truncated?) (el/element :small {} "Output truncated"))))
 
-(defn- cell [{:keys [pane workspace directory waiting editor]} dispatch!
-             {:keys [path revision text]} {:keys [id offset code end]} & [edit-cell!]]
+(defn- body [code] (str/replace code #"\r?\n$" ""))
+
+(defn- cell [{:keys [pane workspace directory waiting editor files cell-runs actions]} dispatch!
+             {:keys [path revision text]} {:keys [id offset code end] :as unit}
+             & [edit-cell! active]]
   (let [rows (:executions workspace)
-        runs (filter #(and (= id (:unit %)) (= revision (:basis %))) rows)
+        draft (:draft editor)
+        editing? (= id (:cell active))
+        region (:region draft)
+        current (if editing?
+                  (subs (:text draft) (:start region)
+                        (- (count (:text draft)) (- (count text) (:end region))))
+                  (or (:draft-code unit) (body code)))
+        saved (if draft
+                (when (and (= (:basis draft) (:revision files))
+                           (= (:text draft) (get-in files [:document :text])))
+                  (some #(when (= offset (:offset %)) %) (get-in files [:document :units])))
+                unit)
+        basis (if draft (:basis draft) revision)
+        private? (fn [input] (not (and saved (= input (body (:code saved))))))
+        key [(:id draft) id]
+        commands (into {} cell-runs)
+        runs (filter #(or (and draft (= key (commands (:command %))))
+                          (and (= (:unit %) id) (= revision (:basis %)))
+                          (and (:unit %) (= (:unit %) (:id saved)) (= basis (:basis %)))) rows)
         running? (= :running (:status (first runs)))
-        displayed (if running? (second runs) (first runs))]
+        displayed (if running? (second runs) (first runs))
+        busy? (boolean (or waiting (some #(= :running (:status %)) rows)))
+        enabled? (fn [input]
+                   (and (not busy?) (not (str/blank? input))
+                        (or (nil? draft) (:executable? active))
+                        (or (not (private? input))
+                            (and (some #{"simmis_repl"} actions) (<= (count input) 4000)))))
+        run! (fn [input]
+               (when (enabled? input)
+                 (if (private? input)
+                   (dispatch! [:run-draft pane {:cell key :code input}])
+                   (dispatch! [:act (merge (session/file-request directory pane)
+                                           {:op :evaluate :path path :basis basis :unit (:id saved)}) pane]))))]
     (el/div {:key id :class "saved-cell"}
       (when end
-        (source/view {:id [(layout/route pane) id] :path "cell.clj" :value code
-                      :label "Saved Clojure cell" :read-only? true
-                      :on-activate (when (and edit-cell! (not running?)) edit-cell!)}))
-      (when edit-cell!
-        (el/button {:disabled (boolean (or waiting running?)) :on-click #(edit-cell! 0)} "Edit cell"))
-      (el/button {:disabled (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
-                  :on-click #(dispatch! [:act (merge (session/file-request directory pane)
-                                                    {:op :evaluate :path path :basis revision :unit id}) pane])}
-        (if running?
-          (if displayed "Evaluating… · previous result below" "Evaluating…")
-          (if end (str "Run cell · line " (count (str/split (subs text 0 offset) #"\r\n|[\r\n]" -1)))
-              "Run saved file")))
+        (if editing?
+          ((:editor active) run!)
+          (source/view {:id [(layout/route pane) id] :path "cell.clj" :value code
+                        :label "Saved Clojure cell" :read-only? true
+                        :on-activate edit-cell!})))
+      (el/button {:disabled (not (enabled? current))
+                  :title (when end "Run this cell · Ctrl/⌘ + Enter while editing")
+                  :on-click #(run! current)}
+        (cond running? "Evaluating…"
+              (not end) "Run saved file"
+              (private? current) "Run cell · private draft"
+              :else (str "Run cell · line " (count (str/split (subs text 0 offset) #"\r\n|[\r\n]" -1)))))
+      (when (and (private? current) (> (count current) 4000))
+        (el/span {} " Save the file to run cells over 4,000 characters."))
+      (when displayed
+        (el/details {:class "cell-receipt"}
+          (el/summary {}
+            (str (when (or running? (not= current (if (:unit displayed) (body (:code displayed)) (:code displayed))))
+                   "Previous result · ")
+                 (if-let [r (:basis displayed)] (str "Revision " (subs r 0 7)) "Private REPL")
+                 " · Show executed code"))
+          (el/pre {} (:code displayed))))
       (when displayed (output displayed)))))
 
 (defn- clicked-offset [e source]
@@ -92,7 +135,7 @@
         shift #(if (>= % end) (+ % delta) %)
         adjust (fn [unit]
                  (cond-> (-> unit (update :offset shift) (update :end shift))
-                   (= cell (:id unit)) (assoc :code (subs text start (shift end)))))
+                   (= cell (:id unit)) (assoc :code (subs text start (shift end)) :draft-code (subs text start (shift end)))))
         next-region (when next-region
                       (-> next-region
                           (update :start shift) (update :end shift)
@@ -116,15 +159,13 @@
                                            (edit! true (clicked-offset e part)
                                                   {:start start :end end :body-start body-start
                                                    :original (select-keys document [:text :path :revision :units])})))}
-                      (if (= start (:at active)) (:editor active) (markdown/view part wiki))))))]
+                      (if (= start (:at active)) ((:editor active) nil) (markdown/view part wiki))))))]
     (el/div {:class "notebook-page"}
       (mapv (fn [start unit]
               (el/div {:key (:id unit)}
                 (prose start (:offset unit))
-                (if (= (:id unit) (:cell active))
-                  (el/div {:class "saved-cell"} (:editor active))
-                  (cell state dispatch! document unit
-                        (when edit! #(edit-code! edit! document body-start unit %))))))
+                (cell state dispatch! document unit
+                      (when edit! #(edit-code! edit! document body-start unit %)) active)))
             (cons body-start (map :end units)) units)
       (prose (or (:end (last units)) body-start) (count text)))))
 
@@ -133,8 +174,8 @@
         busy? (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
         scratch (:scratch editor)
         text (or (:text scratch) "")
-        run! #(when (and (not busy?) (not (str/blank? text)))
-                (dispatch! [:act {:op :repl :room (layout/room pane) :text text} pane]))]
+        run! #(when (and (not busy?) (not (str/blank? %)))
+                (dispatch! [:act {:op :repl :room (layout/room pane) :text %} pane]))]
     (el/div {:class "notebook"}
       (when-let [unit (first (:units document))]
         (when-not (:end unit) (cell state dispatch! document unit)))
@@ -145,7 +186,7 @@
                       :selection (:selection scratch) :label "Scratch Clojure" :on-evaluate run!
                       :on-change (fn [v selection]
                                    (dispatch! [:editor pane (assoc editor :scratch {:text v :selection selection})]))})
-        (el/button {:disabled (or busy? (str/blank? text)) :on-click run!} "Evaluate · Ctrl+Enter")
+        (el/button {:disabled (or busy? (str/blank? text)) :on-click #(run! text)} "Evaluate · Ctrl+Enter")
         (mapv (fn [{:keys [command path basis code] :as row}]
                 (el/details {:key command}
                   (el/summary {} (if path (str path " · " (subs basis 0 8)) (subs code 0 (min 60 (count code)))))

@@ -189,6 +189,14 @@
                 :tree (swap! state update :enquiries session/change-tree x y)
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
                 :act (act! x y)
+                :run-draft
+                ;; Associate private receipts by command, never by matching
+                ;; source text across identical cells or other REPL calls.
+                (when-not (get-in @state [:enquiries :waiting])
+                  (let [command (str (random-uuid))]
+                    (swap! state update-in [:enquiries :cell-runs x]
+                           #(vec (take 5 (cons [command (:cell y)] %))))
+                    (act! {:op :repl :command command :room (layout/room x) :text (:code y)} x)))
                 :cite (let [draft (get-in @state [:enquiries :drafts x])
                             text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]
                         (if (> (count text) 4000)
