@@ -168,6 +168,35 @@ async function notebook(p,restored,open) {
   await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
   assert.equal(mcp([['files',{...ref,path:listPath}]],true)[0].document.text,outline+'\n  - Another');
   console.log('Outline subtree indent, outdent, continuation and source preservation passed');
+  // Keep one draft while crossing a cell in both directions and following a link.
+  const multi='Experiments/Sections.md';
+  const original='# Sections\n\nSee [[Experiments/Calculation|calculation]] and `[[literal]]`.\n\n```clj\n(+ 1 2)\n```\n\nAfter the cell.\n';
+  const [created]=mcp([['save-file',{...ref,path:multi,text:original,basis:mcp([['files',ref]],true)[0].head,
+    command:require('crypto').randomUUID()}]],true);
+  assert.ok(created.receipt);
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(multi));
+  const preview=p.locator('.saved-cell .cm-content');
+  await preview.click();await code.press('Control+End');await p.keyboard.insertText(' ;; draft');
+  await p.getByText('After the cell.',{exact:true}).click();
+  await src.press('Control+End');await p.keyboard.insertText(' More.');
+  await preview.click();
+  assert.match(await code.innerText(),/;; draft/);
+  await p.locator('.editable-prose').filter({hasText:'calculation'}).locator('p').click({position:{x:4,y:8}});
+  await src.press('Control+Home');await p.keyboard.insertText('Before. ');
+  const link=src.locator('.md-wiki');
+  assert.equal(await link.count(),1);
+  await link.click({modifiers:['Alt']});
+  await src.waitFor();
+  await link.click();
+  await p.locator('.document-title h1').filter({hasText:'Test'}).waitFor();
+  await p.goBack();
+  await src.waitFor();
+  await p.getByRole('button',{name:'Save file',exact:true}).click();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  const expected=original.replace('See ','Before. See ').replace('(+ 1 2)','(+ 1 2) ;; draft').replace('After the cell.','After the cell. More.');
+  assert.equal(mcp([['files',{...ref,path:multi}]],true)[0].document.text,expected);
+  console.log('Direct code and prose editing, wiki navigation and draft restoration passed');
+
 }
 
 async function collaboration(page, restored) {

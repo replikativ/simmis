@@ -14,6 +14,7 @@
             ["@codemirror/autocomplete" :refer [autocompletion]]
             ["@lezer/markdown" :refer [GFM]]
             [org.replikativ.spindel.dom.foreign]
+            [is.simm.desktop.markdown :as md]
             [clojure.string :as str])
   (:require-macros [org.replikativ.spindel.dom.foreign :refer [foreign-node]]))
 
@@ -34,6 +35,26 @@
     ("python" "py") (.define StreamLanguage python)
     "json" (.-language (json))
     nil))
+
+(defn- wiki-marks! [^js state ^js marks]
+  (let [doc (.-doc state)
+        pattern (js/RegExp. (.-source md/wiki-pattern) "g")
+        text (.toString doc)]
+    (loop []
+      (when-let [^js hit (.exec pattern text)]
+        (let [start (.-index hit)
+              end (.-lastIndex pattern)
+              literal? (loop [^js node (.resolveInner (syntaxTree state) (inc start) 1)]
+                         (when node
+                           (or (#{"InlineCode" "CodeBlock" "FencedCode" "HTMLBlock" "Comment"} (.-name node))
+                               (recur (.-parent node)))))]
+          (when-not (or literal? (= "\\" (.charAt text (dec start))))
+            (.push marks (.range (.mark Decoration
+                                     #js {:class "md-wiki"
+                                          :attributes #js {"data-wiki" (str/trim (aget hit 1))
+                                                           "title" "Click to follow · Alt + click to edit"}})
+                                 start end))))
+        (recur)))))
 
 (defn- prose [^js view]
   ;; Decorate source ranges. The cursor reveals the syntax on its line.
@@ -57,6 +78,7 @@
                        (when (and class (< from to))
                          (.push marks (.range (.mark Decoration #js {:class class}) from to)))
                        js/undefined))})
+    (wiki-marks! state marks)
     (.set Decoration marks true)))
 
 (defn- shift-item! [^js view out?]
@@ -250,7 +272,7 @@
 
 (register!)
 
-(defn view [{:keys [id path value selection read-only? on-change on-evaluate label auto-focus? inline? links]}]
+(defn view [{:keys [id path value selection read-only? on-change on-evaluate on-activate label auto-focus? inline? links wiki]}]
   (foreign-node
    {:tag :simmis-source-editor :key id :class "source-editor"
     :data-owner (pr-str id) :data-draft (str (boolean on-change))
@@ -261,6 +283,21 @@
     :data-read-only (str (boolean read-only?))
     :data-evaluate (str (boolean on-evaluate))
     :data-auto-focus (str (boolean auto-focus?))
+    :on-click
+    (fn [^js event]
+      (let [el (.-currentTarget event)
+            ^js view (.-simmisEditorView el)]
+        (cond
+          (and on-activate view (.-isCollapsed (js/getSelection)))
+          (on-activate (or (.posAtCoords view #js {:x (.-clientX event) :y (.-clientY event)}) 0))
+
+          (and wiki inline? (not (.-altKey event)) (not (.-shiftKey event))
+               (.-isCollapsed (js/getSelection)))
+          (when-let [target (some-> (.-target event) (.closest "[data-wiki]") (.getAttribute "data-wiki"))]
+            (when-let [dest (md/wiki-path (:paths wiki) target)]
+              (.preventDefault event)
+              (.stopPropagation event)
+              ((:open! wiki) dest))))))
     :on-input (fn [^js event]
                 ;; Ignore the contenteditable's native bubbling input event;
                 ;; only our source/selection snapshot is application input.

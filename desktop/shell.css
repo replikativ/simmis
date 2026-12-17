@@ -467,3 +467,4 @@
 .notebook-page .reading-view { font:inherit; }
 .notebook-page { font:16px/1.75 system-ui,sans-serif; }
 .notebook-page .saved-cell { font-size:14px; }
+.source-editor .md-wiki { cursor:pointer; color:var(--mono-accent, #2563b9); text-decoration:underline; text-underline-offset:3px; }

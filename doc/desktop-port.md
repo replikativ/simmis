@@ -141,10 +141,18 @@ of both a folder inside a Memory and a read-only attachment to a room.
 
 ### Edit and run a notebook
 
-Open a Markdown file in a room's own Memory as the reviewer. Click prose
-to edit that region in place. The region extends to the surrounding runnable
-cells or page boundaries. **Inline** reveals Markdown syntax on the active
-line. In space-indented bullet lists use Tab and Shift+Tab to move an item
+Open a Markdown file in a room's own Memory as the reviewer. Click directly
+in a Clojure cell or a paragraph to edit it. Click another region to continue
+in the same draft, including the prose below a cell. One editor is active at a
+time. Switching regions starts a new native undo history. Save commits the
+whole file. **Inline** reveals Markdown syntax on the active line.
+
+Click a resolved wiki link to open its target. Use Back to return to your
+draft. Inside the active editor, Alt-click the link to place the caret or
+use the arrow keys to edit its spelling. **Markdown** also lets you edit
+links in the full source.
+
+In space-indented bullet lists use Tab and Shift+Tab to move an item
 with its children, Enter to continue and ordinary undo to reverse an edit.
 On a blank or plain line Tab indents and Shift+Tab removes indentation.
 Press Escape followed by Tab to move focus out of the editor.
@@ -170,7 +178,7 @@ These are fabricated counts for a staffing exercise.
 ```
 ~~~~
 
-Choose **Done**. Use **Edit cell** to change the code inside an ordinary
+Click the code or choose **Edit cell** to change the code inside an ordinary
 Clojure fence without editing the surrounding Markdown. An empty or nested
 fence can open the whole file instead. Save and choose **Done** before running
 the saved revision. Editing or saving will never execute the code.

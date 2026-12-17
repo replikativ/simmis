@@ -5,6 +5,9 @@
             [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
+(def wiki-pattern #"\[\[([^\[\]|\r\n]+)(?:\|([^\[\]\r\n]+))?\]\]")
+(def ^:private wiki-start (js/RegExp. (str "^" (.-source wiki-pattern))))
+
 (def ^:private wiki-markdown
   ;; Let Marked select inline prose. Backticks, fences and escaped examples
   ;; must not acquire navigation controls.
@@ -14,17 +17,19 @@
                           :tokenizer
                           (fn [s]
                             (when-let [[raw target label]
-                                       (re-find #"^\[\[([^\[\]|\r\n]+)(?:\|([^\[\]\r\n]+))?\]\]" s)]
+                                       (re-find wiki-start s)]
                               #js {:type "wikilink" :raw raw :target (str/trim target)
                                    :text (str/trim (or label target))}))}]}))
 
+(defn wiki-path [paths target]
+  ;; UUID fragments follow identity, never the former occupant's path.
+  (when-not (re-find #"#\^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$" target)
+    (let [page (first (str/split target #"#" 2))]
+      (some paths [page (str page ".md")]))))
+
 (defn- wiki-link [{:keys [paths open!]} token]
-  (let [target (.-target token)
-        page (first (str/split target #"#" 2))
-        ;; A UUID fragment follows identity, never the former occupant's path.
-        path (when-not (re-find #"#\^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$" target)
-               (some paths [page (str page ".md")]))]
-    (if path
+  (let [target (.-target token)]
+    (if-let [path (wiki-path paths target)]
       (el/button {:class "wiki-link" :type "button" :title target
                   :on-click (fn [e] (.stopPropagation e) (open! path))}
         (.-text token))

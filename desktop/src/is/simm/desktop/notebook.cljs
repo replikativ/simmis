@@ -47,9 +47,10 @@
     (el/div {:key id :class "saved-cell"}
       (when end
         (source/view {:id [(layout/route pane) id] :path "cell.clj" :value code
-                      :label "Saved Clojure cell" :read-only? true}))
+                      :label "Saved Clojure cell" :read-only? true
+                      :on-activate (when (and edit-cell! (not running?)) edit-cell!)}))
       (when edit-cell!
-        (el/button {:disabled (boolean (or waiting running?)) :on-click edit-cell!} "Edit cell"))
+        (el/button {:disabled (boolean (or waiting running?)) :on-click #(edit-cell! 0)} "Edit cell"))
       (el/button {:disabled (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
                   :on-click #(dispatch! [:act (merge (session/file-request directory pane)
                                                     {:op :evaluate :path path :basis revision :unit id}) pane])}
@@ -71,16 +72,34 @@
       (+ start (.-anchorOffset selection))
       0)))
 
-(defn- edit-code! [edit! {:keys [text] :as document} body-start {:keys [offset end id]}]
+(defn- edit-code! [edit! {:keys [text] :as document} body-start {:keys [offset end id]} caret]
   ;; Flexmark can remove container prefixes from the executable text. Only
   ;; splice ordinary fences. For a nested or empty fence edit the whole file.
   (let [raw (subs text offset end)
         [_ opener body] (re-matches #"((?:```+|~~~+)[^\r\n]*\r?\n)([\s\S]*?)(?:\r?\n)[ \t]*(?:```+|~~~+)[ \t]*[\r\n]*" raw)
         start (+ offset (count opener))]
     (if (and body (or (zero? offset) (= "\n" (subs text (dec offset) offset))))
-      (edit! true 0 {:cell id :start start :end (+ start (count body)) :body-start body-start
+      (edit! true (min caret (count body)) {:cell id :start start :end (+ start (count body)) :body-start body-start
                      :original (select-keys document [:text :path :revision :units])})
       (edit! false start))))
+
+(defn switch-region
+  "A new click is relative to the last segmented source. Transfer its ranges
+   to the current draft without parsing unfinished Markdown or saving it."
+  [{:keys [text region] :as draft} inline? caret next-region]
+  (let [{:keys [original start end cell]} region
+        delta (- (count text) (count (:text original)))
+        shift #(if (>= % end) (+ % delta) %)
+        adjust (fn [unit]
+                 (cond-> (-> unit (update :offset shift) (update :end shift))
+                   (= cell (:id unit)) (assoc :code (subs text start (shift end)))))
+        next-region (when next-region
+                      (-> next-region
+                          (update :start shift) (update :end shift)
+                          (assoc :original (assoc original :text text
+                                                  :units (mapv adjust (:units original))))))
+        pos (if next-region caret (shift caret))]
+    (assoc draft :inline? inline? :region next-region :selection {:anchor pos :head pos})))
 
 (defn page [state dispatch! wiki body-start {:keys [text units] :as document} edit! & [active]]
   ;; Keep exact original boundaries throughout an edit, including after
@@ -93,7 +112,7 @@
                   (when (< start end)
                     (el/div {:class (when edit! "editable-prose")
                              :on-click (fn [e]
-                                         (when (and edit! (.-isCollapsed (js/getSelection)))
+                                         (when (and edit! (not= start (:at active)) (.-isCollapsed (js/getSelection)))
                                            (edit! true (clicked-offset e part)
                                                   {:start start :end end :body-start body-start
                                                    :original (select-keys document [:text :path :revision :units])})))}
@@ -105,7 +124,7 @@
                 (if (= (:id unit) (:cell active))
                   (el/div {:class "saved-cell"} (:editor active))
                   (cell state dispatch! document unit
-                        (when edit! #(edit-code! edit! document body-start unit))))))
+                        (when edit! #(edit-code! edit! document body-start unit %))))))
             (cons body-start (map :end units)) units)
       (prose (or (:end (last units)) body-start) (count text)))))
 

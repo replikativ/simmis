@@ -199,7 +199,7 @@
                         props {:id [(layout/route pane) id (get-in draft [:region :start])]
                                :path (if cell "cell.clj" (:path draft))
                                :inline? (and (not cell) markdown? inline?) :selection (:selection draft)
-                               :links (or (:completions files) (mapv :path (:files files)))
+                               :wiki wiki :links (or (:completions files) (mapv :path (:files files)))
                                :read-only? (or readonly? (and new? waiting))
                                :label (if cell "Edit Clojure cell" "Markdown source") :auto-focus? (not new?)}
                         render! (fn [prefix suffix]
@@ -210,7 +210,10 @@
                                                        (edit! (assoc draft :selection selection
                                                                      :text (str prefix v suffix)))))))]
                     (if-let [{:keys [original start end body-start]} (:region draft)]
-                      (notebook/page state dispatch! wiki body-start original nil
+                      (notebook/page state dispatch! wiki body-start original
+                                     (when-not readonly?
+                                       (fn [inline? caret & [next-region]]
+                                         (edit! (notebook/switch-region draft inline? caret next-region))))
                                      {:at start :cell cell :editor (render! (subs (:text original) 0 start)
                                                                 (subs (:text original) end))})
                       (render! "" ""))))))
