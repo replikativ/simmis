@@ -93,9 +93,8 @@ streaming backend still retains control of the stream and its lifetime.
 Run `scripts/test-replica.sh remote` with the same Chromium and Playwright
 dependencies. Set `SLOW_LINK=1` for a loopback TCP proxy that adds 20 ms
 each way and limits each direction to 20 Mbps. Set `CONCURRENT=1` for a
-second simultaneous 16 MiB object. The fixture uses sibling checkouts
-konserve-sync and konserve-binary. Override via `KONSERVE_SYNC_DIR` and
-`KONSERVE_DIR`. Only tiered.cljc overlays the released Konserve jar.
+second simultaneous 16 MiB object. The fixture uses published artifacts for
+Konserve 0.9.426 and Konserve Sync 0.1.44. No sibling checkout is needed.
 Both peers use the Kabel release pinned by Konserve Sync.
 
 One JVM file store holds two versions of a synthetic note. The host pins
@@ -109,6 +108,8 @@ The loopback HTTP page only loads the test bundle.
 The listing took four inbound messages (15,372 bytes), with no file
 payloads. Reading both versions took six more (9,965 bytes). Repeating
 both with a fresh snapshot handle in the same page made zero remote reads.
+With Konserve 0.9.425 the same warm content check failed with two remote
+reads. Version 0.9.426 served both revisions from IndexedDB.
 The bulk probe separately requests distinct objects directly from the
 transport and checks every byte. It times RPC round trips during transfer,
 including client processing. Transfer time includes verification.

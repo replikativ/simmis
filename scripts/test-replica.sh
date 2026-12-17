@@ -37,10 +37,12 @@ case "${1:-indexes}" in
 EDN
     if [[ $1 == remote ]]; then
       cp "$here/desktop/bench/remote_replica.cljs" test/replica.cljs
-      mkdir -p test/konserve test/is/simm
-      cp "${KONSERVE_DIR:-$here/../konserve-binary}/src/konserve/tiered.cljc" test/konserve/
+      mkdir -p test/is/simm
       cp "$here/runtime/src/is/simm/memory.clj" test/is/simm/
-      overrides=(-Sdeps "{:deps {metosin/jsonista {:mvn/version \"1.0.2\"} org.replikativ/geheimnis {:mvn/version \"0.2.41\"} org.replikativ/konserve-sync {:local/root \"${KONSERVE_SYNC_DIR:-$here/../konserve-sync}\"}}}")
+      overrides=(-Sdeps '{:deps {metosin/jsonista {:mvn/version "1.0.2"}
+                                org.replikativ/geheimnis {:mvn/version "0.2.41"}
+                                org.replikativ/konserve {:mvn/version "0.9.426"}
+                                org.replikativ/konserve-sync {:mvn/version "0.1.44"}}}')
       clojure -J-XX:ActiveProcessorCount=4 "${overrides[@]}" -M "$here/desktop/bench/remote_fixture.clj" >fixture.log 2>&1 &
       fixture_pid=$!
     fi
