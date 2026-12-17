@@ -86,9 +86,14 @@ async function notebook(p,restored) {
   }
   const ack=mcp([['save-file',{...ref,basis:head,path,text,command:require('crypto').randomUUID()}]],true)[0];assert.ok(ack.receipt,JSON.stringify(ack));
   await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
-  await p.locator('.editable-prose').first().click();
+  await p.locator('.editable-prose strong').filter({hasText:'bold'}).first().click();
   const src=p.locator('.source-editor[data-language="inline"] .cm-content');
-  await src.waitFor();await src.press('Control+End');await src.press('Enter');await p.keyboard.insertText('More text');
+  await src.waitFor();
+  await p.keyboard.insertText('★');
+  const edited=await src.locator('.cm-line').filter({hasText:'★'}).innerText();
+  assert.match(edited,/\*\*b\w*★\w*d\*\*/);
+  await src.press('Control+z');
+  await src.press('Control+End');await src.press('Enter');await p.keyboard.insertText('More text');
   await p.getByRole('checkbox',{name:'Autosave'}).check();
   await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
   const result=mcp([['files',{...ref,path}]],true)[0];assert.equal(result.document.text,text+'\nMore text');

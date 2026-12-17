@@ -362,3 +362,26 @@ both initial operation and fresh JVM recovery. A separate fictional profile
 confirmed the same Scorecard ID in the displayed result, Markdown summary
 and unposted Studio draft. The inventory accounts for 44 legacy view names.
 That count measures inventory coverage only.
+
+## Markdown, notebooks and room conversation
+
+The editor and evaluation reviews compared the previous foreign editor,
+document ownership tests and private interpreter handling with the new
+[editor](../desktop/src/is/simm/desktop/source_editor.cljs) and
+[admission path](../runtime/resident/is/simm/desktop/notebook.clj). The chat
+review revisited the reference paths above and T3's reading position, work
+log and composer. These are independent acceptance checks within the
+[desktop agenda](desktop-agenda.md).
+
+| Area | Recovered behavior and evidence | Remaining work |
+|---|---|---|
+| Markdown | One source buffer, inline decorations, source mode, typed code previews, wiki hints, revision history and opt-in autosave. [Browser rehearsal](../desktop/test/browser.cjs) compares the exact saved file with MCP. | Full paste and attachment handling, renames with backlink updates, broader completion and Office previews. |
+| Room evaluation | Explicit saved cell or private scratch execution. [Tests](../runtime/test/is/simm/desktop/notebook_test.clj) exercise stale basis, command reuse, publication failure, aliases across calls and isolation. Tables and bars travel with the receipt. | General programmable panels, tool grants and review of proposed program installation. Code in chat never executes. |
+| Conversation | Public rows and reply previews are admitted separately. [Window tests](../runtime/test/is/simm/desktop/conversation_test.clj) include tied timestamps, hidden ancestors, public actions, backwards and forwards paging and historical checklist identity. [Pane tests](../desktop/test/is/simm/desktop/session_test.clj) discard mismatched requests. | Unread counts, durable scroll positions across remount, arbitrary attachment uploads and large-room performance measurements. |
+| Harness | Local addressed Guide, pinned checklist, exact source identity, limited activity summaries, private evaluations and retained campaign evidence. Expand an activity to see the evidence available to this viewer. | Streaming provider turns, approval and cancellation, actual usage and cache receipts, agent handoffs, shared run review and fork adoption. |
+
+A reference implementation can explain the intended gesture. It cannot
+establish authority to expose prompts or tool data to another participant.
+The room log stays authoritative. The client requests bounded windows and
+directory listings. The separate browser replica, media, accounting and
+enterprise integration exercises remain on the agenda.

@@ -53,21 +53,36 @@
             "Run saved file"))
       (when latest (output latest)))))
 
+(defn- clicked-offset [e source]
+  ;; Rendered text may omit emphasis markers or decode entities. Trust a
+  ;; unique literal match only, and stay inside this prose segment.
+  (let [selection (js/getSelection)
+        node (.-anchorNode selection)
+        fragment (when (and node (= 3 (.-nodeType node)) (.contains (.-currentTarget e) node))
+                   (.-nodeValue node))
+        start (when (seq fragment) (str/index-of source fragment))]
+    (if (and start (= start (str/last-index-of source fragment)))
+      (+ start (.-anchorOffset selection))
+      0)))
+
 (defn page [state dispatch! {:keys [text units] :as document} edit!]
   ;; The server's parser owns the literal and offsets. Never bind a Run
   ;; button to a client parser's guess at the nth code fence.
-  (let [prose (fn [part]
-                (when (seq part)
-                  (el/div {:class "editable-prose"
-                           :on-click (fn [_] (when (.-isCollapsed (js/getSelection)) (edit! true)))}
-                    (markdown/view part))))]
+  (let [prose (fn [start end]
+                (when (< start end)
+                  (let [part (subs text start end)]
+                    (el/div {:class (when edit! "editable-prose")
+                             :on-click (fn [e]
+                                         (when (and edit! (.-isCollapsed (js/getSelection)))
+                                           (edit! true (+ start (clicked-offset e part)))))}
+                      (markdown/view part)))))]
     (el/div {:class "notebook-page"}
       (mapv (fn [start unit]
               (el/div {:key (:id unit)}
-                (prose (subs text start (:offset unit)))
+                (prose start (:offset unit))
                 (cell state dispatch! document unit)))
             (cons 0 (map :end units)) units)
-      (prose (subs text (or (:end (last units)) 0))))))
+      (prose (or (:end (last units)) 0) (count text)))))
 
 (defn controls [{:keys [pane workspace waiting editor] :as state} dispatch! document]
   (let [rows (:executions workspace)

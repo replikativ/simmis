@@ -87,9 +87,10 @@
         stale? (and draft (not= revision (:basis draft)))
         locked? (boolean (or draft waiting (:form-draft editor) (:entity editor)))
         md? (= "markdown" (source/language path))
-        begin! (fn [inline?]
+        begin! (fn [inline? & [offset]]
                  (edit! {:id (random-uuid) :path path :text (:text document) :saved (:text document)
-                         :basis revision :inline? inline?}))
+                         :basis revision :inline? inline?
+                         :selection (when offset {:anchor offset :head offset})}))
         ready? (and revision (or (not path) (= path (:path document)))
                     (or (not selected) (= selected revision)))]
     (el/div {:class "file-browser"}
@@ -213,13 +214,9 @@
                   (markdown/view body)
                   (when-not (:form document)
                     (if md?
-                      (if (and executable? (seq (:units document)) (not locked?))
-                      (notebook/page state dispatch! document begin!)
-                      (el/div {:class (when-not readonly? "editable-prose")
-                               :on-click (fn [_]
-                                           (when (and (not readonly?) (not locked?) (.-isCollapsed (js/getSelection)))
-                                             (begin! true)))}
-                        (markdown/view (:text document))))
+                      (notebook/page state dispatch!
+                                     (if (and executable? (not locked?)) document (dissoc document :units))
+                                     (when-not (or readonly? locked?) begin!))
                       (source/view {:id (layout/route pane) :path path :value (:text document)
                                     :label "Source preview" :read-only? true})))))
               (when executable?
