@@ -255,7 +255,8 @@ replace the legacy type editor, or expose a general SCI component API.
 The [current writer](memory-properties.md) supports one type per page and
 path-based references. The implementation boundary above describes legacy
 code. See the [review](reference-review.md#schema-and-workflow-review) for
-what was exercised there. The choices below are proposals.
+what was exercised there. The choices below are proposals. The [CRM probe](schema-probe.md) tests
+the role semantics and compares physical layouts in isolation.
 
 ### One identity, several roles
 

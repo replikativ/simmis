@@ -176,6 +176,11 @@ These proposed exercises link D (Memory), E (business perspectives) and F
 Use the [review](reference-review.md#schema-and-workflow-review) and
 [interface options](semantic-interfaces.md#resident-desktop-proposal-for-discussion).
 
+The [first CRM and storage probe](schema-probe.md) covers logical roles,
+file-backed queries and a divergent Datahike branch. The resident writer,
+history reconstruction and cross-client work remain open. These exercises
+do not supersede the conversation, replication or deployment gates.
+
 1. **Specify the CRM example.** Demonstrate one Person who is both Customer
    and Partner. Resolve shared fields once, distinguish identical labels,
    remove one role and reject a cycle. Include a company with two dated
