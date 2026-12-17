@@ -1,6 +1,6 @@
 # Navigation and provenance
 
-Design for milestone I of the [desktop agenda](desktop-agenda.md). See
+[Linking and Obsidian compatibility](linking.md) · Design for milestone I of the [desktop agenda](desktop-agenda.md). See
 [S1–S4](simmis-spec.md) and [Memory identity](memory-identity.md).
 
 ## What the user navigates

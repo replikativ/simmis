@@ -13,6 +13,7 @@
             (= t :ref) (assoc :db/index true)))
         [[:room/id :string :id] [:room/title :string] [:room/parent :ref]
          [:memory/id :string :id] [:memory/title :string] [:memory/parent :ref]
+         [:owned/memory :ref] [:owned/generation :long]
          [:mount/room :ref] [:mount/memory :ref] [:mount/branch :keyword]
          [:mount/generation :long] [:mount/native :boolean] [:mount/default :boolean]
          [:mount/right :keyword :many]]))
@@ -30,6 +31,8 @@
                   (for [[id {:keys [title parent]}] memories]
                     (cond-> {:db/id (mems id) :memory/id id :memory/title title}
                       (mems parent) (assoc :memory/parent (mems parent))))
+                  (for [{:keys [id generation]} owned]
+                    {:owned/memory (mems id) :owned/generation generation})
                   (for [{:keys [id native]} directory
                         {:keys [target generation default? rights]} (memory/paths catalog scope {:room id})
                         :let [[m branch] target]]
@@ -37,6 +40,10 @@
                      :mount/generation generation :mount/native (= native m)
                      :mount/default default? :mount/right rights}))]
     (d/db-with empty-db (vec entities))))
+
+(def owned-paths
+  '[:find ?memory ?generation
+    :where [?a :owned/memory ?m] [?a :owned/generation ?generation] [?m :memory/id ?memory]])
 
 (def routes
   '[:find ?room ?branch ?generation ?native ?default ?right
@@ -68,7 +75,12 @@
         restored (link detached "attach")
         prior (memory/admit catalog (scope catalog) "intake" nil :read)
         paths #(d/q routes % "team")
+        owned (directory/change catalog {:op :create-memory :command "research" :title "Research"
+                                         :parent "team" :basis (:version catalog)})
         rows (paths original)]
+    (assert (= #{["research" 4]} (d/q owned-paths (view owned))))
+    (assert (empty? (d/q owned-paths (projection db owned (directory/scope owned "reader" ["team"] 1 false)
+                                               ["team"] false))))
     (assert (= #{["intake" "Immigration intake"]} (d/q children original "team")))
     (assert (= #{["intake" :main 4 false true :read]} (set (filter #(= "intake" (first %)) rows))))
     (assert (= #{:read :decide :propose} (set (map last (paths (view detached))))))
