@@ -26,28 +26,11 @@ authorization boundary and before enabling a real source or effect.
 
 ## Replacement work inside the rollout phases
 
-At each substantial replacement checkpoint, use the [reference review](reference-review.md)
-to trace the original behavior through its callers and tests. Review independent
-slices in parallel where useful. Record differences before retiring an old path.
-A matching view name alone cannot close an acceptance case.
-
-1. **Domain model.** The [attachment model](simmis-spec.md#executable-attachment-model) tests
-   selection and revalidation in isolation. Connect durable grants to the
-   [independent entry points](simmis-spec.md#independent-use-and-composition).
-   Exercise two rooms with distinct defaults and one shared reference.
-   Share a default, change it during an edit and revoke one attachment.
-   Confirm the other room still works. Check Clojure, MCP and UI parity.
-2. **Storage.** The [browser probe](browser-replica.md) opens immutable snapshots and
-   reads Geschichte content. Verify delayed transport and withdrawal before enabling a cache.
-3. **Desktop.** Give Teams and Memories independent trees, restore the
-   Accounting destination with real book data, and split the root projection
-   into scoped Spindel signals. Test that typing does not re-evaluate an
-   unrelated document, transcript or book. Preserve draft ownership and tabs.
-4. **Collaboration and Memory.** Restore group conversation, agent runs,
-   document editing, source history, links and proposals against those scopes.
-5. **Accounting and applications.** Verify book drilldown, historical reporting
-   and settlement. Reuse those operations in intake and marketing. Recover
-   calls and screen sharing under the media lifetime contracts in S6.
+Follow the [desktop implementation agenda](desktop-agenda.md) for engineering
+order and acceptance exercises. Workspace and shell establish the contracts
+for collaboration. Conversation and Memory can then proceed together.
+Use the [reference review](reference-review.md) to track deliberate differences
+before retiring an old path. Business applications validate each slice.
 
 ## Staging inside one customer
 

@@ -1,6 +1,6 @@
 # What the replacement must account for
 
-[Component map](simmis-map.md) · [Current desktop](desktop-migration.md) · [Rollout](rollout.md)
+[Desktop implementation agenda](desktop-agenda.md) · [Component map](simmis-map.md) · [Current desktop](desktop-migration.md) · [Rollout](rollout.md)
 
 ## Review method
 
@@ -91,3 +91,16 @@ A new root on each send does not exercise threaded discussion.
 | **Keep** [SCI blocks](../src/is/simm/uis/web/desktop/block_editor.cljs), [widget actions](../src/is/simm/uis/web/desktop/widget_sandbox.cljs) and [cell receipts](../src/is/simm/uis/web/desktop/memory_cells.cljc). **Change** by extending to programmable tabs later. | Rendering cannot write. Recheck viewer authority for an explicit action, roll back a refused prediction, distinguish schema changes from value edits and disconnect stale output. The old widget used RPC. The [sandbox panel](../src/is/simm/uis/web/desktop/views/sandbox_panel.cljc) was an inspector. |
 | **Keep** [scoped time](../src/is/simm/uis/web/desktop/db_signal.cljc), [history graph](../src/is/simm/uis/web/desktop/views/history_subway.cljc) and [partial review](../test/is/simm/ops/run_world_proposals_test.clj). **Later** global timeline. | Freeze one resource while another stays live. Distinguish transaction times from commit ancestry and label unknown authors. Accept one component and reject another. Hold the world through the last decision. Missing evidence or settlement failure leaves recoverable work. The current intake journal covers decisions only. |
 | **Keep** [workflow setup](../src/is/simm/uis/web/desktop/views/workflow_setup.cljs), [attempt costs](../test/is/simm/uis/attempt_board_test.clj) and [comparisons](../src/is/simm/uis/web/desktop/views/leaderboard.cljc). | Confirm exact source, model origin, finite funding and cadence. Distinguish unknown, list and paid cost. Report paired comparisons, uncertainty and exclusions. Restart between execution and publication without repeating the run. A recorded campaign does not demonstrate live execution. |
+
+## Desktop planning checkpoint · f6387a06
+
+Three independent static reviews compared the shell, chat and Memory with
+the [desktop agenda](desktop-agenda.md). The 44-view inventory passed.
+These are acceptance obligations, not completed features.
+
+| Evidence found outside the primary view | Decision and exercise |
+|---|---|
+| [Column footer and live hosts](../src/is/simm/uis/web/desktop/views/columns.cljc), [tab healing](../src/is/simm/uis/web/desktop/tab_heal.cljc) | **Keep** independent bottom panels. **Change** placement according to available pane space. Exercise two contexts, reorder and restore. The old wiki outline placeholder provides no evidence of a working outline in the footer. |
+| [History tests](../test/is/simm/uis/chat_history_test.cljs), [render contract](../test/is/simm/uis/chat_render_contract_test.clj), [proposals](../test/is/simm/uis/chat_proposal_test.clj) | **Keep** passive viewing, scoped parent previews and stale-diff protection. **Change** full-history reconstruction to bounded authorized reads. Exercise C history with mixed visibility. |
+| [Report navigation](../test/is/simm/uis/memory_report_navigation_test.cljs), [editing](../test/is/simm/uis/web/desktop/memory_actions_test.cljs), [draft protection](../test/is/simm/uis/web/desktop/memory_edit_owners_test.cljc) | **Keep** request ownership across moves and dirty edits in multiple representations. **Change** room-local conflict checks to canonical document checks across authorized paths. Exercise D navigate and edit. |
+| T3 at `a5b1bffa`, `apps/web/src/hooks/useRightPanelSheetLayout.ts`, `packages/client-runtime/src/work-log/scrollAnchor.ts` and `docs/user/composer.md` | **Change** window-based fitting to pane-based fitting. Test anchor stability on prepend and expansion. **Later** optional previews, queueing and steering. |

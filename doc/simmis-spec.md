@@ -1,6 +1,6 @@
 # Simmis collaborative system specification
 
-[Delivery agenda](rollout.md) · [Component map](simmis-map.md)
+[Desktop implementation agenda](desktop-agenda.md) · [Delivery agenda](rollout.md) · [Component map](simmis-map.md)
 
 Draft for the replacement. [Component map and acceptance gates](simmis-map.md).
 The [existing architecture](architecture.md) describes the original product.

@@ -1,0 +1,159 @@
+# Collaborative desktop implementation agenda
+
+[System contract](simmis-spec.md) · [Evidence and differences](reference-review.md) · [Component owners](simmis-map.md) · [Customer rollout](rollout.md)
+
+This is the engineering sequence for the replacement desktop. Customer rollout
+is staged separately. Use the names below in issues and reviews to distinguish
+desktop phases from rollout phases and the B1–B6 verification checks.
+
+## What counts as progress
+
+Start from Simmis `f6387a06`, legacy `1431c5a8` and T3 `a5b1bffa`.
+The current two-room demo has a checklist, a last-50 transcript, a two-column
+split and one session projection. The catalog and [browser read experiment](browser-replica.md)
+are tested separately. Neither is the desktop data path. The [reference review](reference-review.md)
+tracks old behaviors and intentional differences. Use its Keep, Change, Later
+and Open decisions. Record coverage there instead of maintaining a second
+parity count.
+
+The recurring exercise uses fictional data. A reviewer and colleague handle
+a new enquiry in Intake. Research is private. The reviewer opens a thread,
+a shared procedure and a case document side by side. An agent proposes a
+change. A human checks the exact revision and cost. While a reply is delayed,
+withdraw one access path and restart. Verify the other path, drafts, audit
+trail and settlement through both the UI and a headless client. Reuse the
+same shell with a marketing comparison to expose legal-specific assumptions.
+
+## A · Resource and session contracts
+
+1. **Resolve a destination.** Separate resource identity (organization, kind,
+   stable ID, branch and optional cut), access path (room, attachment and
+   current grant), pane instance and column. A thread adds its root, a
+   document adds a page and optional block. A link carries a destination,
+   never a credential. Resolve both a saved layout and a deep link before
+   and after the roster arrives. Do not render titles or request content
+   until admitted. A removed target cannot silently open its replacement.
+2. **Install one real shared Memory.** Replace fixed room names with a
+   host-owned roster. Create a third room through an authorized operation.
+   Restart across creation and recover exactly one room, membership and
+   default Memory. Use the [catalog](../runtime/src/is/simm/memory.clj)
+   for forward and reverse navigation. Attach Intake's default branch
+   read-only in Research. Switch defaults during a pending proposal, then
+   detach and reattach. Old grants fail, the pending target stays fixed,
+   the original room still works and no path reveals a hidden room.
+3. **Own observations.** Subscribe before snapshot, reconcile cursors and
+   discard replies from a previous session, grant or request. Two panes may
+   share one read at an equivalent authorized basis. Closing the last
+   interested view releases it. Pins alone cost no reads. Reconnect preserves
+   local edits pending revalidation. Confirmed withdrawal removes affected
+   views, context, drafts and pending payloads from use. Retain only the
+   opaque receipt reference where authorized. Regrant starts fresh.
+   Never claim that a remote withdrawal erases copies already downloaded.
+4. **Exercise the boundary.** Use the same named operations through Clojure,
+   MCP and the desktop. Compare discoverability, refusal, conflicts and
+   receipts under both actors. Lose a reply after commit and inspect it
+   from another interface. No extra write, charge or agent run on read.
+   Keep server writes. Use bounded projections for mixed visibility and
+   reserve lazy snapshots for fully readable partitions including history.
+
+**Exit** is the shared-Memory exercise with a restart, reordered responses
+and scoped withdrawal. A pure catalog test alone leaves integration open.
+
+## B · Spindel workspace
+
+Build the shell against A's destinations while the host work proceeds.
+The shell owns layout and focus. Each view supplies its body, commands and
+optional context. The session owns observations. A business view may use
+the whole pane without any room controls.
+
+| Interaction | Acceptance exercise |
+|---|---|
+| Find and open | Separate searchable, collapsible Teams and Memories trees from global perspectives. Reveal shared and read-only paths. Open in the focused stack or explicitly alongside. Keep keyboard and pointer equivalents, meaningful labels, native links and browser history. |
+| Arrange | Give each column ordered tabs, its own selection and width. Open chat, Memory and comparison in three columns. Move a tab by keyboard and drag, pin, duplicate, resize, join and restore. Splitting must not invent an unrelated History tab. Preserve the focused stack and each selection. |
+| Keep ownership | Two copies have separate drafts, selections, scroll anchors and reply targets. Moving a pane preserves all four. Closing and reusing a slot rejects old callbacks. A refused close preserves the draft. Detect competing drafts by canonical document across rooms. Check authority separately per path. |
+| Update locally | Typing in one composer must not refetch or recompute the adjacent book, transcript or document. Count reads, renders and subscriptions in tests. Dispose the last owner. A hidden call has its own lifetime. |
+| Restore | Reload under another actor, then withdraw a pinned pane while a packet is delayed. Heal only invalid destinations and fall back to an authorized view. Never restore microphone, capture or a recording from preferences. |
+
+### Context placement decision
+
+Keep the old footer's ability to compare independent contexts. Give each
+pane its own selection and open state. Column geometry owns available space.
+Avoid one global inspector that changes whenever focus moves.
+
+* **Split or narrow column** — a collapsible bottom region keeps the full
+  document width. Its body scrolls separately. Resizing one leaves its
+  neighbor alone. The composer stays reachable.
+* **Wide single pane** — try the same content docked on the right when
+  there is room for both. Allow a bottom preference. Measure actual pane
+  space, including zoom and navigation, before applying it.
+* **Phone or short viewport** — try a dismissible sheet. Escape and close
+  return focus to the opener. Expanding context must never strand the editor.
+* **Long-lived comparisons** — open a referenced resource in a normal pane.
+  A temporary preview may be replaced only while clean. Editing keeps it.
+  Preview tabs are optional follow-up work.
+
+Run a wide single view, a wide window with narrow splits, a phone and 200%
+zoom. Keep members and backlinks open at once. Resize, switch tabs, move,
+rotate and return. Check keyboard reachability, text selection, scroll,
+drafts, live calls and request counts. Compare footer and side placement
+on the same tasks before picking final thresholds. T3's panel and scroll
+patterns are references. Its single-thread focus does not decide ownership.
+
+**Exit** is a keyboard and pointer rehearsal with two independent contexts,
+three columns and a restored session. Review the actual desktop at this
+point before expanding feature work.
+
+## C · Conversation and D · Memory
+
+Proceed independently once a scoped link, observation, receipt and pane
+lifetime work end to end. Integrate first on a message linking to an exact
+document revision and a proposal linking back to its originating run.
+
+| Slice | Required exercise |
+|---|---|
+| C history | Page beyond 50 mixed public and private events. Filter before limiting, preserve order across overlapping pages and restart. Open a thread beside the room, jump to an unloaded parent, return to the previous anchor. Parent previews must not expose private prompts. Preserve message and pixel offset on prepend and tool expansion. Follow only at the live edge. |
+| C send | Two humans and an SCI speaker. Complete @mentions and page references without sending on suggestion Enter. Change draft and reply while the first send is pending. Reverse echo and acknowledgement, lose one and reconnect. One canonical message, newer draft intact. Check unread across visible panes, hidden browser and notification preferences. |
+| C agents | Stream a turn, collapse tools, copy code, inspect run, cost, context and cancellation. Reconnect mid-tool group. Inspect proposal diff and retained evidence. Distinguish change request and dismissal. Queue, steer and general attachments are additions. Offer them only to capable participants, separate from broadcast. |
+| D navigate | Open a folder index or fall back to the folder in the requesting column. Navigate away before resolution. A late reply cannot take focus. Copy a page or block address. Traverse backlinks, tree, search, branch and history at the displayed cut. Show unavailable, loading, empty and denied distinctly where permitted. |
+| D edit | Edit the same file twice through different paths. Move a tab during rename. Type past autosave, duplicate the acknowledgement, delete remotely and reopen. Preserve newer text and expose conflict without recreating the file. Include properties, declarations and pending moves. Compare exact source with Rich and Outline round trips. |
+| D read | Exercise Geschichte file and historical reads, cold and warm, with eviction, moving head and withdrawal during fill. Reject obsolete results. Test source, Office preview and typed fields before claiming parity. Reproduce a saved table and chart. Bind cell outputs to evaluated source and receipts. |
+
+## Follow-through
+
+* **E · Business perspectives.** Restore Accounting with real balanced
+  postings, correction, exact currency, historical dates and long ledgers.
+  Keep compute usage separate. Compare inbox, tasks, schedules and reviews
+  locally and globally. Rehearse duplicate mail, intake approval and a
+  marketing recommendation without outbound effects.
+* **F · Programmable applications.** Render a typed property as a form and
+  a saved view. Exercise SCI panes, visualizations, resource cleanup and
+  denied effects. Fork a room, reproduce a scored comparison, inspect the
+  ancestry and retain a rejection. Preserve human review and headless MCP.
+* **G · Collaboration and deployment.** Move a live Jitsi call between
+  columns without reconnecting. Revoke one of two screen audiences during
+  capture. Test explicit recording, stop and retention. Exercise federation
+  and enterprise identity with one scoped connector before wider rollout.
+
+## Checkpoints and handoff
+
+For each slice, identify the reference path, intentional differences and
+one negative test before coding. Run the nearest tests, then the integrated
+rehearsal. Use independent reviewers at A's authority boundary, B's layout
+checkpoint, the C/D integration and before retiring any old path. One traces
+legacy behavior through callers and tests. Another checks new ownership,
+duplication, regressions and failure recovery. Resolve disagreements against
+running behavior. Record the revision, test and remaining gaps in the
+[review record](reference-review.md). Update the [inventory](desktop-migration.md)
+only when exercised. Keep commits reviewable by behavior.
+
+Run from the repository root with the [desktop prerequisites](desktop-port.md#test).
+
+```sh
+./scripts/review-reference.py
+(cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+./scripts/test-resident-desktop.sh
+./scripts/test-replica.sh remote
+```
+
+The first command checks inventory only. The last command is an isolated
+storage probe. Keep the fictional profile runnable between checkpoints.
