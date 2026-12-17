@@ -115,9 +115,9 @@
    :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
-   :ask-model ["Run one active named Studio agent on one message, explicitly authorizing the selected route. Luna sends the text to Codex. Read workspace models for enabled routes." :admin
+   :ask-model ["Authorize one model dispatch. Supply text OR message (your contextual invitation). Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Luna shares these inputs with Codex." :admin
                {:command id-field :agent id-field :route {:type "string" :enum (vec (keys turn/routes))}
-                :text text-field} [:command :agent :route :text]]
+                :text text-field :message id-field :continue-from id-field :citation text-field} [:command :agent :route]]
    :stop-model ["Request cancellation of the active Studio Run. Poll model-run until terminal." :admin
                 {:command id-field :run id-field} [:command :run]]
    :model-run ["Read a Studio Run and its settlement by id." :admin {:run id-field} [:run]]
@@ -426,6 +426,23 @@
   ;; a private store, even if its identifier is known.
   (some (fn [[actor room]] (or (= id room) (= id (agents/notes actor)))) personal))
 
+(defn- model-source [host actor room uri]
+  ;; The supervisor grants a single read of an immutable native file. No
+  ;; provider-selected paths and no ambient access to attached Memories.
+  (locking (:state host)
+    (let [[_ memory gen revision encoded]
+          (re-matches #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" uri)
+          {:keys [catalog scope admin?]} (directory-view host actor)]
+      (require! (and admin? memory (= memory (get-in catalog [:rooms room :native]))
+                     (can? (room-host host room) actor :admin)) :denied)
+      (let [basis (memory/admit catalog scope room [memory :main] :read)
+            path (java.net.URLDecoder/decode encoded "UTF-8")]
+        (require! (= gen (str (:generation basis))) :stale)
+        (let [text (:text (files/document ((:file-conn host) memory) {:path path :revision revision}))]
+          (require! (and (string? text) (<= (count text) 12000)) :limit)
+          {:text text :proof {:path path :revision revision :generation (:generation basis)
+                              :memory memory :digest (str (hasch/uuid text))}})))))
+
 (defn invoke! [host actor op args]
   ;; The team monitor orders all admissions with membership changes. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
@@ -439,7 +456,9 @@
       (if (and (map? args) target (can? host actor :read)
                (not (and (#{:create-room :create-memory} op) (reserved-id? host (:command args))))
                (or (not (contains? args :room)) (room-ops op)))
-        (let [result (execute! target actor op (if (or path-op? (= :repl op)) args (dissoc args :room)))]
+        (let [context (if (= op :ask-model)
+                        (assoc target :read-source #(model-source host actor (:room args) %)) target)
+              result (execute! context actor op (if (or path-op? (= :repl op)) args (dissoc args :room)))]
           ;; Recover a durable creation intent whose installation was interrupted.
           (let [intent (when (and (= op :recover) (:recorded result) (identical? target (:studio host)))
                          (get-in @(:state target) [:receipts (:command args)]))]

@@ -207,6 +207,16 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   --room-gutter: clamp(12px, 3cqi, 32px);
 }
+/* An execution deep link inserts a receipt ahead of the transcript. */
+.conversation:has(> .room-source) {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.conversation > .room-source {
+  padding: 8px var(--room-gutter);
+  max-height: 30cqh;
+  overflow: auto;
+  grid-auto-rows: max-content;
+}
 .conversation-heading, .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .conversation-heading {
   padding: 14px var(--room-gutter); justify-content: space-between;

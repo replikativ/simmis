@@ -92,8 +92,10 @@
                       waiting paused? (str/blank? text) (and memory? (= page text)))
         send [:act (cond-> (assoc (select-keys draft [:text :basis]) :op op :room (layout/room pane))
                      replying (assoc :reply replying)
-                     model? (assoc :op :ask-model :agent (:agent draft) :route (:route draft))) pane]
-        edit! #(dispatch! [:draft pane (assoc (dissoc draft :dismissed?) :text %)])
+                     model? (assoc :op :ask-model :agent (:agent draft) :route (:route draft))
+                     model? (merge (select-keys draft [:continue-from :citation]))) pane]
+        edit! #(dispatch! [:draft pane (assoc (cond-> (dissoc draft :dismissed?)
+                                (and (:citation draft) (not (str/includes? % (:citation draft)))) (dissoc :citation)) :text %)])
         token (when-not (or model? memory? (:dismissed? draft))
                 (second (re-find #"(?:^|\s)(@[A-Za-z0-9-]*)$" text)))
         suggestions (when token
@@ -263,6 +265,11 @@
           (el/span {} (if units (str "Shared · " units " assessment units remaining")
                           "Private room")))
         (el/div {:class "conversation-tools"}
+          (mapv (fn [{:keys [id name handle active]}]
+                  (el/button {:key id :class "thread-action" :title (str handle " · Room context")
+                              :on-click #(dispatch! [:layout :context pane])}
+                    (str name (when-not active " · paused"))))
+                (filterv :id (:agents workspace)))
           (when target (nav dispatch! (if (:files-only? target) "Open Memory" "Open checklist") (layout/attachment id target)))
           (when (and units (allowed? state :access))
             (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
@@ -298,7 +305,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author assignment handle audience model-run text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+            (mapv (fn [{:keys [author assignment handle audience invitations model-run text id thread reply time parent work work-truncated?] evidence :guide-activity}]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :aria-hidden "true"}
                         (some-> author first str/upper-case))
@@ -328,6 +335,8 @@
                         (when (and (= "studio" (layout/room pane)) (allowed? state :scorecard))
                           (timeline/reference text dispatch!))
                         (library/citation info text dispatch!)
+                        (models/invitation state dispatch! id invitations)
+                        (models/stream workspace id)
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
                           (el/button {:class "thread-action"
@@ -452,7 +461,8 @@
 (defn- assignment-controls [{:keys [workspace pane waiting]} dispatch!]
   (let [base {:room (layout/room pane) :basis (:agent-version workspace)}
         manage? (:manage-agents? workspace)
-        policies [["mention" "When mentioned"] ["always" "Every human post"] ["manual" "Only via /ask"]]
+        policies [["contextual" "Suggest when relevant"] ["mention" "Local script · mention"]
+                  ["always" "Local script · every post"] ["manual" "Local script · /ask"]]
         options (fn [choices current]
                   (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))]
     (el/div {:class "memory-links"}

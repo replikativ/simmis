@@ -1,16 +1,17 @@
-# Room agents · II.A–C
+# Room agents · II.A–D
 
-Open **My assistants** and write “Prepare a follow-up about callback times.”
-Vár drafts a checklist. In **Room context → Add an agent**, add Ada with
-handle `ada`, persona Reviewer and policy When mentioned. Send “Please @ada
-check this plan.” Both Vár and Ada reply in the same thread. Change Ada to
-Only via /ask and repeat. This time only Vár answers. Use
-`/ask @ada check the plan` to request both again.
+In **My assistants**, post “Can you summarize this meeting?” Vár offers
+a rehearsal. A casual “Thanks!” stays quiet. In **Research studio**, try
+“Compare these two hypotheses” or address `@mira`. Select the agent name
+in the header to see or change its policy in Room context. No inference
+occurs until a human explicitly selects a route. The auto-login demo offers
+a local rehearsal only.
 
-Ordinary chat uses deterministic SCI examples. They read one post, have no tools,
-wallet, model, stored conversation context or document grants and cannot
-schedule reminders. A label describes what the template does. It grants
-no authority to approve, publish, transfer funds or act for a human.
+In **Room context → Add an agent**, add Ada with handle `ada`, persona
+Reviewer and the local mention policy. Send “Please @ada check this plan.”
+Only Ada replies. Choose the local manual policy to require `/ask @ada`.
+These SCI examples see one post and have no tools, wallet, model or
+document grants. No persona can approve, schedule or act for a human.
 
 ## Contract
 
@@ -20,7 +21,8 @@ no authority to approve, publish, transfer funds or act for a human.
   workspace membership gate still controls sign-in. A contributor can manage
   agents in their personal room and retains the contributor restrictions on
   file writes and evaluation. Personal rooms cannot be shared or reparented.
-- The host seeds Vár (`@var`, secretary, always) once during provisioning.
+- The host seeds Vár (`@var`, secretary) in each personal room and Mira
+  (`@mira`, researcher) in Studio with contextual attention.
   Removing Vár survives boot. Reads never provision agents or trigger work.
   Guide remains an independent bundled program for initial `@guide` requests.
 - An owner, normalized handle, display name and persona identify a reusable
@@ -77,7 +79,7 @@ Use `simmis_rooms`, `simmis_workspace`, `simmis_add-agent`, `simmis_post`
 and `simmis_set-agent` with the same argument maps over MCP. Keep the command
 UUID until acknowledged. For a change supply `agent` from the assignment's
 `id`, a new command UUID, room, fresh `agent-version` as `basis`, and one of
-`mention`, `manual`, `always`, `pause` or `remove` as `policy`.
+`contextual`, `mention`, `manual`, `always`, `pause` or `remove` as `policy`.
 Setting a response policy resumes a paused agent.
 
 ## Datahike
@@ -114,31 +116,45 @@ roster and the actual named delivery targets of one public multicast.
 Use `:message/audience` to include manual mentions. Neither query authorizes
 access. Browser and MCP clients receive filtered projections.
 
-## II.C · Governed Studio Runs
+## II.C–D · Governed Runs and contextual attention
 
-In **Research studio → Room context → Add an agent**, create Mira with handle
-`mira`, persona Researcher and manual replies. Close context. In the composer,
-change **Room message** to **@mira · Local rehearsal**, enter a question and
+In **Research studio**, use the composer to change **Room message** to **@mira · Local rehearsal**, enter a question and
 select **Run model**. Watch the preview, then inspect **Room context → Model
 Runs**. To test cancellation use **Stop Run** during a second rehearsal.
 Rehearsal streams fixed text through the same admission, cancellation and
 settlement machinery. It performs no inference and spends no provider money.
 
-The browser, MCP and Clojure have the same explicit operation. This is a
-new root in Studio. It only activates the selected assignment. Ordinary
-messages, mentions, automatic replies, threads and passive reads cannot start
-a model Run. Starting one requires Studio administrator access. Each active
-assignment can use any route the host offers for this request. No change to
-the named agent or its local attention policy is required.
+The supervisor may supply a pure `:decide-attention` function of event and
+assignment on the workspace host. The default uses explicit addressees,
+direct replies, question shape and persona-specific English terms. Dvergr
+`observe` leaves a message ambient. `enqueue` offers a human a choice of
+speaker. The envelope stores the resolved audience. No model is listening
+in the background. Private reviewer rooms with a host grant can approve
+one invitation per post. The contributor and shared team have no model grant.
+Local scripts use separate explicit policies.
+
+Select **New conversation** or continue a completed, published Run with
+the same assignment. Continuation follows its thread. The server records
+the last eight complete question/answer pairs by Run ID, dropping older
+pairs as a unit. Older omissions are visible in Run history. The formatted
+message content is capped at 40,000 UTF-16 units. There is no automatic
+summary dispatch. A model may return `[SKIP]` and settle without posting.
+
+**Cite file** inserts a revision link. The default **Links only** sends
+no contents. Choose **Read** to include a single native Memory file up to
+12,000 UTF-16 units. The host validates the grant, generation and Geschichte
+revision and records a content digest. It verifies the input again before
+dispatch. A continuation revalidates earlier cited sources and sends the
+prior text and answers, which may quote files. It omits prior raw attachments.
+No ambient history or model-selected tools are enabled.
 
 The optional external route is enabled at server launch with
 `SIMMIS_STUDIO_LUNA=1 ./scripts/intake-desktop.sh --built`. Use an authorized
 Dvergr native Codex subscription on the server and fictional data only.
 Keep automatic login off when granting external access. The UI prompts before
 sending. The MCP or Clojure call itself authorizes egress. The provider sees
-the selected role instruction and this message. It receives a fresh Run-scoped
-cache key, no tools, no room transcript, no attached Memories and no client
-credentials. The native gateway manages its own authentication. No CLI or
+the selected role instruction, message and explicitly selected context.
+It receives a fresh Run-scoped cache key. The native gateway manages its own authentication. No CLI or
 external coding harness is launched.
 
 ### Headless example
@@ -158,6 +174,12 @@ the same arguments if the acknowledgement gets lost.
   (if id (call :model-run (assoc studio :run id)) ack))
 ```
 
+For an invitation replace `text` with `message` from your own chat row and
+choose an assignment ID in its `invitations`. A second command for that
+post is refused. For continuation add `continue-from` with the previous
+Run ID. To authorize the pinned read add `citation` with a complete
+`simmis:memory/<memory>/<generation>/<revision>/<encoded-path>` URI.
+
 Use `simmis_ask-model` with those fields, then `simmis_model-run` with
 `room` and `run`. To cancel send `simmis_stop-model` with the same room and
 Run UUID and a fresh command UUID. `simmis_workspace` returns enabled routes,
@@ -166,8 +188,8 @@ published request and answer also points back to its Run.
 
 ### Accounting and failure contract
 
-1. The Studio supervisor issues one idempotent grant of ten dispatches per
-   profile. It admits one model Run at a time. Room code and clients cannot
+1. The supervisor issues ten dispatches each to Studio and the reviewer’s
+   private assistants room, once per profile and room. It admits one model Run at a time. Room code and clients cannot
    mint credits or pass a payer. The synthetic intake ledger stays separate.
 2. A durable intent pins the actor, assignment endpoint, persona, model,
    request, response and Run IDs. The worker publishes one request, starts a

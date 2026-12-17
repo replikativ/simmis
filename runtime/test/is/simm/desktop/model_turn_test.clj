@@ -141,3 +141,86 @@
               (is (= ack (call :ask-model request)))
               (is (= 1 (count (:chat (call :workspace {})))))
               (is (= 1 @calls))))))))))
+
+(deftest invitations-and-explicit-history
+  (fixture
+   (fn [open req]
+     (let [agent (:agent req) first-run (atom nil) seen (atom [])]
+       (with-redefs [turn/exchange! (fn [{:keys [messages]} _ _]
+                                     (dispatch/admit-model-dispatch!)
+                                     (swap! seen conj (mapv :content messages))
+                                     {:content (if (= 1 (count @seen)) "Review complete" "[SKIP]")})]
+         (open
+          (fn [host call]
+            (is (:receipt (call :set-agent {:agent agent :basis 1 :command (uuid) :policy "contextual"})))
+            (doseq [text ["Ambient secret" "Thanks!" "Can you review this draft?"]]
+              (is (:receipt (call :post {:command (uuid) :text text}))))
+            (let [chat (:chat (call :workspace {}))
+                  ask {:agent agent :command (uuid) :route "rehearsal" :message (:id (last chat))}]
+              (is (= [nil nil [agent]] (mapv :invitations chat)))
+              (is (= 10 (:remaining (turn/view host))))
+              (is (= :denied (:error (call :ask-model (assoc ask :message (:id (first chat)))))))
+              (reset! first-run (get-in (call :ask-model ask) [:receipt :run]))
+              (is (string? @first-run))
+              (join! host)
+              (is (= :conflict (:error (call :ask-model (assoc ask :command (uuid))))))
+              (is (= 4 (count (:chat (call :workspace {})))))
+              (is (= ["Can you review this draft?"] (rest (first @seen)))))))
+         (open
+          (fn [host call]
+            (is (= :denied (:error (call :ask-model (assoc req :continue-from (uuid))))))
+            (let [next (get-in (call :ask-model (assoc req :continue-from @first-run)) [:receipt :run])]
+              (join! host)
+              (is (= ["Can you review this draft?" "Review complete" "Check draft"] (rest (last @seen))))
+              (is (= [true true 1] ((juxt :silent? :settled? :dispatches) (turn/receipt host next))))
+              (is (= 5 (count (:chat (call :workspace {})))))
+              (is (= 8 (:remaining (turn/view host))))
+              (is (= :denied (:error (call :ask-model (assoc req :command (uuid) :continue-from next)))))))))))))
+
+(deftest continuation-bounds-and-revocation
+  (let [req {:agent "agent" :actor "user" :continue-from "9"}
+        published {:actor "user" :agent "agent" :status :completed :published? true
+                   :text "Question" :answer "Answer" :response "reply"}
+        prior (assoc published :history (mapv str (range 1 9)))
+        state {:turns {"9" prior}}
+        history (#'turn/past state req)]
+    (is (= (mapv str (range 2 10)) (:history history)))
+    (is (:trimmed? history))
+    (is (= "reply" (:parent history)))
+    (doseq [change [{:agent "other"} {:actor "peer"} {:status :cancelled} {:published? false}]]
+      (is (thrown? Exception (#'turn/past (update-in state [:turns "9"] merge change) req))))
+    (let [proof {:revision "pin"}
+          row (assoc req :persona "researcher" :history ["9"] :text "Next")
+          host {:state (atom (assoc-in state [:turns "9" :source] proof))
+                :read-source (constantly {:proof proof :text "private file"})}]
+      (is (= ["Question" "Answer" "Next"] (map :content (rest (#'turn/inputs host row)))))
+      (is (thrown? Exception (#'turn/inputs (assoc host :read-source (constantly nil)) row)))
+      (is (thrown? Exception (#'turn/inputs host (assoc row :text (apply str (repeat 40001 "x")))))))))
+
+(deftest route-switch-keeps-context-and-accounting
+  (binding [turn/*live?* true]
+    (fixture
+     (fn [open request]
+       (open
+        (fn [host call]
+          (let [seen (atom [])]
+            (with-redefs [turn/exchange!
+                          (fn [{:keys [messages route]} _ _]
+                            (dispatch/admit-model-dispatch!)
+                            (swap! seen conj [route (mapv :content (rest messages))])
+                            {:id "complete" :stop-reason :end-turn :content "Evidence?"})]
+              (let [first-id (get-in (call :ask-model request) [:receipt :run])]
+                (join! host)
+                (let [follow (assoc request :command (uuid) :route "luna"
+                                    :continue-from first-id :text "Use the survey")
+                      next-id (get-in (call :ask-model follow) [:receipt :run])]
+                  (join! host)
+                  (is (= [["rehearsal" ["Check draft"]]
+                          ["luna" ["Check draft" "Evidence?" "Use the survey"]]] @seen))
+                  (is (= [first-id] (:history (turn/receipt host next-id))))
+                  (is (= next-id (get-in (call :ask-model follow) [:receipt :run])))
+                  (is (= 8 (:remaining (turn/view host))))
+                  (let [[question answer follow-up reply] (:chat (call :workspace {}))]
+                    (is (= (:id question) (:thread follow-up) (:thread reply)))
+                    (is (= (:id answer) (:reply follow-up)))
+                    (is (= (:id follow-up) (:reply reply))))))))))))))

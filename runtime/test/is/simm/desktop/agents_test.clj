@@ -103,3 +103,16 @@
            (is (= :paused (:error (admin :recover (select-keys request [:command])))))
            (is (= #{"Bob" "New"} (set (map :author (take-last 2 (:chat (admin :workspace {}))))))))))
       (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))
+
+(deftest contextual-attention-is-advisory
+  (let [mira {:actor :mira :handle "@mira" :persona "researcher" :active true :policy "contextual"}
+        s {:roster {"m" mira}}
+        member {:actor "owner" :handle "@owner" :active true}
+        plan #(agents/attention s [member] %1 %2 agents/contextual-decision)]
+    (doseq [text ["Thanks!" "@owner compare the evidence?" "What time is it?"]]
+      (is (empty? (disj (:audience (plan text nil)) :owner))))
+    (doseq [[text parent] [["@mira hi" nil] ["Compare cohort data" nil] ["And the other?" :mira]]]
+      (is (= [#{:mira} #{}] ((juxt :audience :targets) (plan text parent)))))
+    (is (empty? (:audience (plan "Compare cohort data" :owner))))
+    (is (= #{:mira} (:audience (agents/attention s [] "trigger" nil (fn [_ _] {:activation :enqueue})))))
+    (is (empty? (:targets (agents/attention s [] "/ask @mira hi"))))))

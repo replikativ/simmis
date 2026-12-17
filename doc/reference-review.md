@@ -546,7 +546,7 @@ in the [resident contract](room-agents.md).
 
 Preserve the [alpha Run view](../src/is/simm/uis/web/desktop/run_detail.cljc)
 principle of joining durable execution evidence to chat. The
-[Studio boundary](room-agents.md#iic--governed-studio-runs) resolves a named
+[Studio boundary](room-agents.md#iicd--governed-runs-and-contextual-attention) resolves a named
 assignment, gives one native Run a separate wallet and projects a linked
 request and public answer. A live answer requires provider completion.
 A preview is transient. Replay can publish an acknowledged result without
@@ -555,11 +555,22 @@ repeating a dispatch.
 The [contract tests](../runtime/test/is/simm/desktop/model_turn_test.clj)
 exercise duplicate requests, a failed second dispatch, interrupted publication,
 incomplete output, a late result after cancellation and reopening. In the
-[desktop test](../desktop/test/browser.cjs) the author creates a named
-assignment through MCP, selects rehearsal in the composer and checks the
-same Run and remaining balance through MCP after restart. Paid routes are
-disabled in the browser fixture.
+[desktop test](../desktop/test/browser.cjs) the reviewer selects a pinned
+file and checks the same Run and remaining balance through MCP after restart.
+Paid routes are disabled in the browser fixture.
 
-General shared-room activation and stop authorization, multi-turn memory,
-tool approvals, organization-level grants and account preference resolution
-remain open. The private Studio exercise uses no prior transcript.
+## II.D · Selective participation
+
+The [alpha agent join](../src/is/simm/agents/room_agents.clj) retained
+per-agent conversational context. The Dvergr default hydration policy
+can include recent conversation on first use. A private room may contain
+unrelated chat, abandoned prompts or local replies. The current supervisor
+accepts an explicit published Run chain instead. It uses Dvergr attention
+decisions for contextual invitations and its silence convention on completion.
+Tests cover explicit context after reopening, omission of ambient messages,
+whole-exchange trimming, source rechecks and silent settlement.
+
+General shared-room model activation, agent-initiated write proposals,
+separate summary grants, organization budgets and provider preferences
+remain open. The only file operation a Run can use is a pinned read
+approved by the caller. No tool registry is exposed to the provider.

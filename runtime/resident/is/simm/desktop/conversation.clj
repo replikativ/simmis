@@ -50,7 +50,7 @@
     (when-let [failure (first (into [] (keep attempt) (sort targets)))]
       (throw failure))))
 
-(defn post! [{:keys [control notify! guide state people owner]} actor {:keys [command text reply]}]
+(defn post! [{:keys [control notify! guide state people owner decide-attention]} actor {:keys [command text reply]}]
   (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
         prior (message control command)
         sender (keyword actor)
@@ -61,7 +61,8 @@
       (require! (= [sender text reply] [(:from prior) (:content prior) (some-> prior :in-reply-to str)]) :conflict))
     (when (and (nil? prior) (= to :guide)) (require! (:guide-enabled @state) :paused))
     (let [{:keys [targets mentions audience]}
-          (when-not prior (agents/attention @state (agents/members owner people (:enabled @state)) text))
+          (when-not prior (agents/attention @state (agents/members owner people (:enabled @state))
+                                            text (:from parent) (or decide-attention agents/contextual-decision)))
           metadata (cond-> {:role :user}
                      (seq mentions) (assoc :mentions mentions)
                      (or (seq audience) (seq targets)) (assoc :audience (into audience targets))
@@ -119,11 +120,18 @@
         checklist (when (and activity (= ::checklist (:message/object-kind parent)))
                     (pinned-checklist state (:message/object-id parent)))
         run-id (some-> (or (get-in msg [:metadata :run-id]) (get-in msg [:metadata :object :id])) str)
-        turn (get-in state [:turns run-id])
+        turn (get-in state [:turns (or (get-in state [:trigger-run (str id)]) run-id)])
+        invitations (when (and (= :team (:to msg)) (not turn))
+                      (into [] (keep (fn [endpoint]
+                                       (let [a (get people endpoint)]
+                                         (when (= "contextual" (get-in state [:roster (:assignment a) :policy]))
+                                           (:assignment a)))))
+                            (get-in msg [:metadata :audience])))
         work (public-work msg)]
     (cond-> (assoc (author people from) :id (str id) :text content :time ts
              :thread (when (or (= id thread) (visible thread)) (str thread))
              :reply (when parent (str in-reply-to)))
+      (seq invitations) (assoc :invitations invitations)
       (and turn (or (= (str id) (:trigger turn)) (= (str id) (:response turn))))
       (assoc :model-run (select-keys turn [:run :status :route :model :settled?]))
       (seq (get-in msg [:metadata :audience]))

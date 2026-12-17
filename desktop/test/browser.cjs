@@ -648,14 +648,20 @@ async function studioRun(page, restored) {
   const call = (name,args) => mcp([[name,{room,...args}]],true)[0];
   if (!restored) {
     const view = call('workspace',{});
-    const agent = require('node:crypto').randomUUID();
+    const agent = view.agents.find(a=>a.handle==='@mira').id;
     assert.equal(view.models.remaining,10);
     assert.deepEqual(view.models.routes,['rehearsal']);
-    assert.ok(call('add-agent',{name:'Mira',handle:'mira',command:agent,
-      basis:view['agent-version'],persona:'researcher',policy:'manual'}).receipt);
+    assert.equal(view.agents.find(a=>a.id===agent).policy,'contextual');
     await page.getByRole('link',{name:'Research studio',exact:true}).click();
     await page.getByLabel('Send as',{exact:true}).selectOption(agent+':rehearsal');
-    await page.getByLabel('Team message').fill('Compare these fictional hypotheses');
+    const detached = view.chat.find(x=>x.text.startsWith('simmis:memory/')).text.trim();
+    assert.equal(call('ask-model',{agent,route:'rehearsal',text:'Check',citation:detached,
+      command:require('node:crypto').randomUUID()}).error,'denied');
+    const {generation}=mcp([['rooms',{}]],true)[0].directory.find(r=>r.id==='studio').memories.find(m=>m.id==='studio');
+    const {head}=call('files',{memory:'studio',generation});
+    const citation='simmis:memory/studio/'+generation+'/'+head+'/Experiments%2FCalculation.md';
+    await page.getByLabel('Team message').fill('Compare these fictional hypotheses '+citation);
+    await page.getByLabel('File access',{exact:true}).selectOption(citation);
     await page.getByRole('button',{name:'Run model',exact:true}).click();
     await page.getByText(/Local rehearsal. One dispatch was admitted. No prompt left/).first().waitFor();
     await page.getByText(/completed.*wallet closed/).first().waitFor();
@@ -664,6 +670,7 @@ async function studioRun(page, restored) {
   assert.equal(models.remaining,9);
   assert.equal(models.runs.length,1);
   const receipt=call('model-run',{run:models.runs[0].run}).run;
+  assert.ok(receipt.source.path);
   assert.equal(receipt.status,'completed');
   assert.equal(receipt['settled?'],true);
   assert.equal(receipt.dispatches,1);
@@ -693,6 +700,10 @@ async function assistants(page, restored) {
     await page.getByLabel('Response policy for @ada').waitFor();
     await page.getByRole('button',{name:'Room context',exact:true}).click();
     const input=page.getByLabel('Team message');
+    await input.fill('Can you summarize the meeting?');
+    await input.press('Enter');
+    await page.getByRole('button',{name:'Rehearse with @var'}).click();
+    await page.getByText(/completed.*wallet closed/).first().waitFor();
     await input.fill('Please @typo check');
     await input.press('Enter');
     await page.getByText(/Action refused · unknown-mention/).first().waitFor();
@@ -703,9 +714,9 @@ async function assistants(page, restored) {
     await input.press('Enter');
   }
   await page.locator('.conversation-scroll').getByText('Ada',{exact:true}).waitFor();
-  await page.locator('.conversation-scroll').getByText('Vár',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Vár',exact:true}).waitFor();
   const workspace = (r,admin) => mcp([['workspace',{room:r.id}]],admin)[0];
-  assert.equal(workspace(mine,true).chat.length,3);
+  assert.equal(workspace(mine,true).chat.length,4);
   const theirs = workspace(peer,false);
   assert.equal(theirs.chat.length,0);
   assert.equal(theirs.agents.filter(a=>a.handle==='@var').length,1);
@@ -719,8 +730,8 @@ async function assistants(page, restored) {
     assert.ok(changed.receipt);
   }
   assert.equal(workspace(peer,false).agents.find(a=>a.handle==='@var').policy,'manual');
-  assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').policy,'always');
-  console.log('Per-user assistants, mention completion and two local replies passed');
+  assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').policy,'contextual');
+  console.log('Per-user assistants, mention completion and selective local reply passed');
 }
 
 async function team(context, page, button, restored) {

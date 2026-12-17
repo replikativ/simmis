@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [datahike.api :as dh]
             [dvergr.discourse :as d]
+            [dvergr.discourse.attention :as attention]
             [dvergr.room.continuation :as continuation]
             [dvergr.room.resident :as resident]
             [hasch.core :as hasch]
@@ -11,13 +12,16 @@
 
 (def source (slurp (io/resource "is/simm/desktop/assistant.sci")))
 (def program (continuation/source-id source))
-(def policies ["mention" "always" "manual"])
+(def policies ["contextual" "mention" "always" "manual"])
 (def personas ["secretary" "researcher" "reviewer"])
 (defn personal [actor] (str (hasch/uuid [::personal actor])))
 (defn notes [actor] (str (hasch/uuid [::notes actor])))
 (defn default-agent [actor]
   {:command (str (hasch/uuid [::var actor])) :basis 0 :handle "var" :name "Vár"
-   :persona "secretary" :policy "always"})
+   :persona "secretary" :policy "contextual"})
+(def studio-agent
+  {:command (str (hasch/uuid [::mira])) :basis 0 :handle "mira" :name "Mira"
+   :persona "researcher" :policy "contextual"})
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -88,24 +92,54 @@
              :role (if owner? :owner :contributor) :active (or owner? enabled)}))
         (sort-by val people)))
 
-(defn attention [s members text]
-  ;; Only standalone tokens. A manual assignment needs an explicit /ask.
-  (let [mentions (into #{} (map (comp str/lower-case second))
-                       (re-seq #"(?:^|\s)(@[A-Za-z][A-Za-z0-9-]*)(?=$|[\s,:!?])" text))
-        ask (some-> (re-find #"(?i)^\s*/ask\s+(@[a-z][a-z0-9-]*)(?=$|[\s,:])" text) second str/lower-case)
-        roster (remove :removed (vals (:roster s)))
-        by-handle (into {} (map (juxt :handle identity)) roster)
-        parties (group-by :handle (concat roster (filter :active members) [{:handle "@guide" :actor :guide}]))]
-    (check (every? #(= 1 (count (parties %))) mentions) :unknown-mention)
-    (when (re-find #"(?i)^\s*/ask(?:\s|$)" text) (check (by-handle ask) :invalid))
-    (doseq [handle mentions :let [a (by-handle handle)] :when a]
-      (check (:active a) :paused))
-    {:mentions mentions
-     :audience (into #{} (map (comp keyword :actor first parties)) mentions)
-     :targets (into #{} (keep (fn [{:keys [actor policy handle active]}]
-                                (when (and active (or (= "always" policy) (= handle ask)
-                                                      (and (= "mention" policy) (mentions handle))))
-                                  actor))) roster)}))
+(defn- relevant? [persona text]
+  (and (re-find #"(?i)(?:\?|^\s*(?:please|can you|could you|help|review|compare|summarize|research)\b)" text)
+       (case persona
+         "secretary" true
+         "researcher" (re-find #"(?i)\b(?:compare|research|evidence|hypotheses|hypothesis|study|sources?|experiment|measure|data)\b" text)
+         "reviewer" (re-find #"(?i)\b(?:review|check|risk|audit|draft|critique)\b" text)
+         false)))
+
+(defn contextual-decision
+  "A supervisor may replace this pure policy. Enqueue offers an invitation
+   for human approval. Neither decision authorizes a model dispatch."
+  [{:keys [mentions reply-author text]} {:keys [actor handle persona]}]
+  (cond
+    (mentions handle) (attention/enqueue :mentioned)
+    (seq mentions) (attention/observe :other-addressee)
+    (= actor reply-author) (attention/enqueue :follow-up)
+    reply-author (attention/observe :other-thread)
+    (relevant? persona text) (attention/enqueue :topic)
+    :else (attention/observe :ambient)))
+
+(defn attention
+  ([s members text] (attention s members text nil contextual-decision))
+  ([s members text reply-author decide]
+     ;; Only standalone tokens. A manual assignment needs an explicit /ask.
+     (let [mentions (into #{} (map (comp str/lower-case second))
+                          (re-seq #"(?:^|\s)(@[A-Za-z][A-Za-z0-9-]*)(?=$|[\s,:!?])" text))
+           ask (some-> (re-find #"(?i)^\s*/ask\s+(@[a-z][a-z0-9-]*)(?=$|[\s,:])" text) second str/lower-case)
+           roster (remove :removed (vals (:roster s)))
+           by-handle (into {} (map (juxt :handle identity)) roster)
+           parties (group-by :handle (concat roster (filter :active members) [{:handle "@guide" :actor :guide}]))]
+       (check (every? #(= 1 (count (parties %))) mentions) :unknown-mention)
+       (when (re-find #"(?i)^\s*/ask(?:\s|$)" text) (check (by-handle ask) :invalid))
+       (doseq [handle mentions :let [a (by-handle handle)] :when a]
+         (check (:active a) :paused))
+       (let [event {:mentions mentions :reply-author reply-author :text text}
+             selected (fn [{:keys [actor policy handle active] :as a}]
+                        (when active
+                          (if (= "contextual" policy)
+                            (when (= :enqueue (:activation (attention/decision (decide event a))))
+                              [:invite actor])
+                            (when (or (= "always" policy) (= handle ask)
+                                      (and (= "mention" policy) (mentions handle)))
+                              [:deliver actor]))))
+             endpoints (group-by first (keep selected roster))]
+         {:mentions mentions
+          :audience (into (set (map second (:invite endpoints)))
+                          (map (comp keyword :actor first parties)) mentions)
+          :targets (set (map second (:deliver endpoints)))}))))
 
 (defn respond! [control parent {:keys [actor program persona active]}]
   (let [id (hasch/uuid [::reply (:id control) (:id parent) actor])]

@@ -241,18 +241,23 @@
                       (binding [turn/*live?* (= "1" (System/getenv "SIMMIS_STUDIO_LUNA"))]
                         (with-desk studio
                           (fn [desk]
+                            (when (zero? (:agent-version @(:state desk)))
+                              (when-not (:receipt (ops/invoke! desk owner :add-agent agents/studio-agent))
+                                (throw (ex-info "Studio assistant initialization failed" {}))))
                             (rooms/with-registry path with-desk
                               (fn [registry]
                                 (doseq [[actor id] personal]
                                   ((:install-for! registry) id "My assistants"
                                    (fn [control ready!]
+                                     (binding [turn/*personal?* (= actor owner)
+                                               turn/*live?* (and (= actor owner) (= "1" (System/getenv "SIMMIS_STUDIO_LUNA")))]
                                      (ops/with-workspace control nil actor (select-keys people [actor]) nil
                                        #(channel/invalidate! (get streams actor))
                                        (fn [personal-desk]
                                          (when (zero? (:agent-version @(:state personal-desk)))
                                            (when-not (:receipt (ops/invoke! personal-desk actor :add-agent (agents/default-agent actor)))
                                              (throw (ex-info "Personal assistant initialization failed" {}))))
-                                         (ready! (assoc personal-desk :limited? (not= actor owner))))))))
+                                         (ready! (assoc personal-desk :limited? (not= actor owner)))))))))
                                 (let [catalog (:catalog @(:state desk))]
                                   (doseq [id (:created catalog)]
                                     ((:install! registry) id (get-in catalog [:rooms id :title]))))
