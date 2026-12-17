@@ -265,6 +265,13 @@ async function team(context, page, button, restored) {
   const status = name => page.locator('.intake-assessment').getByText(name, {exact: true}).waitFor();
   async function open(p) {
     await p.goto(origin + '/?workspace=intake');
+    assert.equal(await p.locator('meta[name=dev-reviewer]').count(),0);
+    const actor = config.match(/:actor "([^"]+)"/)[1];
+    const status = await p.evaluate(async id => (await fetch('/login', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({'dev-reviewer':id})
+    })).status,actor);
+    assert.equal(status,401);
     await p.locator('#login-email').fill('intake@example.invalid');
     await p.locator('#login-password').fill(config.match(/:password "([^"]+)"/)[1]);
     await p.getByText('Sign in', {exact: true}).click();

@@ -66,6 +66,8 @@
         visible (volatile! nil)
         link (atom nil)
         session-key "simmis.desktop.session"
+        dev-reviewer (some-> (.querySelector js/document "meta[name=dev-reviewer]") .-content)
+        signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
                  (when-let [actor (:actor @link)]
                    ;; Drop draft text on expiry. Reconcile an opaque ID only.
@@ -76,7 +78,15 @@
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
                  (reset! state {}))
-        transport (transport/open! clear!)]
+        transport (transport/open!
+                    (fn []
+                      ;; A restarted host has discarded the old session. Only
+                      ;; resume the same reviewer, never a colleague.
+                      (let [resume? (and dev-reviewer (= dev-reviewer (:actor @link)))]
+                        (when (and dev-reviewer (not resume?))
+                          (save! js/sessionStorage signed-out-key true))
+                        (clear!)
+                        (when resume? (.reload js/location)))))]
     (letfn [(refresh! []
               ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (layout/interests (:layout @state)) {})
                (fn [result]
@@ -146,7 +156,8 @@
                                 (reset! state {:notice (if (= :signed-out (:error result))
                                                          "Check your email and password."
                                                          "The desktop is unavailable.")})))))
-                :logout (do ((:logout! transport) (:token @link))
+                :logout (do (save! js/sessionStorage signed-out-key true)
+                            ((:logout! transport) (:token @link))
                             (clear!))
                 :menu (swap! state update :menu? not)
                 :layout (let [[old next] (swap-vals! state
@@ -207,5 +218,7 @@
                          (sp/release-world! world)))]
         (.addEventListener js/window "popstate" popstate)
         (.addEventListener js/window "pagehide" dispose!)
-        (when-let [session (read-item js/sessionStorage session-key)]
-          (enter! session))))))
+        (if-let [session (read-item js/sessionStorage session-key)]
+          (enter! session)
+          (when (and dev-reviewer (not (read-item js/sessionStorage signed-out-key)))
+            (dispatch! [:login {:dev-reviewer dev-reviewer}])))))))

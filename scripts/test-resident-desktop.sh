@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
+unset SIMMIS_DEV_AUTOLOGIN
 export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"
 server=
 stop() {
@@ -44,9 +45,16 @@ if [[ ${1:-} != --built ]]; then
   ./scripts/build-resident-desktop.sh release
 fi
 (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
-start
-node desktop/test/browser.cjs
-stop
-start
-node desktop/test/browser.cjs --restore
-stop
+if [[ ${2:-} == --autologin ]]; then
+  export SIMMIS_DEV_AUTOLOGIN=reviewer
+  start
+  node desktop/test/autologin.cjs
+  stop
+else
+  start
+  node desktop/test/browser.cjs
+  stop
+  start
+  node desktop/test/browser.cjs --restore
+  stop
+fi

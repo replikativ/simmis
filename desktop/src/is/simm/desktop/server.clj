@@ -3,6 +3,7 @@
    application effects belong to the host. The browser submits commands."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [is.simm.desktop.channel :as channel]
             [is.simm.desktop.intake :as intake]
             [is.simm.desktop.ledger :as ledger]
@@ -63,8 +64,11 @@
                (= epoch (generation host actor)) (ops/can? host actor :read))
       session)))
 
-(defn- login! [{:keys [accounts sessions] :as host} data]
-  (when-let [{:keys [actor name]} (some #(when (= data (select-keys % [:email :password])) %) accounts)]
+(defn- login! [{:keys [accounts sessions dev-reviewer] :as host} data]
+  (when-let [{:keys [actor name]}
+             (if (and dev-reviewer (= data {:dev-reviewer dev-reviewer}))
+               (first accounts)
+               (some #(when (= data (select-keys % [:email :password])) %) accounts))]
     (when (ops/can? host actor :read)
       (let [id (str (random-uuid))
             now (System/currentTimeMillis)]
@@ -157,7 +161,13 @@
         (if-let [[mime path] (asset uri)]
           (let [file (io/file path)]
             (if (.isFile file)
-              (respond! exchange 200 mime (Files/readAllBytes (.toPath file)))
+              (if (and (= uri "/") (:dev-reviewer host))
+                (respond! exchange 200 mime
+                          (.getBytes (str/replace-first (slurp file :encoding "UTF-8") "<head>"
+                                                        (str "<head><meta name=\"dev-reviewer\" content=\""
+                                                             (:dev-reviewer host) "\">"))
+                                     StandardCharsets/UTF_8))
+                (respond! exchange 200 mime (Files/readAllBytes (.toPath file))))
               (reply! exchange 404 {})))
           (reply! exchange 404 {}))
         (and (= method "POST")
@@ -214,6 +224,12 @@
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))
+        dev-reviewer (when (= "reviewer" (System/getenv "SIMMIS_DEV_AUTOLOGIN"))
+                       (when-not (and (= "intake@example.invalid" (:email account))
+                                      (= (:actor account) (str (parse-uuid (:actor account)))))
+                         (throw (ex-info "Auto-login requires the fictional reviewer profile" {})))
+                       (println "Development auto-login enabled. Local clients have reviewer access.")
+                       (:actor account))
         accounts [account (edn/read-string (slurp (io/file path "colleague.edn")))]
         streams (into {} (map (fn [{:keys [actor]}] [actor (channel/stream)]) accounts))
         stop (promise)
@@ -223,7 +239,7 @@
     (try
       (with-team path accounts streams
         (fn [workspace]
-          (serve! (assoc workspace :accounts accounts :sessions (atom {}) :streams streams)
+          (serve! (assoc workspace :accounts accounts :dev-reviewer dev-reviewer :sessions (atom {}) :streams streams)
                   (parse-long port)
                   (fn [bound]
                     (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))

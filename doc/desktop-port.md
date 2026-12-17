@@ -26,6 +26,28 @@ and password from the local account file. Ctrl-C stops the server. Reuse
 the bundle with `./scripts/intake-desktop.sh --built` after an unchanged build.
 Set `SIMMIS_DESKTOP_PORT` to use a different loopback port.
 
+### Optional local reviewer login
+
+On a trusted development machine with fictional data only, launch with
+
+```sh
+SIMMIS_DEV_AUTOLOGIN=reviewer ./scripts/intake-desktop.sh --built
+```
+
+This gives **any client that can reach the loopback port** reviewer access
+without a password, including the ability to request an MCP session. Do not
+forward the port or enable this on a shared machine. The ordinary launcher
+requires credentials. Restart without the setting to restore that behavior.
+
+A fresh tab signs in automatically. A reviewer tab that receives an expired
+session after restart reloads and signs in again. Unsaved drafts can be lost.
+Sign out to stay on the login screen in that tab across reloads, including
+when testing as the colleague. Open a fresh independent tab to resume automatic
+login. The browser uses the usual session and never receives the account password.
+
+Run `./scripts/test-resident-desktop.sh --built --autologin` for the isolated
+browser exercise. The normal rehearsal always disables the setting.
+
 The profile is `${XDG_STATE_HOME:-$HOME/.local/state}/simmis/team-desktop`.
 Keep this directory private and at a stable path. It is independent of the
 older desktop and workbench. No old accounts, budgets or data are imported.
