@@ -9,6 +9,8 @@
             [dvergr.resource :as r]
             [dvergr.room.ownership :as own]
             [hasch.core :as hasch]
+            [is.simm.desktop.directory :as directory]
+            [is.simm.memory :as memory]
             [is.simm.intake.host :as intake]
             [is.simm.rooms.journal :as journal]))
 
@@ -28,7 +30,16 @@
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
 (def ^:private operations
-  {:list ["Observe enquiries and their history." :read {:after {:type "integer" :minimum 0}} []]
+  {:create-room ["Create a private room with its own Memory." :admin
+                 {:command id-field :title (assoc text-field :maxLength 80)
+                  :basis {:type "integer" :minimum 0}} [:command :title :basis]]
+   :link-memory ["Attach read-only, detach or select a private room's default Memory." :admin
+                 {:command id-field :destination text-field :memory text-field
+                  :mode {:type "string" :enum ["attach" "detach" "default"]}
+                  :basis {:type "integer" :minimum 0}} [:command :destination :memory :mode :basis]]
+   :document ["Read a checklist via a current room attachment." :read
+              {:memory text-field :generation {:type "integer" :minimum 1}} [:room :memory :generation]]
+   :list ["Observe enquiries and their history." :read {:after {:type "integer" :minimum 0}} []]
    :assess ["Submit a fictional enquiry or a correction for metered assessment." :assess
             {:event id-field :case id-field :revision id-field
              :fields (object (zipmap [:name :contact :summary] (repeat (assoc text-field :minLength 0))) [])} [:event :fields]]
@@ -53,17 +64,17 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops #{:workspace :post :propose :resolve :receipt})
+(def room-ops #{:document :workspace :post :propose :resolve :receipt})
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
           (assoc operations :rooms ["List accessible rooms." :read {} []]) room-ops))
 
-(defn- valid? [{:keys [type format enum properties required minimum minLength]} v]
+(defn- valid? [{:keys [type format enum properties required minimum minLength maxLength]} v]
   (case type
     "object" (and (map? v) (every? #(contains? v %) required)
                   (every? (fn [[k value]] (when-let [spec (properties k)] (valid? spec value))) v))
-    "string" (and (string? v) (or (= 0 minLength) (not (str/blank? v))) (<= (count v) 4000)
+    "string" (and (string? v) (or (= 0 minLength) (not (str/blank? v))) (<= (count v) (or maxLength 4000))
                   (or (not= format "uuid") (= v (str (parse-uuid v))))
                   (or (nil? enum) (some #{v} enum)))
     "integer" (and (integer? v) (<= minimum v Long/MAX_VALUE))
@@ -78,6 +89,7 @@
 (defn- fold [state {:keys [op command proposal decision enabled text position] :as row}]
   (let [s (-> state (assoc :position position) (assoc-in [:receipts command] row))]
     (case op
+      (:create-room :link-memory) (update s :catalog directory/change row)
       :access (assoc s :enabled enabled :generation position)
       :propose (assoc-in s [:pending command] row)
       :experiment (-> s (assoc-in [:experiments command] row) (assoc-in [:pending command] row))
@@ -103,6 +115,7 @@
           {:receipt prior})
       (do
         (case op
+          (:create-room :link-memory) nil ; directory/change validates before append
           :propose (require! (= basis (:basis s)) :stale)
           :experiment (require! (and (evidence cmd)
                                      (or (nil? (:parent cmd))
@@ -140,7 +153,7 @@
            :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
            :experiments (vec (sort-by :position > (vals (:experiments s))))
            :people people
-           :recent (vec (take-last 12 (sort-by :position (vals (:receipts s)))))
+           :recent (vec (take-last 12 (sort-by :position (remove #(#{:create-room :link-memory} (:op %)) (vals (:receipts s))))))
            :chat (into [] (comp (filter #(= :team (:to %)))
                                 (map (fn [{:keys [from id content]}]
                                        {:author (get people (name from)) :id (str id) :text content})))
@@ -154,10 +167,42 @@
          (contains? #{:read :assess :decide :contribute :admin} action)
          (and (:enabled @state) (contains? #{:read :contribute} action)))))
 
-(defn roster [host actor]
+(defn- basic-rooms [host actor]
   (cond-> []
     (can? host actor :read) (conj "team")
     (and (:studio host) (can? (:studio host) actor :read)) (conj "studio")))
+
+(defn- room-host [host id]
+  (case id
+    "team" host
+    "studio" (:studio host)
+    (when-let [lookup (:lookup host)] (lookup id))))
+
+(defn directory-version [host]
+  (when-let [studio (:studio host)]
+    (when (can? studio (:owner host) :read) (:version (:catalog @(:state studio))))))
+
+(defn- directory-view [host actor]
+  (let [admin? (and (can? host actor :admin) (some? (directory-version host)))
+        catalog (or (when admin? (some-> host :studio :state deref :catalog))
+                    (directory/seed (:owner host)))
+        rooms (into (basic-rooms host actor)
+                    (filter #(when-let [room (room-host host %)] (can? room actor :read)))
+                    (:created catalog))
+        scope (directory/scope catalog actor rooms
+                               (if admin? 0 (:generation @(:state host))) admin?)]
+    {:catalog catalog :scope scope :visible rooms :admin? admin?}))
+
+(defn- describe [host actor]
+  (let [{:keys [catalog scope visible admin?]} (directory-view host actor)]
+    (directory/describe catalog scope visible admin?)))
+
+(defn- document [host actor {:keys [room memory generation]}]
+  (let [{:keys [catalog scope]} (directory-view host actor)
+        basis (memory/admit catalog scope room [memory :main] :read)]
+    (require! (= generation (:generation basis)) :stale)
+    (assoc (select-keys @(:state (room-host host memory)) [:page :basis])
+           :room room :memory memory :generation generation)))
 
 (defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
   (locking state
@@ -170,7 +215,8 @@
           (let [cmd (cond-> (assoc args :op op) (:decision args) (update :decision keyword))
                 id (mail-id owner)]
             (case op
-              :rooms {:rooms (roster host actor)}
+              :rooms (describe host actor)
+              :document (document host actor cmd)
               :workspace (observe host)
               :receipt (let [prior (get-in @state [:receipts (:command cmd)])]
                          {:recorded (if prior (= actor (:actor prior))
@@ -178,7 +224,7 @@
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                         (post! host actor cmd))
               :study study
-              (:experiment :propose :resolve :access)
+              (:experiment :propose :resolve :access :create-room :link-memory)
               (do (require! (nil? (message (:control host) (:command cmd))) :conflict)
                   (record! host actor cmd))
               :import (let [view (dispatch! owner {:op :list})]
@@ -194,13 +240,21 @@
   ;; The team monitor orders all admissions with membership changes. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
   (locking (:state host)
-    (let [target (case (get args :room "team")
-                   "team" host
-                   "studio" (:studio host)
-                   nil)]
+    (let [admin-op? (#{:create-room :link-memory} op)
+          target (cond admin-op? (:studio host)
+                       (= :document op) host
+                       (= "team" (get args :room "team")) host
+                       (some? (directory-version host)) (room-host host (:room args)))]
       (if (and (map? args) target (can? host actor :read)
                (or (not (contains? args :room)) (room-ops op)))
-        (execute! target actor op (dissoc args :room))
+        (let [result (execute! target actor op (if (= :document op) args (dissoc args :room)))]
+          (if (and (= op :create-room) (:receipt result))
+            (try
+              ((:install! host) (:command args) (:title args))
+              ((:notify! target))
+              result
+              (catch Exception _ {:error :unavailable}))
+            result))
         {:error :denied}))))
 
 (defn with-workspace [control run owner people dispatch! notify! serve]
@@ -215,7 +269,9 @@
       (try
         (reset! state (reduce fold (cond-> initial
                                      (= :desktop-studio (:id control))
-                                     (assoc :page "Record the hypothesis, baseline and evidence for each experiment."))
+                                     (assoc :catalog (directory/seed owner) :page "Record the hypothesis, baseline and evidence for each experiment.")
+                                     (and (nil? run) (not= :desktop-studio (:id control)))
+                                     (assoc :page "Record the room’s working notes here."))
                               (journal/events desk)))
         (serve (assoc desk :control control :run run :owner owner :people people
                       :state state :delivery delivery

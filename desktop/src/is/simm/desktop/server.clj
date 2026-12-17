@@ -6,6 +6,7 @@
             [is.simm.desktop.channel :as channel]
             [is.simm.desktop.intake :as intake]
             [is.simm.desktop.ledger :as ledger]
+            [is.simm.desktop.rooms :as rooms]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.operations :as ops]
             [jsonista.core :as json])
@@ -74,26 +75,44 @@
         {:token id :actor actor :name name}))))
 
 (defn- snapshot [host actor data cursor]
-  (let [rooms (ops/roster host actor)
+  (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
+        requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
+        documents (into {} (for [{room :id :keys [memories]} (:directory roster)
+                                 {:keys [id generation read-only?]} memories
+                                 :let [key [room id generation]]
+                                 :when (and read-only? (requested-docs key))]
+                             [key (ops/invoke! host actor :document
+                                               {:room room :memory id :generation generation})]))
         requested (when (vector? (:rooms data)) (set (:rooms data)))
         loaded (into {} (for [room rooms :when (contains? requested room)]
                           [room (ops/invoke! host actor :workspace {:room room})]))]
-    (cond-> (assoc (ops/invoke! host actor :list (select-keys data [:after]))
-                   :cursor cursor :rooms rooms :loaded loaded
-                   :actions (mapv :name (ops/tools #(ops/can? host actor %))))
+    (cond-> (merge roster (ops/invoke! host actor :list (select-keys data [:after]))
+                   (hash-map :documents documents
+                   :cursor cursor :loaded loaded
+                   :actions (mapv :name (ops/tools #(ops/can? host actor %)))))
       (:study? data) (assoc :study (ops/invoke! host actor :study {})))))
 
 (defn- api! [{:keys [state sessions streams] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         stream (get streams (:actor (get @sessions token)))
         data (payload exchange)
+        version #(ops/directory-version host)
+        cut (volatile! nil)
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
                   (let [[mime body] (encode exchange result)]
-                    (if (locking state (active host token))
-                      (respond! exchange 200 mime body)
-                      (reply! exchange 401 {:error :signed-out}))))]
+                    (case (locking state
+                            (cond (not (active host token)) :expired
+                                  (and @cut (not= @cut (version))) :changed
+                                  :else :ok))
+                      :ok (respond! exchange 200 mime body)
+                      :changed (reply! exchange 200
+                                       (if (= uri "/mcp")
+                                         {:jsonrpc "2.0" :id (:id data)
+                                          :error {:code -32000 :message "Directory changed"}}
+                                         {:error :changed}))
+                      :expired (reply! exchange 401 {:error :signed-out}))))]
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
       (= uri "/login")
@@ -111,11 +130,16 @@
         (respond
           (locking state
             (when-let [{:keys [actor]} (active host token)]
+              (when (= actor (:owner host)) (vreset! cut (version)))
               (snapshot host actor data cursor)))))
       :else
       (respond
         (locking state
           (when-let [{:keys [actor mcp]} (active host token)]
+            (when (and (= actor (:owner host))
+                       (or (#{:rooms :document} (:op data))
+                           (#{"simmis_rooms" "simmis_document"} (get-in data [:params :name]))))
+              (vreset! cut (version)))
             (case uri
               "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
               "/mcp" (mcp/handle! mcp data)
@@ -178,8 +202,15 @@
               (fn [team]
                 (ledger/with-studio path
                   (fn [studio]
-                    (ops/with-workspace studio nil owner (select-keys people [owner]) nil private!
-                      #(serve (assoc team :studio %)))))))))))))
+                    (let [with-desk #(ops/with-workspace %1 nil owner (select-keys people [owner]) nil private! %2)]
+                      (with-desk studio
+                        (fn [desk]
+                          (rooms/with-registry path with-desk
+                            (fn [registry]
+                              (let [catalog (:catalog @(:state desk))]
+                                (doseq [id (:created catalog)]
+                                  ((:install! registry) id (get-in catalog [:rooms id :title]))))
+                              (serve (merge team registry {:studio desk})))))))))))))))))
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))

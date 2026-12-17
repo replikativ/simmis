@@ -73,3 +73,10 @@
   ;; Separate conversation and database. No agent wallet or intake handler.
   (with-store path "studio" :desktop-studio "Research studio"
     (fn [room _] (serve room))))
+
+(defn with-private [path id title serve]
+  ;; Opaque, host-validated identifiers only. Never derive a path from a title.
+  (let [uuid (parse-uuid id)]
+    (when-not (and uuid (= id (str uuid))) (throw (ex-info "Invalid room" {})))
+    (with-store path (str "private-" uuid) (keyword (str "private-" uuid)) title
+      (fn [room _] (serve room)))))

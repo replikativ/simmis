@@ -140,5 +140,45 @@
             (is (= 1 (get-in (ops/invoke! workspace owner :access args) [:receipt :position])))
             (is (= :conflict (:error (ops/invoke! workspace owner :access (assoc args :enabled true)))))))))))
 
+(deftest interrupted-detach-fences-cross-room-reads
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "simmis-links-" (make-array java.nio.file.attribute.FileAttribute 0)))
+        owner (str (random-uuid))
+        peer (str (random-uuid))
+        append! journal/append!
+        link {:destination "studio" :memory "team" :basis 0 :mode "attach" :command (str (random-uuid))}
+        detach (assoc link :mode "detach" :basis 1 :command (str (random-uuid)))
+        path {:room "studio" :memory "team" :generation 3}]
+    (try
+      (fixture/funded! {host/unit 1M}
+        (fn [team run]
+          (ops/with-workspace team run owner {owner "Owner" peer "Colleague"} nil (constantly nil)
+            (fn [workspace]
+              (let [open (fn [f]
+                           (ledger/with-studio root
+                             (fn [studio]
+                               (ops/with-workspace studio nil owner {owner "Owner"} nil (constantly nil)
+                                 #(f (assoc workspace :studio %))))))]
+                (open
+                 (fn [host]
+                   (is (= :denied (:error (ops/invoke! host peer :link-memory link))))
+                   (is (:receipt (ops/invoke! host owner :link-memory link)))
+                   (is (:page (ops/invoke! host owner :document path)))
+                   (is (= :denied (:error (ops/invoke! host peer :document path))))
+                   (with-redefs [journal/append! (fn [desk row]
+                                                   (append! desk row)
+                                                   (throw (ex-info "lost reply" {})))]
+                     (is (= :unavailable (:error (ops/invoke! host owner :link-memory detach)))))
+                   (is (= :denied (:error (ops/invoke! host owner :document path))))
+                   (is (= ["team"] (:rooms (ops/invoke! host owner :rooms {}))))
+                   (is (:page (ops/invoke! host owner :workspace {})))))
+                (open
+                 (fn [host]
+                   (is (= 2 (:version (ops/invoke! host owner :rooms {}))))
+                   (is (:receipt (ops/invoke! host owner :link-memory detach)))
+                   (is (= :denied (:error (ops/invoke! host owner :document path)))))))))))
+      (finally
+        (doseq [file (reverse (file-seq root))] (clojure.java.io/delete-file file true))))))
+
 (defn -main []
   (System/exit (if (t/successful? (t/run-tests 'is.simm.desktop.intake-test)) 0 1)))
