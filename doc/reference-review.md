@@ -196,3 +196,76 @@ The first view of a Memory opens its local store and reads the complete
 tree and at most 100 commits. A stable subscription checks the head after
 authorization and reuses the previous result when unchanged. This does not
 establish performance on a large repository or suitability for sensitive data.
+
+## Mounted navigation and conversation review · b0c0d7f3
+
+Two independent reviews traced Teams and chat. The Memory pass followed the
+mounted sidebar, the file dispatcher and the history of the roster. Source
+paths below are relative to `src/is/simm/uis/web/desktop/` unless qualified.
+
+**Runtime evidence.** Ran the existing compiled legacy browser tests in a
+fresh Chromium profile using a temporary copy of the browser runner, selecting
+namespaces matching `.*memory-(actions|tab-address|report-navigation|backlinks)-test`.
+86 tests, 710 assertions, zero failures or errors. Inspected DOM generated
+by the mounted sidebar tests in `test/is/simm/uis/web/desktop/memory_actions_test.cljs`
+(lines 1566–1643). Expanding Knowledge rendered “Find files in Knowledge”
+above Result.md with a book icon. The collapsed roster had Knowledge, Mail,
+Web and the plus row Add memory. Add memory remained with an empty roster.
+This used fixture replies. The full browser run stopped in
+`property_controls/commit!` with a null callback. No full signed-in legacy
+session or live media, import, editing or sharing test here.
+
+### What one user could do
+
+1. **Pick a workspace.** `main.cljs:283` mounts `views/nav.cljc:857`.
+   Teams was a flat, searchable roster with kind badges, unread and joinable
+   experiments. Memory was a sibling section. Both iterated rooms at
+   `1431c5a8`. At `49fcef48`, the Memory section also listed shared wikis
+   and drives once, naming their teams and showing read-only status where
+   applicable (`views/nav.cljc:659–723`). `9b470eb0` removed those extra
+   rows. The later mounted test explicitly excludes them. Preserve both
+   ideas by giving each Memory ONE expandable node and showing access paths
+   there. Only show authorized team names. Never union rights across paths.
+2. **Explore without disturbing the document.** `views/memory_navigation.cljs:88–164`
+   owns an independent navigation controller per room. Expand folders lazily,
+   hide .keep, focus a subtree with ↳ and climb via breadcrumbs. Enter runs
+   a case-insensitive substring search across full paths in that workspace.
+   Results show full paths, a 100-result cutoff and a narrowing hint. Clear
+   returns to the tree. See `src/is/simm/documents/files.clj:154` for the
+   bounded Geschichte path index. File bodies are unnecessary for this search.
+3. **Open files side by side.** `views/memory_navigation.cljs:19–44` and
+   `memory_tree.cljc:59` reuse a matching room/path tab in the destination
+   column or open a tab titled with the basename. Another column may open
+   the same file independently. A room folder shortcut prefers an authored
+   index.md and otherwise focuses the folder. New files carry a creation
+   intent. A missing read cannot silently become a create.
+4. **Work on the file.** `views/memory.cljs:622–862` binds header actions,
+   dirty state and content to the selected path. It dispatches to document,
+   source, code, media, PDF and Office views with a download fallback.
+   The context below the file includes backlinks and revision previews
+   (lines 897–983). Keep page/block links, typed properties, declarations,
+   saved views and cell provenance in scope. A Markdown editor and a JSON
+   form example cover only a fraction of these behaviors.
+5. **Create in place.** Plus rows ended each section. `views/add_source.cljc`
+   opened a reusable chooser, then `views/workspace_creation.cljs` owned
+   submission, uncertain outcome checks and waiting for roster visibility.
+   Several integration choices were placeholders. Nesting is a newer feature.
+   Keep a direct root action and a separate child action. Organizational
+   parents, attached Memories and folders are three different relations.
+6. **Follow a conversation.** `views/columns.cljc:1290,1490–1724` owned the
+   thread panel and default reply target. `views/chat.cljc` alone misses
+   this. The footer (2750–2865) exposed people, agents, roles, policies,
+   settings and costs. A comment mentioning pins is insufficient evidence.
+   Calls stayed mounted across tab changes. Agent screen grants had their
+   own lifecycle.
+
+### Replacement assessment
+
+In `desktop/src/is/simm/desktop/`, `navigation.cljs` filters titles and puts
+both creation forms after the groups. `library.cljs` puts the tree inside
+the Memory pane. Selecting a file changes that pane's editor. The address
+still identifies the Memory. `team.cljs:20–38,105–121` changes the history
+window on Open thread while Post message takes its parent from the draft.
+That can post at room level or to an earlier selection. Treat this as a
+correctness issue. Keep bounded authorized history and the current independent
+Memory identities. See the [next acceptance sequence](desktop-agenda.md#next-acceptance-sequence).

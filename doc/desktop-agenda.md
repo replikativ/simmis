@@ -125,6 +125,41 @@ Proceed independently once a scoped link, observation, receipt and pane
 lifetime work end to end. Integrate first on a message linking to an exact
 document revision and a proposal linking back to its originating run.
 
+### Next acceptance sequence
+
+Use the [mounted reference review](reference-review.md#mounted-navigation-and-conversation-review--b0c0d7f3)
+to exercise complete tasks. Keep the remaining C–G scope below.
+
+1. **Protect thread delivery.** Open the room and two threads side by side.
+   Give each root a stable address, draft, reply selection and scroll anchor.
+   Post without clicking Reply, then reply to a descendant and cancel that
+   override. Verify the actual stored parents, including after paging past
+   50 messages, retry and reconnect. Keep private roots out of previews.
+2. **Restore section actions.** Put keyboard-accessible plus actions inside
+   Teams and Memory, including when empty or filtered. Start at root by
+   default. Offer Add child on an eligible parent. Confirm the destination
+   and open in the initiating column after acknowledged creation. Keep Room
+   in the programming API. Teams is a proposed display label for group work.
+3. **Restore the navigator.** Expand two Memories while chat stays visible.
+   Keep independent folder expansion, focus, breadcrumbs and path search.
+   Search a nested filename before expanding its ancestors. Clear the search
+   and recover the tree. Fetch bounded metadata on demand. Verify zero file
+   body reads until selection and ignore stale search replies. Show one
+   shared Memory with its permitted routes. Revoke one route during a read.
+4. **Make documents addressable.** Open two identically named files from
+   different folders, reopen one via search and duplicate it in a split.
+   Reuse only a matching document in the destination column. Preserve Memory
+   identity, generation, access route, path and live or pinned revision.
+   Keep draft and scroll state per pane. Restore links after reload, handle
+   revoked access and distinguish a missing path from an explicit new file.
+5. **Recover content and collaboration.** Verify the selected file occupies
+   the pane with its own header and context. Follow a wiki block link from
+   chat and back. Exercise the viewer and editing matrix below. Restore
+   membership, agent assignments, response policy and usage in team context.
+   Compare a human action with the same authorized Clojure and MCP operation.
+
+### Wider acceptance matrix
+
 | Slice | Required exercise |
 |---|---|
 | C history | Page beyond 50 mixed public and private events. Filter before limiting, preserve order across overlapping pages and restart. Open a thread beside the room, jump to an unloaded parent, return to the previous anchor. Parent previews must not expose private prompts. Preserve message and pixel offset on prepend and tool expansion. Follow only at the live edge. |
