@@ -50,16 +50,14 @@ prints single-run timings as diagnostics. No latency conclusion follows.
 
 ## Immutable Memory snapshots
 
-Run `CHROME_BIN=/path/to/chrome ./scripts/test-replica.sh memory` with the
-same npm dependencies. The [script](../scripts/test-replica.sh) extracts
-the following commits from sibling checkouts. The environment variables
-can point at any local checkout containing the respective commit.
-
-| Source | Checkout | Purpose |
-| --- | --- | --- |
-| [Datahike #1291](https://github.com/replikativ/datahike/pull/1291) at 4ea9ce1a | `SNAPSHOT_DIR` or `../datahike-snapshot` | Await schema metadata on a cold commit or branch |
-| [Geschichte #45](https://github.com/replikativ/geschichte/pull/45) at 27628b1 | `GESCHICHTE_DIR` or `../geschichte` | Optional CPS views, file manifests and selective historical reads |
-| [Konserve #222](https://github.com/replikativ/konserve/pull/222) at fe572de | `KONSERVE_DIR` or `../konserve-binary` | Overlay the two changed reader files on 0.9.419 to skip the IndexedDB header |
+Run `CHROME_BIN=/path/to/chrome ./scripts/test-replica.sh memory` with
+JDK 22, Clojure CLI, npm and the [desktop test dependencies](desktop-port.md#test).
+The [script](../scripts/test-replica.sh) builds a temporary CLJS project with
+[Geschichte 0.1.49](https://github.com/replikativ/geschichte/pull/45).
+Its published dependencies include [Datahike 0.8.2035](https://github.com/replikativ/datahike/pull/1291)
+for asynchronous schema reads and [Konserve 0.9.424](https://github.com/replikativ/konserve/pull/222)
+for IndexedDB payload offsets. This probe needs no sibling checkouts or source
+overrides. The original index comparison above retains its historical pins.
 
 The [Memory fixture](../desktop/bench/memory_replica.cljs) publishes two
 synthetic immutable database records to an IndexedDB origin. The second
@@ -75,10 +73,10 @@ headers. These figures measure local storage activity, not network traffic.
 
 | Operation in order | Payloads | First pass origin bytes | Repeat origin bytes |
 | --- | --- | ---: | ---: |
-| Open snapshot, list worktree and Git pack manifests | None | 11,479 | 0 |
+| Open snapshot, list worktree and Git pack manifests | None | 11,476 | 0 |
 | Two bytes within chunk 1 | 1 | 9,751 | 8,476 |
 | Five bytes across a boundary | 0 and 1 | 16,952 | 16,952 |
-| Read earlier revision by logical commit and path | Earlier text | 5,270 | 308 |
+| Read earlier revision by logical commit and path | Earlier text | 5,267 | 308 |
 | Read and hash the complete 12 KiB file | 0, 1 and 2 | 25,428 | 25,428 |
 
 The Git pack and index shard have synthetic store-refs. Listing them reads
@@ -101,5 +99,4 @@ when the reader may access all reachable data, including history, indexes,
 shared content and pack bytes. Before rollout test head movement during a
 read, revocation during a fill, eviction, retained roots and simultaneous
 panes. Compare a bounded server response, a complete small replica and
-a lazy partition under delayed transport. Recheck released dependency
-pins together before wiring this into Memory.
+a lazy partition under delayed transport. Verify the server and desktop classpaths together before enabling this in Memory.

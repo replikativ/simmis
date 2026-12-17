@@ -6,7 +6,6 @@
             [datahike.db :as db]
             [datahike.index.interface :as di]
             [datahike.schema-cache :as sc]
-            [datahike.test.cold-index :as cold]
             [datahike.writing :as writing]
             [geschichte.bytes :as bytes]
             [geschichte.content :as content]
@@ -14,13 +13,14 @@
             [geschichte.repo :as repo]
             [geschichte.schema :as schema]
             [geschichte.store.blob :as blob]
+            [is.simm.partial-cps.core-async :as bridge]
             [konserve.core :as k]
             [konserve.impl.defaults :as defaults]
             [konserve.indexeddb :as idb]
             [konserve.tiered :as tier]))
 
 (defn checked [x] (if (instance? js/Error x) (throw x) x))
-(defn value [{:keys [value error]}] (if error (throw error) value))
+(def value bridge/unwrap-result)
 
 (defn save! [store store-id id source]
   (go
@@ -84,7 +84,7 @@
                                   {:geschichte.work/path path :geschichte.work/size 12288 :geschichte.work/mode 33188
                                    :geschichte.work/content [:geschichte.content/id file]}])
               _ (doseq [chunk payloads]
-                  (value (<! (cold/run (blob/put! (atom {:store writer}) chunk)))))
+                  (value (<! (bridge/->chan (blob/put! (atom {:store writer}) chunk)))))
               _ (checked (<! (save! writer id historic past)))
               key (checked (<! (save! writer id id current)))
               store (checked (<! (tier/connect-tiered-store b a :write-policy :frontend-only
@@ -96,29 +96,29 @@
             (js/startRead mode)
             (let [snapshot (checked (<! (d/commit-as-db (attach store) id)))
                   conn (atom snapshot)
-                  tree (value (<! (cold/run (query/worktree snapshot {:sync? false}))))
-                  packs (value (<! (cold/run (query/git-packs snapshot {:sync? false}))))
+                  tree (value (<! (bridge/->chan (query/worktree snapshot {:sync? false}))))
+                  packs (value (<! (bridge/->chan (query/git-packs snapshot {:sync? false}))))
                   result (atom [])]
               (assert (= (blob/content-id pack) (-> packs first :geschichte.git.pack/chunks first :geschichte.chunk/payload)))
               (assert (= (blob/content-id shard) (-> packs first :geschichte.git.pack/index-shards first :geschichte.git.index/payload)))
               (assert (= file (get-in tree [path :content])))
               (js/endRead mode)
               (js/startRead (str mode "Single"))
-              (value (<! (cold/run (content/consume-range-by-id! conn file 4100 2
+              (value (<! (bridge/->chan (content/consume-range-by-id! conn file 4100 2
                                                                  #(swap! result conj (bytes/decode-utf8 %))))))
               (assert (= ["BB"] @result))
               (js/endRead mode)
               (reset! result [])
               (js/startRead (str mode "Range"))
-              (value (<! (cold/run (content/consume-range-by-id! conn file 4094 5
+              (value (<! (bridge/->chan (content/consume-range-by-id! conn file 4094 5
                                                                  #(swap! result conj (bytes/decode-utf8 %))))))
               (assert (= ["AA" "BBB"] @result))
               (js/endRead mode)
               (js/startRead (str mode "History"))
-              (assert (= "Earlier note" (bytes/decode-utf8 (value (<! (cold/run (repo/read-at conn commit path)))))))
+              (assert (= "Earlier note" (bytes/decode-utf8 (value (<! (bridge/->chan (repo/read-at conn commit path)))))))
               (js/endRead mode)
               (js/startRead (str mode "Full"))
-              (assert (= file (blob/content-id (value (<! (cold/run (repo/read conn path)))))))
+              (assert (= file (blob/content-id (value (<! (bridge/->chan (repo/read conn path)))))))
               (js/endRead mode)))
           (js/finish))
         (catch :default e (js/failure (str e " " (.-stack e))))
