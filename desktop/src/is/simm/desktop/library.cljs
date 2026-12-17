@@ -53,6 +53,12 @@
                             :on-click #(dispatch! [:follow pane (assoc (select-keys editor [:revision]) :path path)])}
                   path)) (:backlinks files))
         (el/span {} "No indexed backlinks"))
+      (when (seq (:incoming document))
+        (el/strong {} "Related through properties"))
+      (mapv (fn [{:keys [field path]}]
+              (el/button {:key (str field "/" path)
+                          :on-click #(dispatch! [:follow pane (assoc (select-keys editor [:revision]) :path path)])}
+                (str field " · " path))) (:incoming document))
       (el/strong {} "Revision")
       (el/code {} (:revision document)))))
 
@@ -95,6 +101,10 @@
                      "New file"))
         (when (or selected error)
           (el/button {:disabled locked? :on-click #(if addressed? (visit! {:path path}) (select! {}))} "Return to latest")))
+      (when (and ready? (not readonly?) (not addressed?) (not locked?))
+        (forms/new-type paths revision save!))
+      (when (and error (some editor [:as-type :property :after-path]))
+        (el/button {:on-click #(select! {})} "Reset property view"))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
       (when (or ready? draft)
@@ -138,14 +148,28 @@
                   (if (= :mixed ending)
                     (el/span {} "Mixed line endings · edit exact source through MCP")
                     (el/button {:disabled locked? :on-click #(edit! {:path path :text (:text document) :ending ending :basis revision})} "Edit file"))))
+              (when (and (not readonly?) (seq (:types document)))
+                (el/div {:class "file-toolbar"}
+                  (el/strong {} "Properties")
+                  (el/element :select {:aria-label "Page type" :disabled locked?
+                                       :on-input (fn [e] (let [v (.. e -target -value)]
+                                                            (select! (if (seq v) (assoc editor :as-type v)
+                                                                         (dissoc editor :as-type)))))}
+                    (el/element :option {:value "" :selected (nil? (:as-type editor))} "Assign a type…")
+                    (mapv #(el/element :option {:key % :value % :selected (= % (:as-type editor))} %) (:types document)))))
+              (when (and (:table document) (not readonly?) (not locked?))
+                (forms/add-property document save!))
+              (forms/table document editor select! open! locked?)
               (forms/view document readonly? (boolean waiting) save! (:form-draft editor)
-                          #(select! (assoc editor :form-draft %)))
+                          #(select! (assoc editor :form-draft %)) open! (layout/route pane))
               (el/div {:class "file-toolbar"}
                 (el/button {:on-click #(select! (update editor :source? not))}
                   (if (:source? editor) "Close source" "View source")))
               (if (:source? editor)
                 (el/pre {} (:text document))
-                (when-not (:form document) (markdown/view (:text document))))
+                (if-let [body (get-in document [:form :body])]
+                  (markdown/view body)
+                  (when-not (:form document) (markdown/view (:text document)))))
               (when (seq (:links document))
                 (el/div {:class "file-toolbar"}
                   (el/strong {} "Wiki links")

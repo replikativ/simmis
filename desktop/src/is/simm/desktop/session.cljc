@@ -83,17 +83,20 @@
       (assoc q :issue :close-another-folder)
       (dissoc next :issue))))
 
+(defn- file-interest [q pane]
+  (when-let [request (file-request (:directory q) pane)]
+    (merge request (select-keys (editor-for q pane) [:path :revision :as-type :property :equals :after-path]))))
+
 (defn interests [{:keys [layout enquiries]}]
-  (let [{:keys [directory]} enquiries
-        basic (panes/interests layout)]
+  (let [basic (panes/interests layout)]
     (assoc basic
            :rail (rail-requests enquiries)
            :windows (into {} (for [pane (panes/showing layout)
                                    :let [window (window-for enquiries pane)] :when (seq window)]
                                [(panes/route pane) (assoc window :room (panes/room pane))]))
            :browsers (into {} (for [pane (panes/showing layout)
-                                    :let [base (file-request directory pane)] :when base]
-                                [(panes/route pane) (merge base (select-keys (editor-for enquiries pane) [:path :revision]))])))))
+                                    :let [base (file-interest enquiries pane)] :when base]
+                                [(panes/route pane) base])))))
 
 (defn- pane-data [q pane]
   (let [kind (panes/kind pane)
@@ -111,8 +114,7 @@
                                   :window window
                                   :source-file (get-in q [:sources pane])
                                   :editor editor
-                                  :files (when (= (:request result) (merge (file-request (:directory q) pane)
-                                                                           (select-keys editor [:path :revision])))
+                                  :files (when (= (:request result) (file-interest q pane))
                                            (:data result))})
         (= :inbox kind) (merge (select-keys q [:cases :pending]))
         (= :campaigns kind) (assoc :study (:study q) :drafts (select-keys (:drafts q) [:parent]))

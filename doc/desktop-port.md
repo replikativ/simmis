@@ -239,9 +239,10 @@ Clojure host, remove the `simmis_` prefix and pass the keyword to
 | `simmis_source` | Room for starter metadata. Add path and revision for verified source at the installed head. |
 | `simmis_recover` | Explicitly finish your interrupted room installation in studio or your local Guide post in the original room by command ID. A passive receipt only confirms the original entry. |
 
-Markdown is limited to 32 KiB per file. Project forms use fenced JSON and
-plain text. Records and definitions are versioned documents. General typed
-Datahike projections and the legacy declaration model remain separate work.
+Markdown is limited to 32 KiB per file. [Typed wiki pages](memory-properties.md)
+share one definition with standalone forms and Datahike tables. Open a type
+path through `simmis_files` to query its rows with `property` and `equals`.
+Read a page with `as-type` to preview the assignment before saving.
 
 ## Run a room program at the REPL
 

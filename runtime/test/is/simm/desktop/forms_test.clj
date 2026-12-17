@@ -78,3 +78,47 @@
               (is (true? (:stale? current)))
               (is (= 4 (count (:history (files/history c)))))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))
+
+(deftest page-properties-and-relations-follow-the-commit
+  (let [root (.toFile (Files/createTempDirectory "wiki" (make-array FileAttribute 0)))
+        t "Types/project.md"
+        p "Projects/Alpha.md"
+        shape (update definition "fields" into
+                      [{"id" "links" "type" "ref" "label" "Links" "many" true}
+                       {"id" "due" "type" "date" "label" "Due"}
+                       {"id" "done" "type" "boolean" "label" "Done"}
+                       {"id" "items" "type" "integer" "label" "Items"}])]
+    (try
+      (files/with-store root "team"
+        (fn [c]
+          (let [put #(save c (files/head c) %1 %2)
+                pin (put t (fenced shape))
+                _ (put "Home.md" "Welcome")
+                _ (put p "# Alpha")
+                values {"client" "Example" "due" "2028-02-29" "done" false "items" 0 "links" ["Home.md"]}
+                page #(str "```simmis\n" (json/write-value-as-string {:schema t :schema-revision pin :values %})
+                           "\n```\n# Alpha")
+                read! #(files/browse c %)]
+            (is (= "# Alpha" (get-in (read! {:path p :as-type t}) [:document :form :body])))
+            (doseq [bad [{"links" ["Missing.md"]} {"links" ["Home.md" "Home.md"]} {"links" ["./Home.md"]}
+                         {"items" 1.2} {"done" "false"} {"due" "2027-02-29"}]]
+              (is (= :invalid (error #(put p (page (merge values bad)))))))
+            (let [v (put p (page values))
+                  table #(get-in (read! (assoc % :path t)) [:document :table :rows])]
+              (is (= [false] (get-in (table {}) [0 :values "done"])))
+              (is (= [p] (mapv :path (table {:property "items" :equals "0"}))))
+              (is (= [{:field "links" :path p}] (get-in (read! {:path "Home.md"}) [:document :incoming])))
+              (is (= :conflict (error #(put p "stripped"))))
+              (put p (page (assoc values "links" [] "items" 3)))
+              (is (empty? (table {:property "items" :equals "0"})))
+              (is (= [0] (get-in (table {:revision v}) [0 :values "items"])))
+              (is (empty? (get-in (read! {:path "Home.md"}) [:document :incoming])))
+              (put t (fenced (update shape "fields" conj {"id" "notes" "label" "Notes" "type" "text"})))
+              (is (false? (get-in (read! {:path p}) [:document :form :stale?])))
+              (is (= [3] (get-in (table {}) [0 :values "items"])))
+              (put t (fenced (assoc-in shape ["fields" 5 "type"] "text")))
+              (is (true? (get-in (table {}) [0 :incompatible?])))
+              (is (empty? (table {:property "items" :equals "3"})))
+              (is (= [false] (get-in (table {:revision v}) [0 :values "done"])))
+              (is (= :stale (error #(put p (page values)))))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))

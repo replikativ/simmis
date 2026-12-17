@@ -43,8 +43,9 @@
                  create-fields [:command :title :basis]]
    :create-memory ["Create a private standalone Memory. An optional parent Memory groups it." :admin
                    create-fields [:command :title :basis]]
-   :files ["Read a Memory tree, optional Markdown file and revision history. Folder (/ for root) or search returns 100 path entries per page without bodies. Use focused with path for only linked entries. Omit room for direct ownership." :read
+   :files ["Read a Memory tree, optional Markdown file and revision history. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries. Omit room for direct ownership." :read
            (assoc file-fields :path text-field :revision text-field :if-head text-field
+                  :as-type text-field :property text-field :equals text-field
                   :focused {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
    :save-file ["Commit a Markdown file to an owned or native Memory at the observed revision." :admin
                (assoc file-fields :path text-field :text (assoc text-field :maxLength 32768 :minLength 0)

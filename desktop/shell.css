@@ -326,3 +326,15 @@
 .parent-preview:hover { color:var(--mono-text-primary); }
 .participant-row { display:flex; gap:8px; justify-content:space-between; }
 .participant-row span:last-child { font-size:12px; color:var(--mono-text-secondary); }
+.property-form, .property-input, .property-table { display:grid; gap:10px; min-width:0; }
+.property-form { padding:14px; border:1px solid var(--mono-border); border-radius:8px; }
+.property-input { grid-template-columns:minmax(100px, 28%) minmax(0,1fr); align-items:center; }
+.property-row, .property-input > button { grid-column:2; display:flex; gap:6px; }
+.property-row > :first-child { flex:1; }
+.file-browser :is(.property-form,.property-table,.file-toolbar) :is(select,input:not([type=checkbox])) {
+  min-width:0; padding:7px; background:var(--mono-bg-overlay); color:inherit; border:1px solid var(--mono-border); border-radius:5px;
+}
+.property-table { overflow:auto; }
+.property-table table { border-collapse:collapse; font-size:13px; text-align:left; }
+.property-table :is(td,th) { padding:7px; border-bottom:1px solid var(--mono-border); white-space:nowrap; }
+.property-designer summary { cursor:pointer; padding:6px 0; }

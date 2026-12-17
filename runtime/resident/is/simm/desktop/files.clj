@@ -7,7 +7,8 @@
             [datahike.api :as d]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
-            [is.simm.desktop.forms :as forms])
+            [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.properties :as properties])
   (:import [java.nio.charset StandardCharsets]))
 
 (defn- check [ok reason]
@@ -35,7 +36,9 @@
   (when-not (d/entity @conn [:db/ident :file-save/id])
     (d/transact conn schema))
   (when-not (d/entity @conn [:db/ident :wiki/content])
-    (d/transact conn link-schema)))
+    (d/transact conn link-schema))
+  (when-not (d/entity @conn [:db/ident :property/id])
+    (d/transact conn properties/schema)))
 
 (defn- open! [root id]
   (check (or (#{"team" "studio"} id) (uuid-text? id)) :invalid)
@@ -163,8 +166,27 @@
         text (source snapshot path r)]
     (check text :missing)
     (if-let [form (forms/project path text r (partial source snapshot))]
-      {:path path :revision r :text text :form form :links []}
+      {:path path :revision r :text text :form form :links (if-let [body (:body form)] (links body) [])}
       {:path path :revision r :text text :links (links text)})))
+
+(defn- enrich [snapshot doc cmd]
+  (let [{:keys [revision path form text]} doc
+        entries (repo/tree-at snapshot (parse-uuid revision))
+        type? (forms/schema-path? path)
+        definition (:as-type cmd)
+        _ (when definition
+            (check (and (nil? form) (forms/schema-path? definition) (contains? entries definition)) :invalid))
+        shape (if definition
+                (assoc (:form (document snapshot {:revision revision :path definition}))
+                       :body text :record path :assigning? true)
+                form)
+        _ (when (and (or (:property cmd) (:equals cmd)) (not type?)) (check false :invalid))]
+    (cond-> (assoc doc :incoming (properties/incoming @snapshot entries path))
+      (nil? form) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
+      shape (assoc :form shape)
+      type? (assoc :table (properties/table @snapshot entries shape cmd))
+      (some #(= "ref" (:type %)) (:fields shape))
+      (assoc :candidates (vec (take 100 (remove forms/schema-path? (keys entries))))))))
 
 (defn browse
   "Project a listing, a document or a Memory overview from one snapshot.
@@ -173,13 +195,14 @@
   (let [snapshot (atom @conn)
         current (head snapshot)]
     (check (not (and path (or folder search))) :invalid)
-    (check (or (not focused) path) :invalid)
+    (check (or path (not (or focused (:as-type cmd) (:property cmd) (:equals cmd)))) :invalid)
+    (check (or (nil? (:after-path cmd)) folder search (forms/schema-path? path)) :invalid)
     (if (= current if-head)
       {:unchanged? true}
       (let [tree (tree snapshot revision)
             result (cond
                      (or folder search) (listing tree cmd)
-                     path (let [doc (document snapshot cmd)
+                     path (let [doc (enrich snapshot (document snapshot cmd) cmd)
                                 targets (into #{} (mapcat (fn [link]
                                                             (let [p (first (str/split link #"#" 2))]
                                                               [p (str p ".md")]))) (:links doc))]
@@ -193,8 +216,8 @@
   (boolean (and actor (uuid-text? command)
                 (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
 
-(defn- publish [db plan row references]
-  (conj (repo/prepared-commit-tx db plan) row references))
+(defn- publish [db plan row references facts]
+  (into (conj (repo/prepared-commit-tx db plan) row references) facts))
 
 (defn- prepare! [conn actor path bytes]
   ;; An interrupted preparation can leave private stages or untracked content.
@@ -228,14 +251,18 @@
               (do (check (= digest (:file-save/digest prior)) :conflict)
                   (:file-save/revision prior))
               (do (check (= basis (head conn)) :stale)
-                  (forms/admit! path text basis (partial source (atom @conn)))
-                  (let [plan (prepare! conn actor path bytes)
+                  (let [snapshot (atom @conn)
+                        form (forms/admit! path text basis
+                                           (fn [p r] (path! p) (source snapshot p r)))
+                        plan (prepare! conn actor path bytes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row {:file-save/id id :file-save/actor actor
                              :file-save/digest digest :file-save/revision target}]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
                     (let [content (get-in (repo/index-tree conn) [path :content])]
                       (check content :unavailable)
-                      (d/transact conn [[:db.fn/call publish plan row (link-row content text)]]))
+                      (d/transact conn [[:db.fn/call publish plan row
+                                         (link-row content (if form (or (:body form) "") text))
+                                         (properties/facts content form)]]))
                     target)))]
         {:receipt {:command command :path path :revision (str revision)}}))))
