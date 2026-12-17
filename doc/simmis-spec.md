@@ -299,6 +299,14 @@ must remain independently inspectable through trusted host UI or MCP.
 
 ### Schema and view consistency
 
+Start with a fresh Memory. Old installations supply behavioral examples.
+Importing their databases or supporting their encodings is outside scope.
+Once a new-format commit is acknowledged, preserve its meaning under later
+edits, schema changes, forks and restarts. Reconstruct the same domain values
+and relationships from that commit alone. Database-local IDs can change.
+An unsupported change must fail before publication and preserve the prior
+state. Never discard data to make a new definition fit.
+
 A domain field keeps its identity, value contract, provenance and authorized
 edit target across generated controls, agent-authored panes, room programs
 and MCP. Resolve shared fields once for entities with several types. Display

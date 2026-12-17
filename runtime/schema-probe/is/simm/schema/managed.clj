@@ -3,7 +3,10 @@
    The host supplies the connection, actor and policy fence. Room code sees
    only the scoped operations. Requires the :local-katzen alias."
   (:require [clojure.edn :as edn]
+            [clojure.set :as set]
             [clojure.walk :as walk]
+            [datahike.api :as d]
+            [datahike.db :as db]
             [geschichte.repo :as repo]
             [is.simm.desktop.files :as files]
             [is.simm.schema.crm :as crm]
@@ -68,7 +71,13 @@
       (when (and required (past ((:ids definition) dom)))
         (check (past ((:ids definition) name)) :migration-required)))))
 
-(defn- installation-tx [db native owned]
+(def ^:private row-schema
+  [{:db/ident :simmis.row/id :db/valueType :db.type/uuid
+    :db/cardinality :db.cardinality/one :db/unique :db.unique/identity}
+   {:db/ident :simmis.row/type :db/valueType :db.type/uuid
+    :db/cardinality :db.cardinality/many :db/index true}])
+
+(defn- installation-tx [db native owned initial?]
   ;; Repeat physical checks inside publication. An existing compatible
   ;; attribute is not evidence that this vocabulary owns it.
   (let [columns (kd/schema-tx db native)
@@ -77,7 +86,14 @@
       (if (owned name)
         (check (not (missing name)) :binding-missing)
         (check (missing name) :binding-occupied)))
-    columns))
+    (let [installed (d/schema db)]
+      (doseq [{:db/keys [ident] :as spec} row-schema]
+        (let [actual (get installed ident)]
+          (check (if initial? (nil? actual)
+                     (and (= spec (select-keys actual (keys spec)))
+                          (= (:db/unique spec) (:db/unique actual))))
+                 :row-schema-conflict))))
+    (if initial? (into columns row-schema) columns)))
 
 (defn- prepare [snapshot basis definition]
   (let [old (read-definition snapshot basis)
@@ -85,8 +101,8 @@
         next-plan (compile-definition definition)
         owned (set (vals (:bindings before)))]
     (when old (compatible! old before next-plan definition))
-    {:columns (installation-tx @snapshot (:native next-plan) owned)
-     :tx [:db.fn/call installation-tx (:native next-plan) owned]}))
+    {:columns (installation-tx @snapshot (:native next-plan) owned (nil? old))
+     :tx [:db.fn/call installation-tx (:native next-plan) owned (nil? old)]}))
 
 (defn- source-text [definition]
   ;; Receipts bind the bytes. Retrying a decoded plan must not depend on
@@ -101,11 +117,110 @@
     (check (= definition (edn/read-string text)) :invalid)
     text))
 
+(defn- record-path [id]
+  (check (uuid? id) :invalid-id)
+  (str "Records/" id ".md"))
+
+(defn- record-text [{:keys [roles values body] :as record}]
+  ;; Persistent IDs only. No path, current alias or local Datahike entity ID.
+  (check (and (= #{:roles :values :body} (set (keys record)))
+              (set? roles) (every? uuid? roles)
+              (map? values) (every? uuid? (keys values)) (string? body)) :invalid-record)
+  (str "```simmis-record\n" (source-text (dissoc record :body)) "\n```\n" body))
+
+(defn- records [snapshot revision]
+  (let [commit (parse-uuid revision)]
+    (into {}
+          (for [p (keys (repo/tree-at snapshot commit))
+                :when (.startsWith ^String p "Records/")]
+            (let [id (some-> (re-matches #"Records/([0-9a-f-]{36})\.md" p) second parse-uuid)
+                  text (String. ^bytes (repo/read-at snapshot commit p) StandardCharsets/UTF_8)
+                  [_ fields body] (re-matches #"(?s)```simmis-record\n(.*?)\n```\n(.*)" text)]
+              (check (and id (= p (record-path id)) fields) :invalid-record)
+              (let [record (assoc (edn/read-string fields) :body body)]
+                (check (= text (record-text record)) :invalid-record)
+                [id record]))))))
+
+(defn- logical [definition rows]
+  (let [plan (compile-definition definition)
+        aliases (set/map-invert (:ids definition))
+        many (into #{} (keep #(when (= :many (:cardinality %)) (:name %))) (:fields plan))
+        decode (fn [[id value]]
+                 (let [k (aliases id)]
+                   (if (many k)
+                     (do (check (and (vector? value) (= (count value) (count (set value)))) :invalid-list)
+                         [k (set value)])
+                     [k value])))]
+    {:plan plan :rows rows
+     :world (crm/project plan
+                         (into {} (for [[id {:keys [roles values]}] rows]
+                                    [id {:roles (set (map aliases roles))
+                                         :values (into {} (map decode) values)}])))}))
+
+(defn- row-facts [{:keys [ids]} {:keys [bindings]} {:keys [fields types values]}]
+  (into (set (map #(vector :simmis.row/type (ids %)) types))
+        (for [{:keys [name codom cardinality]} fields
+              :when (contains? values name)
+              value (if (= :many cardinality) (values name) [(values name)])]
+          [(bindings name)
+           (case codom (:String :Long) value [:simmis.row/id value])])))
+
+(defn- replacement [definition plan id prior row]
+  (let [before (row-facts definition plan prior)
+        after (row-facts definition plan row)
+        lookup [:simmis.row/id id]
+        ref (if prior lookup -1)]
+    (into (if prior [] [[:db/add ref :simmis.row/id id]])
+          (for [[op facts] [[:db/retract (set/difference before after)]
+                            [:db/add (set/difference after before)]]
+                [attr value] facts]
+            [op ref attr (if (= value lookup) ref value)]))))
+
+(defn- model-at [snapshot revision]
+  (let [definition (read-definition snapshot revision)]
+    (check definition :no-schema)
+    (assoc (logical definition (records snapshot revision))
+           :definition definition :basis revision)))
+
+(defn reconstruct
+  "Host-only reference implementation. Use just the selected Geschichte tree.
+   Never expose the resulting DB or a connection to room code."
+  [snapshot revision]
+  (let [{:keys [definition plan world] :as model} (model-at snapshot revision)
+        blank (db/empty-db nil {:schema-flexibility :write :keep-history? false})
+        ready (d/db-with blank (installation-tx blank (:native plan) #{} true))
+        seeded (if (seq world)
+                 (d/db-with ready (mapv #(hash-map :simmis.row/id %) (keys world))) ready)
+        tx (for [[id row] world [a v] (row-facts definition plan row)]
+             [:db/add [:simmis.row/id id] a v])]
+    (assoc model :db (if (seq tx) (d/db-with seeded (vec tx)) seeded))))
+
+(defn- write-record! [conn actor command basis id record]
+  (files/commit-source!
+   conn actor {:command command :basis basis :path (record-path id) :text (record-text record)}
+   (fn [snapshot]
+     (let [{:keys [definition plan rows world]} (model-at snapshot basis)
+           candidate (:world (logical definition (assoc rows id record)))
+           tx (replacement definition plan id (world id) (candidate id))]
+       (fn [_] tx)))))
+
 (defn operations
   "Bind one Memory. with-access runs the thunk under the host's current
    access fence, including on receipt retries. Never give SCI the connection."
   [conn actor with-access]
-  {:discover
+  {:save-record!
+   (fn [command basis id record]
+     (with-access :edit #(write-record! conn actor command basis id record)))
+   :record
+   (fn [revision id]
+     (with-access :read
+       (fn []
+         (let [snapshot (atom @conn)
+               basis (or revision (files/head snapshot))
+               {:keys [rows world]} (model-at snapshot basis)]
+           (check (contains? rows id) :missing)
+           {:basis basis :record (rows id) :types (:types (world id))}))))
+   :discover
    (fn [revision]
      (with-access :read
        (fn []

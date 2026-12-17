@@ -179,8 +179,9 @@ Use the [review](reference-review.md#schema-and-workflow-review) and
 The [first CRM and storage probe](schema-probe.md) covers logical roles,
 file-backed queries and a divergent Datahike branch. The [installation rehearsal](schema-probe.md#managed-installation-checkpoint)
 adds atomic schema publication from a scoped Dvergr resident, historical
-discovery and refusal of incompatible changes. Native document projection,
-history reconstruction and cross-client work remain open. These exercises
+discovery and refusal of incompatible changes. The [fresh Memory test](schema-probe.md#fresh-memory-reconstruction)
+compares live and rebuilt facts across revisions and forks. Keep legacy import
+out of scope. Bounded projections and cross-client work remain open. These exercises
 do not supersede the conversation, replication or deployment gates.
 
 1. **Specify the CRM example.** Demonstrate one Person who is both Customer

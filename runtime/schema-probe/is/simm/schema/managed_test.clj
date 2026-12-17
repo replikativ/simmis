@@ -117,19 +117,100 @@
         (is (uuid? (get-in ((:discover (open c)) nil) [:definition :ids :person/region])))
         (finally (d/release c))))))
 
+(defn- projection [db]
+  ;; Compare logical values across DBs with unrelated physical entity IDs.
+  (set (for [[id a v] (d/q '[:find ?id ?a ?v
+                              :where [?e :simmis.row/id ?id] [?e ?a ?v]] db)]
+         [id a (if (= :db.type/ref (get-in (d/schema db) [a :db/valueType]))
+                 (:simmis.row/id (d/entity db v)) v)])))
+
+(defn- replay-history [main cfg]
+  (let [open #(managed/operations % "reviewer" (fn [_ f] (f)))
+        {:keys [preview install! save-record! record]} (open main)
+        plan (preview crm/schema {})
+        ids (get-in plan [:definition :ids])
+        command #(str (random-uuid))
+        a (random-uuid) b (random-uuid) deal (random-uuid)
+        alice {:roles #{(ids :customer) (ids :partner)}
+               :values {(ids :party/name) "Alice" (ids :person/email) "a@example.test"
+                        (ids :partner/regions) ["ON" "BC"] (ids :partner/status) "Active"}
+               :body "# Alice\n\nExact body.\r\n"}
+        company {:roles #{(ids :company)} :values {(ids :party/name) "B"} :body ""}
+        agreement {:roles #{(ids :agreement)}
+                   :values {(ids :agreement/client) a (ids :agreement/supplier) b
+                            (ids :agreement/year) 2026} :body "Contract"}
+        save #(save-record! (command) (files/head main) %1 %2)]
+    (install! (command) plan)
+    (save a alice)
+    (save b company)
+    (save deal agreement)
+    (let [basis (files/head main)
+          old (projection @main)
+          rebuilt #(managed/reconstruct (atom @main) %)
+          change (-> crm/schema (assoc-in [:attrs 1 :name] :person/contact))
+          edit (-> alice (update :roles disj (ids :partner))
+                   (update :values dissoc (ids :partner/regions) (ids :partner/status))
+                   (assoc-in [:values (ids :person/email)] "new@example.test"))]
+      (is (seq old))
+      (let [attr (get-in (rebuilt basis) [:plan :bindings :agreement/client])]
+        (is (= a (get-in (d/entity @main [:simmis.row/id deal]) [attr :simmis.row/id]))))
+      (is (= old (projection (:db (rebuilt basis)))))
+      (is (= alice (:record (record basis a))))
+      (is (= :invalid-value (refusal #(save b (assoc company :roles #{(ids :person)})))))
+      (is (= :invalid-list (refusal #(save a (assoc-in alice [:values (ids :partner/regions)] ["BC" "BC"])))))
+      (is (= basis (files/head main)))
+      (v/branch! main :db :other)
+      (install! (command) (preview change {:person/contact :person/email}))
+      (is (= "a@example.test" (get-in (rebuilt (files/head main)) [:world a :values :person/contact])))
+      (is (= :stale (refusal #(save-record! (command) basis a edit))))
+      (save a edit)
+      (is (not= old (projection @main)))
+      (is (= (projection @main) (projection (:db (rebuilt (files/head main))))))
+      (is (= old (projection (:db (rebuilt basis)))))
+      (is (= "a@example.test" (get-in (rebuilt basis) [:world a :values :person/email])))
+      (is (= #{:customer :person :party} (:types (record nil a))))
+      (let [fork (d/connect (assoc cfg :branch :other))]
+        (try
+          (is (= old (projection @fork)))
+          (let [{:keys [record save-record!]} (open fork)
+                row (assoc-in alice [:values (ids :partner/regions)] ["BC"])]
+            (save-record! (command) basis a row)
+            (is (= row (:record (record nil a))))
+            (is (= (projection @fork)
+                   (projection (:db (managed/reconstruct (atom @fork) (files/head fork)))))))
+          (finally (d/release fork))))
+      (is (= edit (:record (record nil a))))
+      (let [current (projection @main)
+            roles (get-in (rebuilt basis) [:plan :bindings :partner/regions])]
+        (is (nil? (get (d/entity @main [:simmis.row/id a]) roles)))
+        (is (not (contains? (:simmis.row/type (d/entity @main [:simmis.row/id a])) (ids :partner))))
+        {:past old :basis basis :current current :alice a :before alice :after edit}))))
+
 (deftest isolated-schema-publication
   (let [root (.toFile (Files/createTempDirectory "managed" (make-array FileAttribute 0)))
         cfg {:store {:backend :file :id (random-uuid) :path (str (io/file root "db"))}
              :schema-flexibility :write :keep-history? true}]
     (try
       (d/create-database cfg)
-      (let [main (d/connect cfg)]
+      (let [main (d/connect cfg)
+            {:keys [past basis current alice before after]}
+            (try
+              (files/install! main)
+              (files/save! main "reviewer" {:basis "empty" :command (str (random-uuid))
+                                            :path "Alice.md" :text "Contact notes"})
+              (exercise main cfg)
+              (replay-history main cfg)
+              (finally (d/release main)))
+            reopened (d/connect cfg)]
         (try
-          (files/install! main)
-          (files/save! main "reviewer" {:basis "empty" :command (str (random-uuid))
-                                        :path "Alice.md" :text "Contact notes"})
-          (exercise main cfg)
-          (finally (d/release main))))
+          (let [view #(managed/reconstruct (atom @reopened) %)
+                latest (view (files/head reopened))
+                original (view basis)]
+            (is (= past (projection (:db original))))
+            (is (= current (projection @reopened) (projection (:db latest))))
+            (is (= before (get-in original [:rows alice])))
+            (is (= after (get-in latest [:rows alice]))))
+          (finally (d/release reopened))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
 (defn -main []

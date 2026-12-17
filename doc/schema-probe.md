@@ -111,7 +111,7 @@ local measurements and give no browser cold-start or production latency bound.
 Keep authoritative Markdown and versioned definitions in Geschichte. Use a
 single host operation for document edits and projection updates. The current
 fixed index stays in place while the prototype is isolated. Do not ship two
-writers. Evaluate activation over a pre-existing Memory in a disposable fork.
+writers. Exercise fresh Memories on disposable forks. No legacy conversion is needed.
 
 Before switching, test the following conditions.
 
@@ -171,6 +171,35 @@ The probe is opt-in. It covers a single trusted EDN vocabulary with String,
 Long and reference fields. It has no general data conversion engine. The
 test supplies a local authorization fence. Production still needs binding to
 actual membership, Memory generation and branch, a released katzen dependency,
-and recovery of the native projection from a selected Geschichte tree.
+and bounded reads for large projects.
 Ordinary Markdown writes retain their current property index. No desktop
 or MCP operation exposes the experimental installer.
+
+## Fresh Memory reconstruction
+
+The same test command also creates a fresh set of managed records under
+`Records/<uuid>.md` with a typed EDN header and a Markdown body. A record
+asserts roles and stores fields by stable UUID. References carry target UUIDs.
+Many values are distinct ordered vectors in the document and sets in the
+search index. Read the source for display order. This is an isolated format
+experiment. Do not mix it with the desktop's current records in a store.
+
+The host validates the proposed graph including references into an edited
+entity, then publishes the source and receipt with the exact native additions
+and retractions. A record edit and schema installation require separate
+permissions. The reference reader resolves the selected tree and schema,
+creates an empty Datahike value, seeds identities, then resolves references.
+It never uses current projected values to interpret an older record.
+
+Compare live and reconstructed facts by domain UUID. Exercise two simultaneous
+roles, a company, their agreement, removal of one role and its fields,
+independent edits on a fork, ordered lists, exact Markdown, alias changes,
+and release/reopen of the store. Reject stale writes, duplicate list values
+and role changes that invalidate an incoming relationship.
+
+This checks semantic recovery. The reader still scans the entire selected
+record set and the writer validates a complete graph. Before using it for
+large Memories, compare incremental reads and updates against this reference.
+The exercise excludes deletions, concurrent branch merges and production
+authorization. Preserve ordinary wiki links and document editing when the
+desktop adopts the new source model.
