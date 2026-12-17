@@ -43,6 +43,7 @@
             {:keys [report receipt] :as response}
             (open
              (fn [desk]
+               (is (= command (:interrupted (evaluation/status desk nil))))
                (is (= :conflict (reason #(evaluation/run! desk "other" command))))
                (let [result (evaluation/run! desk actor command)]
                  (is (= before (run-ids desk)))
@@ -62,6 +63,9 @@
         (is (false? (get-in report [:comparison :comparisons 0 :decidable?])))
         (open
          (fn [desk]
+           (is (nil? (:interrupted (evaluation/status desk nil))))
+           (is (= id (get-in (evaluation/submit! desk actor command) [:receipt :scorecard])))
+           (is (nil? (:worker @(:evaluation desk))))
            (is (= response (evaluation/run! desk actor command)))
            (is (= report (:report (evaluation/read-report desk id))))
            (is (= :missing (reason #(evaluation/read-report desk (str (random-uuid))))))

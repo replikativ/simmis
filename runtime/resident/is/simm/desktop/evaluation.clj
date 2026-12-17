@@ -207,30 +207,75 @@
                    :simmis.eval/scorecard scorecard
                    :simmis.eval/recent (- (System/currentTimeMillis))}]))
 
-(defn run!
-  "Called under the workspace admission lock after checking admin authority.
-   A command already bound to a different actor or definition fails closed."
-  [{:keys [conn control ticket delivery state] :as host} actor command]
-  (locking state
-    (delivery/ensure-open! delivery)
-    (own/check! @conn ticket)
-    (let [id (parse-id command)
-          batch (hasch/uuid [::trial (:id control) actor id])
-          installed? (d/entity @conn [:db/ident :simmis.eval/command])
-          prior (when installed? (d/entity @conn [:simmis.eval/command id]))]
-      (when prior (check (= actor (:simmis.eval/actor prior)) :conflict))
-      (when-not (:simmis.eval/scorecard prior)
-        (let [basis (:experiment/content-id (definition batch))]
-          (if prior
-            (check (= basis (:simmis.eval/definition prior)) :conflict)
-            (own/transact! conn ticket
-                           (conj (if installed? [] schema)
-                                 {:simmis.eval/command id :simmis.eval/actor actor
-                                  :simmis.eval/definition basis})))
-          (let [result (execute! control batch)
-                scorecard (get-in result [:scorecard :scorecard/content-id])]
-            (check (uuid? scorecard) :incomplete)
-            (publish! host id scorecard))))
-      (let [row (d/entity @conn [:simmis.eval/command id])
-            saved (report control row)]
-        {:receipt {:command command :scorecard (:id saved)} :report saved}))))
+(defn- lookup [db id]
+  (when (d/entity db [:db/ident :simmis.eval/command])
+    (d/entity db [:simmis.eval/command id])))
+
+(defn- admit! [{:keys [control conn delivery ticket]} actor command]
+  (delivery/ensure-open! delivery)
+  (own/check! @conn ticket)
+  (let [id (parse-id command)
+        batch (hasch/uuid [::trial (:id control) actor id])
+        prior (lookup @conn id)
+        basis (:experiment/content-id (definition batch))]
+    (if prior
+      (do (check (= actor (:simmis.eval/actor prior)) :conflict)
+          (check (or (:simmis.eval/scorecard prior) (= basis (:simmis.eval/definition prior))) :conflict))
+      (own/transact! conn ticket
+                     (conj (if (d/entity @conn [:db/ident :simmis.eval/command]) [] schema)
+                           {:simmis.eval/command id :simmis.eval/actor actor
+                            :simmis.eval/definition basis})))
+    {:id id :batch batch :definition basis :command command :saved (:simmis.eval/scorecard prior)}))
+
+(defn- complete! [{:keys [conn control] :as host} {:keys [id batch command definition saved]}]
+  (when-not saved
+    (let [result (execute! control batch)
+          card (get-in result [:scorecard :scorecard/content-id])]
+      (check (uuid? card) :incomplete)
+      ;; A certified native failure is not necessarily a renderable comparison.
+      (report control {:simmis.eval/definition definition :simmis.eval/scorecard card
+                       :simmis.eval/recent 0})
+      (publish! host id card)))
+  (let [result (report control (lookup @conn id))]
+    {:receipt {:command command :scorecard (:id result)} :report result}))
+
+(defn run! [host actor command]
+  (locking (:evaluation host)
+    (complete! host (admit! host actor command))))
+
+(defn receipt [{:keys [conn evaluation]} actor command]
+  (let [row (lookup @conn (parse-id command))
+        mine? (= actor (:simmis.eval/actor row))]
+    (cond-> {:recorded mine?}
+      mine? (assoc :scorecard (some-> (:simmis.eval/scorecard row) str)
+                   :running (= command (:running @evaluation))))))
+
+(defn submit!
+  "Record admission under the workspace fence. A single owned worker can
+   finish outside the monitor. Reopening a view never starts or resumes work."
+  [{:keys [evaluation notify!] :as host} actor command]
+  (locking evaluation
+    (let [running (:running @evaluation)]
+      (check (or (nil? running) (= command running)) :busy)
+      (let [plan (admit! host actor command)]
+        (when-not (or running (:saved plan))
+          (reset! evaluation {:running command})
+          (let [worker (future
+                         (try
+                           (complete! host plan)
+                           (swap! evaluation dissoc :running)
+                           (catch Throwable _
+                             (swap! evaluation assoc :running nil :interrupted command))
+                           (finally (notify!))))]
+            (swap! evaluation assoc :worker worker)))
+        (notify!)
+        {:receipt (assoc (receipt host actor command) :command command)}))))
+
+(defn status [{:keys [evaluation conn] :as host} id]
+  (let [{:keys [running interrupted]} @evaluation
+        db @conn
+        unfinished (when (and (not running) (d/entity db [:db/ident :simmis.eval/command]))
+                     (d/q '[:find ?cmd . :where [?e :simmis.eval/command ?cmd]
+                            (not [?e :simmis.eval/scorecard _])] db))]
+    (assoc (read-report host id) :running running
+           :interrupted (or interrupted (some-> unfinished str)))))

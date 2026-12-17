@@ -31,7 +31,11 @@
           ;; Their append order is the durable writer's local order.
           (let [ts (:ts root)]
             (doseq [i (range 51)]
-              (d/post! room (assoc (d/reply sender :team (str i) root) :ts ts)))
+              (d/post! room (assoc (d/reply sender :team (str i) root) :ts ts))
+              (when (>= i 48)
+                (let [view (invoke! :workspace {:thread thread})]
+                  (is (= (min 50 (inc i)) (count (:chat view))))
+                  (is (= (= i 50) (some? (:older view)))))))
             (d/post! room (assoc secret :ts ts)))
           (let [hidden (str (:id secret))]
             (is (= :invalid (:error (invoke! :workspace {:before hidden}))))
@@ -62,7 +66,7 @@
                   reply (last all)]
               (is (= {:author "Example" :id thread :text "Project"} (:root latest) (:root earlier)))
               (is (= :denied (:error (invoke! :workspace {:thread (str (:id secret))}))))
-              (is (= 54 (count all)))
+              (is (= 53 (count all)))
               (is (every? #(= thread (:thread %)) all))
               (is (= speaker/label (:author reply)))
               (is (integer? (:time reply)))
@@ -95,6 +99,7 @@
         command #(assoc % :command (str (random-uuid)))
         completed (command {:text "@guide intake contact"})
         interrupted (command {:text "@guide research callbacks"})
+        pinned (command {:text "@guide check contact"})
         fresh (command {:text "@guide help"})
         pause (command {:enabled false :basis 0})
         original (atom nil)
@@ -151,7 +156,22 @@
        (fn [admin colleague]
          (is (true? (:guide-enabled (admin :program {}))))
          (is (= @original (colleague :post completed)))
-         (is (= 7 (count (:chat (colleague :workspace {})))))))
+         (is (= 7 (count (:chat (colleague :workspace {})))))
+         (let [install #(command {:basis (:guide-version (admin :program {})) :text %})
+               first-cmd (install "contact summary")]
+           (is (= :denied (:error (colleague :install-checklist first-cmd))))
+           (is (= :invalid (:error (admin :install-checklist (install "a a")))))
+           (is (:receipt (admin :install-checklist first-cmd)))
+           (is (= :stale (:error (admin :install-checklist (command first-cmd)))))
+           (with-redefs [speaker/respond! (fn [& _] (throw (ex-info "interrupted" {})))]
+             (is (= :unavailable (:error (colleague :post pinned)))))
+           (is (:receipt (admin :install-checklist (install "name"))))
+           (is (:receipt (admin :install-checklist first-cmd))))))
+      (open
+       (fn [admin colleague]
+         (is (= ["name"] (get-in (admin :program {}) [:checklist :fields])))
+         (is (:receipt (colleague :post pinned)))
+         (is (= "Checklist — confirm summary." (:text (last (:chat (colleague :workspace {}))))))))
       (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))
 
 

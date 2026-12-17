@@ -5,6 +5,8 @@
             [jsonista.core :as json]
             [clojure.string :as str]
             [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.collections :as collections]
+            [is.simm.desktop.evaluation :as evaluation]
             [dvergr.room.delivery :as delivery]
             [dvergr.resource :as r]
             [dvergr.room.ownership :as own]
@@ -33,8 +35,9 @@
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
 (def directory-ops #{:create-room :create-memory :link-memory})
-(def file-ops #{:files :save-file :file-receipt})
+(def file-ops #{:files :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
+(def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
 (def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
                     :basis {:type "integer" :minimum 0}})
 
@@ -46,13 +49,29 @@
    :files ["Read a Memory tree, optional Markdown file and revision history. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries. Omit room for direct ownership." :read
            (assoc file-fields :path text-field :revision text-field :if-head text-field
                   :as-type text-field :property text-field :equals text-field
+                  :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
                   :focused {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
+   :install-crm ["Install the contact and matter vocabulary at Schema/managed.edn in this Memory." :admin
+                 collection-command [:memory :generation :path :command :basis]]
+   :extend-crm ["Add a derived role or optional property to as-type at Schema/managed.edn. Property is a lowercase slug. A ref requires a target role." :admin
+                (assoc collection-command :as-type text-field :property text-field
+                       :kind {:type "string" :enum ["role" "text" "integer" "ref"]} :target text-field)
+                [:memory :generation :path :command :basis :as-type :property :kind]]
+   :save-entity ["Save Entities/<uuid>.md. Text is JSON containing roles (names), values (field UUID to string or string array, references use entity UUIDs), and body (Markdown). Get fields from Schema/managed.edn." :admin
+                 (assoc collection-command :text (assoc text-field :maxLength 32768))
+                 [:memory :generation :path :command :basis :text]]
+   :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
+                     (assoc collection-command :as-type text-field :property text-field :equals text-field)
+                     [:memory :generation :path :command :basis :as-type]]
    :save-file ["Commit a Markdown file to an owned or native Memory at the observed revision." :admin
                (assoc file-fields :path text-field :text (assoc text-field :maxLength 32768 :minLength 0)
                       :command id-field :basis text-field) [:memory :generation :path :text :command :basis]]
    :file-receipt ["Check a file command after interruption." :admin
                   (assoc file-fields :command id-field) [:memory :generation :command]]
    :program ["Read the room's active local Guide program and grants." :admin {} []]
+   :install-checklist ["Set the room's @guide check workflow. Text contains one to twelve space-separated field keys." :admin
+                       {:command id-field :text (assoc text-field :maxLength 240) :basis {:type "integer" :minimum 0}}
+                       [:command :basis :text]]
    :set-guide ["Enable or pause the bundled Guide at its observed version." :admin
                {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
                [:command :enabled :basis]]
@@ -78,6 +97,9 @@
    :post ["Post or reply in a room. Address @guide explicitly for local help." :contribute {:command id-field :text text-field :reply id-field} [:command :text]]
    :propose ["Propose a complete replacement for the current checklist." :contribute
              {:command id-field :text text-field :basis {:type "integer" :minimum 0}} [:command :text :basis]]
+   :benchmark ["Start or resume one offline campaign comparison in studio. Poll scorecard or benchmark-receipt." :admin {:command id-field} [:command]]
+   :scorecard ["Read a retained Studio comparison and nested evidence. Omit id for latest." :admin {:id id-field} []]
+   :benchmark-receipt ["Resolve an exact Studio benchmark command without executing it." :admin {:command id-field} [:command]]
    :study ["Read the recorded synthetic warehouse study." :read {} []]
    :experiment ["Save a candidate from the study, optionally branching from a prior candidate." :contribute
                 {:command id-field :study-id text-field :parent id-field
@@ -91,7 +113,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops (into file-ops #{:program :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -117,6 +139,8 @@
   (let [s (-> state (assoc :position position) (assoc-in [:receipts command] row))]
     (case op
       (:create-room :create-memory :link-memory) (update s :catalog directory/change row)
+      :install-checklist (assoc s :guide-version position
+                                :checklist {:command command :fields (str/split text #" ")})
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
       :access (assoc s :enabled enabled :generation position)
       :propose (assoc-in s [:pending command] row)
@@ -148,6 +172,11 @@
           :experiment (require! (and (evidence cmd)
                                      (or (nil? (:parent cmd))
                                          (get-in s [:experiments (:parent cmd)]))) :invalid)
+          :install-checklist
+          (let [fields (str/split (:text cmd) #" " -1)]
+            (require! (= basis (:guide-version s)) :stale)
+            (require! (and (<= 1 (count fields) 12) (apply distinct? fields)
+                           (every? #(re-matches #"[a-z][a-z0-9-]{0,31}" %) fields)) :invalid))
           :set-guide (require! (= basis (:guide-version s)) :stale)
           :access (require! (= basis (:generation s)) :stale)
           :resolve (let [candidate (get-in s [:pending proposal])]
@@ -165,7 +194,7 @@
 
 (defn- observe [{:keys [state control run owner people source] :as host} args]
   (let [s @state]
-    (cond-> (assoc (merge (conversation/window host args) (select-keys s [:page :basis :generation :enabled]))
+    (cond-> (assoc (merge (conversation/window host args) (select-keys s [:page :basis :generation :enabled :checklist]))
                    :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
                    :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
@@ -237,11 +266,16 @@
     (require! (= generation (:generation basis)) :stale)
     (let [conn ((:file-conn host) memory)]
       (case op
-        :files (files/browse conn cmd)
+        :files (if (collections/managed? path)
+                 (collections/browse conn cmd)
+                 (files/browse conn cmd))
         :file-receipt {:recorded (files/receipt conn actor command)}
-        :save-file (let [result (files/save! conn actor (dissoc cmd :op))]
-                     ((:notify! host))
-                     result)))))
+        (:save-file :save-entity :install-crm :extend-crm :save-collection)
+        (let [result (if (= op :save-file)
+                       (files/save! conn actor (dissoc cmd :op))
+                       (collections/write! conn actor cmd))]
+          ((:notify! host))
+          result)))))
 
 (defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
   (locking state
@@ -255,8 +289,8 @@
                 id (mail-id owner)]
             (case op
               :rooms (describe host actor)
-              (:files :save-file :file-receipt) (file-operation! host actor cmd)
-              :program (merge (select-keys @state [:guide-enabled :guide-version])
+              (:files :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
+              :program (merge (select-keys @state [:guide-enabled :guide-version :checklist])
                               {:name speaker/label :source speaker/source :operations []})
               :source (let [{:keys [root room-id]} host]
                         (require! (and root room-id) :denied)
@@ -277,8 +311,14 @@
                 {:recorded mine?})
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                         (conversation/post! host actor cmd))
+              (:benchmark :scorecard :benchmark-receipt)
+              (do (require! (= :desktop-studio (:id (:control host))) :denied)
+                  (case op
+                    :benchmark (evaluation/submit! host actor (:command cmd))
+                    :benchmark-receipt (evaluation/receipt host actor (:command cmd))
+                    :scorecard (assoc (evaluation/status host (:id cmd)) :selection (:id cmd))))
               :study study
-              (:set-guide :experiment :propose :resolve :access :create-room :create-memory :link-memory)
+              (:set-guide :install-checklist :experiment :propose :resolve :access :create-room :create-memory :link-memory)
               (do (when (= op :create-room) (bootstrap/prepare!))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (record! host actor cmd))
@@ -325,7 +365,7 @@
     (let [ticket (own/acquire! conn workflow (hasch/uuid [::workspace 1]) (own/active @conn workflow))
           state (atom initial)
           delivery (delivery/owner state)
-          desk {:ticket ticket :workflow workflow :conn conn}]
+          desk {:ticket ticket :workflow workflow :conn conn :evaluation (atom {})}]
       (try
         (reset! state (reduce fold (cond-> initial
                                      (= :desktop-studio (:id control))
@@ -338,5 +378,6 @@
             (serve (assoc desk :guide guide :control control :run run :owner owner :people people
                           :state state :delivery delivery
                           :dispatch! dispatch! :notify! notify!))
-            (finally (speaker/close! guide))))
+            (finally (when-let [worker (:worker @(:evaluation desk))] @worker)
+                     (speaker/close! guide))))
         (finally (delivery/close! delivery #(journal/release! desk)))))))

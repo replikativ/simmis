@@ -1,6 +1,7 @@
 (ns is.simm.desktop.conversation
   "Bounded views and addressed delivery on the canonical Dvergr message log."
-  (:require [datahike.api :as dh]
+  (:require [clojure.string :as str]
+            [datahike.api :as dh]
             [dvergr.discourse :as d]
             [dvergr.room.store :as store]
             [hasch.core :as hasch]
@@ -23,14 +24,22 @@
       (require! (= [sender text reply] [(:from prior) (:content prior) (some-> prior :in-reply-to str)]) :conflict))
     (when (and (= to :guide) (not (:guide-enabled @state)))
       (require! (and prior (speaker/recorded-reply control id)) :paused))
-    (let [post (or prior
+    (let [metadata (cond-> {:role :user}
+                     (and (= to :guide) (:checklist @state))
+                     (assoc :object {:kind ::checklist :id (parse-uuid (get-in @state [:checklist :command]))}))
+          post (or prior
                    (assoc (if parent
-                            (d/reply sender to text parent {:role :user})
-                            (assoc (d/message sender to text nil {:role :user}) :thread-root-id id))
+                            (d/reply sender to text parent metadata)
+                            (assoc (d/message sender to text nil metadata) :thread-root-id id))
                           :id id))]
       (try
         (when-not prior (d/post! control post))
-        (speaker/respond! guide control post)
+        (let [object (get-in post [:metadata :object])
+              fields (when (= ::checklist (:kind object))
+                       (let [install (get-in @state [:receipts (str (:id object))])]
+                         (require! (= :install-checklist (:op install)) :unavailable)
+                         (str/split (:text install) #" ")))]
+          (speaker/respond! guide control (assoc post :checklist-fields fields)))
         {:receipt {:command command :message (str id)}}
         (finally (notify!))))))
 
@@ -69,7 +78,7 @@
                             :where [?m :message/chat ?chat] [?m :message/to ?to]
                             [?m :message/id ?id]]
                     true (conj (if forward? '[(> ?m ?bound)] '[(< ?m ?bound)]))
-                    thread (conj ['?m :message/thread-root-id thread]))
+                    thread (conj ['?m :message/thread-root-id thread] [(list 'not= '?id thread)]))
            :args [db chat [:team :guide] cursor]
            :order-by (if forward? '[?m :asc] '[?m :desc]) :limit 51})))
 

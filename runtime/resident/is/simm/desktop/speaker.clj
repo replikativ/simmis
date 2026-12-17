@@ -70,7 +70,8 @@
   (when (and (= to :guide) (not= :guide from) (= :guide (address content)))
     (or (recorded-reply control id)
         (let [request (subs content (count (re-find prefix content)))
-              answer (resident/step! speaker {:id id :content request})]
+              answer (resident/step! speaker {:id id :content request
+                                              :fields (:checklist-fields parent)})]
           (d/post! control
                    (assoc (d/reply :guide :team answer parent
                                    {:role :assistant
