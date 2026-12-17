@@ -131,7 +131,9 @@
                              (when (:error result) (refresh!)))))))))))
             (act! [action source]
               (let [{:keys [waiting working? origin]} (:enquiries @state)
-                    pane (or source origin)
+                    pane (or source origin
+                             (when (#{:create-room :create-memory} (:op action))
+                               (layout/focused (:layout @state))))
                     token (:token @link)
                     k (str "simmis.team." (:actor @link))
                     cmd (or waiting (cond-> action
@@ -145,7 +147,15 @@
                        (fn [{:keys [error] :as reply}]
                          (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused :limit :missing} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
-                           (swap! state update :enquiries session/finish-command cmd reply unknown?)
+                           (let [attached (get-in @state [:enquiries :origin])]
+                             (swap! state update :enquiries session/finish-command cmd reply unknown?)
+                             (when (and attached (not error) (= :save-file (:op cmd))
+                                        (not= (:path cmd) (:path (layout/resource attached))))
+                               (when (and (not (get-in @state [:enquiries :editors attached]))
+                                          (= attached (layout/focused (:layout @state))))
+                                 (dispatch! [:follow attached {:path (:path cmd)}]))))
+                           (when (and (not error) (#{:create-room :create-memory} (:op cmd)))
+                             (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
                            (refresh!)))))))))
             (dispatch! [[op x y :as event]]
               (case op
@@ -166,6 +176,8 @@
                           (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                             (.pushState js/history nil "" (layout/href (:layout next)))))
                 :filter (swap! state assoc :filter x)
+                :create (swap! state assoc :creating x)
+                :tree (swap! state update :enquiries session/change-tree x y)
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
                 :act (act! x y)
                 :cite (let [draft (get-in @state [:enquiries :drafts x])
@@ -175,11 +187,7 @@
                           (do (dispatch! [:draft x (assoc draft :text text)])
                               (dispatch! [:window x {}])
                               (dispatch! [:layout :open x]))))
-                :follow (let [editor (get-in @state [:enquiries :editors x])]
-                          (if (or (:draft editor) (:form-draft editor))
-                            (swap! state assoc-in [:enquiries :issue] :unsaved-draft)
-                            (do (dispatch! [:editor x y])
-                                (dispatch! [:layout :open x]))))
+                :follow (dispatch! [:layout :visit (layout/address x y)])
                 :window (swap! state assoc-in [:enquiries :windows x] y)
                 :editor (swap! state assoc-in [:enquiries :editors x] y)
                 :source (let [request (merge {:op :source :room (layout/room x)} y)]
@@ -213,6 +221,13 @@
                    (when (and (:layout next) (not= (get-in old [:enquiries :directory])
                                                     (get-in next [:enquiries :directory])))
                      (.replaceState js/history nil "" (layout/href (:layout next))))
+                   (when-let [[created origin] (:created next)]
+                     (when-let [tab (nav/created-tab (get-in next [:enquiries :names]) created)]
+                       (js/queueMicrotask
+                         #(when (= [created origin] (:created @state))
+                            (swap! state dissoc :created)
+                            (when (= origin (layout/focused (:layout @state)))
+                              (dispatch! [:layout :open tab]))))))
                    (when (not= (:layout old) (:layout next))
                      (apply-theme! (get-in next [:layout :theme]))
                      (when-let [l (:layout next)]

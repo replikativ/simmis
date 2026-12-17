@@ -30,6 +30,8 @@
            :room (if (#{:create-room :create-memory :link-memory} op) "studio" (or room "team"))
            :command command}))
 
+(defn reply-to [pane draft] (or (:reply draft) (panes/thread pane)))
+
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
   [{:keys [origin drafts] :as q} cmd {:keys [error recorded]} unknown?]
@@ -43,9 +45,9 @@
            (or (get-in q [:editors origin :form-draft])
                (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
-      (assoc-in [:editors origin] {:path (:path cmd)})
-      (and (nil? error) origin (not= :save-file (:op cmd)) (= (:text cmd) (get-in drafts [origin :text]))
-           (= (:reply cmd) (get-in drafts [origin :reply])))
+      (update :editors dissoc origin)
+      (and (nil? error) origin (#{:post :propose} (:op cmd)) (= (:text cmd) (get-in drafts [origin :text]))
+           (= (:reply cmd) (reply-to origin (get drafts origin))))
       (update :drafts dissoc origin))))
 
 (defn file-request [directory pane]
@@ -56,23 +58,49 @@
       (cond-> {:memory (or memory (:id native)) :generation (or generation (:generation native))}
         (not= room "owned") (assoc :room room)))))
 
+(defn- window-for [q pane]
+  (merge (get-in q [:windows pane]) (select-keys (panes/resource pane) [:thread])))
+
+(defn- editor-for [q pane]
+  (merge (get-in q [:editors pane]) (select-keys (panes/resource pane) [:path :revision])))
+
+(defn rail-key [pane folder] (str "rail:" (panes/route pane) ":" folder))
+
+(defn rail-requests [{:keys [trees directory names]}]
+  (into {}
+        (for [[pane {:keys [open? focus expanded search pages]}] trees
+              :when (and open? (contains? names pane))
+              :let [base (file-request directory pane)]
+              :when base
+              folder (if search [:search] (cons (or focus "/") expanded))]
+          [(rail-key pane folder)
+           (cond-> (merge base (if search {:search search} {:folder folder}))
+             (get pages folder) (assoc :after-path (get pages folder)))])))
+
+(defn change-tree [q pane tree]
+  (let [next (assoc-in q [:trees pane] tree)]
+    (if (> (count (rail-requests next)) 16)
+      (assoc q :issue :close-another-folder)
+      (dissoc next :issue))))
+
 (defn interests [{:keys [layout enquiries]}]
-  (let [{:keys [directory editors windows]} enquiries
+  (let [{:keys [directory]} enquiries
         basic (panes/interests layout)]
     (assoc basic
+           :rail (rail-requests enquiries)
            :windows (into {} (for [pane (panes/showing layout)
-                                   :let [window (get windows pane)] :when (seq window)]
+                                   :let [window (window-for enquiries pane)] :when (seq window)]
                                [(panes/route pane) (assoc window :room (panes/room pane))]))
            :browsers (into {} (for [pane (panes/showing layout)
                                     :let [base (file-request directory pane)] :when base]
-                                [(panes/route pane) (merge base (select-keys (get editors pane) [:path :revision]))])))))
+                                [(panes/route pane) (merge base (select-keys (editor-for enquiries pane) [:path :revision]))])))))
 
 (defn- pane-data [q pane]
   (let [kind (panes/kind pane)
         room (or (panes/room pane) "team")
         path (panes/document pane)
-        editor (get-in q [:editors pane])
-        window (get-in q [:windows pane])
+        editor (editor-for q pane)
+        window (window-for q pane)
         result (get-in q [:browsers (panes/route pane)])]
     (case kind
       :intake (select-keys q [:actions :cases :editing :draft :pending :sending? :error])

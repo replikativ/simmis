@@ -38,7 +38,7 @@
 (defn- destination [layout names dispatch! tab]
   (let [active (layout/focused layout)
         active? (= tab (if (layout/room active) (assoc active 2 0) active))]
-    (el/a {:key (layout/route tab) :href (str "?workspace=" (layout/route tab))
+    (el/a {:key (layout/route tab) :href (layout/link tab) :aria-label (title names tab)
            :class (str "nav-item" (when active? " active"))
            :aria-current (when active? "page")
            :title (str (title names tab) " · Shift-click to open alongside")

@@ -1,20 +1,36 @@
 (ns is.simm.desktop.layout
   "Ordered stacks own geometry and selection. Tabs name pane instances.
-   Shared paths include the attachment generation, never an access token.")
+   Shared paths include the attachment generation, never an access token."
+  (:require [clojure.string :as str]))
 
 (def perspectives [:inbox :intake :history :campaigns :research])
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
 (defn room [tab] (when (vector? tab) (second tab)))
-(defn document [tab] (when (and (vector? tab) (= 5 (count tab))) [(room tab) (nth tab 3) (nth tab 4)]))
+(defn resource [tab] (when (and (vector? tab) (map? (peek tab))) (peek tab)))
+(defn base [tab] (if (resource tab) (pop tab) tab))
+(defn thread [tab] (:thread (resource tab)))
+(defn document [tab]
+  (when (and (vector? tab) (= 5 (count (base tab)))) [(room tab) (nth tab 3) (nth tab 4)]))
+(defn address [tab resource] (conj (assoc (base tab) 2 0) resource))
 (defn attachment [room {:keys [id generation native?]}]
   (if native? (pane :memory room) [:memory room 0 id generation]))
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
+(defn- uuid-text? [x] (and (string? x) (re-matches #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}" x)))
+(defn- valid-target? [tab]
+  (let [{:keys [thread path revision] :as t} (resource tab)]
+    (or (nil? t)
+        (case (kind tab)
+          :room (and (= t {:thread thread}) (uuid-text? thread))
+          :memory (and (every? #{:path :revision} (keys t))
+                       (string? path) (<= 1 (count path) 512)
+                       (or (nil? revision) (uuid-text? revision)))
+          false))))
 (defn- known [tab]
   (or (some #{tab} perspectives)
-      (and (vector? tab) (#{3 5} (count tab)) (#{:room :memory} (kind tab))
+      (and (vector? tab) (valid-target? tab) (#{3 5} (count (base tab))) (#{:room :memory} (kind tab))
            (id? (room tab)) (nat-int? (nth tab 2)) (<= (nth tab 2) 9999)
-           (or (= 3 (count tab))
+           (or (= 3 (count (base tab)))
                (and (= :memory (kind tab)) (id? (nth tab 3)) (pos-int? (nth tab 4)))))))
 
 (defn tabs [layout] (mapcat :tabs (:columns layout)))
@@ -23,7 +39,7 @@
 (defn interests [layout]
   (let [visible (showing layout)]
     (cond-> {:rooms (->> visible
-                         (keep #(when-not (document %) (or (room %) (when (#{:research :inbox} %) "team"))))
+                         (keep #(when-not (or (thread %) (document %)) (or (room %) (when (#{:research :inbox} %) "team"))))
                          distinct sort vec)
              :study? (boolean (some #{:campaigns} visible))}
       (some document visible) (assoc :documents (vec (distinct (keep document visible)))))))
@@ -66,7 +82,7 @@
    (let [destinations (into (set (map #(attachment "owned" %) owned)) (mapcat (fn [{:keys [id memories]}]
                                                                                 (cons (pane :room id) (map #(attachment id %) memories))) directory))]
      (normalize layout #(or (some #{%} perspectives)
-                            (and (room %) (destinations (assoc % 2 0))))))))
+                            (and (room %) (known %) (destinations (assoc (base %) 2 0))))))))
 
 (defn- toggle [s k] ((if (contains? s k) disj conj) s k))
 (defn- remove-tab [column k]
@@ -80,6 +96,12 @@
         n (count columns)
         active (focused l)]
     (case op
+      :visit (if (and (known k) (resource k))
+               (let [same? #(and (vector? %) (= k (assoc % 2 0)))
+                     local (some #(when (same? %) %) (:tabs (get columns focus)))
+                     available (some #(let [c (assoc k 2 %)] (when-not (index-of columns c) c))
+                                     (range 10000))]
+                 (step l [:open (or local available)])) l)
       :open (cond i (select-tab l i k)
                   (known k) (-> l (update-in [:columns focus :tabs] conj k) (select-tab focus k))
                   :else l)
@@ -140,15 +162,22 @@
   (if (room tab)
     (str (name (kind tab)) (when-not (= "team" (room tab)) (str "." (room tab)))
          (when-let [[_ id generation] (document tab)] (str "." id "." generation))
-         (when (pos? (nth tab 2)) (str "~" (nth tab 2))))
+         (when (pos? (nth tab 2)) (str "~" (nth tab 2)))
+         (when-let [{:keys [thread path revision]} (resource tab)]
+           (if thread (str "!" thread) (str "!" revision "!" path))))
     (name tab)))
-(defn href [layout] (str "?workspace=" (route (focused layout))))
+(defn link [tab]
+  (str "?workspace=" #?(:cljs (js/encodeURIComponent (route tab))
+                       :clj (str/replace (java.net.URLEncoder/encode (route tab) "UTF-8") "%7E" "~"))))
+(defn href [layout] (link (focused layout)))
 (defn from-url [layout workspace]
   (if-let [k (some #(when (= (name %) workspace) %) perspectives)]
     (step layout [:open k])
-    (if-let [[_ dest id source gen copy]
-             (and (string? workspace)
-                  (re-matches #"(room|memory)(?:\.([a-z0-9-]{1,64}))?(?:\.([a-z0-9-]{1,64})\.([1-9][0-9]{0,8}))?(?:~([1-9][0-9]{0,3}))?" workspace))]
-      (step layout [:open (cond-> [(keyword dest) (or id "team") (if copy (parse-long copy) 0)]
-                            source (conj source (parse-long gen)))])
-      layout)))
+    (let [[root item path] (when (string? workspace) (str/split workspace #"!" 3))]
+      (if-let [[_ dest id source gen copy]
+               (and root (re-matches #"(room|memory)(?:\.([a-z0-9-]{1,64}))?(?:\.([a-z0-9-]{1,64})\.([1-9][0-9]{0,8}))?(?:~([1-9][0-9]{0,3}))?" root))]
+        (step layout [:open (cond-> [(keyword dest) (or id "team") (if copy (parse-long copy) 0)]
+                              source (conj source (parse-long gen))
+                              item (conj (if path (cond-> {:path path} (seq item) (assoc :revision item))
+                                             {:thread item})))])
+        layout))))

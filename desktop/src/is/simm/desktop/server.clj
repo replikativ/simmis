@@ -91,13 +91,18 @@
                                  :when (and read-only? (requested-docs key))]
                              [key (ops/invoke! host actor :document
                                                {:room room :memory id :generation generation})]))
-        browsers (into {} (for [[pane request] (take 3 (when (map? (:browsers data)) (:browsers data)))
-                                 :when (and (string? pane) (map? request))]
+        browsers (into {} (for [[pane request] (concat (take 3 (when (map? (:browsers data)) (:browsers data)))
+                                                     (take 16 (when (map? (:rail data)) (:rail data))))
+                                 :when (and (string? pane) (map? request)
+                                            (or (not (contains? (:rail data) pane))
+                                                (and (or (:folder request) (:search request))
+                                                     (not (:path request)))))]
                              [pane {:request request
                                     :data (ops/invoke! host actor :files
-                                                       (if-let [head (get (:heads data) pane)]
-                                                         (assoc request :if-head head)
-                                                         request))}]))
+                                                       (cond-> request
+                                                         (:path request) (assoc :focused true)
+                                                         (get (:heads data) pane)
+                                                         (assoc :if-head (get (:heads data) pane))))}]))
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
                          [pane (ops/invoke! host actor :workspace request)]))

@@ -15,8 +15,11 @@ const colleague = fs.readFileSync(process.env.XDG_STATE_HOME + '/simmis/team-des
     page.on('request', r => { if (r.url() === origin+'/login') attempts++; });
     async function expire() {
       // The server also responds 401 to an obsolete session after a restart.
+      // Retire the current observer first. Its next long poll could otherwise
+      // consume the one-shot response before the new page starts.
+      await page.goto('about:blank');
       await page.route('**/observe', r => r.fulfill({status:401}), {times:1});
-      await page.reload();
+      await page.goto(origin);
     }
     await page.goto(origin);
     await online.waitFor();

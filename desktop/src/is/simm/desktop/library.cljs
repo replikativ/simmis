@@ -4,6 +4,7 @@
             [is.simm.desktop.layout :as layout]
             [is.simm.desktop.session :as session]
             [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.markdown :as markdown]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- file-tree [entries open! selected disabled?]
@@ -30,17 +31,30 @@
     (str "simmis:memory/" memory "/" generation "/" revision "/" (js/encodeURIComponent path))))
 
 (defn citation [room text dispatch!]
-  ;; A reference is inert text. Resolve only through a current attachment in
-  ;; this conversation and ask the host again when the user follows it.
-  (when-let [[_ id gen revision encoded]
-             (re-find #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" text)]
-    (let [attachment (some #(when (and (= id (:id %)) (= gen (str (:generation %)))) %) (:memories room))
-          path (try (js/decodeURIComponent encoded) (catch :default _ nil))]
-      (when (and attachment path)
-        (el/button {:class "thread-action"
-                    :on-click #(dispatch! [:follow (layout/attachment (:id room) attachment)
-                                           {:path path :revision revision}])}
-          (str "Open revision · " path))))))
+  ;; Resolve each reference only through an admitted attachment.
+  (into []
+        (keep (fn [[token id gen revision encoded]]
+                (let [attachment (some #(when (and (= id (:id %)) (= gen (str (:generation %)))) %) (:memories room))
+                      path (try (js/decodeURIComponent encoded) (catch :default _ nil))]
+                  (when (and attachment path)
+                    (el/button {:class "thread-action" :key token
+                                :on-click #(dispatch! [:follow (layout/attachment (:id room) attachment)
+                                                       {:path path :revision revision}])}
+                      (str "Open revision · " path))))))
+        (distinct (re-seq #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" text))))
+
+(defn references [{:keys [pane files editor]} dispatch!]
+  (when-let [document (:document files)]
+    (el/div {:class "memory-links"}
+      (el/strong {} "Backlinks")
+      (if (seq (:backlinks files))
+        (mapv (fn [path]
+                (el/button {:key path
+                            :on-click #(dispatch! [:follow pane (assoc (select-keys editor [:revision]) :path path)])}
+                  path)) (:backlinks files))
+        (el/span {} "No indexed backlinks"))
+      (el/strong {} "Revision")
+      (el/code {} (:revision document)))))
 
 (defn- line-ending [text]
   (let [endings (set (re-seq #"\r\n|\r|\n" text))]
@@ -55,7 +69,9 @@
         readonly? (or selected (and (layout/document pane) (not= "owned" (layout/room pane)))
                       (not (some #{"simmis_save-file"} actions)))
         select! #(dispatch! [:editor pane %])
-        open! #(select! (assoc (select-keys editor [:revision]) :path %))
+        addressed? (layout/resource pane)
+        visit! #(dispatch! [:follow pane %])
+        open! #(visit! (assoc (select-keys editor [:revision]) :path %))
         edit! #(select! (assoc editor :draft %))
         save! (fn [data]
                 (dispatch! [:act (merge (session/file-request directory pane)
@@ -67,28 +83,31 @@
                     (or (not selected) (= selected revision)))]
     (el/div {:class "file-browser"}
       (el/div {:class "file-toolbar"}
-        (el/strong {} "Files")
+        (if addressed?
+          (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files")
+          (el/strong {} "Files"))
         (when revision (el/span {:title revision} (if selected "Historical revision" "main")))
-        (when (and ready? (not readonly?) (not (paths "Types/matter.md")))
+        (when (and (not addressed?) ready? (not readonly?) (not (paths "Types/matter.md")))
           (el/button {:disabled locked? :on-click #(edit! (assoc (forms/example) :new? true :basis revision))}
                      "New form template"))
-        (when (and ready? (not readonly?))
+        (when (and (not addressed?) ready? (not readonly?))
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
         (when (or selected error)
-          (el/button {:disabled locked? :on-click #(select! {})} "Return to latest")))
+          (el/button {:disabled locked? :on-click #(if addressed? (visit! {:path path}) (select! {}))} "Return to latest")))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
       (when (or ready? draft)
-        (el/div {:class "file-panes"}
+        (el/div {:class (if addressed? "document-pane" "file-panes")}
           (el/div {}
-            (file-tree (:files files) open! path locked?)
+            (when-not addressed? (file-tree (:files files) open! path locked?))
             (when (seq history)
               (el/details {:class "file-tree"}
                 (el/summary {} "Revision history")
                 (mapv (fn [{:keys [revision message]}]
                         (el/button {:key revision :disabled locked? :title revision
-                                    :on-click #(select! {:revision revision})}
+                                    :on-click #(if addressed? (visit! {:revision revision :path path})
+                                                  (select! {:revision revision}))}
                           (str (subs revision 0 7) " · " message))) history))))
           (cond
             draft
@@ -121,9 +140,12 @@
                     (el/button {:disabled locked? :on-click #(edit! {:path path :text (:text document) :ending ending :basis revision})} "Edit file"))))
               (forms/view document readonly? (boolean waiting) save! (:form-draft editor)
                           #(select! (assoc editor :form-draft %)))
-              (if (:form document)
-                (el/details {} (el/summary {} "View source") (el/pre {} (:text document)))
-                (el/pre {} (:text document)))
+              (el/div {:class "file-toolbar"}
+                (el/button {:on-click #(select! (update editor :source? not))}
+                  (if (:source? editor) "Close source" "View source")))
+              (if (:source? editor)
+                (el/pre {} (:text document))
+                (when-not (:form document) (markdown/view (:text document))))
               (when (seq (:links document))
                 (el/div {:class "file-toolbar"}
                   (el/strong {} "Wiki links")

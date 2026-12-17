@@ -67,3 +67,42 @@
     (is (nil? (displayed state)))
     (is (= "old" (displayed (assoc-in state [:enquiries :editors pane] {:path "Old.md"}))))
     (is (nil? (displayed (assoc-in state [:enquiries :editors pane] {:path "Old.md" :revision "elsewhere"}))))))
+
+(deftest addressed-tabs-own-their-drafts-and-subscriptions
+  (let [root (str (random-uuid))
+        room (layout/pane :room "studio")
+        thread (layout/address room {:thread root})
+        doc (layout/address [:memory "owned" 0 "book" 1] {:path "a/b!c & d.md" :revision root})
+        l (reduce layout/step (layout/initial) [[:open room] [:visit thread] [:alongside doc]])
+        both (layout/step l [:visit thread])
+        cmd {:op :post :text "hello" :reply root}
+        q {:origin thread :waiting cmd :drafts {thread {:text "hello"} room {:text "hello"}}}]
+    (doseq [k [thread doc]]
+      (is (= k (layout/focused (layout/from-url (layout/initial) (layout/route k))))))
+    (is (= [thread (assoc thread 2 1)] (layout/showing both)))
+    (is (= both (layout/step both [:visit thread])))
+    (is (= root (session/reply-to thread {})))
+    (is (= "nested" (session/reply-to thread {:reply "nested"})))
+    (is (= {room {:text "hello"}} (:drafts (session/finish-command q cmd {} false))))
+    (is (= root (get-in (session/interests {:layout l :enquiries q}) [:windows (layout/route thread) :thread])))
+    (is (= "a/b!c & d.md" (get-in (session/interests {:layout l :enquiries q}) [:browsers (layout/route doc) :path])))
+    (is (= [:intake] (layout/showing (layout/reconcile l []))))))
+
+(deftest rail-scopes-search-and-expansion-to-authorized-paths
+  (let [pane [:memory "owned" 0 "book" 2]
+        q {:names {pane "Book"}}
+        tree {:open? true :expanded #{"Clients"}}
+        requests #(vals (session/rail-requests (session/change-tree q pane %)))]
+    (is (= #{"/" "Clients"} (set (map :folder (requests tree)))))
+    (is (= [{:memory "book" :generation 2 :search "Alice"}]
+           (requests (assoc tree :search "Alice"))))
+    (is (empty? (requests (assoc tree :open? false))))
+    (is (empty? (session/rail-requests (assoc q :trees {pane tree} :names {}))))))
+
+(deftest save-clears-only-submitted-draft
+  (let [origin (layout/pane :memory "team")
+        cmd {:op :save-file :path "New.md" :text "one"}
+        apply-reply #(session/finish-command {:origin origin :waiting cmd :editors {origin {:draft {:text %}}}}
+                                             cmd {} false)]
+    (is (empty? (:editors (apply-reply "one"))))
+    (is (= "two" (get-in (apply-reply "two") [:editors origin :draft :text])))))

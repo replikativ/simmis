@@ -28,7 +28,7 @@ async function collaboration(page, restored) {
   const ready = name => page.getByRole('button',{name,exact:true}).first().waitFor();
   const title = 'Practice files';
   if (!restored) {
-    await page.getByText('+ New Memory',{exact:true}).click();
+    await page.getByText('+ Add memory',{exact:true}).click();
     await page.getByLabel('Memory name').fill(title);
     await page.getByLabel('Parent Memory').selectOption('studio');
     await click('Create Memory');
@@ -59,15 +59,28 @@ async function collaboration(page, restored) {
   await page.getByLabel('Markdown source').fill('Review [[Notes]]');
   await click('Save file');
   await page.getByText('Review [[Notes]]',{exact:true}).waitFor();
+  await click('Browse '+title);
+  const explorer = page.locator('.memory-explorer');
+  const search = page.getByLabel('Find files in '+title);
+  await search.fill('welcome');
+  await search.press('Enter');
+  await explorer.getByRole('button',{name:'Procedures/Welcome.md'}).click();
+  await click('Clear file search');
+  await click('Focus Procedures');
+  await explorer.getByRole('button',{name:'Welcome.md'}).waitFor();
+  await click('Browse '+title);
   await click('Notes');
   await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  await click('Document context');
+  await page.locator('.context-body').getByRole('button',{name:'Procedures/Welcome.md'}).waitFor();
+  await click('Document context');
   await page.getByText('Revision history',{exact:true}).click();
   await page.getByRole('button',{name:new RegExp(put.receipt.revision.slice(0,7))}).click();
   await page.getByText('Historical revision',{exact:true}).waitFor();
-  await click('Notes.md');
   await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
   await click('Return to latest');
+  await click('All files');
   await click('New form template');
   await click('Save file');
   await page.getByLabel('Client').fill('Priya Example');
@@ -84,7 +97,9 @@ async function collaboration(page, restored) {
   await link(title+' · Research studio').click();
   await ready('Notes.md');
   assert.equal(await page.getByRole('button',{name:'New file',exact:true}).count(),0);
-  await click('Notes.md');
+  await page.locator('.file-tree').getByRole('button',{name:'Notes.md',exact:true}).click();
+  await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
   await click('Discuss revision');
   assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
   await click('Post message');
@@ -118,6 +133,13 @@ async function collaboration(page, restored) {
   await page.getByRole('button',{name:'View thread'}).first().click();
   await ready('Latest in room');
   assert.equal(await page.getByRole('button',{name:'Latest in room'}).count(),1);
+  const threadPane = page.locator('section.column').filter({has:page.locator('.thread-root')});
+  const rootText = await threadPane.locator('.thread-root p').innerText();
+  await threadPane.getByLabel('Team message').fill('Implicit thread reply');
+  await threadPane.getByRole('button',{name:'Post message'}).click();
+  await threadPane.getByText('Implicit thread reply',{exact:true}).waitFor();
+  const messages = call('workspace',{room:'studio'}).chat;
+  assert.equal(messages.find(m=>m.text==='Implicit thread reply').reply, messages.find(m=>m.text===rootText).id);
   await click('Latest in room');
   await click('Join columns');
   console.log('Room source, inspected SCI Guide, pause, research and independent thread panes passed');
@@ -128,9 +150,12 @@ async function sharedMemory(page, restored) {
   const click = name => page.getByRole('button', {name,exact:true}).first().click();
   const [before] = mcp([['rooms',{}]],true);
   if (!restored) {
-    await page.getByText('+ New private room',{exact:true}).click();
+    await page.getByText('+ Add team',{exact:true}).click();
+    assert.equal(await page.getByLabel('Parent room').inputValue(),'');
+    await click('Add child under Team room');
+    await page.getByLabel('Parent room').locator('option[value=team]:checked').waitFor({state:'attached'});
+    assert.equal(await page.getByLabel('Parent room').inputValue(),'team');
     await page.getByLabel('Room name').fill('Case review');
-    await page.getByLabel('Parent room').selectOption('team');
     await click('Create room');
   }
   await link('Case review').waitFor();
@@ -268,9 +293,12 @@ async function team(context, page, button, restored) {
     await page.getByText(privateNote,{exact:true}).waitFor();
   }
   const [studio] = mcp([['workspace',{room:'studio'}]],true);
-  assert.equal(studio.chat.length,restored ? 4 : 1);
+  assert.equal(studio.chat.length,restored ? 5 : 1);
   if (restored) {
-    const [,citation,question,answer] = studio.chat;
+    const [,citation,question,answer,reply] = studio.chat;
+    assert.equal(reply.text,'Implicit thread reply');
+    assert.equal(reply.reply,question.id);
+    assert.equal(reply.thread,question.id);
     assert.match(citation.text,/^simmis:memory\//);
     assert.equal(question.text,'@guide research callback delays');
     assert.equal(answer.reply,question.id);
