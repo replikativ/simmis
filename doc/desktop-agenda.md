@@ -6,7 +6,7 @@ This is the engineering sequence for the replacement desktop. Customer rollout
 is staged separately. Use the names below in issues and reviews to distinguish
 desktop phases from rollout phases and the B1–B6 verification checks.
 
-Current [A.1 and C/D checkpoint](reference-review.md#a1-and-first-cd-integration--72d21e25-through-1d249520) · [workspace and shell checkpoint](reference-review.md#workspace-and-shell-rehearsal--0b6b522-3c05e60-b71d728) · [Try the demo](desktop-port.md#compare-a-private-room-and-a-shared-memory)
+Current [navigation recovery checkpoint](reference-review.md#recovery-checkpoint-after-7014f98) · [A.1 and C/D checkpoint](reference-review.md#a1-and-first-cd-integration--72d21e25-through-1d249520) · [workspace and shell checkpoint](reference-review.md#workspace-and-shell-rehearsal--0b6b522-3c05e60-b71d728) · [Try the demo](desktop-port.md#compare-a-private-room-and-a-shared-memory)
 
 ## What counts as progress
 

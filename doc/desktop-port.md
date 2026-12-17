@@ -16,6 +16,7 @@ From the repository root run
 
 ```sh
 npm ci
+npm ci --prefix desktop
 ./scripts/intake-desktop.sh
 ```
 
@@ -76,12 +77,12 @@ The [IndexedDB experiment](browser-replica.md) is a separate test build.
 
 ### Compare a private room and a shared Memory
 
-1. Sign in as the reviewer and choose **New private room**. Name it **Case
-   review**. Open it under **Rooms**. It has its own Dvergr store and an
-   editable notes page. Creating it does not provision an agent or grant.
+1. Sign in as the reviewer and choose **+ Add team**. Name it **Case
+   review**. Open it under **Teams**. It has its own Dvergr store and an
+   editable notes page. The local Guide is available. Creating a room grants no model or tool access.
 2. Open **Room context** and **Attach from Team room · read only**.
    Select **Use Memory by default**. **Open checklist** now follows that
-   path. The private room's own notes still appear under **Memories**.
+   path. The private room's own notes still appear under **Memory**.
    **Document context** shows the rooms through which you can reach this
    Memory. The colleague sees the team path only.
 3. Shift-click a different destination to open it alongside. Duplicate a
@@ -99,16 +100,41 @@ store. An attachment exposes the approved checklist when one exists, plus
 that Memory's files and their history. The originating conversation, pending
 proposals and intake wallet stay with the original room.
 
+### Browse without leaving a conversation
+
+Select the triangle beside a Memory to load its top-level entries. Expand
+folders inline or use ↳ to focus a folder and the breadcrumbs to climb back.
+Enter part of a filename or path and press Enter. Search covers the whole
+Memory. Clear the search to return to the tree. Each open branch or search
+uses one of 16 active directory requests. The host sends up to 100 entries
+per page. Listing and searching read the published tree metadata and never
+fetch Markdown bodies. The host still walks the tree for these operations.
+Opening the Memory title shows its overview with the complete path list.
+
+Click a file to open a document tab in the focused column. Click again to
+reuse that column's tab or Shift-click to open alongside. The same filename
+under two different folders has two addresses. A read-only route under a
+Memory carries its own room and grant generation. Use **Document context**
+to inspect its linked teams, revision and indexed backlinks. Backlinks cover
+up to 100 matching paths. The host indexes wiki hints on save, including
+no-op saves. Content last saved before this index was installed may be absent.
+The Markdown reader displays common formatting and code. Embedded HTML and
+external images stay inert. **View source** shows the stored text.
+
+Use the plus row under each section to create a private resource at the root.
+Use the plus beside a parent to preselect it. A child Memory is independent
+of both a folder inside a Memory and a read-only attachment to a room.
+
 ### Rehearse a fictional consultation
 
-1. Choose **+ New Memory**, enter **Practice files** and choose **Studio
+1. Choose **+ Add memory**, enter **Practice files** and choose **Studio
    notes** as its navigation parent. Open the new Memory. There is no
    additional chat or implicit grant. Only the reviewer owns this Memory.
 2. Select **New file**. Save `Notes.md`, then `Procedures/Welcome.md`
    with the text `Review [[Notes]]`. Follow the link, edit the note and
    use **Revision history** to reopen an earlier version. Historical files
-   are read-only. **Return to latest** returns to the current tree.
-3. Choose **New form template**. Review the example JSON in the Markdown
+   are read-only. **Return to latest** opens the live file.
+3. Choose **All files**, then **New form template**. Review the example JSON in the Markdown
    editor and save it under `Types/matter.md`. Enter **Priya Example**,
    choose **In review** and create the record. Both the browser and MCP use
    the same validated save. Records live at `Records/<uuid>.md`. The schema
@@ -123,8 +149,10 @@ proposals and intake wallet stay with the original room.
    original intact. The message text itself remains part of room history.
 5. In chat, send `@guide intake name contact`. The local Guide identifies
    the missing field. Send `@guide research callback delays` for a research
-   outline. Reply to a message or open its thread in a duplicate pane. The
-   Guide only sees an explicitly addressed message. It has no provider,
+   outline. Open its thread and type a reply. The thread tab addresses the
+   root automatically. **Reply** can select a particular descendant and
+   cancelling that selection returns to the root. The room retains its own
+   draft. The Guide only sees an explicitly addressed message. It has no provider,
    tool, document or wallet grant. It cannot make an intake decision.
 6. Open **Room context** to inspect the actual SCI Guide, pause or enable
    it, and browse the separate imported room starter. The host verifies the
@@ -202,10 +230,10 @@ Clojure host, remove the `simmis_` prefix and pass the keyword to
 | Operation | Arguments and result |
 |---|---|
 | `simmis_create-memory` | UUID command, title, current directory basis and optional parent Memory. Read direct ownership from `owned`. |
-| `simmis_files` | Memory ID and generation. Include room for an attachment. Omit room for direct ownership. Optional path and revision select one file. The result includes the tree and up to 100 commits. Reuse `if-head` only for an identical request. |
+| `simmis_files` | Memory ID and generation. Include room for an attachment. Omit room for direct ownership. Optional path and revision select one file. Use `focused` with a path to receive only linked file metadata alongside the document, backlinks and history. Use `folder` (root `/`) or `search` for metadata and pass `next` as `after-path` to continue. Reuse `if-head` only for an identical request. |
 | `simmis_save-file` | Same scope, UUID command, path, text and observed revision as basis. Empty stores use `"empty"`. Reuse the entire command for retry. Secondary attachments are read-only. |
 | `simmis_file-receipt` | Check your command in the authorized Memory without writing. |
-| `simmis_workspace` | Optional room, thread root UUID and exclusive before-message UUID. Pass the returned `older` cursor for another page. |
+| `simmis_workspace` | Optional room, thread root UUID and exclusive before-message UUID. Pass the returned `older` cursor for another page. Use `anchor` instead of `before` to include a specific public message at the end of the page. Thread results also carry the authorized root. |
 | `simmis_post` | Room, UUID command, text and optional reply-message UUID. Only a leading `@guide` addresses the local resident. |
 | `simmis_program`, `simmis_set-guide` | Inspect the bundled source and empty effect table. Change enabled state with room, UUID command, enabled boolean and current guide-version as basis. |
 | `simmis_source` | Room for starter metadata. Add path and revision for verified source at the installed head. |
@@ -288,7 +316,7 @@ a grant. History is enquiry history, separate from experiment ancestry.
 
 ## Test
 
-Run `npm ci` at the repository root. Install browser test dependencies with `npm ci --prefix desktop`. Set `CHROME_BIN` to the executable
+Run `npm ci` at the repository root. Install the Markdown reader and browser test dependencies with `npm ci --prefix desktop`. Set `CHROME_BIN` to the executable
 if Chrome or Chromium is outside the PATH. Run
 `./scripts/test-resident-desktop.sh` to build the production bundle. Use
 `--built` to exercise existing assets instead. The rehearsal

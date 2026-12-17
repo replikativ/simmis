@@ -269,3 +269,33 @@ window on Open thread while Post message takes its parent from the draft.
 That can post at room level or to an earlier selection. Treat this as a
 correctness issue. Keep bounded authorized history and the current independent
 Memory identities. See the [next acceptance sequence](desktop-agenda.md#next-acceptance-sequence).
+
+## Recovery checkpoint after 7014f98
+
+The replacement uses one layout address for room, thread, Memory and file
+tabs. A resource suffix identifies a thread root or a path and optional
+revision. Copies carry separate pane state. Snapshot requests, drafts and
+page selection use that same address. Room and attachment admission still
+come from the host. The client can request a projection but cannot grant
+itself another path. The new sidebar and file renderer live in
+`desktop/src/is/simm/desktop/`. No legacy rendering code is loaded.
+
+| Exercise | Replacement evidence | Remaining work |
+|---|---|---|
+| Post from a thread | `conversation_test.clj` exercises a root outside the page, public parent anchors and private message denial. `session_test.clj` checks draft ownership and reply overrides. | Retain pixel offsets, live-edge following and return from a parent jump. |
+| Discover and create | `navigation.cljs` places creation in Teams and Memory. A child selection preselects a parent. Attachments are grouped under the Memory with separate read-only destinations. | Invitations, joined experiments, unread status, notifications and external integrations. |
+| Browse without changing tabs | `explorer.cljs` owns folder rendering. `session/rail-requests` produces metadata requests for expanded routes. `files_test.clj` checks pagination and search projections. | The server still materializes tree metadata. The overview returns the whole file list. IndexedDB caching is separate. |
+| Open and edit | `layout_test.clj`, `session_test.clj` and `desktop/test/browser.cjs` cover route identity, split copies, historical reads, typed record creation and independent read-only mounts. | Restore moved paths and scroll anchors. Add conflict reconciliation and rich editing. |
+| Read a document | Markdown tokens render as text and known elements. Path links and revision citations open file tabs. The Datahike link index is published with the file receipt and Geschichte commit. `files_test.clj` checks historical backlink selection. | Existing content needs a save to be indexed. Block destinations, exact wiki parsing, full metaschema, Office and media viewers remain open. |
+| Inspect a team | Room context shows the demo roster, roles, Guide status, addressing policy, code, attachments and activity. | General membership, arbitrary agent assignment, budget controls and run inspection require host operations. |
+
+Keep the [business, application and collaboration phases](desktop-agenda.md#follow-through)
+open. The synthetic walkthrough exercises one local Guide and one form.
+
+Verification on the release build included 27 desktop tests (135 assertions),
+24 runtime tests (370 assertions), the two-identity browser/MCP rehearsal
+before and after a JVM restart, and the separate development login exercise.
+The latter now closes the old page before injecting session expiry so that
+an earlier long poll cannot consume the single simulated response. The
+standalone fixture also exercised a chat citation through a historical
+Markdown file to a wiki destination with rendered headings and lists.

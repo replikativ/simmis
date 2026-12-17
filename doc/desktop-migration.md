@@ -37,8 +37,8 @@ renderer. Only functioning perspectives appear in its navigation.
 | Reactive data | Authorized roster, scoped snapshots, keyed Spindel columns, cursor reads and revision-aware edits | Dynamic membership and bounded, versioned projections |
 | Commands | Shared desktop and MCP operations, assessment and decision IDs, replay after lost replies, stale review refusal | Shared command lifecycle for document, chat and journal writes |
 | Business applications | Fictional inbox, intake queue, history, recorded campaign comparisons | Shared firm and matter roles, documents, outbound approval and operations |
-| Rooms and agents | Nested private rooms, pinned offline source, thread windows, addressed SCI Guide and pause/recovery | Run panes with streaming, steering, stop, resume and cost details |
-| Knowledge | Native checklists, standalone Memories, read-only mounts, Geschichte Markdown history, wiki links, revision citations and versioned forms | Backlinks, search, file moves, full declarations, branch review and remote read caching |
+| Rooms and agents | Nested private rooms, pinned offline source, addressable thread tabs, scoped replies and parent navigation, addressed SCI Guide and pause/recovery | Run panes with streaming, steering, stop, resume and cost details |
+| Knowledge | Native checklists, standalone Memories, read-only mounts, searchable sidebar trees, file tabs, Geschichte Markdown history, indexed wiki backlinks, revision citations and versioned forms | Block anchors, binary previews, file moves, full declarations, branch review and remote read caching |
 | Coordination | Open work from pending reviews, room programs and restart tests | Tasks, workflow editing, schedules, notifications and feed |
 | Reviews | Intake decisions, checklist proposals, retained campaign branches | Ancestry, rejected experiments, nested SMC, interpreter reload/reset, adoption and reconciliation |
 | Accounting | Execution grants and balances tested on the host | Kontor journal, historical corrections, long ledgers, precision and drilldown |
