@@ -61,7 +61,7 @@
                (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
       (update :editors dissoc origin)
-      (and (nil? error) origin (#{:post :propose} (:op cmd))
+      (and (nil? error) origin (#{:post :propose :ask-model} (:op cmd))
            (= (:submitted-draft q) (get-in drafts [origin :draft-id])) (= (:text cmd) (get-in drafts [origin :text]))
            (= (:reply cmd) (reply-to origin (get drafts origin))))
       (update :drafts dissoc origin))))

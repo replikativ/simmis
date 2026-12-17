@@ -6,6 +6,7 @@
             [is.simm.desktop.block-panel :as block-panel]
             [is.simm.desktop.timeline :as timeline]
             [is.simm.desktop.notebook :as notebook]
+            [is.simm.desktop.model-panel :as models]
             [is.simm.desktop.markdown :as markdown]
             [is.simm.desktop.scorecard :as scorecard]
             [is.simm.desktop.separator :as separator]
@@ -81,25 +82,33 @@
         replying (session/reply-to pane draft)
         parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
         stale? (and memory? (not= basis (:basis draft)))
-        paused? (and (not memory?) (false? (:guide-enabled workspace))
+        model? (and (not memory?) (:route draft))
+        paused? (and (not model?) (not memory?) (false? (:guide-enabled workspace))
                      (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text)))
-        disabled? (or waiting paused? (str/blank? text) (and memory? (= page text)))
+        disabled? (or (and model? (or replying (get-in workspace [:models :blocked?]) (models/running? (first (get-in workspace [:models :runs])))
+                                      (not (some #(and (:active %) (= (:id %) (:agent draft))) agents))
+                                      (not (some #{(:route draft)} (get-in workspace [:models :routes])))
+                                      (not (pos? (get-in workspace [:models :remaining] 0)))))
+                      waiting paused? (str/blank? text) (and memory? (= page text)))
         send [:act (cond-> (assoc (select-keys draft [:text :basis]) :op op :room (layout/room pane))
-                     replying (assoc :reply replying)) pane]
+                     replying (assoc :reply replying)
+                     model? (assoc :op :ask-model :agent (:agent draft) :route (:route draft))) pane]
         edit! #(dispatch! [:draft pane (assoc (dissoc draft :dismissed?) :text %)])
-        token (when-not (or memory? (:dismissed? draft))
+        token (when-not (or model? memory? (:dismissed? draft))
                 (second (re-find #"(?:^|\s)(@[A-Za-z0-9-]*)$" text)))
         suggestions (when token
                       (filterv #(and (:active %) (str/starts-with? (:handle %) (str/lower-case token)))
                                (concat agents (:members workspace))))
         complete-handle! (fn [handle]
                            (edit! (str (subs text 0 (- (count text) (count token))) handle " ")))
-        shortcuts (when-not (or memory? (:dismissed? draft))
+        shortcuts (when-not (or model? memory? (:dismissed? draft))
                     (filterv #(and (:value %) (<= (count (:value %)) 4000)) (timeline/suggestions workspace text)))
         complete! #(if (seq suggestions)
                      (complete-handle! (:handle (first suggestions)))
                      (edit! (:value (first shortcuts))))]
     (el/div {:class (if memory? "team-stack" "team-stack message-composer")}
+      (when (and (not memory?) (:models workspace) (or model? (not replying)))
+        (models/controls state dispatch! draft))
       (when (:reply draft)
         (el/button {:class "thread-action" :on-click #(dispatch! [:draft pane (dissoc draft :reply)])}
           (str "Reply to " (or (:author parent) "earlier message") " · cancel")))
@@ -141,22 +150,24 @@
                                (when-not (.-repeat e)
                                  (cond
                                    (or (seq suggestions) (seq shortcuts)) (complete!)
-                                   (not disabled?) (dispatch! send)))))))})
+                                   (not disabled?) (models/submit! dispatch! send)))))))})
       (if stale?
         (button dispatch! "Checklist changed · reload latest" [:draft pane nil] waiting)
         (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
           (when-not memory? (picker state dispatch!))
-          (when (and (not memory?) (:guide-enabled workspace) (empty? text))
+          (when (and (not model?) (not memory?) (:guide-enabled workspace) (empty? text))
             (el/button {:class "thread-action" :title "Address the local Guide"
                         :on-click (fn [e] (focus-composer! e) (edit! "@guide "))}
               "@guide"))
-          (when (and (not memory?) (empty? text))
+          (when (and (not model?) (not memory?) (empty? text))
             (el/button {:class "thread-action" :aria-label "Composer commands"
                         :on-click (fn [e] (focus-composer! e) (edit! "/"))} "/"))
           (when-not memory?
             (el/element :small {:style {:color "var(--mono-text-secondary)"}}
               (if paused? "Guide is paused. Remove @guide to post to the room." "Enter to send · Shift+Enter for a new line")))
-          (button dispatch! (if memory? "Propose revision" "Post message") send disabled?))))))
+          (el/button {:class "btn btn-primary" :disabled (boolean disabled?)
+                      :on-click #(models/submit! dispatch! send)}
+            (cond memory? "Propose revision" model? "Run model" :else "Post message")))))))
 
 (defn- review [{:keys [waiting] :as state} dispatch! id stale?]
   (when (allowed? state :resolve)
@@ -196,6 +207,8 @@
                 (str (people actor) " · "
                      (case op
                        :install-checklist "updated the Guide checklist"
+                       :ask-model "started a model Run"
+                       :stop-model "requested a stop"
                        :add-agent "added an agent"
                        :set-agent "changed an agent assignment"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
@@ -285,7 +298,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+            (mapv (fn [{:keys [author assignment handle audience model-run text id thread reply time parent work work-truncated?] evidence :guide-activity}]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :aria-hidden "true"}
                         (some-> author first str/upper-case))
@@ -293,6 +306,9 @@
                         (el/strong {} author)
                         (when assignment (el/element :small {:title assignment} (str " · Agent " handle)))
                         (timestamp time)
+                        (when model-run
+                          (el/element :small {:title (str "Run " (:run model-run))}
+                            (str " · " (:model model-run) " · " (name (:status model-run)))))
                         (when (seq audience)
                           (el/element :small {:title (str/join ", " (map :actor audience))}
                             (str " → " (str/join ", " (map #(or (:handle %) (:author %)) audience)))))
@@ -472,7 +488,7 @@
               (options [["secretary" "Secretary"] ["reviewer" "Reviewer"] ["researcher" "Researcher"]] "secretary"))
             (el/element :select {:name "policy" :aria-label "Response policy"} (options policies "mention"))
             (el/button {:type "submit" :disabled (boolean waiting)} "Add agent"))))
-      (el/element :small {} "Local templates only · no model calls. Use /ask @handle for manual replies."))))
+      (el/element :small {} "Mentions and /ask use local templates. They never call a provider."))))
 
 (defn- context [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [{:keys [basis pending]} workspace
@@ -520,6 +536,7 @@
                           (el/span {} (str "Address " handle " intake or " handle " research. Use / for commands.")))))
                     (remove :id (:agents workspace)))
               (assignment-controls state dispatch!)
+              (models/history workspace)
               (checklist state dispatch!)
               (when (seq (:executions workspace))
                 (el/details {:class "room-source"}

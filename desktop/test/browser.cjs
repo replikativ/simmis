@@ -643,6 +643,34 @@ async function sharedMemory(page, restored) {
   console.log('Private creation, MCP replay, explicit sharing, grant changes and three columns passed');
 }
 
+async function studioRun(page, restored) {
+  const room = 'studio';
+  const call = (name,args) => mcp([[name,{room,...args}]],true)[0];
+  if (!restored) {
+    const view = call('workspace',{});
+    const agent = require('node:crypto').randomUUID();
+    assert.equal(view.models.remaining,10);
+    assert.deepEqual(view.models.routes,['rehearsal']);
+    assert.ok(call('add-agent',{name:'Mira',handle:'mira',command:agent,
+      basis:view['agent-version'],persona:'researcher',policy:'manual'}).receipt);
+    await page.getByRole('link',{name:'Research studio',exact:true}).click();
+    await page.getByLabel('Send as',{exact:true}).selectOption(agent+':rehearsal');
+    await page.getByLabel('Team message').fill('Compare these fictional hypotheses');
+    await page.getByRole('button',{name:'Run model',exact:true}).click();
+    await page.getByText(/Local rehearsal. One dispatch was admitted. No prompt left/).first().waitFor();
+    await page.getByText(/completed.*wallet closed/).first().waitFor();
+  }
+  const {models} = call('workspace',{});
+  assert.equal(models.remaining,9);
+  assert.equal(models.runs.length,1);
+  const receipt=call('model-run',{run:models.runs[0].run}).run;
+  assert.equal(receipt.status,'completed');
+  assert.equal(receipt['settled?'],true);
+  assert.equal(receipt.dispatches,1);
+  assert.equal(receipt['published?'],true);
+  console.log('Studio Run, settled wallet and MCP history passed');
+}
+
 async function assistants(page, restored) {
   const personal = reviewer => mcp([['rooms',{}]],reviewer)[0].directory.find(r=>r['personal?']);
   const mine = personal(true), peer = personal(false);
@@ -746,7 +774,7 @@ async function team(context, page, button, restored) {
     await page.getByText(privateNote,{exact:true}).waitFor();
   }
   const [studio] = mcp([['workspace',{room:'studio'}]],true);
-  assert.equal(studio.chat.length,restored ? 5 : 1);
+  assert.equal(studio.chat.length,restored ? 7 : 1);
   if (restored) {
     const [,citation,question,answer,reply] = studio.chat;
     assert.equal(reply.text,'Implicit thread reply');
@@ -967,6 +995,7 @@ async function team(context, page, button, restored) {
       await blocks(page,studio);
       await backToNote(page,studio);
     }
+    await studioRun(page,process.argv.includes('--restore'));
     await assistants(page,process.argv.includes('--restore'));
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();

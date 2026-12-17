@@ -5,6 +5,7 @@
             [jsonista.core :as json]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.block-editor :as block-editor]
@@ -114,6 +115,12 @@
    :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
+   :ask-model ["Run one active named Studio agent on one message, explicitly authorizing the selected route. Luna sends the text to Codex. Read workspace models for enabled routes." :admin
+               {:command id-field :agent id-field :route {:type "string" :enum (vec (keys turn/routes))}
+                :text text-field} [:command :agent :route :text]]
+   :stop-model ["Request cancellation of the active Studio Run. Poll model-run until terminal." :admin
+                {:command id-field :run id-field} [:command :run]]
+   :model-run ["Read a Studio Run and its settlement by id." :admin {:run id-field} [:run]]
    :add-agent ["Add an owner-defined local agent to this room. Handle omits @. Use workspace agent-version as basis." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0}
                 :name (assoc text-field :maxLength 48) :handle (assoc text-field :maxLength 31)
@@ -142,7 +149,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops (into file-ops #{:add-agent :set-agent :execution :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:ask-model :stop-model :model-run :add-agent :set-agent :execution :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -167,6 +174,7 @@
 (defn- fold [state {:keys [op command proposal decision enabled text position] :as row}]
   (let [s (-> state (assoc :position position) (assoc-in [:receipts command] row))]
     (case op
+      (:ask-model :stop-model :model-result :model-published) (turn/fold state row)
       (:add-agent :set-agent) (agents/change s row)
       (:create-room :create-memory :link-memory) (update s :catalog directory/change row)
       :install-checklist (assoc s :guide-version position
@@ -240,6 +248,7 @@
                              :active (:guide-enabled s) :operations []}] (agents/visible s))
                    :recent (->> (vals (:receipts s)) (remove #(directory-ops (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
+      (and (:admin? args) (:models host)) (assoc :models (turn/view host))
       (and (:admin? args) (:execution args))
       (assoc :selected-execution (:execution (notebook/lookup host (:actor args) (:execution args))))
       (:admin? args) (assoc :executions (notebook/history host (:actor args)))
@@ -373,6 +382,10 @@
                               (bootstrap/source root room-id (:revision cmd) (:path cmd)))
                           (:source host)))
               :document (document host actor cmd)
+              :model-run (if-let [entry (turn/receipt host (:run cmd))] {:run entry} {:error :missing})
+              (:ask-model :stop-model)
+              (do (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
+                  (turn/command! host actor cmd))
               :workspace (observe host (assoc cmd :actor actor :admin? (can? host actor :admin)))
               (:receipt :recover)
               (let [prior (get-in @state [:receipts (:command cmd)])
@@ -394,6 +407,9 @@
               :study study
               (:add-agent :set-agent :set-guide :install-checklist :experiment :propose :resolve :access :create-room :create-memory :link-memory)
               (do (when (= op :create-room) (bootstrap/prepare!))
+                  (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
+                    (let [active (:run @(:active (:models host)))]
+                      (require! (not= (:agent cmd) (get-in @state [:turns active :agent])) :busy)))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (record! host actor cmd))
               :import (let [view (dispatch! owner {:op :list})]
@@ -454,11 +470,14 @@
                                      (and (nil? run) (not= :desktop-studio (:id control)))
                                      (assoc :page "Record the room’s working notes here."))
                               (journal/events desk)))
-        (let [guide (speaker/open! control)]
+        (let [models (turn/open! control)
+              guide (speaker/open! control)
+              host (assoc desk :guide guide :control control :run run :owner owner :people people
+                          :models models :state state :delivery delivery
+                          :dispatch! dispatch! :notify! notify!)]
           (try
-            (serve (assoc desk :guide guide :control control :run run :owner owner :people people
-                          :state state :delivery delivery
-                          :dispatch! dispatch! :notify! notify!))
+            (turn/recover! host)
+            (try (serve host) (finally (turn/close! host)))
             (finally
               (try
                 (when-let [worker (:worker @(:notebook desk))] @worker)

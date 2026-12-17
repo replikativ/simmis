@@ -118,10 +118,14 @@
         activity (when parent (speaker/activity control msg))
         checklist (when (and activity (= ::checklist (:message/object-kind parent)))
                     (pinned-checklist state (:message/object-id parent)))
+        run-id (some-> (or (get-in msg [:metadata :run-id]) (get-in msg [:metadata :object :id])) str)
+        turn (get-in state [:turns run-id])
         work (public-work msg)]
     (cond-> (assoc (author people from) :id (str id) :text content :time ts
              :thread (when (or (= id thread) (visible thread)) (str thread))
              :reply (when parent (str in-reply-to)))
+      (and turn (or (= (str id) (:trigger turn)) (= (str id) (:response turn))))
+      (assoc :model-run (select-keys turn [:run :status :route :model :settled?]))
       (seq (get-in msg [:metadata :audience]))
       (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
                              (sort (get-in msg [:metadata :audience]))))

@@ -541,3 +541,25 @@ in the [resident contract](room-agents.md).
   broader human membership management and provider selection. Connect durable
   Runs, costs and approvals before enabling external effects. Preserve the
   local-only program as a test fixture.
+
+## II.C · Model-backed Studio requests
+
+Preserve the [alpha Run view](../src/is/simm/uis/web/desktop/run_detail.cljc)
+principle of joining durable execution evidence to chat. The
+[Studio boundary](room-agents.md#iic--governed-studio-runs) resolves a named
+assignment, gives one native Run a separate wallet and projects a linked
+request and public answer. A live answer requires provider completion.
+A preview is transient. Replay can publish an acknowledged result without
+repeating a dispatch.
+
+The [contract tests](../runtime/test/is/simm/desktop/model_turn_test.clj)
+exercise duplicate requests, a failed second dispatch, interrupted publication,
+incomplete output, a late result after cancellation and reopening. In the
+[desktop test](../desktop/test/browser.cjs) the author creates a named
+assignment through MCP, selects rehearsal in the composer and checks the
+same Run and remaining balance through MCP after restart. Paid routes are
+disabled in the browser fixture.
+
+General shared-room activation and stop authorization, multi-turn memory,
+tool approvals, organization-level grants and account preference resolution
+remain open. The private Studio exercise uses no prior transcript.

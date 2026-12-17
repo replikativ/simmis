@@ -1,4 +1,4 @@
-# Room agents · II.A and II.B
+# Room agents · II.A–C
 
 Open **My assistants** and write “Prepare a follow-up about callback times.”
 Vár drafts a checklist. In **Room context → Add an agent**, add Ada with
@@ -7,7 +7,7 @@ check this plan.” Both Vár and Ada reply in the same thread. Change Ada to
 Only via /ask and repeat. This time only Vár answers. Use
 `/ask @ada check the plan` to request both again.
 
-These are deterministic SCI examples. They read one post, have no tools,
+Ordinary chat uses deterministic SCI examples. They read one post, have no tools,
 wallet, model, stored conversation context or document grants and cannot
 schedule reminders. A label describes what the template does. It grants
 no authority to approve, publish, transfer funds or act for a human.
@@ -114,11 +114,85 @@ roster and the actual named delivery targets of one public multicast.
 Use `:message/audience` to include manual mentions. Neither query authorizes
 access. Browser and MCP clients receive filtered projections.
 
-## Next boundary
+## II.C · Governed Studio Runs
 
-II.C needs a governed Dvergr Run for each selected paid speaker, a durable
-trigger and terminal receipt, admission and settlement, cancellation and
-a deliberate public-reply rule. Release the team lock before provider I/O.
-Keep provider session handles out of agent identity and portable room state.
-Richer activity views, streaming, account preferences, provider switching
-and delegation to external coding harnesses remain subsequent work.
+In **Research studio → Room context → Add an agent**, create Mira with handle
+`mira`, persona Researcher and manual replies. Close context. In the composer,
+change **Room message** to **@mira · Local rehearsal**, enter a question and
+select **Run model**. Watch the preview, then inspect **Room context → Model
+Runs**. To test cancellation use **Stop Run** during a second rehearsal.
+Rehearsal streams fixed text through the same admission, cancellation and
+settlement machinery. It performs no inference and spends no provider money.
+
+The browser, MCP and Clojure have the same explicit operation. This is a
+new root in Studio. It only activates the selected assignment. Ordinary
+messages, mentions, automatic replies, threads and passive reads cannot start
+a model Run. Starting one requires Studio administrator access. Each active
+assignment can use any route the host offers for this request. No change to
+the named agent or its local attention policy is required.
+
+The optional external route is enabled at server launch with
+`SIMMIS_STUDIO_LUNA=1 ./scripts/intake-desktop.sh --built`. Use an authorized
+Dvergr native Codex subscription on the server and fictional data only.
+Keep automatic login off when granting external access. The UI prompts before
+sending. The MCP or Clojure call itself authorizes egress. The provider sees
+the selected role instruction and this message. It receives a fresh Run-scoped
+cache key, no tools, no room transcript, no attached Memories and no client
+credentials. The native gateway manages its own authentication. No CLI or
+external coding harness is launched.
+
+### Headless example
+
+Use a new command UUID per intent. Save it before submitting. Reuse it with
+the same arguments if the acknowledgement gets lost.
+
+```clojure
+(let [call (partial ops/invoke! host actor)
+      studio {:room "studio"}
+      view (call :workspace studio)
+      mira (first (filter #(and (:active %) (= "@mira" (:handle %))) (:agents view)))
+      request (assoc studio :agent (:id mira) :command (str (random-uuid))
+                     :route "rehearsal" :text "Compare two fictional cohorts.")
+      ack (call :ask-model request)
+      id (get-in ack [:receipt :run])]
+  (if id (call :model-run (assoc studio :run id)) ack))
+```
+
+Use `simmis_ask-model` with those fields, then `simmis_model-run` with
+`room` and `run`. To cancel send `simmis_stop-model` with the same room and
+Run UUID and a fresh command UUID. `simmis_workspace` returns enabled routes,
+remaining dispatches and up to twelve recent Runs under `models`. Each
+published request and answer also points back to its Run.
+
+### Accounting and failure contract
+
+1. The Studio supervisor issues one idempotent grant of ten dispatches per
+   profile. It admits one model Run at a time. Room code and clients cannot
+   mint credits or pass a payer. The synthetic intake ledger stays separate.
+2. A durable intent pins the actor, assignment endpoint, persona, model,
+   request, response and Run IDs. The worker publishes one request, starts a
+   native Dvergr Run on it and transfers one dispatch into the Run wallet.
+3. The Spindel task performs cancellable, stall-bounded host work outside
+   the room lock. A failed or cancelled admitted call can consume its
+   dispatch. A second provider attempt cannot draw from the room balance.
+   Dispatches bound request count. They provide no dollar or token ceiling.
+   Provider usage is reported only when final, with notional costs labeled
+   separately. Unknown usage never establishes a zero bill.
+4. Stop records intent. A Run stays stopping while work joins. Only after
+   physical join can the worker reconcile debits, finish the native Run
+   and await wallet closure. A completed answer requires explicit final
+   provider evidence, no tool requests and 1–16,000 characters. This is a
+   publication limit. An incomplete response cannot become a chat answer.
+5. The journal records the settled answer before publishing it. Boot may
+   complete local publication with the same message ID. An interrupted
+   pending Run is marked interrupted without calling the provider again.
+   Unconfirmed settlement blocks new model requests in that process.
+   Reopen the profile to run Dvergr's orphan and ledger reconciliation.
+   Historical interruptions retain unknown usage.
+
+### Next boundary
+
+Transfer authority into other rooms explicitly before enabling model
+dispatch there. Multi-step tool execution needs separate admission,
+approval, public activity filtering and recovery. Provider preferences,
+additional native routes and delegated coding harnesses remain later work.

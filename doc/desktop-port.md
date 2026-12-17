@@ -9,6 +9,8 @@ for what is still missing.
 **Use fictional data only.** A fresh profile starts with 500 synthetic units.
 The host installs a simulated suggestion handler. Approval records a decision.
 It makes no legal determination, sends no message and calls no external model.
+[Studio Runs](room-agents.md#iic--governed-studio-runs) have a local rehearsal
+and a separately enabled external route.
 
 ## Launch
 
@@ -378,6 +380,7 @@ Clojure host, remove the `simmis_` prefix and pass the keyword to
 | `simmis_repl` | Reviewer only. Pass room, text and UUID command for a scratch expression. |
 | `simmis_execution` | Query your own receipt by room and command. Check execution status and optional report. An admission receipt alone does not establish success. |
 | `simmis_post` | Room, UUID command, text and optional reply-message UUID. Mention a named agent, use `/ask @handle` for manual responses or start with `@guide` for the Guide. |
+| `simmis_ask-model`, `simmis_model-run`, `simmis_stop-model` | Explicit Studio request, status and cooperative cancellation. See [Studio Runs](room-agents.md#iic--governed-studio-runs). |
 | `simmis_add-agent`, `simmis_set-agent` | Manage local assignments using the workspace agent-version as basis. See [room agents](room-agents.md). |
 | `simmis_program`, `simmis_set-guide` | Inspect the bundled source and empty effect table. Change enabled state with room, UUID command, enabled boolean and current guide-version as basis. |
 | `simmis_source` | Room for starter metadata. Add path and revision for verified source at the installed head. |

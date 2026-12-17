@@ -2,6 +2,7 @@
   (:require [clojure.test :as test]
             [is.simm.desktop.evaluation-test]
             [is.simm.desktop.agents-test]
+            [is.simm.desktop.model-turn-test]
             [is.simm.desktop.collections-test]
             [is.simm.desktop.bootstrap-test]
             [is.simm.desktop.conversation-test]

@@ -11,6 +11,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
             [jsonista.core :as json])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
@@ -237,28 +238,29 @@
                 (ledger/with-studio path
                   (fn [studio]
                     (let [with-desk #(ops/with-workspace %1 nil owner (select-keys people [owner]) nil private! %2)]
-                      (with-desk studio
-                        (fn [desk]
-                          (rooms/with-registry path with-desk
-                            (fn [registry]
-                              (doseq [[actor id] personal]
-                                ((:install-for! registry) id "My assistants"
-                                 (fn [control ready!]
-                                   (ops/with-workspace control nil actor (select-keys people [actor]) nil
-                                     #(channel/invalidate! (get streams actor))
-                                     (fn [personal-desk]
-                                       (when (zero? (:agent-version @(:state personal-desk)))
-                                         (when-not (:receipt (ops/invoke! personal-desk actor :add-agent (agents/default-agent actor)))
-                                           (throw (ex-info "Personal assistant initialization failed" {}))))
-                                       (ready! (assoc personal-desk :limited? (not= actor owner))))))))
-                              (let [catalog (:catalog @(:state desk))]
-                                (doseq [id (:created catalog)]
-                                  ((:install! registry) id (get-in catalog [:rooms id :title]))))
-                              (files/with-stores path
-                                (fn [file-conn]
-                                  (serve (merge (rooms/sourced path "team" team) registry
-                                                {:personal personal :studio (rooms/sourced path "studio" desk)
-                                                 :file-conn file-conn})))))))))))))))))))
+                      (binding [turn/*live?* (= "1" (System/getenv "SIMMIS_STUDIO_LUNA"))]
+                        (with-desk studio
+                          (fn [desk]
+                            (rooms/with-registry path with-desk
+                              (fn [registry]
+                                (doseq [[actor id] personal]
+                                  ((:install-for! registry) id "My assistants"
+                                   (fn [control ready!]
+                                     (ops/with-workspace control nil actor (select-keys people [actor]) nil
+                                       #(channel/invalidate! (get streams actor))
+                                       (fn [personal-desk]
+                                         (when (zero? (:agent-version @(:state personal-desk)))
+                                           (when-not (:receipt (ops/invoke! personal-desk actor :add-agent (agents/default-agent actor)))
+                                             (throw (ex-info "Personal assistant initialization failed" {}))))
+                                         (ready! (assoc personal-desk :limited? (not= actor owner))))))))
+                                (let [catalog (:catalog @(:state desk))]
+                                  (doseq [id (:created catalog)]
+                                    ((:install! registry) id (get-in catalog [:rooms id :title]))))
+                                (files/with-stores path
+                                  (fn [file-conn]
+                                    (serve (merge (rooms/sourced path "team" team) registry
+                                                  {:personal personal :studio (rooms/sourced path "studio" desk)
+                                                   :file-conn file-conn}))))))))))))))))))))
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))
