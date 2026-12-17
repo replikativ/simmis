@@ -5,7 +5,14 @@ cd "$(dirname "$0")/.."
 here=$PWD
 dh=${DATAHIKE_DIR:-$here/../datahike-async-reads}
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+cleanup() {
+  if [[ -n ${fixture_pid:-} ]]; then
+    kill "$fixture_pid" 2>/dev/null || true
+    wait "$fixture_pid" || true
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 overrides=()
 case "${1:-indexes}" in
   indexes)
@@ -18,7 +25,7 @@ case "${1:-indexes}" in
     mkdir -p target/classes
     javac --release 8 -cp "$(clojure -Spath -M:cljs)" -d target/classes java/src/datahike/java/{IEntity,QueryResult}.java
     ;;
-  memory)
+  memory|remote)
     cd "$work"
     mkdir test
     cp "$here/desktop/bench/memory_replica.cljs" test/replica.cljs
@@ -28,8 +35,17 @@ case "${1:-indexes}" in
  :aliases {:cljs {:extra-deps {org.clojure/clojurescript {:mvn/version "1.12.134"}
                                thheller/shadow-cljs {:mvn/version "3.3.6"}}}}}
 EDN
+    if [[ $1 == remote ]]; then
+      cp "$here/desktop/bench/remote_replica.cljs" test/replica.cljs
+      mkdir -p test/konserve test/is/simm
+      cp "${KONSERVE_DIR:-$here/../konserve-binary}/src/konserve/tiered.cljc" test/konserve/
+      cp "$here/runtime/src/is/simm/memory.clj" test/is/simm/
+      overrides=(-Sdeps "{:deps {org.replikativ/konserve-sync {:local/root \"${KONSERVE_SYNC_DIR:-$here/../konserve-sync}\"}}}")
+      clojure -J-XX:ActiveProcessorCount=4 "${overrides[@]}" -M "$here/desktop/bench/remote_fixture.clj" >fixture.log 2>&1 &
+      fixture_pid=$!
+    fi
     ;;
-  *) echo "usage: $0 [indexes|memory]" >&2; exit 2 ;;
+  *) echo "usage: $0 [indexes|memory|remote]" >&2; exit 2 ;;
 esac
 cat >shadow-cljs.edn <<'EDN'
 {:deps {:aliases [:cljs]}
@@ -37,4 +53,12 @@ cat >shadow-cljs.edn <<'EDN'
                     :modules {:test {:init-fn replica/init}}}}}
 EDN
 clojure -J-Xmx3g -J-Xss4m -J-XX:ActiveProcessorCount=4 "${overrides[@]}" -M:cljs -m shadow.cljs.devtools.cli compile replica
+if [[ -n ${fixture_pid:-} ]]; then
+  for i in {1..120}; do
+    [[ -s ready ]] && break
+    kill -0 "$fixture_pid" 2>/dev/null || break
+    sleep 1
+  done
+  [[ -s ready ]] || { cat fixture.log >&2; exit 1; }
+fi
 node "$here/desktop/bench/replica.cjs" "$work" "${1:-indexes}"

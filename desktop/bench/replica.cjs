@@ -1,14 +1,19 @@
-// No server. Route a synthetic origin locally for browser IndexedDB.
+// Only the remote fixture uses HTTP. Serve the browser bundle locally.
 const {chromium} = require('playwright-core');
 const path = require('node:path');
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless:true});
   try {
     const page = await browser.newPage();
+    const remote = process.argv[3] === 'remote';
+    const [port, ...fixture] = remote ? require('node:fs').readFileSync(path.join(process.argv[2], 'ready'), 'utf8').split(' ') : [];
+    const origin = remote ? `http://127.0.0.1:${port}` : 'https://replica.invalid';
+    await page.addInitScript(data => { window.fixture = data; }, fixture);
     page.on('pageerror', err => console.error(err.message));
     await page.route('**/*', r => {
       const url = new URL(r.request().url());
-      if (url.origin !== 'https://replica.invalid') return r.abort();
+      if (url.origin !== origin) return r.abort();
+      if (remote && url.pathname.startsWith('/read/')) return r.continue();
       if (url.pathname === '/') return r.fulfill({contentType:'text/html',body:'<script src="/out/test.js"></script>'});
       if (!url.pathname.startsWith('/out/')) return r.abort();
       return r.fulfill({path:path.join(process.argv[2],url.pathname)});
@@ -34,6 +39,16 @@ const path = require('node:path');
         start = performance.now();
       };
       window.endRead = () => { row.ms = +(performance.now()-start).toFixed(2); row = null; };
+      const fetch = window.fetch;
+      window.fetch = async (...args) => {
+        const target = row;
+        const response = await fetch(...args);
+        if (target) {
+          target.originGets++;
+          target.originBytes += Number(response.headers.get('content-length'));
+        }
+        return response;
+      };
       const get = IDBObjectStore.prototype.get;
       IDBObjectStore.prototype.get = function(...args) {
         const req = get.apply(this,args);
@@ -66,12 +81,19 @@ const path = require('node:path');
         } catch(e) { window.failure(e); }
       };
     });
-    await page.goto('https://replica.invalid');
+    await page.goto(origin);
     await page.waitForFunction(() => window.report, null, {timeout:120000});
     const report = await page.evaluate(() => window.report);
     console.log(JSON.stringify(report));
     if (report.error) throw new Error(report.error);
-    if (process.argv[3] === 'memory') {
+    if (remote) {
+      const assert = require('node:assert/strict');
+      const [sample] = report.results;
+      assert.ok(sample.cold.originGets > 0 && sample.coldContent.originGets > 0);
+      assert.ok(sample.warm.cacheGets > 0);
+      assert.equal(sample.warm.originGets, 0);
+      assert.equal(sample.warmContent.originGets, 0);
+    } else if (process.argv[3] === 'memory') {
       const assert = require('node:assert/strict');
       const [sample] = report.results;
       assert.ok(sample.cold.originGets > 0 && sample.warm.cacheGets > 0);

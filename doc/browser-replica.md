@@ -90,6 +90,38 @@ Before adding a cache for selected immutable blobs, measure a real transport
 and define its capacity, retention, invalidation and grant isolation.
 Complete Kabel replicas intentionally follow store-refs.
 
+## Pulling a JVM snapshot over HTTP
+
+Run `scripts/test-replica.sh remote` with Chrome and the same Playwright
+dependencies as the Memory probe. Set `KONSERVE_SYNC_DIR` and `KONSERVE_DIR`
+to checkouts with the on-demand read adapter and bounded binary cache
+respectively. The defaults are sibling konserve-sync and konserve-binary.
+The probe overlays only tiered.cljc on the released Konserve dependency.
+
+One isolated JVM file store holds two versions of a synthetic note. The
+host pins the room's default Memory to a Datahike commit, checks the
+attachment and grant epoch, and exposes individual UUID objects on loopback.
+The browser receives IDs, opens the commit through the normal async API
+and lists the worktree before requesting file bytes. It resolves history
+through a Geschichte commit, distinct from the current Datahike root.
+
+A Chromium run fetched four objects (14,974 response body bytes) for the
+listing and six more (9,372 bytes) to read both versions. Listing fetched
+no file payloads. Repeating both operations in the same page with a fresh
+snapshot handle made zero HTTP requests. With the binary cache disabled,
+repeated content reads made two requests (20 bytes). This fixture uses
+a 1 MiB per-object cache limit. It does not measure a total storage quota,
+large repositories, page reload or network latency.
+
+Use a host projection for a mixed-visibility room. For a wholly readable
+partition, push a fresh authorized head and fetch immutable objects on
+demand. The fixture enumerates an isolated store once to simulate its
+object allowlist. Never derive permissions by listing a shared store.
+Production needs a reader-specific cache namespace and a fresh host
+admission before using it. A warm cache can serve bytes without contacting
+the server. Retire its handles and fence outstanding reads on withdrawal.
+This test has no production route, credentials or live client data.
+
 ## Desktop adoption
 
 The desktop still uses server projections. Its deployed dependency set
