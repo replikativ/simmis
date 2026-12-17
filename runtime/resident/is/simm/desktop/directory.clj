@@ -1,6 +1,6 @@
 (ns is.simm.desktop.directory
-  "The reviewer's durable directory. A Memory currently exposes one main
-   checklist. The source room owns its content and decision log."
+  "The reviewer's durable directory. Each Memory has a separate file store.
+   Room-native checklists and decisions remain in their source room."
   (:require [is.simm.memory :as memory]))
 
 (defn- add-room [catalog id title label native]
@@ -23,6 +23,12 @@
   (check (= basis (:version catalog)) :stale)
   (update
    (case op
+     :create-memory
+     (do (check (not (contains? (:memories catalog) command)) :conflict)
+         (check (or (nil? parent) (contains? (:memories catalog) parent)) :denied)
+         (assoc-in catalog [:memories command]
+                   {:title title :parent parent :owner (:organization catalog)
+                    :generation (inc basis)}))
      :create-room
      (do (check (not (contains? (:rooms catalog) command)) :conflict)
          ;; Parents must predate their child. This edge has no grant semantics.
@@ -52,7 +58,8 @@
     {:organization (:organization catalog) :actor actor
      :grants (into {} (for [room visible
                             [target _] (get-in catalog [:rooms room :links])
-                            :when (allowed (get-in catalog [:memories (first target) :source]))]
+                            :let [{:keys [source owner]} (get-in catalog [:memories (first target)])]
+                            :when (or (allowed source) (and admin? (= actor owner)))]
                         [[room target] {:epoch epoch :revision 1
                                         :rights (if admin? memory/actions #{:read :propose})}]))}))
 
@@ -64,6 +71,7 @@
           (map (fn [{[memory] :target :keys [generation default? rights]}]
                  {:id memory :native? (= memory native)
                   :title (get-in catalog [:memories memory :title])
+                  :files-only? (nil? (get-in catalog [:memories memory :source]))
                   :generation generation :default? default?
                   :read-only? (not (contains? rights :propose))}))
           (sort-by (juxt :read-only? :title :id)) vec)}))
@@ -71,4 +79,9 @@
 (defn describe [catalog scope visible admin?]
   (cond-> {:rooms visible
            :directory (mapv (partial describe-room catalog scope (set visible)) visible)}
-    admin? (assoc :version (:version catalog))))
+    admin? (assoc :version (:version catalog)
+                  :owned (->> (:memories catalog)
+                              (keep (fn [[id {:keys [owner] :as m}]]
+                                      (when (= owner (:actor scope))
+                                        (assoc (select-keys m [:title :generation :parent]) :id id))))
+                              (sort-by (juxt :title :id)) vec))))

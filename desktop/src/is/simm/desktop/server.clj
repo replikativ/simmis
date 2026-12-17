@@ -8,6 +8,7 @@
             [is.simm.desktop.intake :as intake]
             [is.simm.desktop.ledger :as ledger]
             [is.simm.desktop.rooms :as rooms]
+            [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.operations :as ops]
             [jsonista.core :as json])
@@ -49,8 +50,11 @@
     (respond! exchange code mime body)))
 
 (defn- payload [^HttpExchange exchange]
-  (let [body (.readNBytes (.getRequestBody exchange) 65537)]
-    (when (<= (alength body) 65536)
+  ;; JSON may escape a single byte as six characters. Reserve envelope
+  ;; space in addition to the file writer's decoded UTF-8 limit.
+  (let [limit (+ 16384 (* 6 32768))
+        body (.readNBytes (.getRequestBody exchange) (inc limit))]
+    (when (<= (alength body) limit)
       (try (if (json? exchange) (json/read-value body mapper)
                (edn/read-string (String. body StandardCharsets/UTF_8)))
            (catch Exception _ nil)))))
@@ -87,11 +91,21 @@
                                  :when (and read-only? (requested-docs key))]
                              [key (ops/invoke! host actor :document
                                                {:room room :memory id :generation generation})]))
+        browsers (into {} (for [[pane request] (take 3 (when (map? (:browsers data)) (:browsers data)))
+                                 :when (and (string? pane) (map? request))]
+                             [pane {:request request
+                                    :data (ops/invoke! host actor :files
+                                                       (if-let [head (get (:heads data) pane)]
+                                                         (assoc request :if-head head)
+                                                         request))}]))
+        pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
+                             :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
+                         [pane (ops/invoke! host actor :workspace request)]))
         requested (when (vector? (:rooms data)) (set (:rooms data)))
         loaded (into {} (for [room rooms :when (contains? requested room)]
                           [room (ops/invoke! host actor :workspace {:room room})]))]
     (cond-> (merge roster (ops/invoke! host actor :list (select-keys data [:after]))
-                   (hash-map :documents documents
+                   (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded
                    :actions (mapv :name (ops/tools #(ops/can? host actor %)))))
       (:study? data) (assoc :study (ops/invoke! host actor :study {})))))
@@ -141,8 +155,8 @@
         (locking state
           (when-let [{:keys [actor mcp]} (active host token)]
             (when (and (= actor (:owner host))
-                       (or (#{:rooms :document} (:op data))
-                           (#{"simmis_rooms" "simmis_document"} (get-in data [:params :name]))))
+                       (or (#{:rooms :document :files} (:op data))
+                           (#{"simmis_rooms" "simmis_document" "simmis_files"} (get-in data [:params :name]))))
               (vreset! cut (version)))
             (case uri
               "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
@@ -220,7 +234,11 @@
                               (let [catalog (:catalog @(:state desk))]
                                 (doseq [id (:created catalog)]
                                   ((:install! registry) id (get-in catalog [:rooms id :title]))))
-                              (serve (merge team registry {:studio desk})))))))))))))))))
+                              (files/with-stores path
+                                (fn [file-conn]
+                                  (serve (merge (rooms/sourced path "team" team) registry
+                                                {:studio (rooms/sourced path "studio" desk)
+                                                 :file-conn file-conn})))))))))))))))))))
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))

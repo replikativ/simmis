@@ -4,12 +4,15 @@
   (:require [clojure.java.io :as io]
             [jsonista.core :as json]
             [clojure.string :as str]
-            [dvergr.discourse :as d]
+            [is.simm.desktop.conversation :as conversation]
             [dvergr.room.delivery :as delivery]
             [dvergr.resource :as r]
             [dvergr.room.ownership :as own]
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.bootstrap :as bootstrap]
+            [is.simm.desktop.speaker :as speaker]
             [is.simm.memory :as memory]
             [is.simm.intake.host :as intake]
             [is.simm.rooms.journal :as journal]))
@@ -29,10 +32,30 @@
                  p (:plans s) :when (== budget (:budget p))]
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
+(def directory-ops #{:create-room :create-memory :link-memory})
+(def file-ops #{:files :save-file :file-receipt})
+(def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
+(def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
+                    :basis {:type "integer" :minimum 0}})
+
 (def ^:private operations
   {:create-room ["Create a private room with its own Memory. Optional parent groups rooms without sharing access." :admin
-                 {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
-                  :basis {:type "integer" :minimum 0}} [:command :title :basis]]
+                 create-fields [:command :title :basis]]
+   :create-memory ["Create a private standalone Memory. An optional parent Memory groups it." :admin
+                   create-fields [:command :title :basis]]
+   :files ["Read a Memory tree, optional Markdown file and revision history. Omit room for direct ownership." :read
+           (assoc file-fields :path text-field :revision text-field :if-head text-field) [:memory :generation]]
+   :save-file ["Commit a Markdown file to an owned or native Memory at the observed revision." :admin
+               (assoc file-fields :path text-field :text (assoc text-field :maxLength 32768 :minLength 0)
+                      :command id-field :basis text-field) [:memory :generation :path :text :command :basis]]
+   :file-receipt ["Check a file command after interruption." :admin
+                  (assoc file-fields :command id-field) [:memory :generation :command]]
+   :program ["Read the room's active local Guide program and grants." :admin {} []]
+   :set-guide ["Enable or pause the bundled Guide at its observed version." :admin
+               {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
+               [:command :enabled :basis]]
+   :source ["Inspect the installed room starter or read a pinned file. Source is inert." :admin
+            {:path text-field :revision text-field} []]
    :link-memory ["Attach read-only, detach or select a private room's default Memory." :admin
                  {:command id-field :destination text-field :memory text-field
                   :mode {:type "string" :enum ["attach" "detach" "default"]}
@@ -46,9 +69,11 @@
    :decide ["Record a human intake decision. No mail is sent." :decide
             {:command id-field :case id-field :revision id-field
              :decision {:type "string" :enum ["approved" "rejected"]}} [:command :case :revision :decision]]
-   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {} []]
+   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {:before id-field :thread id-field} []]
+   :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
+             {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
-   :post ["Post to the shared team room." :contribute {:command id-field :text text-field} [:command :text]]
+   :post ["Post or reply in a room. Address @guide explicitly for local help." :contribute {:command id-field :text text-field :reply id-field} [:command :text]]
    :propose ["Propose a complete replacement for the current checklist." :contribute
              {:command id-field :text text-field :basis {:type "integer" :minimum 0}} [:command :text :basis]]
    :study ["Read the recorded synthetic warehouse study." :read {} []]
@@ -64,7 +89,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops #{:document :workspace :post :propose :resolve :receipt})
+(def room-ops (into file-ops #{:program :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -89,7 +114,8 @@
 (defn- fold [state {:keys [op command proposal decision enabled text position] :as row}]
   (let [s (-> state (assoc :position position) (assoc-in [:receipts command] row))]
     (case op
-      (:create-room :link-memory) (update s :catalog directory/change row)
+      (:create-room :create-memory :link-memory) (update s :catalog directory/change row)
+      :set-guide (assoc s :guide-enabled enabled :guide-version position)
       :access (assoc s :enabled enabled :generation position)
       :propose (assoc-in s [:pending command] row)
       :experiment (-> s (assoc-in [:experiments command] row) (assoc-in [:pending command] row))
@@ -99,7 +125,7 @@
                    (and (= :propose (:op candidate)) (= decision :approved)) (assoc :page (:text candidate) :basis position)))
       s)))
 
-(def initial {:position 0 :generation 0 :enabled true :basis 0 :pending {}
+(def initial {:guide-enabled true :guide-version 0 :position 0 :generation 0 :enabled true :basis 0 :pending {}
               :page "Confirm contact details and a preferred callback time before review."})
 
 (defn- require! [ok reason]
@@ -115,31 +141,19 @@
           {:receipt prior})
       (do
         (case op
-          (:create-room :link-memory) nil ; directory/change validates before append
+          (:create-room :create-memory :link-memory) nil ; directory/change validates before append
           :propose (require! (= basis (:basis s)) :stale)
           :experiment (require! (and (evidence cmd)
                                      (or (nil? (:parent cmd))
                                          (get-in s [:experiments (:parent cmd)]))) :invalid)
+          :set-guide (require! (= basis (:guide-version s)) :stale)
           :access (require! (= basis (:generation s)) :stale)
           :resolve (let [candidate (get-in s [:pending proposal])]
                      (require! (and candidate (or (= :experiment (:op candidate)) (= decision :rejected) (= (:basis s) (:basis candidate)))) :stale)))
         (try {:receipt (journal/record! host fold (cond-> request
-                                                   (= op :create-room) (assoc :native (str (random-uuid)))
-                                                   (= op :experiment) (assoc :evidence (evidence cmd))))}
+                                                    (= op :create-room) (assoc :native (str (random-uuid)))
+                                                    (= op :experiment) (assoc :evidence (evidence cmd))))}
              (finally (notify!)))))))
-
-(defn- message [control command]
-  (first (d/messages control {:thread-root-id (hasch/uuid [::post command]) :limit 1})))
-
-(defn- post! [{:keys [control notify!]} actor {:keys [command text]}]
-  (let [id (hasch/uuid [::post command])
-        prior (message control command)
-        sender (keyword actor)]
-    (if prior
-      (require! (= [sender text] [(:from prior) (:content prior)]) :conflict)
-      (do (d/post! control (assoc (d/message sender :team text) :id id :thread-root-id id))
-          (notify!)))
-    {:receipt {:command command :message (str id)}}))
 
 (def mail {:source "demo-mail/inbox/001" :revision "1"
            :fields {:name "Priya Example" :contact "priya@example.invalid"
@@ -147,18 +161,16 @@
 
 (defn- mail-id [owner] (str (hasch/uuid [::source owner (:source mail) (:revision mail)])))
 
-(defn- observe [{:keys [state control run owner people]}]
+(defn- observe [{:keys [state control run owner people source] :as host} args]
   (let [s @state]
-    (cond-> (assoc (select-keys s [:page :basis :generation :enabled])
-           :journal-position (:position s) :chat-limit 50
-           :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
-           :experiments (vec (sort-by :position > (vals (:experiments s))))
-           :people people
-           :recent (vec (take-last 12 (sort-by :position (remove #(#{:create-room :link-memory} (:op %)) (vals (:receipts s))))))
-           :chat (into [] (comp (filter #(= :team (:to %)))
-                                (map (fn [{:keys [from id content]}]
-                                       {:author (get people (name from)) :id (str id) :text content})))
-                       (d/messages control {:limit 50})))
+    (cond-> (assoc (merge (conversation/window host args) (select-keys s [:page :basis :generation :enabled]))
+                   :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
+                   :journal-position (:position s) :speaker speaker/label
+                   :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
+                   :experiments (vec (sort-by :position > (vals (:experiments s))))
+                   :people people
+                   :recent (vec (take-last 12 (sort-by :position (remove #(directory-ops (:op %)) (vals (:receipts s)))))))
+      (and source (:admin? args)) (assoc :source source)
       run (assoc :mail (assoc mail :case (mail-id owner))
                  :units (str (get (r/run-balance control run) intake/unit 0M))))))
 
@@ -202,8 +214,30 @@
   (let [{:keys [catalog scope]} (directory-view host actor)
         basis (memory/admit catalog scope room [memory :main] :read)]
     (require! (= generation (:generation basis)) :stale)
-    (assoc (select-keys @(:state (room-host host (get-in catalog [:memories memory :source]))) [:page :basis])
-           :room room :memory memory :generation generation)))
+    (if-let [source (get-in catalog [:memories memory :source])]
+      (assoc (select-keys @(:state (room-host host source)) [:page :basis])
+             :room room :memory memory :generation generation)
+      {:room room :memory memory :generation generation :files-only? true})))
+
+(defn- file-operation! [host actor {:keys [op room memory generation revision path command] :as cmd}]
+  (let [{:keys [catalog scope admin?]} (directory-view host actor)
+        entry (get-in catalog [:memories memory])
+        action (if (= op :files) :read :decide)
+        basis (if room
+                (memory/admit catalog scope room [memory :main] action)
+                (do (require! (and admin? (= actor (:owner entry))) :denied) entry))]
+    (require! (= generation (:generation basis)) :stale)
+    (let [conn ((:file-conn host) memory)]
+      (case op
+        :files (let [head (files/head conn)]
+                 (if (= head (:if-head cmd))
+                   {:unchanged? true}
+                   (cond-> (merge {:head head} (files/history conn) (files/tree conn revision))
+                     path (assoc :document (files/document conn cmd)))))
+        :file-receipt {:recorded (files/receipt conn actor command)}
+        :save-file (let [result (files/save! conn actor (dissoc cmd :op))]
+                     ((:notify! host))
+                     result)))))
 
 (defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
   (locking state
@@ -217,16 +251,32 @@
                 id (mail-id owner)]
             (case op
               :rooms (describe host actor)
+              (:files :save-file :file-receipt) (file-operation! host actor cmd)
+              :program (merge (select-keys @state [:guide-enabled :guide-version])
+                              {:name speaker/label :source speaker/source :operations []})
+              :source (let [{:keys [root room-id]} host]
+                        (require! (and root room-id) :denied)
+                        (if (:path cmd)
+                          (do (require! (:revision cmd) :invalid)
+                              (bootstrap/source root room-id (:revision cmd) (:path cmd)))
+                          (:source host)))
               :document (document host actor cmd)
-              :workspace (observe host)
-              :receipt (let [prior (get-in @state [:receipts (:command cmd)])]
-                         {:recorded (if prior (= actor (:actor prior))
-                                        (= (keyword actor) (:from (message (:control host) (:command cmd)))))})
+              :workspace (observe host (assoc cmd :admin? (can? host actor :admin)))
+              (:receipt :recover)
+              (let [prior (get-in @state [:receipts (:command cmd)])
+                    post (when-not prior (conversation/message (:control host) (:command cmd)))
+                    mine? (if prior (= actor (:actor prior)) (= (keyword actor) (:from post)))]
+                (when (and mine? post (= op :recover) (= :guide (:to post)))
+                  (conversation/post! host actor
+                                      (cond-> {:command (:command cmd) :text (:content post)}
+                                        (:in-reply-to post) (assoc :reply (str (:in-reply-to post))))))
+                {:recorded mine?})
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
-                        (post! host actor cmd))
+                        (conversation/post! host actor cmd))
               :study study
-              (:experiment :propose :resolve :access :create-room :link-memory)
-              (do (require! (nil? (message (:control host) (:command cmd))) :conflict)
+              (:set-guide :experiment :propose :resolve :access :create-room :create-memory :link-memory)
+              (do (when (= op :create-room) (bootstrap/prepare!))
+                  (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (record! host actor cmd))
               :import (let [view (dispatch! owner {:op :list})]
                         (if (or (:error view) (some #(= id (:case %)) (:cases view))) view
@@ -241,21 +291,26 @@
   ;; The team monitor orders all admissions with membership changes. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
   (locking (:state host)
-    (let [admin-op? (#{:create-room :link-memory} op)
+    (let [admin-op? (directory-ops op)
+          path-op? (or (file-ops op) (= :document op))
           target (cond admin-op? (:studio host)
-                       (= :document op) host
+                       path-op? host
                        (= "team" (get args :room "team")) host
                        (some? (directory-version host)) (room-host host (:room args)))]
       (if (and (map? args) target (can? host actor :read)
                (or (not (contains? args :room)) (room-ops op)))
-        (let [result (execute! target actor op (if (= :document op) args (dissoc args :room)))]
-          (if (and (= op :create-room) (:receipt result))
-            (try
-              ((:install! host) (:command args) (:title args))
-              ((:notify! target))
-              result
-              (catch Exception _ {:error :unavailable}))
-            result))
+        (let [result (execute! target actor op (if path-op? args (dissoc args :room)))]
+          ;; Recover a durable creation intent whose installation was interrupted.
+          (let [intent (when (and (= op :recover) (:recorded result) (identical? target (:studio host)))
+                         (get-in @(:state target) [:receipts (:command args)]))]
+            (if (or (and (= op :create-room) (:receipt result))
+                    (and (= :create-room (:op intent)) (not (room-host host (:command args)))))
+              (try
+                ((:install! host) (:command args) (:title (or intent args)))
+                ((:notify! target))
+                result
+                (catch Exception _ {:error :unavailable}))
+              result)))
         {:error :denied}))))
 
 (defn with-workspace [control run owner people dispatch! notify! serve]
@@ -274,7 +329,10 @@
                                      (and (nil? run) (not= :desktop-studio (:id control)))
                                      (assoc :page "Record the room’s working notes here."))
                               (journal/events desk)))
-        (serve (assoc desk :control control :run run :owner owner :people people
-                      :state state :delivery delivery
-                      :dispatch! dispatch! :notify! notify!))
+        (let [guide (speaker/open! control)]
+          (try
+            (serve (assoc desk :guide guide :control control :run run :owner owner :people people
+                          :state state :delivery delivery
+                          :dispatch! dispatch! :notify! notify!))
+            (finally (speaker/close! guide))))
         (finally (delivery/close! delivery #(journal/release! desk)))))))
