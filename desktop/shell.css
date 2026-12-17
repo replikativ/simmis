@@ -50,7 +50,7 @@
 .room-desktop .column { min-width: 0; }
 .room-desktop .shell-split {
   display: grid;
-  grid-template-columns: minmax(0, var(--left-width)) 0 minmax(0, 1fr);
+  grid-template-columns: var(--stacks);
   grid-template-rows: minmax(0, 1fr);
 }
 .shell-divider {
@@ -73,7 +73,7 @@
   .room-desktop .nav-content { display: flex; flex: auto; padding: 4px; }
   .room-desktop .nav-title, .room-desktop .nav-logo-text, .shell-divider { display: none; }
   .shell-account { max-width: 50%; padding: 6px; }
-  .room-desktop .shell-split { grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .room-desktop .shell-split { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: minmax(0, 1fr); }
   .room-desktop .column-content { padding: var(--spacing-md); }
 }
 
@@ -106,14 +106,86 @@
   font-variant-numeric: tabular-nums;
 }
 .team-plan .btn { white-space: normal; }
-.shell-room { margin-top: 16px; border-top: 1px solid var(--mono-border); padding-top: 12px; }
 .room-desktop .tab-bar { overflow-x: auto; }
 .room-desktop .shell-tools { position: sticky; right: 0; background: var(--mono-bg-base); }
 @media (max-width: 800px) {
-  .shell-room { display: flex; padding: 0; margin: 0; border: none; }
   .room-desktop .nav-content { overflow-x: auto; }
 }
-.room-context { margin-bottom: 18px; color: var(--mono-text-secondary); font-size: var(--text-sm); }
-.room-context summary { cursor: pointer; }
-.room-context .team-stack { padding: 12px 0; gap: 6px; border-bottom: 1px solid var(--mono-border); }
 .room-desktop .tab[draggable="true"] { cursor: grab; }
+
+/* A column offers its own available space to its active pane. */
+.room-desktop .column-content:has(> .pane-frame) {
+  container: pane / size;
+  padding: 0;
+  overflow: hidden;
+}
+.pane-frame {
+  display: grid;
+  grid-template-rows: minmax(0,1fr) auto;
+  height: 100%;
+  position: relative;
+}
+.pane-frame .team-view { padding: clamp(14px, 4cqi, 36px); min-width: 0; }
+.pane-frame .team-stack, .pane-frame textarea { min-width: 0; width: 100%; }
+.pane-context {
+  min-width: 0;
+  border-top: 1px solid var(--mono-border);
+  background: var(--mono-bg-base);
+  color: var(--mono-text-secondary);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  max-height: 42cqh;
+}
+.context-body, .memory-links, .directory-create form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.context-body { overflow: auto; padding: 6px 16px 18px; overflow-wrap: anywhere; }
+.directory input, .directory button, .pane-context button {
+  font: inherit; color: inherit; background: transparent;
+  border: 0; padding: 5px 8px; text-align: left; cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.pane-context .context-toggle {
+  padding: 10px 16px; width: 100%; font-weight: 600;
+  color: var(--mono-text-primary);
+}
+.context-toggle::after { content: '+'; float: right; }
+.context-toggle[aria-expanded=true]::after { content: '−'; }
+.path-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.pane-context .path-name, .directory button { color: var(--mono-text-primary); font-weight: 600; }
+.directory :is(button, summary):hover, .pane-context button:hover { background: var(--mono-bg-overlay); }
+.directory { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--mono-border); }
+.directory input { background: var(--mono-bg-overlay); width: 100%; cursor: text; }
+.directory summary { padding: 10px 4px; cursor: pointer; font-weight: 600; }
+.directory-group { margin-top: 8px; }
+.directory-create { margin-top: 10px; color: var(--mono-text-secondary); }
+.room-desktop .nav-item span, .room-desktop .tab-title {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.room-desktop .tab-title { max-width: 180px; }
+@container pane (min-width: 900px) and (min-height: 480px) {
+  .columns-container:not(.shell-split) .pane-frame.context-open {
+    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .columns-container:not(.shell-split) .context-open .pane-context {
+    border: 0; border-left: 1px solid var(--mono-border); max-height: none;
+  }
+}
+@container pane (max-height: 360px) {
+  .context-open .pane-context {
+    position: absolute; inset: auto 0 0; max-height: 85cqh;
+    box-shadow: 0 -8px 30px #0002;
+  }
+}
+@media (max-width: 800px) {
+  .room-desktop .nav-content { max-height: 130px; overflow: auto; }
+  .room-desktop .nav-content > div { display: flex; align-items: flex-start; }
+  .directory { margin: 0; border: 0; padding: 0; display: flex; gap: 10px; }
+  .directory input { min-width: 140px; }
+  .directory details { margin: 0; min-width: 135px; }
+}

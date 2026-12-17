@@ -1,6 +1,8 @@
 (ns is.simm.desktop.shell
   "Desktop chrome. The session owns navigation, persistence and subscriptions."
   (:require [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.navigation :as nav]
+            [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (def ^:private titles {:intake "Intake" :history "History" :room "Team room" :memory "Memory"
@@ -27,18 +29,13 @@
             :swap "M3 8h18l-4-4 M21 16H3l4 4"
             :theme "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18")})))
 
-(defn- title [tab]
-  (let [k (layout/kind tab)
-        label (if (= "studio" (layout/room tab))
-                (if (= k :room) "Research studio" "Studio notes")
-                (titles k))]
-    (if (and (layout/room tab) (pos? (last tab))) (str label " · " (inc (last tab))) label)))
+(defn- title [names tab]
+  (or (nav/label names tab) (titles (layout/kind tab))))
 
-(defn- destination [layout dispatch! tab]
+(defn- destination [layout names dispatch! tab]
   (let [active (layout/focused layout)
-        active? (and (= (layout/kind tab) (layout/kind active))
-                     (= (layout/room tab) (layout/room active)))]
-    (el/a {:key (layout/route tab) :href (layout/href {:active tab})
+        active? (= tab (if (layout/room active) (assoc active 2 0) active))]
+    (el/a {:key (layout/route tab) :href (str "?workspace=" (layout/route tab))
            :class (str "nav-item" (when active? " active"))
            :aria-current (when active? "page")
            :on-click (fn [e]
@@ -46,7 +43,7 @@
                          (.preventDefault e)
                          (dispatch! [:layout :open tab])))}
       (icon (layout/kind tab))
-      (el/span {} (title tab)))))
+      (el/span {} (title names tab)))))
 
 (defn- sidebar [{:keys [layout status actor notice] :as state} dispatch!]
   (let [[label tone] (case status
@@ -60,12 +57,8 @@
           (el/span {:class "nav-logo-text"} "Simm.is")))
       (el/nav {:class "nav-content" :aria-label "Perspectives"}
         (el/div {:class "nav-title"} "Perspectives")
-        (mapv #(destination layout dispatch! %) layout/perspectives)
-        (mapv (fn [scope]
-                (el/div {:key scope :class "shell-room"}
-                  (el/div {:class "nav-title"} (if (= scope "team") "Legal team" "Private"))
-                  (mapv #(destination layout dispatch! (layout/pane % scope)) [:room :memory])))
-              (get-in state [:enquiries :rooms])))
+        (let [link #(destination layout (get-in state [:enquiries :names]) dispatch! %)]
+          (el/div {} (mapv link layout/perspectives) (nav/tree state dispatch! link))))
       (when (seq notice)
         (el/div {:class "shell-notice" :role "alert"} notice))
       (el/div {:class "shell-account"}
@@ -87,8 +80,9 @@
 
 (def drag-type "application/x-simmis-pane")
 
-(defn- tab [{:keys [tabs pins]} selected k dispatch!]
-  (let [label (title k)
+(defn- tab [{:keys [pins columns] :as layout} names i selected k dispatch!]
+  (let [tabs (layout/tabs layout)
+        label (title names k)
         pinned? (contains? pins k)]
     (el/div {:key (layout/route k) :draggable "true"
              :on-dragstart #(.setData (.-dataTransfer %) drag-type (layout/route k))
@@ -102,52 +96,63 @@
       (el/button {:class "tab-title" :aria-pressed (str (= k selected))
                   :on-click (fn [_] (dispatch! [:layout :open k]))}
         label)
+      (when (> (count columns) 1)
+        (tool :swap (str "Move " label " to next column")
+              #(dispatch! [:layout :move k (mod (inc i) (count columns))])))
       (when (layout/room k)
         (tool :duplicate (str "Duplicate " label) #(dispatch! [:layout :duplicate k])))
       (tool :pin (str (if pinned? "Unpin " "Pin ") label) #(dispatch! [:layout :pin k]))
       (when (and (> (count tabs) 1) (not pinned?))
         (tool :close (str "Close " label) #(dispatch! [:layout :close k]))))))
 
-(defn- divider [width dispatch!]
-  (el/div {:class "shell-divider" :role "separator" :tabindex 0
-           :aria-label "Left column width" :aria-orientation "vertical"
-           :aria-valuenow width :aria-valuemin 25 :aria-valuemax 75
+(defn- divider [cuts i dispatch!]
+  (let [width (nth cuts i)]
+  (el/div {:key (str "divider" i) :class "shell-divider" :role "separator" :tabindex 0
+           :aria-label (if (zero? i) "Left column width" "Middle column boundary") :aria-orientation "vertical"
+           :aria-valuenow width :aria-valuemin (+ 20 (get cuts (dec i) 0)) :aria-valuemax (- (get cuts (inc i) 100) 20)
            :on-pointerdown (fn [e] (.setPointerCapture (.-currentTarget e) (.-pointerId e)))
            :on-pointermove
            (fn [e]
              (let [handle (.-currentTarget e)]
                (when (.hasPointerCapture handle (.-pointerId e))
                  (let [box (.getBoundingClientRect (.-parentElement handle))]
-                   (dispatch! [:layout :width
+                   (dispatch! [:layout :width i
                                (js/Math.round (* 100 (/ (- (.-clientX e) (.-left box))
                                                         (.-width box))))])))))
            :on-keydown (fn [e]
                          (when-let [change ({"ArrowLeft" -5 "ArrowRight" 5} (.-key e))]
                            (.preventDefault e)
-                           (dispatch! [:layout :width (+ width change)])))}))
+                           (dispatch! [:layout :width i (+ width change)])))})))
 
-(defn- column [{:keys [tabs split? active] :as layout} selected first? dispatch! render-pane]
-  (el/section {:key (if first? "first" "second") :aria-label (title selected)
-               :class (str "column" (when (= selected active) " active"))}
-    (el/div {:class "tab-bar"}
-      (mapv #(tab layout selected % dispatch!) (if split? [selected] tabs))
-      (when first?
-        (el/div {:class "shell-tools"}
-          (when split? (tool :swap "Swap columns" #(dispatch! [:layout :swap])))
-          (tool (if split? :join :split) (if split? "Join columns" "Split columns")
-                #(dispatch! [:layout :split])))))
-    (el/div {:class "column-content" :key (layout/route selected)
-             :on-pointerdown (fn [_]
-                               (when (not= selected active)
-                                 (dispatch! [:layout :open selected])))}
-      (render-pane selected))))
+(defn- column [{:keys [columns focus] :as layout} names i dispatch! render-pane]
+  (let [{:keys [tabs selected]} (nth columns i)
+        n (count columns)]
+    (el/section {:key (str "column" i) :aria-label (title names selected)
+                 :class (str "column" (when (= i focus) " active"))}
+      (el/div {:class "tab-bar"}
+        (mapv #(tab layout names i selected % dispatch!) tabs)
+        (when (zero? i)
+          (el/div {:class "shell-tools"}
+            (when (> n 1)
+              (tool :swap "Swap columns" #(dispatch! [:layout :swap])))
+            (when (and (< n 3) (or (layout/room (layout/focused layout))
+                                      (> (count (:tabs (nth columns focus))) 1)))
+              (tool :split "Split columns" #(dispatch! [:layout :split])))
+            (when (> n 1) (tool :join "Join columns" #(dispatch! [:layout :join]))))))
+      (el/div {:class "column-content" :key (layout/route selected)
+               :on-pointerdown (fn [_] (when (not= i focus) (dispatch! [:layout :open selected])))
+               :on-focusin (fn [_] (when (not= i focus) (dispatch! [:layout :open selected])))}
+        (render-pane selected)))))
 
-(defn view [{:keys [layout] :as state} dispatch! render-pane]
-  (let [{:keys [active width split? tabs]} layout]
+(defn view [{:keys [layout enquiries] :as state} dispatch! render-pane]
+  (let [{:keys [columns cuts]} layout
+        sizes (map (fn [[a b]] (str "minmax(0," (- b a) "fr)"))
+                   (partition 2 1 (concat [0] cuts [100])))]
     (el/div {:class "app-shell app-shell--chromeless room-desktop"}
       (sidebar state dispatch!)
-      (el/main {:class (str "columns-container" (when split? " shell-split"))
-                :style {:--left-width (str width "%")}}
-        (column layout (if split? (first tabs) active) true dispatch! render-pane)
-        (when split? (divider width dispatch!))
-        (when split? (column layout (second tabs) false dispatch! render-pane))))))
+      (el/main {:class (str "columns-container" (when (seq cuts) " shell-split"))
+                :style {:--stacks (str/join " 0 " sizes)}}
+        (into [] cat (mapv (fn [i]
+                       (cond-> [(column layout (:names enquiries) i dispatch! render-pane)]
+                         (< i (count cuts)) (conj (divider cuts i dispatch!))))
+                     (range (count columns))))))))

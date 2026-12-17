@@ -20,6 +20,70 @@ function mcp(calls, reviewer = false) {
   return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
 }
 
+async function sharedMemory(page, restored) {
+  const link = name => page.getByRole('link', {name,exact:true});
+  const click = name => page.getByRole('button', {name,exact:true}).first().click();
+  const [before] = mcp([['rooms',{}]],true);
+  if (!restored) {
+    await page.getByText('+ New private room',{exact:true}).click();
+    await page.getByLabel('Room name').fill('Case review');
+    await click('Create room');
+  }
+  await link('Case review').waitFor();
+  const [roster] = mcp([['rooms',{}]],true);
+  const room = roster.directory.find(r => r.title === 'Case review').id;
+  assert.equal(roster.rooms.length,3);
+  const [visible, forbidden] = mcp([['rooms',{}],['workspace',{room}]]);
+  assert.deepEqual(visible.rooms,['team']);
+  assert.equal(forbidden.error,'denied');
+  if (restored) {
+    assert.equal(roster.directory.find(r=>r.id===room).memories.length,2);
+    await link('Memory · Case review').click();
+    await page.getByText('Read only · shared from another room').waitFor();
+    return;
+  }
+  const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',basis:before.version}],
+                               ['receipt',{command:room,room:'studio'}]],true);
+  assert.equal(again.receipt.command,room);
+  assert.equal(receipt.recorded,true);
+  await link('Case review').click();
+  await click('Room context');
+  await click('Attach from Team room · read only');
+  await click('Use Memory by default');
+  await page.locator('.path-row').filter({hasText:'Memory'}).getByText('Default',{exact:true}).waitFor();
+  await click('Open checklist');
+  await page.getByText('Read only · shared from another room').waitFor();
+  assert.equal(await page.getByLabel('Checklist revision').count(),0);
+  const [current] = mcp([['rooms',{}]],true);
+  const path = current.directory.find(r=>r.id===room).memories.find(m=>m.id==='team');
+  const args = {room,memory:'team',generation:path.generation};
+  const [read] = mcp([['document',args]],true);
+  assert.equal(read.page,'Confirm the callback time before assessment.');
+  assert.equal(mcp([['document',args]])[0].error,'denied');
+  await click('Pin Memory · Case review');
+  await link('Case review').click();
+  await click('Detach Memory');
+  await link('Memory · Case review').waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Unpin Memory · Case review'}).waitFor({state:'detached'});
+  await click('Attach from Team room · read only');
+  await link('Memory · Case review').waitFor();
+  assert.equal(mcp([['document',args]],true)[0].error,'stale');
+  await link('Memory').click();
+  await page.getByLabel('Checklist revision').waitFor();
+  await click('Duplicate Memory');
+  await click('Duplicate Memory · 2');
+  assert.equal(await page.locator('section.column').count(),3);
+  const toggles = page.getByRole('button',{name:'Document context',exact:true});
+  await toggles.first().click();
+  await toggles.last().click();
+  assert.equal(await page.locator('.context-body').count(),2);
+  await page.reload();
+  await page.locator('.context-body').nth(1).waitFor();
+  assert.equal(await page.locator('section.column').count(),3);
+  await click('Join columns');
+  console.log('Private creation, MCP replay, explicit sharing, grant changes and three columns passed');
+}
+
 async function team(context, page, button, restored) {
   const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
   const checklist = 'Confirm the callback time before assessment.';
@@ -41,7 +105,7 @@ async function team(context, page, button, restored) {
     await page.locator('section.column:first-child[aria-label="Studio notes · 2"]').waitFor();
     assert.equal(await drafts.first().inputValue(),'Second draft');
     assert.equal(await drafts.last().inputValue(),'First draft');
-    const tabs = page.locator('.tab-bar .tab');
+    const tabs = page.locator('.tab-bar .tab.active');
     await tabs.first().dragTo(tabs.last());
     await page.locator('section.column:first-child[aria-label="Studio notes"]').waitFor();
     assert.equal(await drafts.first().inputValue(),'First draft');
@@ -212,7 +276,11 @@ async function team(context, page, button, restored) {
     await status('Approved for follow-up');
     await page.locator('.intake-history summary').click();
     assert.equal(await page.locator('.intake-history li').count(), 5);
-    if (!await button('Join columns').count()) await button('Split columns').click();
+    if (!await button('Join columns').count()) {
+      await page.getByRole('link',{name:'History',exact:true}).click();
+      await page.getByRole('link',{name:'Intake',exact:true}).click();
+      await button('Split columns').click();
+    }
     const divider = page.getByRole('separator', {name:'Left column width'});
     await divider.press('ArrowRight');
     await page.locator('.shell-divider[aria-valuenow="55"]').waitFor();
@@ -233,6 +301,7 @@ async function team(context, page, button, restored) {
     await page.goBack();
     await status('Approved for follow-up');
     await team(context, page, button, process.argv.includes('--restore'));
+    await sharedMemory(page, process.argv.includes('--restore'));
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

@@ -1,112 +1,138 @@
 (ns is.simm.desktop.layout
-  "A resource and a pane instance have separate identities. Persist only
-   validated presentation preferences. Authority comes from the live roster.")
+  "Ordered stacks own geometry and selection. Tabs name pane instances.
+   Shared paths include the attachment generation, never an access token.")
 
 (def perspectives [:inbox :intake :history :campaigns :research])
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
 (defn room [tab] (when (vector? tab) (second tab)))
+(defn document [tab] (when (and (vector? tab) (= 5 (count tab))) [(room tab) (nth tab 3) (nth tab 4)]))
+(defn attachment [room {:keys [id generation]}]
+  (if (= room id) (pane :memory room) [:memory room 0 id generation]))
+(defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
 (defn- known [tab]
   (or (some #{tab} perspectives)
-      (and (vector? tab) (= 3 (count tab)) (#{:room :memory} (kind tab))
-           (#{"team" "studio"} (room tab)) (nat-int? (last tab)) (<= (last tab) 9999))))
+      (and (vector? tab) (#{3 5} (count tab)) (#{:room :memory} (kind tab))
+           (id? (room tab)) (nat-int? (nth tab 2)) (<= (nth tab 2) 9999)
+           (or (= 3 (count tab))
+               (and (= :memory (kind tab)) (id? (nth tab 3)) (pos-int? (nth tab 4)))))))
 
-(defn showing [{:keys [split? active tabs]}]
-  (if split? (take 2 tabs) [active]))
-
+(defn tabs [layout] (mapcat :tabs (:columns layout)))
+(defn showing [layout] (mapv :selected (:columns layout)))
+(defn focused [layout] (get (showing layout) (:focus layout)))
 (defn interests [layout]
   (let [visible (showing layout)]
-    {:rooms (->> visible
-                 (keep #(or (room %) (when (#{:research :inbox} %) "team")))
-                 distinct sort vec)
-     :study? (boolean (some #{:campaigns} visible))}))
+    (cond-> {:rooms (->> visible
+                         (keep #(when-not (document %) (or (room %) (when (#{:research :inbox} %) "team"))))
+                         distinct sort vec)
+             :study? (boolean (some #{:campaigns} visible))}
+      (some document visible) (assoc :documents (vec (distinct (keep document visible)))))))
+
 (def ^:private themes {:system :light :light :dark :dark :system})
-
+(defn- stack [k] {:tabs [k] :selected k})
 (defn initial []
-  {:tabs [:intake] :active :intake :pins #{} :split? false :width 50 :theme :system})
+  {:columns [(stack :intake)] :focus 0 :pins #{} :contexts #{} :cuts [] :theme :system})
+(defn- index-of [columns k]
+  (first (keep-indexed #(when (some #{k} (:tabs %2)) %1) columns)))
 
-(defn focused [layout] (:active layout))
+(defn- normalize [layout allowed?]
+  (let [{:keys [columns focus cuts theme]} layout
+        original (when (vector? columns) (take 3 columns))
+        active (when (nat-int? focus) (:selected (get columns focus)))
+        cols (reduce (fn [out {:keys [tabs selected]}]
+                       (let [ks (when (vector? tabs)
+                                  (into [] (comp (filter allowed?) (remove #(index-of out %)) (distinct)) tabs))]
+                         (cond-> out
+                           (seq ks) (conj {:tabs ks :selected (or (some #{selected} ks) (first ks))}))))
+                     [] (filter map? original))
+        open (set (mapcat :tabs cols))
+        keep-open #(if (set? %) (into #{} (filter open) %) #{})
+        cuts (if (and (vector? cuts) (= (count cuts) (dec (count cols)))
+                      (every? integer? cuts)
+                      (every? #(>= (- (second %) (first %)) 20)
+                              (partition 2 1 (concat [0] cuts [100]))))
+               cuts (case (count cols) 2 [50] 3 [33 67] []))]
+    (assoc (initial) :columns (if (seq cols) cols [(stack :intake)])
+           :cuts cuts :focus (or (index-of cols active) 0)
+           :pins (keep-open (:pins layout)) :contexts (keep-open (:contexts layout))
+           :theme (if (contains? themes theme) theme :system))))
 
-(defn- bounded-width [width]
-  (if (integer? width) (min 75 (max 25 width)) 50))
+(defn restore [layout] (normalize layout known))
+(defn reconcile [layout directory]
+  (let [destinations (set (mapcat (fn [{:keys [id memories]}]
+                                    (cons (pane :room id) (map #(attachment id %) memories))) directory))]
+    (normalize layout #(or (some #{%} perspectives)
+                           (and (room %) (destinations (assoc % 2 0)))))))
 
-(defn- visible [tabs active]
-  (if (some #{active} (take 2 tabs)) tabs
-      (into [(first tabs) active] (remove #{active}) (rest tabs))))
+(defn- toggle [s k] ((if (contains? s k) disj conj) s k))
+(defn- remove-tab [column k]
+  (let [ks (filterv #(not= % k) (:tabs column))]
+    {:tabs ks :selected (if (= k (:selected column)) (first ks) (:selected column))}))
+(defn- select-tab [l i k]
+  (-> l (assoc :focus i) (assoc-in [:columns i :selected] k)))
 
-(defn restore
-  "Project even stale browser data onto the current set of supported tabs."
-  [{:keys [tabs active pins split? width theme]}]
-  (let [tabs (when (vector? tabs) (vec (distinct (filter known tabs))))
-        shown (set tabs)]
-    (if (empty? tabs)
-      (initial)
-      {:tabs (if (and split? (shown active)) (visible tabs active) tabs)
-       :active (if (shown active) active (first tabs))
-       :pins (if (set? pins) (into #{} (filter shown) pins) #{})
-       :split? (and (true? split?) (> (count tabs) 1))
-       :width (bounded-width width)
-       :theme (if (contains? themes theme) theme :system)})))
-
-(defn reconcile [layout roster]
-  (let [allowed? (set roster)]
-    (restore (update layout :tabs
-                     #(filterv (fn [tab] (or (nil? (room tab)) (allowed? (room tab)))) %)))))
-
-(defn step
-  "Apply a layout event. A tab cannot be closed while pinned,
-   or closed if it is the last pane."
-  [{:keys [tabs pins split?] :as layout} [op arg target]]
-  (let [open? (some #{arg} tabs)]
+(defn step [{:keys [columns focus pins cuts] :as l} [op k target]]
+  (let [i (index-of columns k)
+        n (count columns)
+        active (focused l)]
     (case op
+      :open (cond i (select-tab l i k)
+                  (known k) (-> l (update-in [:columns focus :tabs] conj k) (select-tab focus k))
+                  :else l)
+      :close (if (and i (not (pins k)) (> (count (tabs l)) 1))
+               (restore (update-in l [:columns i] remove-tab k)) l)
+      :pin (if i (update l :pins toggle k) l)
+      :context (if (and i (room k)) (update l :contexts toggle k) l)
+      :duplicate (if-let [copy (and i (room k)
+                                    (some (fn [j] (let [c (assoc k 2 j)]
+                                                    (when-not (index-of columns c) c))) (range 1 10000)))]
+                   (if (< n 3)
+                     (restore (-> l (update :columns conj (stack copy)) (assoc :focus n)))
+                     (-> l (update-in [:columns (mod (inc i) n) :tabs] conj copy)
+                         (select-tab (mod (inc i) n) copy))) l)
+      :split (let [column (get columns focus)
+                   other (first (remove #{active} (:tabs column)))]
+               (cond (>= n 3) l
+                     other (restore (-> l (update-in [:columns focus] remove-tab other)
+                                        (update :columns conj (stack other))))
+                     (room active) (step l [:duplicate active])
+                     :else l))
+      :join (restore (assoc l :columns [{:tabs (vec (tabs l)) :selected active}] :focus 0))
+      :swap (if (> n 1)
+              (assoc l :columns (assoc columns 0 (second columns) 1 (first columns))
+                     :focus (get {0 1 1 0} focus focus)) l)
       :exchange
-      (let [movable (set (if split? (showing layout) tabs))]
-        (if (and (movable arg) (movable target) (not= arg target))
-          (let [swap-pair {arg target target arg}]
-            (update layout :tabs #(mapv (fn [k] (get swap-pair k k)) %)))
-          layout))
-      :duplicate
-      (if (and open? (room arg))
-        (let [copy (some (fn [i] (let [k (assoc arg 2 i)] (when-not (some #{k} tabs) k)))
-                         (range 1 10000))]
-          (if copy
-            (assoc layout :tabs (into [arg copy] (remove #{arg}) tabs) :split? true :active copy)
-            layout))
-        layout)
-      :open (if (known arg)
-              (cond-> (assoc layout :active arg)
-                (not open?) (update :tabs conj arg)
-                split? (update :tabs visible arg))
-              layout)
-      :close (if (and open? (not (pins arg)) (> (count tabs) 1))
-               (restore (update layout :tabs #(into [] (remove #{arg}) %)))
-               layout)
-      :pin (if open?
-             (update layout :pins (if (pins arg) disj conj) arg)
-             layout)
-      :split (if split?
-               (assoc layout :split? false)
-               (assoc layout :split? true :tabs (if (= 1 (count tabs))
-                                                 (conj tabs (if (= [:history] tabs) :intake :history))
-                                                 (visible tabs (:active layout)))))
-      :swap (if split? (update layout :tabs #(assoc % 0 (second %) 1 (first %))) layout)
-      :width (assoc layout :width (bounded-width arg))
-      :theme (update layout :theme themes)
-      layout)))
+      (let [j (index-of columns target)]
+        (if (and i j (not= k target))
+          (let [exchange {k target target k}
+                swap-key #(get exchange % %)
+                cols (mapv #(-> % (update :tabs (fn [ks] (mapv swap-key ks)))
+                                (update :selected (if (= i j) identity swap-key))) columns)]
+            (select-tab (assoc l :columns cols) (index-of cols active) active))
+          l))
+      :move (if (and i (nat-int? target) (< target n) (not= target i))
+              (restore (-> l (update-in [:columns i] remove-tab k)
+                           (update-in [:columns target :tabs] conj k)
+                           (select-tab target k))) l)
+      :width (if (and (nat-int? k) (< k (count cuts)) (integer? target))
+               (assoc-in l [:cuts k] (min (- (get cuts (inc k) 100) 20)
+                                          (max (+ (get cuts (dec k) 0) 20) target))) l)
+      :theme (update l :theme themes)
+      l)))
 
 (defn route [tab]
   (if (room tab)
     (str (name (kind tab)) (when-not (= "team" (room tab)) (str "." (room tab)))
-         (when (pos? (last tab)) (str "~" (last tab))))
+         (when-let [[_ id generation] (document tab)] (str "." id "." generation))
+         (when (pos? (nth tab 2)) (str "~" (nth tab 2))))
     (name tab)))
-
 (defn href [layout] (str "?workspace=" (route (focused layout))))
-
 (defn from-url [layout workspace]
-  (let [[_ dest copy] (re-matches #"([a-z.]+)(?:~([1-9][0-9]{0,3}))?" (or workspace ""))
-        choices (for [k [:room :memory] r ["team" "studio"]] (pane k r))
-        found (some #(when (= dest (route %)) %) (concat choices perspectives))]
-    (cond
-      (room found) (step layout [:open (assoc found 2 (if copy (parse-long copy) 0))])
-      (and found (nil? copy)) (step layout [:open found])
-      :else layout)))
+  (if-let [k (some #(when (= (name %) workspace) %) perspectives)]
+    (step layout [:open k])
+    (if-let [[_ dest id source gen copy]
+             (and (string? workspace)
+                  (re-matches #"(room|memory)(?:\.([a-z0-9-]{1,64}))?(?:\.([a-z0-9-]{1,64})\.([1-9][0-9]{0,8}))?(?:~([1-9][0-9]{0,3}))?" workspace))]
+      (step layout [:open (cond-> [(keyword dest) (or id "team") (if copy (parse-long copy) 0)]
+                            source (conj source (parse-long gen)))])
+      layout)))

@@ -2,6 +2,7 @@
   (:require [cljs.reader :as edn]
             [is.simm.desktop.enquiries :as q]
             [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.navigation :as nav]
             [is.simm.desktop.panes :as panes]
             [is.simm.desktop.session :as session]
             [is.simm.desktop.shell :as shell]
@@ -55,7 +56,9 @@
 (defn- application [state dispatch!]
   (if (:actor state)
     (if (= :online (:status state))
-      (shell/view state dispatch! #(panes/view (:enquiries state) dispatch! %))
+      (shell/view state dispatch! #(panes/view (assoc (:enquiries state)
+                                                  :context? (contains? (get-in state [:layout :contexts]) %))
+                                           dispatch! %))
       (el/div {:class "tasks-view"}
         (el/p {} (if (= :offline (:status state)) "Offline" "Connecting…"))
         (el/button {:on-click (fn [_] (dispatch! [:logout]))} "Sign out")))
@@ -72,21 +75,27 @@
                    ;; Drop draft text on expiry. Reconcile an opaque ID only.
                    (when-let [cmd (get-in @state [:enquiries :waiting])]
                      (save! js/sessionStorage (str "simmis.team." actor)
-                            (if-let [id (:command cmd)] (assoc (select-keys cmd [:room]) :op :receipt :command id) cmd))))
+                            (if-let [id (:command cmd)] (assoc (select-keys cmd [:room]) :op :receipt :command id
+                                                                :room (if (#{:create-room :link-memory} (:op cmd)) "studio" (get cmd :room "team"))) cmd))))
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
                  (reset! state {}))
         transport (transport/open! clear!)]
     (letfn [(refresh! []
-              ((:subscribe! transport) (:token @link) (layout/interests (:layout @state))
+              ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (layout/interests (:layout @state)) {})
                (fn [result]
                  (cond
+                   (= :changed (:error result)) :resync
                    (:error result) (swap! state assoc :status :offline :notice "Reconnecting…")
                    (q/gap? (:enquiries @state) result) :resync
                    :else (swap! state #(-> % (assoc :status :online :notice nil)
                                            (update :enquiries q/project result)
-                                           (session/change-layout layout/reconcile (:rooms result))
-                                           (update :enquiries merge (select-keys result [:actions :loaded :rooms :study]))))))))
+                                           (session/change-layout layout/reconcile (:directory result))
+                                           (update :enquiries merge {:study nil :version nil
+                                                                     :names (if (= (:directory result) (get-in % [:enquiries :directory]))
+                                                                              (get-in % [:enquiries :names])
+                                                                              (nav/labels (:directory result)))}
+                                                   (select-keys result [:actions :loaded :rooms :directory :documents :version :study]))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
@@ -145,6 +154,7 @@
                                                     layout/step (subvec event 1))]
                           (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                             (.pushState js/history nil "" (layout/href (:layout next)))))
+                :filter (swap! state assoc :filter x)
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
                 :act (act! x y)
                 :draft (swap! state assoc-in [:enquiries :drafts x] y)
@@ -154,15 +164,25 @@
                 :refresh (refresh!)
                 :send (send! x y)))
             (popstate [_] (when @link
-                            (swap! state #(session/change-layout %
-                                           (fn [l] (layout/reconcile (from-location l)
-                                                                     (get-in % [:enquiries :rooms])))))))]
+                            (swap! state
+                                   (fn [s]
+                                     (session/change-layout s
+                                       (fn [l]
+                                         (if-let [directory (get-in s [:enquiries :directory])]
+                                           (layout/reconcile (from-location l) directory)
+                                           (from-location l))))))
+                            (.replaceState js/history nil "" (layout/href (:layout @state)))))]
       (add-watch state ::project
                  (fn [_ _ old next]
+                   (when (and (= :online (:status next))
+                              (or (and (nil? (get-in old [:enquiries :directory]))
+                                       (seq (layout/showing (:layout next))))
+                                  (not= (layout/interests (:layout next)) (layout/interests (:layout old)))))
+                     (refresh!))
+                   (when (and (:layout next) (not= (get-in old [:enquiries :directory])
+                                                    (get-in next [:enquiries :directory])))
+                     (.replaceState js/history nil "" (layout/href (:layout next))))
                    (when (not= (:layout old) (:layout next))
-                     (when (and (= :online (:status next))
-                                (not= (layout/interests (:layout next)) (layout/interests (:layout old))))
-                       (refresh!))
                      (apply-theme! (get-in next [:layout :theme]))
                      (when-let [l (:layout next)]
                        (save! js/localStorage (str "simmis.layout." (:actor @link)) l)))

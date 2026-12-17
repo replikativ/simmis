@@ -17,7 +17,7 @@
         reopened (-> closed (step [:open pane]) (assoc-in [:enquiries :drafts pane] draft))
         ack #(session/finish-command (:enquiries %) cmd {} false)]
     (is (= state (step state [:close pane])))
-    (is (= (:enquiries state) (:enquiries (step state [:swap]))))
+    (is (= (:enquiries state) (:enquiries (step state [:exchange pane copy]))))
     (is (= {copy {:text "other"} :parent "campaign"} (:drafts (ack state))))
     (is (= "newer" (get-in (ack (assoc-in state [:enquiries :drafts pane :text] "newer"))
                              [:drafts pane :text])))
@@ -25,6 +25,6 @@
       (is (= later (session/finish-command later cmd {} false))))
     (is (= cmd (get-in closed [:enquiries :waiting])))
     (is (= draft (get-in (ack reopened) [:drafts pane])))
-    (let [withdrawn (session/change-layout state layout/reconcile ["team"])]
+    (let [withdrawn (session/change-layout state layout/reconcile [{:id "team"}])]
       (is (= {:parent "campaign"} (get-in withdrawn [:enquiries :drafts])))
       (is (nil? (get-in withdrawn [:enquiries :origin]))))))

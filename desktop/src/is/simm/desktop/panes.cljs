@@ -125,7 +125,9 @@
       :intake (intake state dispatch!)
       (let [scope (or (layout/room perspective) "team")
             k (layout/kind perspective)
-            loaded (get-in state [:loaded scope])]
+            loaded (if-let [path (layout/document perspective)]
+                     (get-in state [:documents path])
+                     (get-in state [:loaded scope]))]
         (if (if (= k :campaigns) (:study state) loaded)
           (team/view (assoc state :workspace loaded :pane perspective) dispatch! k)
           (el/p {:class "tasks-view"} "Loading workspace…"))))

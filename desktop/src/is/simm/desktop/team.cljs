@@ -1,6 +1,7 @@
 (ns is.simm.desktop.team
   "Shared room projections. All writes use the host's operation catalog."
   (:require [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.navigation :as navigation]
             [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
@@ -39,14 +40,17 @@
         (button dispatch! "Reject proposal" (act :rejected) waiting)))))
 
 (defn- memory [{:keys [workspace] :as state} dispatch!]
-  (let [{:keys [page basis pending people]} workspace]
+  (let [{:keys [page basis pending people]} workspace
+        shared? (layout/document (:pane state))]
     (el/div {:class "team-stack"}
-      (el/h2 {} "Memory")
-      (el/h3 {} (str (if (:units workspace) "Consultation checklist" "Research checklist")
+      (el/h2 {} (navigation/label (:names state) (:pane state)))
+      (el/h3 {} (str (if (= "team" (or (:memory workspace) (layout/room (:pane state)))) "Consultation checklist" "Working notes")
                      " · revision " basis))
       (el/p {:class "team-note"} page)
-      (compose state dispatch! :propose)
-      (el/h3 {} (str "Proposed revisions · " (count pending)))
+      (if shared?
+        (el/p {:class "read-only"} "Read only · shared from another room")
+        (compose state dispatch! :propose))
+      (when-not shared? (el/h3 {} (str "Proposed revisions · " (count pending))))
       (mapv (fn [{:keys [command actor text] from :basis}]
               (el/div {:class "team-item" :key command}
                 (el/strong {} (str (people actor) " · from " from (when (not= from basis) " · superseded")))
@@ -55,13 +59,16 @@
             pending))))
 
 (defn- room [{:keys [workspace waiting] :as state} dispatch!]
-  (let [{:keys [chat enabled generation recent people units]} workspace]
+  (let [{:keys [chat enabled generation recent people units]} workspace
+        id (layout/room (:pane state))
+        info (navigation/room-info (:directory state) id)
+        target (some #(when (:default? %) %) (:memories info))]
     (el/div {:class "team-stack"}
-      (el/h2 {} (if units "Team room" "Research studio"))
+      (el/h2 {} (:title info))
       (el/p {} (if units (str "Fictional workspace · " units " assessment units remaining")
                    "Private room · reviewer only"))
       (el/div {:class "intake-actions"}
-        (nav dispatch! "Open checklist" (layout/pane :memory (layout/room (:pane state))))
+        (when target (nav dispatch! "Open checklist" (layout/attachment id target)))
         (when (and units (allowed? state :access))
           (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
                   [:act {:op :access :enabled (not enabled) :basis generation}] waiting)))
@@ -154,33 +161,50 @@
               (el/div {} (button dispatch! "Branch comparison" [:branch command] waiting))))
           (:experiments workspace))))
 
-(defn- context [{:keys [workspace pane]} dispatch!]
+(defn- context [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [{:keys [basis pending people enabled]} workspace
         memory? (= :memory (layout/kind pane))
-        private? (= "studio" (layout/room pane))]
-    (el/details {:class "room-context" :key (layout/route pane)}
-      (el/summary {} (if memory? "Document context" "Room context"))
-      (el/div {:class "team-stack"}
-        (el/span {} (if private? "Research studio · private" "Legal team · shared workspace"))
-        (if memory?
-          (el/span {} (str "Revision " basis " · " (count pending) " open proposals"))
-          (el/span {} (str "Participants · " (str/join ", " (sort (vals people)))
-                           (when-not enabled " · colleague access withdrawn"))))
-        (nav dispatch! (if memory? "Open conversation" "Open Memory")
-             (layout/pane (if memory? :room :memory) (layout/room pane)))))))
+        id (layout/room pane)
+        source (or (:memory workspace) id)]
+    (el/aside {:class "pane-context"}
+      (el/button {:class "context-toggle" :aria-label (if memory? "Document context" "Room context")
+                  :aria-expanded (str (boolean context?))
+                  :on-click #(dispatch! [:layout :context pane])}
+        (if memory? "Document context" "Room context"))
+      (when context?
+        (el/div {:class "context-body"}
+          (el/strong {} (:title (navigation/room-info directory id)))
+          (if memory?
+            (el/div {:class "memory-links"}
+              (el/span {} (str "Revision " basis (when pending (str " · " (count pending) " proposals"))))
+              (nav dispatch! "Open conversation" (layout/pane :room id))
+              (el/strong {} "Linked rooms")
+              (mapv (fn [path]
+                      (nav dispatch! (:room-title path) (layout/pane :room (:room path))))
+                    (filter #(= source (:id %)) (navigation/paths directory))))
+            (el/div {:class "memory-links"}
+              (el/span {} (str "Participants · " (str/join ", " (sort (vals people)))
+                               (when-not enabled " · colleague access withdrawn")))
+              (navigation/links state dispatch!))))))))
 
-(defn view [{:keys [issue waiting working? recovered] :as state} dispatch! perspective]
-  (el/div {:class "team-view tasks-view"}
-    (when (and waiting (not working?))
-      (button dispatch! (if (= :receipt (:op waiting)) "Check interrupted command"
-                            (str "Retry " (name (:op waiting)))) [:act :retry] false))
-    (when recovered
-      (el/p {:role "status"} (if (= :recorded recovered)
-                               "The interrupted command was recorded."
-                               "No receipt found. Review the latest state before submitting.")))
-    (when issue
-      (el/p {:role "alert"} (if waiting "Outcome unknown. Retry to check the original receipt."
-                              (str "Action refused · " (name issue)))))
-    (when (layout/room (:pane state)) (context state dispatch!))
-    ((case perspective :room room :memory memory :inbox inbox :campaigns campaigns :research research)
-     state dispatch!)))
+(defn view [{:keys [issue waiting working? recovered pane context?] :as state} dispatch! perspective]
+  (el/div {:class (str "pane-frame" (when (and context? (layout/room pane)) " context-open"))
+           :on-keydown (fn [event]
+                         (when (and context? (= "Escape" (.-key event)))
+                           (when-let [opener (.querySelector (.-currentTarget event) ".context-toggle")]
+                             (dispatch! [:layout :context pane])
+                             (.focus opener))))}
+    (el/div {:class "team-view tasks-view"}
+      (when (and waiting (not working?))
+        (button dispatch! (if (= :receipt (:op waiting)) "Check interrupted command"
+                              (str "Retry " (name (:op waiting)))) [:act :retry] false))
+      (when recovered
+        (el/p {:role "status"} (if (= :recorded recovered)
+                                 "The interrupted command was recorded."
+                                 "No receipt found. Review the latest state before submitting.")))
+      (when issue
+        (el/p {:role "alert"} (if waiting "Outcome unknown. Retry to check the original receipt."
+                                (str "Action refused · " (name issue)))))
+      ((case perspective :room room :memory memory :inbox inbox :campaigns campaigns :research research)
+       state dispatch!))
+    (when (layout/room pane) (context state dispatch!))))
