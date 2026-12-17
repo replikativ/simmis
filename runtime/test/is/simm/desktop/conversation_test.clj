@@ -45,7 +45,11 @@
             (is (= (mapv str (range 1 51)) (mapv :text (:chat latest))))
             (is (= (-> latest :chat first :id) (:older latest)))
             (is (= ["Project" "0"] (mapv :text (:chat earlier))))
-            (is (nil? (:older earlier))))
+            (is (nil? (:older earlier)))
+            ;; Return to the same next page even after another root arrived.
+            (is (= (-> latest :chat last :id) (:newer earlier)))
+            (is (= (:chat latest) (:chat (invoke! :workspace {:anchor (:newer earlier)}))))
+            (is (= {:author "Example" :text "Project"} (-> latest :chat first :parent))))
           (let [ack (invoke! :post request)
                 request-id (get-in ack [:receipt :message])]
             (is (string? request-id))
@@ -61,6 +65,11 @@
               (is (= 54 (count all)))
               (is (every? #(= thread (:thread %)) all))
               (is (= speaker/label (:author reply)))
+              (is (integer? (:time reply)))
+              (is (some? (parse-uuid (get-in reply [:guide-activity :source-id]))))
+              (is (= {:current? true :model-calls 0 :tool-calls 0}
+                     (dissoc (:guide-activity reply) :source-id)))
+              (is (not-any? :guide-activity (butlast all)))
               (is (= request-id (:reply reply)))
               (is (re-find #"confirm summary" (:text reply)))
               (reset! expected all)))))
@@ -143,4 +152,26 @@
          (is (true? (:guide-enabled (admin :program {}))))
          (is (= @original (colleague :post completed)))
          (is (= 7 (count (:chat (colleague :workspace {})))))))
+      (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))
+
+
+(deftest public-replies-do-not-expose-private-ancestors
+  (let [path (.toFile (java.nio.file.Files/createTempDirectory
+                       "simmis-visibility-" (make-array java.nio.file.attribute.FileAttribute 0)))
+        actor (str (random-uuid))
+        hidden (d/message :manager :_runs "private prompt")
+        response (d/reply (keyword actor) :team "public outcome" hidden)]
+    (try
+      (with-desk path actor
+        (fn [room invoke!]
+          (d/post! room hidden)
+          (d/post! room response)
+          (let [view (invoke! :workspace {})
+                row (first (:chat view))]
+            (is (= "public outcome" (:text row)))
+            (is (nil? (:parent row)))
+            (is (nil? (:reply row)))
+            (is (nil? (:thread row)))
+            (is (not (.contains (pr-str view) (str (:id hidden)))))
+            (is (not (.contains (pr-str view) "private prompt"))))))
       (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))

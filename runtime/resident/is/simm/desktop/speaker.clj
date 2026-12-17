@@ -4,6 +4,7 @@
   (:require [clojure.java.io :as io]
             [dvergr.discourse :as d]
             [dvergr.room.resident :as resident]
+            [dvergr.room.continuation :as continuation]
             [hasch.core :as hasch]))
 
 (def label "Guide · local")
@@ -43,6 +44,18 @@
 (defn- reply-id [control parent]
   (hasch/uuid [::reply (:id control) parent]))
 
+(defn activity
+  "Describe a persisted local step using its actual program identity. Never
+   attribute a historical post to today's bundled source by speaker name."
+  [control {:keys [id from to in-reply-to metadata]}]
+  (let [{kind :kind program :id} (:object metadata)]
+    (when (and (= :guide from) (= :team to) in-reply-to
+               (= id (reply-id control in-reply-to))
+               (= ::local-guide kind) (uuid? program))
+      {:source-id (str program)
+       :current? (= program (continuation/source-id source))
+       :model-calls 0 :tool-calls 0})))
+
 (defn recorded-reply [control parent]
   (when-let [stored (lookup-message control (reply-id control parent))]
     (if (= [:guide :team parent] ((juxt :from :to :in-reply-to) stored))
@@ -59,5 +72,8 @@
         (let [request (subs content (count (re-find prefix content)))
               answer (resident/step! speaker {:id id :content request})]
           (d/post! control
-                   (assoc (d/reply :guide :team answer parent {:role :assistant})
+                   (assoc (d/reply :guide :team answer parent
+                                   {:role :assistant
+                                    :object {:kind ::local-guide
+                                             :id (:source-id (resident/observe speaker))}})
                           :id (reply-id control id)))))))

@@ -18,27 +18,71 @@
 (defn- nav [dispatch! label destination]
   (button dispatch! label [:layout :open destination] false))
 
+(defn- focus-composer! [event]
+  (when-let [box (some-> (.-currentTarget event) (.closest ".conversation") (.querySelector "textarea"))]
+    (.focus box)))
+
 (defn- compose [{:keys [workspace drafts waiting pane]} dispatch! op]
   (let [memory? (= op :propose)
-        {:keys [basis page]} workspace
+        {:keys [basis page agents chat root]} workspace
         draft (or (get drafts pane) (when memory? {:basis basis :text page}))
+        text (or (:text draft) "")
         replying (session/reply-to pane draft)
-        stale? (and memory? (not= basis (:basis draft)))]
+        parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
+        stale? (and memory? (not= basis (:basis draft)))
+        paused? (and (not memory?) (false? (:guide-enabled workspace))
+                     (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text)))
+        disabled? (or waiting paused? (str/blank? text) (and memory? (= page text)))
+        send [:act (cond-> (assoc (select-keys draft [:text :basis]) :op op :room (layout/room pane))
+                     replying (assoc :reply replying)) pane]
+        edit! #(dispatch! [:draft pane (assoc (dissoc draft :dismissed?) :text %)])
+        ;; Only an initial address has routing semantics. Never suggest a
+        ;; recipient for an email address or a mention in ordinary prose.
+        suggestion (when (and (not memory?) (not (:dismissed? draft))
+                              (re-matches #"\s*@[A-Za-z]*" text))
+                     (some (fn [{:keys [handle active]}]
+                             (when (and active (str/starts-with? handle (str/lower-case (str/trim text))))
+                               handle)) agents))
+        complete! #(edit! (str suggestion " "))]
     (el/div {:class (if memory? "team-stack" "team-stack message-composer")}
       (when (:reply draft)
-        (el/button {:class "thread-action" :disabled (boolean waiting) :on-click #(dispatch! [:draft pane (dissoc draft :reply)])}
-          "Replying in thread · cancel"))
+        (el/button {:class "thread-action" :on-click #(dispatch! [:draft pane (dissoc draft :reply)])}
+          (str "Reply to " (or (:author parent) "earlier message") " · cancel")))
+      (when suggestion
+        (el/button {:class "thread-action"
+                    :on-click (fn [e] (focus-composer! e) (complete!))}
+          (str suggestion " · complete with Enter")))
       (el/element :textarea
         {:aria-label (if memory? "Checklist revision" "Team message")
-         :placeholder (cond memory? "Write a revision…" replying "Reply in this thread…" :else "Message the room or try @guide help…") :value (or (:text draft) "")
-         :rows (if memory? 4 2) :maxlength 4000 :disabled (boolean waiting)
-         :on-input #(dispatch! [:draft pane (assoc draft :text (.. % -target -value))])})
+         :placeholder (cond memory? "Write a revision…" replying "Reply in this thread…" :else "Message the room or try @guide help…")
+         :value text :rows (if memory? 4 2) :maxlength 4000
+         ;; The command retains its submitted draft. A newer reply selection
+         ;; or body must stay editable while the acknowledgement is in flight.
+         :disabled (boolean (and waiting memory?))
+         :on-input #(edit! (.. % -target -value))
+         :on-keydown (fn [e]
+                       (when-not (or memory? (.-isComposing e) (= 229 (.-keyCode e)))
+                         (cond
+                           (and suggestion (= "Escape" (.-key e)))
+                           (do (.stopPropagation e)
+                               (dispatch! [:draft pane (assoc draft :dismissed? true)]))
+                           (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
+                           (do (.preventDefault e)
+                               (when-not (.-repeat e)
+                                 (cond
+                                   suggestion (complete!)
+                                   (not disabled?) (dispatch! send)))))))})
       (if stale?
         (button dispatch! "Checklist changed · reload latest" [:draft pane nil] waiting)
-        (button dispatch! (if memory? "Propose revision" "Post message")
-                [:act (cond-> (assoc draft :op op :room (layout/room pane))
-                        replying (assoc :reply replying)) pane]
-                (or waiting (str/blank? (:text draft)) (and memory? (= page (:text draft)))))))))
+        (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
+          (when (and (not memory?) (:guide-enabled workspace) (empty? text))
+            (el/button {:class "thread-action" :title "Address the local Guide"
+                        :on-click (fn [e] (focus-composer! e) (edit! "@guide "))}
+              "@guide"))
+          (when-not memory?
+            (el/element :small {:style {:color "var(--mono-text-secondary)"}}
+              (if paused? "Guide is paused. Remove @guide to post to the room." "Enter to send · Shift+Enter for a new line")))
+          (button dispatch! (if memory? "Propose revision" "Post message") send disabled?))))))
 
 (defn- review [{:keys [waiting] :as state} dispatch! id stale?]
   (when (allowed? state :resolve)
@@ -84,6 +128,27 @@
                        :propose "proposed a revision"))))
             (reverse recent)))))
 
+(defn- timestamp [ms]
+  (when ms
+    (let [at (js/Date. ms)]
+      (el/element :time {:dateTime (.toISOString at) :title (.toLocaleString at)
+                         :style {:margin-left "8px" :font-size "12px" :color "var(--mono-text-secondary)"}}
+        (.toLocaleTimeString at js/undefined #js {:hour "2-digit" :minute "2-digit"})))))
+
+(defn- guide-activity [{:keys [pane context?] :as state} dispatch!
+                       {:keys [source-id current? model-calls tool-calls]}]
+  (el/details {:class "room-source"}
+    (el/summary {} "Guide activity")
+    (el/p {} (str "Local SCI · " model-calls " model calls · " tool-calls " tool calls"))
+    (el/p {} "Input was the addressed message only.")
+    (el/code {} (str "Program " source-id))
+    (when (and current? (allowed? state :program))
+      (el/button {:class "thread-action"
+                  :on-click (fn [_]
+                              (when-not context? (dispatch! [:layout :context pane]))
+                              (dispatch! [:source pane {:op :program}]))}
+        "Inspect program"))))
+
 (defn- room [{:keys [workspace waiting pane window drafts] :as state} dispatch!]
   (let [{:keys [chat enabled generation units]} workspace
         id (layout/room (:pane state))
@@ -98,7 +163,7 @@
         (el/div {}
           (el/h2 {} (:title info))
           (el/span {} (if units (str "Shared · " units " assessment units remaining")
-                          "Private · Only you")))
+                          "Private room")))
         (el/div {:class "conversation-tools"}
           (when target (nav dispatch! (if (:files-only? target) "Open Memory" "Open checklist") (layout/attachment id target)))
           (when (and units (allowed? state :access))
@@ -109,40 +174,49 @@
           (el/span {} (if (:guide-enabled workspace) "Guide · local · no model cost" "Guide paused"))
           (when (:older workspace)
             (el/button {:class "thread-action" :on-click #(show! {:before (:older workspace)})} "Earlier messages"))
+          (when (:newer workspace)
+            (el/button {:class "thread-action" :on-click #(show! {:anchor (:newer workspace)})} "Newer messages"))
           (when (seq window)
             (el/button {:class "thread-action" :on-click #(if (layout/thread pane)
                                                             (dispatch! [:layout :open (layout/base pane)])
                                                             (show! {}))} "Latest in room")))
-        (when root
-          (el/div {:class "thread-root"}
-            (el/strong {} (str "Thread · " (:author root)))
-            (el/p {} (:text root))
-            (library/citation info (:text root) dispatch!)
-            (when (or (:before window) (:anchor window)) (el/button {:on-click #(show! {})} "Latest replies"))))
         (if (or root (seq chat))
           (el/div {:class "conversation-log"}
-            (mapv (fn [{:keys [author text id thread reply]}]
+            (mapv (fn [{:keys [author text id thread reply time parent] evidence :guide-activity}]
                     (el/div {:key id :class (str "message-row" (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :aria-hidden "true"}
                         (some-> author first str/upper-case))
                       (el/div {}
                         (el/strong {} author)
+                        (timestamp time)
                         (when reply
-                          (let [parent (visible reply)]
+                          (let [parent (or parent (visible reply))]
                             (el/button {:class "parent-preview" :title "Go to parent message"
                                         :on-click #(show! {:anchor reply})}
-                              (if parent (str "↳ " (:author parent) " · " (subs (:text parent) 0 (min 96 (count (:text parent)))))
+                              (if parent (str "↳ " (:author parent) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
                                   "↳ Show parent"))))
                         (el/p {:style {:white-space "pre-wrap"}} text)
                         (library/citation info text dispatch!)
-                        (el/button {:class "thread-action" :disabled (boolean waiting) :on-click #(dispatch! [:draft pane (assoc (get drafts pane) :reply id)])} "Reply")
-                        (el/button {:class "thread-action" :on-click #(dispatch! [:layout :visit (layout/address pane {:thread thread})])}
-                          (if reply "View thread" "Open thread")))))
+                        (when evidence (guide-activity state dispatch! evidence))
+                        (el/button {:class "thread-action"
+                                    :on-click (fn [e]
+                                                (focus-composer! e)
+                                                (dispatch! [:draft pane (assoc (get drafts pane) :reply id)]))}
+                          "Reply")
+                        (when (and thread (not root))
+                          (el/button {:class "thread-action" :on-click #(dispatch! [:layout :visit (layout/address pane {:thread thread})])}
+                            (if reply "View thread" "Open thread"))))))
                   chat))
           (el/div {:class "conversation-empty"}
             (el/strong {} (if units "Start a conversation" "Start a private discussion"))
             (el/p {} (if target (str "Default memory · " (:title target))
-                         "Choose a default memory in Room context.")))))
+                         "Choose a default memory in Room context."))))
+        (when root
+          (el/div {:class "thread-root"}
+            (el/strong {} (str "Thread · " (:author root)))
+            (el/p {} (:text root))
+            (library/citation info (:text root) dispatch!)
+            (when (or (:before window) (:anchor window)) (el/button {:on-click #(show! {})} "Latest replies")))))
       (if (and (layout/thread pane) (not root))
         (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading thread…"))
         (compose state dispatch! :post)))))
