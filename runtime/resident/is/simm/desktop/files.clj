@@ -188,6 +188,11 @@
       (some #(= "ref" (:type %)) (:fields shape))
       (assoc :candidates (vec (take 100 (remove forms/schema-path? (keys entries))))))))
 
+(defn link-targets [links]
+  (into #{} (mapcat (fn [link]
+                      (let [p (first (str/split link #"#" 2))]
+                        [p (str p ".md")]))) links))
+
 (defn browse
   "Project a listing, a document or a Memory overview from one snapshot.
    A focused read returns metadata only for the document's wiki targets."
@@ -203,9 +208,7 @@
             result (cond
                      (or folder search) (listing tree cmd)
                      path (let [doc (enrich snapshot (document snapshot cmd) cmd)
-                                targets (into #{} (mapcat (fn [link]
-                                                            (let [p (first (str/split link #"#" 2))]
-                                                              [p (str p ".md")]))) (:links doc))]
+                                targets (link-targets (:links doc))]
                             (cond-> (assoc (merge (history snapshot) tree)
                                            :document doc :backlinks (backlinks snapshot (:revision tree) path))
                               focused (update :files #(filterv (comp targets :path) %))))

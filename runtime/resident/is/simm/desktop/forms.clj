@@ -16,7 +16,7 @@
     (.configure JsonParser$Feature/STRICT_DUPLICATE_DETECTION true)
     (.configure DeserializationFeature/FAIL_ON_TRAILING_TOKENS true)))
 
-(defn- parse-json [body]
+(defn parse-json [body]
   (check body :invalid)
   (try (json/read-value body mapper)
        (catch Exception _ (check false :invalid))))

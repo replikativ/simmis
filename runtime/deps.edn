@@ -1,6 +1,6 @@
 {:paths ["src" "resident"]
  :deps {is.simm/starter {:local/root "../starter"}
-        org.replikativ/dvergr {:mvn/version "0.2.397"}
+        org.replikativ/dvergr {:mvn/version "0.2.397" :exclusions [org.replikativ/katzen]}
         org.replikativ/katzen {:git/url "https://github.com/replikativ/katzen.git"
                               :git/sha "db593cc9c7f09d2ce4c26f038c4844a2b52c9c98"}}
  :aliases {:local-katzen {:override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}
