@@ -73,8 +73,7 @@
                    ;; Drop draft text on expiry. Reconcile an opaque ID only.
                    (when-let [cmd (get-in @state [:enquiries :waiting])]
                      (save! js/sessionStorage (str "simmis.team." actor)
-                            (if-let [id (:command cmd)] (assoc (select-keys cmd [:room]) :op :receipt :command id
-                                                                :room (if (#{:create-room :link-memory} (:op cmd)) "studio" (get cmd :room "team"))) cmd))))
+                            (session/interrupted cmd))))
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
                  (reset! state {}))
@@ -88,7 +87,7 @@
                         (clear!)
                         (when resume? (.reload js/location)))))]
     (letfn [(refresh! []
-              ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (layout/interests (:layout @state)) {})
+              ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (session/interests @state) {})
                (fn [result]
                  (cond
                    (= :changed (:error result)) :resync
@@ -98,12 +97,13 @@
                    (q/gap? (:enquiries @state) result) :resync
                    :else (swap! state #(-> % (assoc :status :online :notice nil)
                                            (update :enquiries q/project result)
-                                           (session/change-layout layout/reconcile (:directory result))
+                                           (session/change-layout layout/reconcile (:directory result) (:owned result))
                                            (update :enquiries merge {:study nil :version nil
-                                                                     :names (if (= (:directory result) (get-in % [:enquiries :directory]))
+                                                                     :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
+                                                                                 (= (:owned result) (get-in % [:enquiries :owned])))
                                                                               (get-in % [:enquiries :names])
-                                                                              (nav/labels (:directory result)))}
-                                                   (select-keys result [:actions :loaded :rooms :directory :documents :version :study]))))))))
+                                                                              (nav/labels (:directory result) (:owned result)))}
+                                                   (select-keys result [:actions :loaded :rooms :directory :owned :browsers :pages :documents :version :study]))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
@@ -143,7 +143,7 @@
                       (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane :issue nil :recovered nil)
                       ((:send! transport) token cmd
                        (fn [{:keys [error] :as reply}]
-                         (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused} error)))]
+                         (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused :limit :missing} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (swap! state update :enquiries session/finish-command cmd reply unknown?)
                            (refresh!)))))))))
@@ -168,6 +168,26 @@
                 :filter (swap! state assoc :filter x)
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
                 :act (act! x y)
+                :cite (let [draft (get-in @state [:enquiries :drafts x])
+                            text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]
+                        (if (> (count text) 4000)
+                          (swap! state assoc-in [:enquiries :issue] :limit)
+                          (do (dispatch! [:draft x (assoc draft :text text)])
+                              (dispatch! [:window x {}])
+                              (dispatch! [:layout :open x]))))
+                :follow (let [editor (get-in @state [:enquiries :editors x])]
+                          (if (or (:draft editor) (:form-draft editor))
+                            (swap! state assoc-in [:enquiries :issue] :unsaved-draft)
+                            (do (dispatch! [:editor x y])
+                                (dispatch! [:layout :open x]))))
+                :window (swap! state assoc-in [:enquiries :windows x] y)
+                :editor (swap! state assoc-in [:enquiries :editors x] y)
+                :source (let [request (merge {:op :source :room (layout/room x)} y)]
+                          (swap! state assoc-in [:enquiries :sources x] request)
+                          ((:send! transport) (:token @link) request
+                           (fn [result]
+                             (when (= request (get-in @state [:enquiries :sources x]))
+                               (swap! state assoc-in [:enquiries :sources x] result)))))
                 :draft (swap! state assoc-in [:enquiries :drafts x] y)
                 :change (swap! state assoc-in [:enquiries :draft x] y)
                 :edit (swap! state update :enquiries q/edit x)
@@ -180,7 +200,7 @@
                                      (session/change-layout s
                                        (fn [l]
                                          (if-let [directory (get-in s [:enquiries :directory])]
-                                           (layout/reconcile (from-location l) directory)
+                                           (layout/reconcile (from-location l) directory (get-in s [:enquiries :owned]))
                                            (from-location l))))))
                             (.replaceState js/history nil "" (layout/href (:layout @state)))))]
       (add-watch state ::project
@@ -188,7 +208,7 @@
                    (when (and (= :online (:status next))
                               (or (and (nil? (get-in old [:enquiries :directory]))
                                        (seq (layout/showing (:layout next))))
-                                  (not= (layout/interests (:layout next)) (layout/interests (:layout old)))))
+                                  (not= (session/interests next) (session/interests old))))
                      (refresh!))
                    (when (and (:layout next) (not= (get-in old [:enquiries :directory])
                                                     (get-in next [:enquiries :directory])))

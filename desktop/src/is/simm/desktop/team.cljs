@@ -1,6 +1,7 @@
 (ns is.simm.desktop.team
   "Shared room projections. All writes use the host's operation catalog."
   (:require [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.library :as library]
             [is.simm.desktop.separator :as separator]
             [is.simm.desktop.navigation :as navigation]
             [clojure.string :as str]
@@ -22,9 +23,12 @@
         draft (or (get drafts pane) (when memory? {:basis basis :text page}))
         stale? (and memory? (not= basis (:basis draft)))]
     (el/div {:class (if memory? "team-stack" "team-stack message-composer")}
+      (when (:reply draft)
+        (el/button {:class "thread-action" :disabled (boolean waiting) :on-click #(dispatch! [:draft pane (dissoc draft :reply)])}
+          "Replying in thread · cancel"))
       (el/element :textarea
         {:aria-label (if memory? "Checklist revision" "Team message")
-         :placeholder (if memory? "Write a revision…" "Write a message…") :value (or (:text draft) "")
+         :placeholder (if memory? "Write a revision…" "Message the room or try @guide help…") :value (or (:text draft) "")
          :rows (if memory? 4 2) :maxlength 4000 :disabled (boolean waiting)
          :on-input #(dispatch! [:draft pane (assoc draft :text (.. % -target -value))])})
       (if stale?
@@ -45,6 +49,9 @@
         shared? (layout/document (:pane state))]
     (el/div {:class "team-stack"}
       (el/h2 {} (navigation/label (:names state) (:pane state)))
+      (library/view state dispatch!)
+      (when-not (:files-only? workspace)
+        (el/div {:class "team-stack"}
       (el/h3 {} (str (if (= "team" (or (:memory workspace) (layout/room (:pane state)))) "Consultation checklist" "Working notes")
                      " · revision " basis))
       (el/p {:class "team-note"} page)
@@ -57,7 +64,7 @@
                 (el/strong {} (str (people actor) " · from " from (when (not= from basis) " · superseded")))
                 (el/p {:class "team-note"} text)
                 (review state dispatch! command (not= from basis))))
-            pending))))
+            pending))))))
 
 (defn- activity [{:keys [recent people]}]
   (when (seq recent)
@@ -67,16 +74,18 @@
               (el/p {:key (str position)}
                 (str (people actor) " · "
                      (case op
+                       :set-guide (if enabled "enabled Guide" "paused Guide")
                        :resolve (name decision)
                        :access (if enabled "restored access" "withdrew access")
                        :experiment "saved a campaign"
                        :propose "proposed a revision"))))
             (reverse recent)))))
 
-(defn- room [{:keys [workspace waiting] :as state} dispatch!]
+(defn- room [{:keys [workspace waiting pane window drafts] :as state} dispatch!]
   (let [{:keys [chat enabled generation units chat-limit]} workspace
         id (layout/room (:pane state))
         info (navigation/room-info (:directory state) id)
+        show! #(dispatch! [:window pane %])
         target (some #(when (:default? %) %) (:memories info))]
     (el/div {:class "conversation"}
       (el/div {:class "conversation-heading"}
@@ -85,19 +94,31 @@
           (el/span {} (if units (str "Shared · " units " assessment units remaining")
                           "Private · Only you")))
         (el/div {:class "conversation-tools"}
-          (when target (nav dispatch! "Open checklist" (layout/attachment id target)))
+          (when target (nav dispatch! (if (:files-only? target) "Open Memory" "Open checklist") (layout/attachment id target)))
           (when (and units (allowed? state :access))
             (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
                     [:act {:op :access :enabled (not enabled) :basis generation}] waiting))))
       (el/div {:class "conversation-scroll" :aria-label "Room messages" :role "log"}
+        (el/div {:class "file-toolbar"}
+          (el/span {} (if (:guide-enabled workspace) "Guide · local · no model cost" "Guide paused"))
+          (when (:older workspace)
+            (el/button {:class "thread-action" :on-click #(show! (assoc window :before (:older workspace)))} "Earlier messages"))
+          (when (seq window)
+            (el/button {:class "thread-action" :on-click #(show! {})} "Latest in room")))
         (if (seq chat)
           (el/div {:class "conversation-log"}
-            (when (= (count chat) chat-limit) (el/span {} (str "Latest " chat-limit " messages")))
-            (mapv (fn [{:keys [author text id]}]
+            (when (:thread window) (el/strong {} "Thread"))
+            (mapv (fn [{:keys [author text id thread reply]}]
                     (el/div {:key id :class "message-row"}
                       (el/span {:class "message-avatar" :aria-hidden "true"}
                         (some-> author first str/upper-case))
-                      (el/div {} (el/strong {} author) (el/p {} text))))
+                      (el/div {}
+                        (el/strong {} author)
+                        (el/p {:style {:white-space "pre-wrap"}} text)
+                        (library/citation info text dispatch!)
+                        (el/button {:class "thread-action" :disabled (boolean waiting) :on-click #(dispatch! [:draft pane (assoc (get drafts pane) :reply id)])} "Reply")
+                        (el/button {:class "thread-action" :on-click #(show! {:thread thread})}
+                          (if reply "View thread" "Open thread")))))
                   chat))
           (el/div {:class "conversation-empty"}
             (el/strong {} (if units "Start a conversation" "Start a private discussion"))
@@ -196,8 +217,8 @@
           (el/strong {} (:title (navigation/room-info directory id)))
           (if memory?
             (el/div {:class "memory-links"}
-              (el/span {} (str "Revision " basis (when pending (str " · " (count pending) " proposals"))))
-              (nav dispatch! "Open conversation" (layout/pane :room id))
+              (when basis (el/span {} (str "Revision " basis (when pending (str " · " (count pending) " proposals")))))
+              (when-not (= id "owned") (nav dispatch! "Open conversation" (layout/pane :room id)))
               (el/strong {} "Linked rooms")
               (mapv (fn [path]
                       (nav dispatch! (:room-title path) (layout/pane :room (:room path))))
@@ -205,6 +226,25 @@
             (el/div {:class "memory-links"}
               (el/span {} (str "Participants · " (str/join ", " (sort (vals people)))
                                (when-not enabled " · colleague access withdrawn")))
+              (el/strong {} (:speaker workspace))
+              (el/span {} "Address @guide intake or @guide research. Only the addressed message is read.")
+              (when (allowed? state :set-guide)
+                (let [enabled (:guide-enabled workspace)]
+                  (el/div {:class "file-toolbar"}
+                    (button dispatch! (if enabled "Pause Guide" "Enable Guide")
+                            [:act {:op :set-guide :room id :enabled (not enabled) :basis (:guide-version workspace)}]
+                            (:waiting state))
+                    (button dispatch! "Inspect Guide" [:source pane {:op :program}] false))))
+              (when-let [{:keys [revision files commit]} (:source workspace)]
+                (el/details {:class "room-source"}
+                  (el/summary {} (str "Room source · " (count files) " files"))
+                  (el/p {} (str "Imported starter · " commit " · inert"))
+                  (mapv (fn [path]
+                          (el/button {:key path :on-click #(dispatch! [:source pane {:path path :revision revision}])}
+                                     path)) files)))
+              (when-let [selected (:source-file state)]
+                    (el/div {:class "room-source"} (el/strong {} (or (:name selected) (:path selected)))
+                      (el/pre {} (or (:text selected) (:source selected) (when (:error selected) "Source unavailable") "Loading…"))))
               (navigation/links state dispatch!)
               (activity workspace))))))))
 
@@ -217,7 +257,7 @@
                              (.focus opener))))}
     (el/div {:class "team-view tasks-view"}
       (when (and waiting (not working?))
-        (button dispatch! (if (= :receipt (:op waiting)) "Check interrupted command"
+        (button dispatch! (if (#{:recover :receipt :file-receipt} (:op waiting)) "Check interrupted command"
                               (str "Retry " (name (:op waiting)))) [:act :retry] false))
       (when recovered
         (el/p {:role "status"} (if (= :recorded recovered)

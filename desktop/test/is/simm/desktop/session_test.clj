@@ -40,3 +40,30 @@
     (is (identical? (last before) (last after)))
     (is (nil? (session/render-items after {})))
     (is (= 1 (count (session/render-items after (update s :layout layout/step [:join])))))))
+
+(deftest drafts-and-reads-stay-with-their-origin
+  (let [room (layout/pane :room "studio")
+        copy (assoc room 2 1)
+        cmd {:command "same" :text "OK" :reply "first" :op :post}
+        later {:text "OK" :reply "second"}
+        state {:layout (reduce layout/step (layout/initial) [[:open room] [:duplicate room]])
+               :enquiries {:windows {room {:thread "first"}} :waiting cmd :origin room :drafts {room later}}}]
+    (is (= later (get-in (session/finish-command (:enquiries state) cmd {} false) [:drafts room])))
+    (is (= {(layout/route room) {:room "studio" :thread "first"}} (:windows (session/interests state))))
+    (is (nil? (get-in (session/change-layout state layout/step [:close room]) [:enquiries :windows room])))
+    (is (not= (layout/route room) (layout/route copy)))
+    (is (= {:op :recover :room "team" :command "same"} (session/interrupted cmd)))
+    (is (= {:op :file-receipt :memory "m" :generation 2 :command "same"}
+           (session/interrupted (assoc cmd :op :save-file :memory "m" :generation 2))))))
+
+(deftest stale-file-response-is-never-editable
+  (let [memory {:id "m" :generation 1}
+        pane (layout/attachment "owned" memory)
+        state {:status :online :layout (layout/step (layout/initial) [:open pane])
+               :enquiries {:owned [memory] :browsers {(layout/route pane)
+                                                      {:request {:memory "m" :generation 1 :path "Old.md"}
+                                                       :data {:document {:text "old"}}}}}}
+        displayed #(get-in (session/render-items nil %) [0 :data :files :document :text])]
+    (is (nil? (displayed state)))
+    (is (= "old" (displayed (assoc-in state [:enquiries :editors pane] {:path "Old.md"}))))
+    (is (nil? (displayed (assoc-in state [:enquiries :editors pane] {:path "Old.md" :revision "elsewhere"}))))))

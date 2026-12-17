@@ -20,6 +20,109 @@ function mcp(calls, reviewer = false) {
   return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
 }
 
+async function collaboration(page, restored) {
+  const uuid = require('node:crypto').randomUUID;
+  const call = (name,args={}) => mcp([[name,args]],true)[0];
+  const click = name => page.getByRole('button',{name,exact:true}).first().click();
+  const link = name => page.getByRole('link',{name,exact:true});
+  const ready = name => page.getByRole('button',{name,exact:true}).first().waitFor();
+  const title = 'Practice files';
+  if (!restored) {
+    await page.getByText('+ New Memory',{exact:true}).click();
+    await page.getByLabel('Memory name').fill(title);
+    await page.getByLabel('Parent Memory').selectOption('studio');
+    await click('Create Memory');
+  }
+  await link(title).click();
+  const {id, generation, parent} = call('rooms').owned.find(m => m.title === title);
+  const ref = {memory:id,generation};
+  assert.equal(parent,'studio');
+  assert.equal(mcp([['files',ref]])[0].error,'denied');
+  if (restored) {
+    const {files} = call('files',ref);
+    const record = files.find(f => f.path.startsWith('Records/'));
+    assert.equal(call('files',{...ref,path:record.path}).document.form.values.client,'Priya Example');
+    await page.getByRole('button',{name:'Welcome.md'}).click();
+    await page.getByText('Review [[Notes]]',{exact:true}).waitFor();
+    assert.equal(call('workspace',{room:'studio'}).chat.filter(m=>m.text.includes('Research plan')).length,1);
+    console.log('Recovered standalone files, typed record and Guide turn');
+    return;
+  }
+  const first = {command:uuid(),basis:'empty',path:'Notes.md',text:'Call back tomorrow.',...ref};
+  const put = call('save-file',first);
+  assert.ok(put.receipt, JSON.stringify(put));
+  assert.deepEqual(put,call('save-file',first));
+  assert.deepEqual(call('files',{...ref,'if-head':put.receipt.revision}),{'unchanged?':true});
+  await ready('Notes.md');
+  await click('New file');
+  await page.getByLabel('File path').fill('Procedures/Welcome.md');
+  await page.getByLabel('Markdown source').fill('Review [[Notes]]');
+  await click('Save file');
+  await page.getByText('Review [[Notes]]',{exact:true}).waitFor();
+  await click('Notes');
+  await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  await page.getByText('Revision history',{exact:true}).click();
+  await page.getByRole('button',{name:new RegExp(put.receipt.revision.slice(0,7))}).click();
+  await page.getByText('Historical revision',{exact:true}).waitFor();
+  await click('Notes.md');
+  await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
+  await click('Return to latest');
+  await click('New form template');
+  await click('Save file');
+  await page.getByLabel('Client').fill('Priya Example');
+  await page.getByLabel('Stage').selectOption('In review');
+  await click('Create record');
+  await ready('Save record');
+  assert.equal(await page.getByLabel('Client').inputValue(),'Priya Example');
+  const attach = mode => call('link-memory',{command:uuid(),memory:id,destination:'studio',
+      mode,basis:call('rooms').version});
+  assert.ok(attach('attach').receipt);
+  const path = call('rooms').directory.find(r=>r.id==='studio').memories.find(m=>m.id===id);
+  const via = {room:'studio', memory:id, generation:path.generation};
+  assert.equal(call('save-file',{...first,...via,command:uuid()}).error,'denied');
+  await link(title+' · Research studio').click();
+  await ready('Notes.md');
+  assert.equal(await page.getByRole('button',{name:'New file',exact:true}).count(),0);
+  await click('Notes.md');
+  await click('Discuss revision');
+  assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
+  await click('Post message');
+  await click('Open revision · Notes.md');
+  await page.getByText('Historical revision',{exact:true}).waitFor();
+  assert.ok(attach('detach').receipt);
+  await link(title+' · Research studio').waitFor({state:'detached'});
+  assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
+  assert.equal(call('files',ref).files.length,4);
+  console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
+  await link('Research studio').click();
+  const context = page.getByRole('button',{name:'Room context',exact:true}).first();
+  if ((await context.getAttribute('aria-expanded')) !== 'true') await context.click();
+  await click('Inspect Guide');
+  await page.locator('.room-source pre').filter({hasText:'room/commit'}).waitFor();
+  const source = call('source',{room:'studio'});
+  assert.ok(source.files.includes('user.clj'));
+  await page.getByText(/Room source ·/).click();
+  await click('user.clj');
+  await page.locator('.room-source pre').filter({hasText:call('source',{room:'studio',path:'user.clj',revision:source.revision}).text.slice(0,20)}).waitFor();
+  await click('Pause Guide');
+  await ready('Enable Guide');
+  assert.equal(call('post',{room:'studio',command:uuid(),text:'@guide help'}).error,'paused');
+  await click('Enable Guide');
+  await ready('Pause Guide');
+  await context.click();
+  await page.getByLabel('Team message').fill('@guide research callback delays');
+  await click('Post message');
+  await page.getByText(/Research plan — callback delays/).first().waitFor();
+  await click('Duplicate Research studio');
+  await page.getByRole('button',{name:'View thread'}).first().click();
+  await ready('Latest in room');
+  assert.equal(await page.getByRole('button',{name:'Latest in room'}).count(),1);
+  await click('Latest in room');
+  await click('Join columns');
+  console.log('Room source, inspected SCI Guide, pause, research and independent thread panes passed');
+}
+
 async function sharedMemory(page, restored) {
   const link = name => page.getByRole('link', {name,exact:true});
   const click = name => page.getByRole('button', {name,exact:true}).first().click();
@@ -358,6 +461,7 @@ async function team(context, page, button, restored) {
     await status('Approved for follow-up');
     await team(context, page, button, process.argv.includes('--restore'));
     await sharedMemory(page, process.argv.includes('--restore'));
+    await collaboration(page, process.argv.includes('--restore'));
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

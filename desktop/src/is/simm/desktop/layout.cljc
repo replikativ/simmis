@@ -44,7 +44,7 @@
                                   (into [] (comp (filter allowed?) (remove #(index-of out %)) (distinct)) tabs))]
                          (cond-> out
                            (seq ks) (conj {:tabs ks :selected (or (some #{selected} ks) (first ks))
-                                               :height (if (integer? height) (min 65 (max 20 height)) 36)}))))
+                                           :height (if (integer? height) (min 65 (max 20 height)) 36)}))))
                      [] (filter map? original))
         open (set (mapcat :tabs cols))
         keep-open #(if (set? %) (into #{} (filter open) %) #{})
@@ -60,11 +60,13 @@
            :theme (if (contains? themes theme) theme :system))))
 
 (defn restore [layout] (normalize layout known))
-(defn reconcile [layout directory]
-  (let [destinations (set (mapcat (fn [{:keys [id memories]}]
-                                    (cons (pane :room id) (map #(attachment id %) memories))) directory))]
-    (normalize layout #(or (some #{%} perspectives)
-                           (and (room %) (destinations (assoc % 2 0)))))))
+(defn reconcile
+  ([layout directory] (reconcile layout directory []))
+  ([layout directory owned]
+   (let [destinations (into (set (map #(attachment "owned" %) owned)) (mapcat (fn [{:keys [id memories]}]
+                                                                                (cons (pane :room id) (map #(attachment id %) memories))) directory))]
+     (normalize layout #(or (some #{%} perspectives)
+                            (and (room %) (destinations (assoc % 2 0))))))))
 
 (defn- toggle [s k] ((if (contains? s k) disj conj) s k))
 (defn- remove-tab [column k]

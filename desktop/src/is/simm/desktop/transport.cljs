@@ -17,6 +17,18 @@
         (.catch (fn [_] {:error :unavailable}))
         (.finally #(js/clearTimeout timer)))))
 
+(defn- reuse-files [previous result]
+  ;; Only within this subscription. The server checks the actor and attachment
+  ;; generation before each unchanged response. A denial drops the old data.
+  (if-not (:browsers result) result
+          (update result :browsers
+                  (fn [entries]
+                    (into {} (for [[pane entry] entries
+                                   :let [old (get previous pane)]]
+                               [pane (if (and (get-in entry [:data :unchanged?])
+                                              (= (:request old) (:request entry)))
+                                       old entry)]))))))
+
 (defn open! [on-expired!]
   (let [requests (atom {})
         timer (atom nil)
@@ -37,20 +49,25 @@
                            (if (and token (= :signed-out (:error response)))
                              (do (clear!) (on-expired!))
                              (reply! response)))))))
-            (observe! [token interest subscription apply!]
+            (observe! [token interest subscription apply! previous]
               (js/clearTimeout @timer)
               (let [epoch (swap! generation inc)]
                 (request! token "/observe" (merge interest subscription)
-                        (fn [{:keys [error cursor] :as result}]
+                          (fn [{:keys [error cursor] :as result}]
                           ;; Roster reconciliation can subscribe again during apply!.
-                          (let [status (apply! result)]
-                            (when (= epoch @generation)
-                              (cond
-                                (= :resync status) (observe! token interest {} apply!)
-                                (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token interest {} apply!) 2000))
-                                :else (observe! token interest {:cursor cursor :after (:position result)} apply!))))))))]
+                            (let [result (reuse-files previous result)
+                                  status (apply! result)
+                                  heads (into {} (for [[pane entry] (:browsers result)
+                                                       :let [head (get-in entry [:data :head])]
+                                                       :when head] [pane head]))]
+                              (when (= epoch @generation)
+                                (cond
+                                  (= :resync status) (observe! token interest {} apply! nil)
+                                  (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token interest {} apply! nil) 2000))
+                                  :else (observe! token interest {:cursor cursor :after (:position result) :heads heads}
+                                                  apply! (:browsers result)))))))))]
       {:stop! clear!
        :login! (fn [credentials reply!] (request! nil "/login" credentials reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
-       :subscribe! (fn [token interest apply!] (observe! token interest {} apply!))
+       :subscribe! (fn [token interest apply!] (observe! token interest {} apply! nil))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

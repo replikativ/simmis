@@ -14,8 +14,21 @@
                       (fn [q]
                         (cond-> q
                           (:drafts q) (update :drafts dissoc pane)
+                          (:editors q) (update :editors dissoc pane)
+                          (:sources q) (update :sources dissoc pane)
+                          (:windows q) (update :windows dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
             (assoc state :layout next-layout) removed)))
+
+(defn interrupted [{:keys [op command room] :as cmd}]
+  ;; After sign-out retain only a locator. Recovery must be explicitly requested.
+  (cond
+    (nil? command) cmd
+    (#{:save-file :file-receipt} op)
+    (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)
+    :else {:op (if (#{:create-room :post :recover} op) :recover :receipt)
+           :room (if (#{:create-room :create-memory :link-memory} op) "studio" (or room "team"))
+           :command command}))
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
@@ -26,23 +39,60 @@
       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
       (not unknown?) (dissoc :waiting :origin)
       (and (nil? error) (= :experiment (:op cmd))) (update :drafts dissoc :parent)
-      (and (nil? error) origin (= (:text cmd) (get-in drafts [origin :text])))
+      (and (nil? error) origin (= :save-file (:op cmd))
+           (or (get-in q [:editors origin :form-draft])
+               (nil? (get-in q [:editors origin :draft]))
+               (= (:text cmd) (get-in q [:editors origin :draft :text]))))
+      (assoc-in [:editors origin] {:path (:path cmd)})
+      (and (nil? error) origin (not= :save-file (:op cmd)) (= (:text cmd) (get-in drafts [origin :text]))
+           (= (:reply cmd) (get-in drafts [origin :reply])))
       (update :drafts dissoc origin))))
+
+(defn file-request [directory pane]
+  (let [room (panes/room pane)
+        [_ memory generation] (panes/document pane)
+        native (when-not memory (some #(when (= room (:id %)) (first (filter :native? (:memories %)))) directory))]
+    (when (and (= :memory (panes/kind pane)) (or memory native))
+      (cond-> {:memory (or memory (:id native)) :generation (or generation (:generation native))}
+        (not= room "owned") (assoc :room room)))))
+
+(defn interests [{:keys [layout enquiries]}]
+  (let [{:keys [directory editors windows]} enquiries
+        basic (panes/interests layout)]
+    (assoc basic
+           :windows (into {} (for [pane (panes/showing layout)
+                                   :let [window (get windows pane)] :when (seq window)]
+                               [(panes/route pane) (assoc window :room (panes/room pane))]))
+           :browsers (into {} (for [pane (panes/showing layout)
+                                    :let [base (file-request directory pane)] :when base]
+                                [(panes/route pane) (merge base (select-keys (get editors pane) [:path :revision]))])))))
 
 (defn- pane-data [q pane]
   (let [kind (panes/kind pane)
         room (or (panes/room pane) "team")
-        path (panes/document pane)]
+        path (panes/document pane)
+        editor (get-in q [:editors pane])
+        window (get-in q [:windows pane])
+        result (get-in q [:browsers (panes/route pane)])]
     (case kind
       :intake (select-keys q [:actions :cases :editing :draft :pending :sending? :error])
       :history (select-keys q [:cases :position :pending])
       (cond-> (select-keys q [:actions :waiting :working? :issue :recovered])
-        (panes/room pane) (merge (select-keys q [:names :directory :version])
-                                 {:drafts (select-keys (:drafts q) [pane])})
+        (panes/room pane) (merge (select-keys q [:names :directory :owned :version])
+                                 {:drafts (select-keys (:drafts q) [pane])
+                                  :window window
+                                  :source-file (get-in q [:sources pane])
+                                  :editor editor
+                                  :files (when (= (:request result) (merge (file-request (:directory q) pane)
+                                                                           (select-keys editor [:path :revision])))
+                                           (:data result))})
         (= :inbox kind) (merge (select-keys q [:cases :pending]))
         (= :campaigns kind) (assoc :study (:study q) :drafts (select-keys (:drafts q) [:parent]))
-        (not= :campaigns kind) (assoc :workspace (if path (get-in q [:documents path])
-                                                   (get-in q [:loaded room])))))))
+        (not= :campaigns kind) (assoc :workspace (cond (= room "owned") {:files-only? true :memory (second path)}
+                                                       path (get-in q [:documents path])
+                                                       (seq window) (get-in q [:pages (panes/route pane)])
+                                                       :else
+                                                       (get-in q [:loaded room])))))))
 
 (defn render-items
   "Keyed Spindel items compare by identity. Keep only visible inputs from
