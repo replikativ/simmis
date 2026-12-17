@@ -1,7 +1,8 @@
 (ns is.simm.desktop.directory
   "The reviewer's durable directory. Each Memory has a separate file store.
    Room-native checklists and decisions remain in their source room."
-  (:require [is.simm.memory :as memory]))
+  (:require [is.simm.desktop.agents :as agents]
+            [is.simm.memory :as memory]))
 
 (defn- add-room [catalog id title label native]
   (-> catalog
@@ -9,6 +10,11 @@
       (memory/attach id [native :main] memory/actions)
       (assoc-in [:rooms id :title] title)
       (assoc-in [:rooms id :native] native)))
+
+(defn with-personal [catalog actor id]
+  (-> catalog
+      (add-room id "My assistants" "Personal notes" (agents/notes actor))
+      (assoc-in [:rooms id :personal?] true)))
 
 (defn seed [organization]
   (-> (memory/catalog organization)
@@ -65,7 +71,7 @@
 
 (defn- describe-room [catalog scope allowed id]
   (let [{:keys [native title parent]} (get-in catalog [:rooms id])]
-    {:id id :parent (allowed parent) :title title :native native
+    {:id id :personal? (boolean (get-in catalog [:rooms id :personal?])) :parent (allowed parent) :title title :native native
      :memories
      (->> (memory/paths catalog scope {:room id})
           (map (fn [{[memory] :target :keys [generation default? rights]}]

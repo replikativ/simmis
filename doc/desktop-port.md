@@ -1,6 +1,7 @@
 # Run the Simmis resident desktop
 
-The Spindel v2 desktop starts with two Dvergr rooms, a fictional team and a
+The Spindel v2 desktop starts with a shared team, a private research studio,
+[personal assistant rooms](room-agents.md) and a
 durable intake process. A reviewer and a colleague can use the same workspace
 through the browser or a local MCP client. See the [migration map](desktop-migration.md)
 for what is still missing.
@@ -240,6 +241,10 @@ original command before considering a fresh evaluation.
 
 ### Read and discuss work
 
+Open **My assistants** to try Vár. In **Room context → Add an agent**, add
+a local reviewer and choose when it should respond. The [agent walkthrough](room-agents.md)
+covers multiple replies, mentions, isolation and recovery.
+
 In a team or thread, type `/` to quote the latest visible post or draft a
 Guide request. Enter selects a suggestion. Enter again sends the draft.
 Shift+Enter inserts a newline. **Cite file** browses attached Memories and
@@ -292,7 +297,7 @@ comparison** to reopen its evidence without starting another run.
    it, and browse the separate imported room starter. The host verifies the
    [pinned bundle](../starter/is/simm/documents/starter_bundle.clj) offline.
    It imports source once and preserves local changes across reopen. Importing
-   `user.clj` never executes it. Only the bundled Guide is activated here.
+   `user.clj` never executes it. Only bundled speakers run here.
 
 Use fictional examples in a private room for case records. Files in the
 Team room and their history are readable by both demo identities. The local
@@ -372,10 +377,11 @@ Clojure host, remove the `simmis_` prefix and pass the keyword to
 | `simmis_evaluate` | Reviewer only. Pass room, native Memory ID, generation, path, the document revision as basis, one saved unit ID from `document.units` as unit and a new UUID command. |
 | `simmis_repl` | Reviewer only. Pass room, text and UUID command for a scratch expression. |
 | `simmis_execution` | Query your own receipt by room and command. Check execution status and optional report. An admission receipt alone does not establish success. |
-| `simmis_post` | Room, UUID command, text and optional reply-message UUID. Only a leading `@guide` addresses the local resident. |
+| `simmis_post` | Room, UUID command, text and optional reply-message UUID. Mention a named agent, use `/ask @handle` for manual responses or start with `@guide` for the Guide. |
+| `simmis_add-agent`, `simmis_set-agent` | Manage local assignments using the workspace agent-version as basis. See [room agents](room-agents.md). |
 | `simmis_program`, `simmis_set-guide` | Inspect the bundled source and empty effect table. Change enabled state with room, UUID command, enabled boolean and current guide-version as basis. |
 | `simmis_source` | Room for starter metadata. Add path and revision for verified source at the installed head. |
-| `simmis_recover` | Explicitly finish your interrupted room installation in studio or your local Guide post in the original room by command ID. A passive receipt only confirms the original entry. |
+| `simmis_recover` | Explicitly finish your interrupted room installation in studio or your local speaker post in the original room by command ID. A passive receipt only confirms the original entry. |
 
 Markdown is limited to 32 KiB per file. [Typed wiki pages](memory-properties.md)
 share one definition with standalone forms and Datahike tables. Open a type

@@ -27,13 +27,13 @@
 
 (defn with-registry [path with-desk serve]
   (let [owners (atom {})
-        install! (fn [id title]
+        install-for! (fn [id title open-desk]
                    (locking owners
                      (when-not (get @owners id)
-                       (let [entry (open! path id title with-desk)]
+                       (let [entry (open! path id title open-desk)]
                          (swap! owners assoc id entry)))))]
     (try
-      (serve {:install! install! :lookup #(get-in @owners [% :desk])})
+      (serve {:install-for! install-for! :install! #(install-for! %1 %2 with-desk) :lookup #(get-in @owners [% :desk])})
       (finally
         (doseq [{:keys [stop]} (vals @owners)] (deliver stop true))
         (let [errors (doall (keep (fn [{:keys [done]}] (.join ^CompletableFuture done)) (vals @owners)))]

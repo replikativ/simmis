@@ -5,7 +5,7 @@
             [jsonista.core :as json]))
 
 (defn session [host actor]
-  (let [tools (vec (ops/tools #(ops/can? host actor %)))
+  (let [tools (vec (ops/available-tools host actor))
         handler (fn [op]
                   (fn [_ args]
                     (let [result (ops/invoke! host actor op args)]

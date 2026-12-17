@@ -87,16 +87,18 @@
         send [:act (cond-> (assoc (select-keys draft [:text :basis]) :op op :room (layout/room pane))
                      replying (assoc :reply replying)) pane]
         edit! #(dispatch! [:draft pane (assoc (dissoc draft :dismissed?) :text %)])
-        ;; Only an initial address has routing semantics. Never suggest a
-        ;; recipient for an email address or a mention in ordinary prose.
-        suggestion (when (and (not memory?) (not (:dismissed? draft))
-                              (re-matches #"\s*@[A-Za-z]*" text))
-                     (some (fn [{:keys [handle active]}]
-                             (when (and active (str/starts-with? handle (str/lower-case (str/trim text))))
-                               handle)) agents))
+        token (when-not (or memory? (:dismissed? draft))
+                (second (re-find #"(?:^|\s)(@[A-Za-z0-9-]*)$" text)))
+        suggestions (when token
+                      (filterv #(and (:active %) (str/starts-with? (:handle %) (str/lower-case token)))
+                               (concat agents (:members workspace))))
+        complete-handle! (fn [handle]
+                           (edit! (str (subs text 0 (- (count text) (count token))) handle " ")))
         shortcuts (when-not (or memory? (:dismissed? draft))
                     (filterv #(and (:value %) (<= (count (:value %)) 4000)) (timeline/suggestions workspace text)))
-        complete! #(edit! (if suggestion (str suggestion " ") (:value (first shortcuts))))]
+        complete! #(if (seq suggestions)
+                     (complete-handle! (:handle (first suggestions)))
+                     (edit! (:value (first shortcuts))))]
     (el/div {:class (if memory? "team-stack" "team-stack message-composer")}
       (when (:reply draft)
         (el/button {:class "thread-action" :on-click #(dispatch! [:draft pane (dissoc draft :reply)])}
@@ -106,13 +108,18 @@
           (mapv (fn [{:keys [name label value]}]
                   (el/button {:key name :on-click (fn [e] (focus-composer! e) (edit! value))}
                     (el/strong {} name) (el/span {} label))) shortcuts)))
-      (when suggestion
-        (el/button {:class "thread-action"
-                    :on-click (fn [e] (focus-composer! e) (complete!))}
-          (str suggestion " · complete with Enter")))
+      (when (seq suggestions)
+        (el/div {:class "composer-menu"}
+          (mapv (fn [{:keys [handle name policy]}]
+                  (el/button {:key handle :on-click (fn [e] (focus-composer! e) (complete-handle! handle))}
+                    (el/strong {} handle)
+                    (el/span {} (str name (when (= policy "manual") " · use /ask to wake")))))
+                suggestions)))
       (el/element :textarea
         {:aria-label (if memory? "Checklist revision" "Team message")
-         :placeholder (cond memory? "Write a revision…" replying "Reply in this thread…" :else "Message the room or try @guide help…")
+         :placeholder (cond memory? "Write a revision…" replying "Reply in this thread…" (some #(and (:active %) (= "always" (:policy %))) agents)
+                            (str "Message " (str/join ", " (map :name (filter #(and (:active %) (= "always" (:policy %))) agents))) "…")
+                            :else "Message the room or try @guide help…")
          :value text :rows (if memory? 4 2) :maxlength 4000
          ;; The command retains its submitted draft. A newer reply selection
          ;; or body must stay editable while the acknowledgement is in flight.
@@ -126,14 +133,14 @@
          :on-keydown (fn [e]
                        (when-not (or memory? (.-isComposing e) (= 229 (.-keyCode e)))
                          (cond
-                           (and (or suggestion (seq shortcuts)) (= "Escape" (.-key e)))
+                           (and (or (seq suggestions) (seq shortcuts)) (= "Escape" (.-key e)))
                            (do (.stopPropagation e)
                                (dispatch! [:draft pane (assoc draft :dismissed? true)]))
                            (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
                            (do (.preventDefault e)
                                (when-not (.-repeat e)
                                  (cond
-                                   (or suggestion (seq shortcuts)) (complete!)
+                                   (or (seq suggestions) (seq shortcuts)) (complete!)
                                    (not disabled?) (dispatch! send)))))))})
       (if stale?
         (button dispatch! "Checklist changed · reload latest" [:draft pane nil] waiting)
@@ -189,6 +196,8 @@
                 (str (people actor) " · "
                      (case op
                        :install-checklist "updated the Guide checklist"
+                       :add-agent "added an agent"
+                       :set-agent "changed an agent assignment"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
                        :resolve (name decision)
                        :access (if enabled "restored access" "withdrew access")
@@ -276,13 +285,17 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+            (mapv (fn [{:keys [author assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :aria-hidden "true"}
                         (some-> author first str/upper-case))
                       (el/div {}
                         (el/strong {} author)
+                        (when assignment (el/element :small {:title assignment} (str " · Agent " handle)))
                         (timestamp time)
+                        (when (seq audience)
+                          (el/element :small {:title (str/join ", " (map :actor audience))}
+                            (str " → " (str/join ", " (map #(or (:handle %) (:author %)) audience)))))
                         (when reply
                           (let [parent (or parent (visible reply))]
                             (el/button {:class "parent-preview" :title "Go to parent message"
@@ -291,7 +304,7 @@
                                                       (some-> (.-currentTarget e) (.closest ".conversation")
                                                               (.querySelector ".thread-root") (.focus))
                                                       (show! {:anchor reply})))}
-                              (if parent (str "↳ " (:author parent) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
+                              (if parent (str "↳ " (:author parent) (when (:assignment parent) (str " " (:handle parent))) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
                                   "↳ Show parent"))))
                         (timeline/activity work)
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
@@ -320,7 +333,7 @@
                          "Choose a default memory in Room context."))))
         (when root
           (el/div {:class "thread-root" :tabindex -1}
-            (el/strong {} (str "Thread · " (:author root)))
+            (el/strong {} (str "Thread · " (:author root) (when (:assignment root) (str " " (:handle root)))))
             (el/p {} (:text root))
             (library/citation info (:text root) dispatch!)
             (when (or (:before window) (:anchor window)) (el/button {:on-click #(show! {})} "Latest replies")))))
@@ -420,6 +433,47 @@
                      :pattern "[a-z][a-z0-9\\-]{0,31}( [a-z][a-z0-9\\-]{0,31}){0,11}"})
           (el/button {:type "submit" :disabled (boolean waiting)} "Review checklist"))))))
 
+(defn- assignment-controls [{:keys [workspace pane waiting]} dispatch!]
+  (let [base {:room (layout/room pane) :basis (:agent-version workspace)}
+        manage? (:manage-agents? workspace)
+        policies [["mention" "When mentioned"] ["always" "Every human post"] ["manual" "Only via /ask"]]
+        options (fn [choices current]
+                  (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))]
+    (el/div {:class "memory-links"}
+      (mapv (fn [{:keys [handle id name active policy persona]}]
+              (el/div {:key handle :class "participant-row"}
+                (el/span {} (str name " · " handle " · " persona))
+                (if manage?
+                  (el/element :select
+                    {:key (str id "-" (:agent-version workspace))
+                     :aria-label (str "Response policy for " handle) :disabled (boolean waiting)
+                     :on-change (fn [e]
+                                  (let [choice (.. e -target -value)]
+                                    (set! (.. e -target -value) (if active policy "pause"))
+                                    (when (or (not= "remove" choice) (js/confirm (str "Remove " handle " from this room?")))
+                                      (dispatch! [:act (assoc base :op :set-agent :agent id :policy choice)]))))}
+                    (options (into policies [["pause" "Paused"] ["remove" "Remove…"]]) (if active policy "pause")))
+                  (el/span {} (if active (get (into {} policies) policy) "Paused")))))
+            (filterv :id (:agents workspace)))
+      (when manage?
+        (el/details {:class "room-source"}
+          (el/summary {} "Add an agent")
+          (el/form {:class "file-toolbar" :key (str (:agent-version workspace))
+                    :on-submit (fn [e]
+                                 (.preventDefault e)
+                                 (let [data (js/FormData. (.-currentTarget e))]
+                                   (dispatch! [:act (assoc base :op :add-agent :name (.get data "name")
+                                                          :handle (.get data "handle") :persona (.get data "persona")
+                                                          :policy (.get data "policy"))])))}
+            (el/input {:name "name" :placeholder "Display name" :aria-label "Agent name" :required true :maxlength 48})
+            (el/input {:name "handle" :placeholder "Handle without @" :aria-label "Agent handle"
+                       :pattern "[a-zA-Z][a-zA-Z0-9\\-]{0,30}" :required true :maxlength 31})
+            (el/element :select {:name "persona" :aria-label "Agent persona"}
+              (options [["secretary" "Secretary"] ["reviewer" "Reviewer"] ["researcher" "Researcher"]] "secretary"))
+            (el/element :select {:name "policy" :aria-label "Response policy"} (options policies "mention"))
+            (el/button {:type "submit" :disabled (boolean waiting)} "Add agent"))))
+      (el/element :small {} "Local templates only · no model calls. Use /ask @handle for manual replies."))))
+
 (defn- context [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [{:keys [basis pending]} workspace
         memory? (= :memory (layout/kind pane))
@@ -452,9 +506,9 @@
                     (filter #(= source (:id %)) (navigation/paths directory))))
             (el/div {:class "memory-links"}
               (el/strong {} "Participants")
-              (mapv (fn [{:keys [name role active]}]
+              (mapv (fn [{:keys [name role active handle]}]
                       (el/div {:class "participant-row"}
-                        (el/span {} name)
+                        (el/span {} (str name " · " handle))
                         (el/span {} (if active (if (= role :owner) "Owner" "Contributor") "Access withdrawn"))))
                     (:members workspace))
               (mapv (fn [{:keys [name handle active policy]}]
@@ -464,7 +518,8 @@
                         (when (= handle "@guide") (el/span {} "Runs locally · no model calls"))
                         (when (= policy :addressed)
                           (el/span {} (str "Address " handle " intake or " handle " research. Use / for commands.")))))
-                    (:agents workspace))
+                    (remove :id (:agents workspace)))
+              (assignment-controls state dispatch!)
               (checklist state dispatch!)
               (when (seq (:executions workspace))
                 (el/details {:class "room-source"}

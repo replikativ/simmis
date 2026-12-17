@@ -6,6 +6,7 @@
             [dvergr.activity :as activity]
             [dvergr.room.store :as store]
             [hasch.core :as hasch]
+            [is.simm.desktop.agents :as agents]
             [is.simm.desktop.speaker :as speaker]))
 
 (defn- require! [ok reason]
@@ -19,43 +20,77 @@
     (when (= :install-checklist (:op install))
       {:command (str id) :fields (str/split (:text install) #" ")})))
 
-(defn post! [{:keys [control notify! guide state]} actor {:keys [command text reply]}]
+(defn- public? [to recipients]
+  (or (#{:team :guide} to) (and (nil? to) (contains? (set recipients) :team))))
+
+(defn- deliver-guide! [guide control state post]
+  (require! (or (:guide-enabled state) (speaker/recorded-reply control (:id post))) :paused)
+  (let [object (get-in post [:metadata :object])
+        fields (when (= ::checklist (:kind object))
+                 (let [pinned (pinned-checklist state (:id object))]
+                   (require! pinned :unavailable)
+                   (:fields pinned)))]
+    (speaker/respond! guide control (assoc post :to :guide :checklist-fields fields))))
+
+(defn- deliver! [control guide s post]
+  ;; Only the original durable endpoints may run. Continue after a local
+  ;; failure so one broken speaker cannot suppress a sibling's reply.
+  (let [targets (disj (get-in post [:metadata :dvergr/recipients] #{}) :team)
+        targets (cond-> targets (= :guide (:to post)) (conj :guide))
+        roster (into {} (map (juxt :actor identity)) (vals (:roster s)))
+        attempt (fn [target]
+                  (try
+                    (if (= target :guide)
+                      (deliver-guide! guide control s post)
+                      (let [assignment (roster target)]
+                        (require! assignment :unavailable)
+                        (agents/respond! control post assignment)))
+                    nil
+                    (catch Exception e e)))]
+    (when-let [failure (first (into [] (keep attempt) (sort targets)))]
+      (throw failure))))
+
+(defn post! [{:keys [control notify! guide state people owner]} actor {:keys [command text reply]}]
   (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
         prior (message control command)
         sender (keyword actor)
         to (speaker/address text)
         parent (when reply (speaker/lookup-message control (parse-uuid reply)))]
-    (when reply (require! (#{:team :guide} (:to parent)) :denied))
+    (when reply (require! (public? (:to parent) (get-in parent [:metadata :dvergr/recipients])) :denied))
     (when prior
       (require! (= [sender text reply] [(:from prior) (:content prior) (some-> prior :in-reply-to str)]) :conflict))
-    (when (and (= to :guide) (not (:guide-enabled @state)))
-      (require! (and prior (speaker/recorded-reply control id)) :paused))
-    (let [metadata (cond-> {:role :user}
+    (when (and (nil? prior) (= to :guide)) (require! (:guide-enabled @state) :paused))
+    (let [{:keys [targets mentions audience]}
+          (when-not prior (agents/attention @state (agents/members owner people (:enabled @state)) text))
+          metadata (cond-> {:role :user}
+                     (seq mentions) (assoc :mentions mentions)
+                     (or (seq audience) (seq targets)) (assoc :audience (into audience targets))
                      (and (= to :guide) (:checklist @state))
                      (assoc :object {:kind ::checklist :id (parse-uuid (get-in @state [:checklist :command]))}))
           post (or prior
                    (assoc (if parent
                             (d/reply sender to text parent metadata)
                             (assoc (d/message sender to text nil metadata) :thread-root-id id))
-                          :id id))]
+                          :id id))
+          post (if (seq targets)
+                 (d/with-recipients post (cond-> (conj targets :team) (= to :guide) (conj :guide)))
+                 post)]
       (try
         (when-not prior (d/post! control post))
-        (let [object (get-in post [:metadata :object])
-              fields (when (= ::checklist (:kind object))
-                       (let [pinned (pinned-checklist @state (:id object))]
-                         (require! pinned :unavailable)
-                         (:fields pinned)))]
-          (speaker/respond! guide control (assoc post :checklist-fields fields)))
+        (deliver! control guide @state post)
         {:receipt {:command command :message (str id)}}
         (finally (notify!))))))
 
 (defn- public-message [db chat id]
   (when-let [row (and id (dh/entity db [:message/id id]))]
-    (when (and (= chat (:db/id (:message/chat row))) (#{:team :guide} (:message/to row)))
+    (when (and (= chat (:db/id (:message/chat row))) (public? (:message/to row) (:message/recipients row)))
       row)))
 
 (defn- author [people from]
-  (if (= :guide from) speaker/label (get people (some-> from name) "Participant")))
+  (cond
+    (= :guide from) {:author speaker/label :author-kind :agent :handle "@guide"}
+    (contains? people from) (get people from)
+    :else {:author (get people (some-> from name) "Participant")}))
 
 (defn- snippet [^String text]
   ;; Stop at a code point boundary, including when an emoji straddles the limit.
@@ -84,24 +119,30 @@
         checklist (when (and activity (= ::checklist (:message/object-kind parent)))
                     (pinned-checklist state (:message/object-id parent)))
         work (public-work msg)]
-    (cond-> {:author (author people from) :id (str id) :text content :time ts
+    (cond-> (assoc (author people from) :id (str id) :text content :time ts
              :thread (when (or (= id thread) (visible thread)) (str thread))
-             :reply (when parent (str in-reply-to))}
+             :reply (when parent (str in-reply-to)))
+      (seq (get-in msg [:metadata :audience]))
+      (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
+                             (sort (get-in msg [:metadata :audience]))))
+      (seq (get-in msg [:metadata :mentions])) (assoc :mentions (vec (sort (get-in msg [:metadata :mentions]))))
       (and parent (not (loaded in-reply-to)))
-      (assoc :parent {:author (author people (:message/from parent))
-                      :text (snippet (:message/content parent))})
+      (assoc :parent (assoc (author people (:message/from parent))
+                            :text (snippet (:message/content parent))))
       (seq work) (assoc :work work)
       (seq (drop 32 (activity/message-activities msg))) (assoc :work-truncated? true)
       activity (assoc :guide-activity (cond-> activity checklist (assoc :checklist checklist))))))
 
 (defn- page [db chat thread cursor direction limit]
   (let [forward? (= direction :newer)]
-    (dh/q {:query (cond-> '[:find ?m ?id :in $ ?chat [?to ...] ?bound
-                            :where [?m :message/chat ?chat] [?m :message/to ?to]
+    (dh/q {:query (cond-> '[:find ?m ?id :in $ ?chat ?bound
+                            :where [?m :message/chat ?chat] (or [?m :message/to :team]
+                                                      [?m :message/to :guide]
+                                                      (and [?m :message/recipients :team] (not [?m :message/to _])))
                             [?m :message/id ?id]]
                     true (conj (if forward? '[(> ?m ?bound)] '[(< ?m ?bound)]))
                     thread (conj ['?m :message/thread-root-id thread] [(list 'not= '?id thread)]))
-           :args [db chat [:team :guide] cursor]
+           :args [db chat cursor]
            :order-by (if forward? '[?m :asc] '[?m :desc]) :limit (inc limit)})))
 
 (defn window [{:keys [control conn people state]} {:keys [before thread anchor limit] :or {limit 50}}]
@@ -131,9 +172,12 @@
         by-id (when (seq ids) (into {} (map (juxt :id identity))
                                     (d/messages control {:message-ids ids :limit limit})))
         snapshot @state
+        people (reduce (fn [names {:keys [actor name handle id]}]
+                         (assoc names actor {:author name :author-kind :agent :handle handle :assignment id}))
+                       people (vals (:roster snapshot)))
         loaded (cond-> (set ids) root (conj thread-id))]
-    {:root (when root {:author (author people (:message/from root))
-                       :id thread :text (:message/content root)})
+    {:root (when root (assoc (author people (:message/from root))
+                             :id thread :text (:message/content root)))
      :older (when (> (count rows) limit) (str (first ids)))
      :newer (when (seq ahead) (str (second (last (take limit ahead)))))
      :anchor anchor :chat-limit limit :thread thread

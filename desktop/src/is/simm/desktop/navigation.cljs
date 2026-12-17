@@ -8,8 +8,8 @@
 
 (defn room-info [directory id] (some #(when (= id (:id %)) %) directory))
 (defn paths [directory]
-  (for [{:keys [id title memories]} directory m memories]
-    (assoc m :room id :room-title title :pane (layout/attachment id m))))
+  (for [{:keys [id title memories personal?]} directory m memories]
+    (assoc m :personal? personal? :room id :room-title title :pane (layout/attachment id m))))
 
 (defn labels [directory owned]
   (into (into (into {} (map (fn [m] [(layout/attachment "owned" m) (:title m)]) owned)) (map (fn [{:keys [id title]}] [(layout/pane :room id) title])) directory)
@@ -82,7 +82,7 @@
         section
         (fn [title op items]
           (let [can? (and version (some #{(str "simmis_" (name op))} actions))
-                render (fn [{:keys [id title pane]}]
+                render (fn [{:keys [id title pane personal?]}]
                          (let [expanded (get-in enquiries [:trees pane])
                                open? (:open? expanded)]
                            (el/div {:key id}
@@ -93,7 +93,7 @@
                                              :on-click #(dispatch! [:tree pane (assoc expanded :open? (not open?))])}
                                    (if open? "▾" "▸")))
                                (link (or pane (layout/pane :room id)))
-                               (when can?
+                               (when (and can? (not personal?))
                                  (el/button {:class "add-child" :title (str "Add child under " title)
                                              :aria-label (str "Add child under " title)
                                              :on-click #(dispatch! [:create [op id]])} "+")))
@@ -105,7 +105,7 @@
                    (el/div {}
                      (if (str/blank? query) (nested items render)
                          (mapv render (filterv #(matches? (:title %)) items)))
-                     (when can? (create dispatch! version waiting op items creating))))))]
+                     (when can? (create dispatch! version waiting op (remove :personal? items) creating))))))]
     (el/div {:class "directory"}
       (el/element :input {:type "search" :placeholder "Find a team or memory" :aria-label "Find a room or memory"
                           :value (or query "") :on-input #(dispatch! [:filter (.. % -target -value)])})
@@ -122,7 +122,7 @@
 (defn links [{:keys [directory owned pane version waiting]} dispatch!]
   (let [id (layout/room pane)
         {:keys [memories]} (room-info directory id)
-        editable? (and version (not= id "team"))
+        editable? (and (not (:personal? (room-info directory id))) version (not= id "team"))
         change (fn [mode m label]
                  (el/button {:class "path-action" :disabled (boolean waiting)
                              :on-click #(dispatch! [:act {:op :link-memory :mode mode :memory m
@@ -142,4 +142,4 @@
         (mapv (fn [{source :native :keys [title]}]
                 (when-not (some #(= source (:id %)) memories)
                   (change "attach" source (str "Attach from " title " · read only"))))
-              (concat directory (map #(assoc % :native (:id %)) owned)))))))
+              (concat (remove :personal? directory) (map #(assoc % :native (:id %)) owned)))))))

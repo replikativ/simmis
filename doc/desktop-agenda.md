@@ -1,6 +1,6 @@
 # Collaborative desktop implementation agenda
 
-[Navigation proposal](navigation.md) · [Memory A–C](memory-identity.md) supplies shared identity and indexing for these phases. D–G remain separate decisions. Resume the existing workflow, chat, harness, accounting and replica milestones against the same desktop contract.
+[Named assistants and room delivery · II.A–B](room-agents.md) · [Navigation proposal](navigation.md) · [Memory A–C](memory-identity.md) supplies shared identity and indexing for these phases. D–G remain separate decisions. Resume the existing workflow, chat, harness, accounting and replica milestones against the same desktop contract.
 
 [System contract](simmis-spec.md) · [Evidence and differences](reference-review.md) · [Component owners](simmis-map.md) · [Customer rollout](rollout.md)
 

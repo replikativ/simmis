@@ -1,6 +1,6 @@
 # Simmis collaborative system specification
 
-[Navigation and provenance](navigation.md) · [Memory identity and publication](memory-identity.md) · [Desktop implementation agenda](desktop-agenda.md) · [Delivery agenda](rollout.md) · [Component map](simmis-map.md)
+[Named assistants and room delivery · II.A–B](room-agents.md) · [Navigation and provenance](navigation.md) · [Memory identity and publication](memory-identity.md) · [Desktop implementation agenda](desktop-agenda.md) · [Delivery agenda](rollout.md) · [Component map](simmis-map.md)
 
 Draft for the replacement. [Component map and acceptance gates](simmis-map.md).
 The [existing architecture](architecture.md) describes the original product.

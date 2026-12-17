@@ -152,7 +152,7 @@
                                                  (get-in @state [:enquiries :editors pane])) :issue nil :recovered nil)
                       ((:send! transport) token cmd
                        (fn [{:keys [error] :as reply}]
-                         (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused :busy :limit :missing
+                         (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
                                                           :migration-required :invalid-id :invalid-field :invalid-identity} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))

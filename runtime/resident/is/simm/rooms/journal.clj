@@ -37,7 +37,7 @@
             :when (= :open (:op row))]
         [workflow (:origin row)]))))
 
-(defn append! [{:keys [conn workflow ticket check-row!]} {:keys [position] :as row}]
+(defn append! [{:keys [conn workflow ticket check-row! projection-tx]} {:keys [position] :as row}]
   ;; Preserve the original intake slot identities on existing stores.
   (let [encoded (binding [*print-length* nil *print-level* nil] (pr-str row))
         slot (slot-id workflow position)]
@@ -45,7 +45,7 @@
     (when-not (= workflow (:workflow ticket)) (throw (ex-info "Wrong workflow" {})))
     ;; Domain preconditions read the same writer snapshot as the append.
     (own/transact! conn ticket
-                   (cond-> []
+                   (cond-> (vec projection-tx)
                      check-row! (conj [:db.fn/call check-row! workflow row])
                      true (conj {:desk/workflow workflow :desk/slot slot :desk/event encoded})))))
 
@@ -65,7 +65,7 @@
   (let [row (assoc event :position (inc (:position @state)))
         after (project @state row)]
     (try
-      (append! desk row)
+      (append! (cond-> desk (:projection desk) (assoc :projection-tx ((:projection desk) after row))) row)
       (reset! state after)
       row
       (catch Throwable e

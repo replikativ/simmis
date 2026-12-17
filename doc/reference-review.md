@@ -517,3 +517,27 @@ total. Keep navigation independent of how much history is mounted.
 * Recheck access on each side when projecting backlinks or opening a link.
   Cover revoked access, private runs, renamed files, old revisions and targets
   outside the current window. Avoid leaking message excerpts or counts.
+
+## II.A–B · Personal rooms, names and delivery
+
+The [alpha personal-room model](../src/is/simm/model/personal_rooms.clj)
+paired one user's assistant room with Vár. The [dispatch planner](../src/is/simm/agents/dispatch.cljc)
+distinguished parties, mentions and agents that respond. The [room sender](../src/is/simm/agents/room_agents.clj)
+posted one envelope and isolated failed speakers. Preserve those distinctions
+in the [resident contract](room-agents.md).
+
+- **Keep** private defaults, case-insensitive local handles, explicit manual
+  activation, multiple recipients and immutable historical attribution.
+- **Change** the assistant from an implicit provider selection to an
+  inspectable, deterministic example. A separate assignment endpoint pins
+  every activation to the original roster. Guide keeps its initial address
+  rule and checklist revision.
+- **Verify** with [JVM contracts](../runtime/test/is/simm/desktop/agents_test.clj)
+  and [desktop rehearsal](../desktop/test/browser.cjs). Cover a participant
+  who can manage their own assistants without managing the team, a failed
+  recipient, a private envelope, replacement under the same handle, a
+  roster change during recovery, a paused Guide and a mistyped address.
+- **Later** expose a reusable profile picker, configurable organizational roles,
+  broader human membership management and provider selection. Connect durable
+  Runs, costs and approvals before enabling external effects. Preserve the
+  local-only program as a test fixture.

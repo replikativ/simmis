@@ -4,6 +4,7 @@
   (:require [clojure.java.io :as io]
             [jsonista.core :as json]
             [clojure.string :as str]
+            [is.simm.desktop.agents :as agents]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.block-editor :as block-editor]
@@ -113,7 +114,16 @@
    :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
-   :post ["Post or reply in a room. Address @guide explicitly for local help." :contribute {:command id-field :text text-field :reply id-field} [:command :text]]
+   :add-agent ["Add an owner-defined local agent to this room. Handle omits @. Use workspace agent-version as basis." :manage-agents
+               {:command id-field :basis {:type "integer" :minimum 0}
+                :name (assoc text-field :maxLength 48) :handle (assoc text-field :maxLength 31)
+                :persona {:type "string" :enum agents/personas} :policy {:type "string" :enum agents/policies}}
+               [:command :basis :name :handle :persona :policy]]
+   :set-agent ["Set a room assignment's policy, pause or remove it. Agent is the assignment id from workspace." :manage-agents
+               {:command id-field :basis {:type "integer" :minimum 0} :agent id-field
+                :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
+               [:command :basis :agent :policy]]
+   :post ["Post or reply. Mention @handle or use /ask @handle for a manual agent. Start with @guide for local help." :contribute {:command id-field :text text-field :reply id-field} [:command :text]]
    :propose ["Propose a complete replacement for the current checklist." :contribute
              {:command id-field :text text-field :basis {:type "integer" :minimum 0}} [:command :text :basis]]
    :benchmark ["Start or resume one offline campaign comparison in studio. Poll scorecard or benchmark-receipt." :admin {:command id-field} [:command]]
@@ -132,7 +142,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops (into file-ops #{:execution :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:add-agent :set-agent :execution :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -157,6 +167,7 @@
 (defn- fold [state {:keys [op command proposal decision enabled text position] :as row}]
   (let [s (-> state (assoc :position position) (assoc-in [:receipts command] row))]
     (case op
+      (:add-agent :set-agent) (agents/change s row)
       (:create-room :create-memory :link-memory) (update s :catalog directory/change row)
       :install-checklist (assoc s :guide-version position
                                 :checklist {:command command :fields (str/split text #" ")})
@@ -170,7 +181,7 @@
                    (and (= :propose (:op candidate)) (= decision :approved)) (assoc :page (:text candidate) :basis position)))
       s)))
 
-(def initial {:guide-enabled true :guide-version 0 :position 0 :generation 0 :enabled true :basis 0 :pending {}
+(def initial {:agent-version 0 :roster {} :guide-enabled true :guide-version 0 :position 0 :generation 0 :enabled true :basis 0 :pending {}
               :page "Confirm contact details and a preferred callback time before review."})
 
 (defn- require! [ok reason]
@@ -181,11 +192,12 @@
         request (assoc cmd :actor actor)
         prior (get-in s [:receipts command])]
     (if prior
-      (do (require! (= request (dissoc prior :position :evidence :native)) :conflict)
+      (do (require! (= request (dissoc prior :position :evidence :native :program :identity)) :conflict)
           (own/transact! (:conn host) (:ticket host) [])
           {:receipt prior})
       (do
         (case op
+          (:add-agent :set-agent) nil ; validated by prepare before append
           (:create-room :create-memory :link-memory) nil ; directory/change validates before append
           :propose (require! (= basis (:basis s)) :stale)
           :experiment (require! (and (evidence cmd)
@@ -200,10 +212,13 @@
           :access (require! (= basis (:generation s)) :stale)
           :resolve (let [candidate (get-in s [:pending proposal])]
                      (require! (and candidate (or (= :experiment (:op candidate)) (= decision :rejected) (= (:basis s) (:basis candidate)))) :stale)))
-        (try {:receipt (journal/record! host fold (cond-> request
-                                                    (= op :create-room) (assoc :native (str (random-uuid)))
-                                                    (= op :experiment) (assoc :evidence (evidence cmd))))}
-             (finally (notify!)))))))
+        (let [row (case op
+                    (:add-agent :set-agent) (agents/prepare s request)
+                    :create-room (assoc request :native (str (random-uuid)))
+                    :experiment (assoc request :evidence (evidence cmd))
+                    request)]
+          (try {:receipt (journal/record! host fold row)}
+               (finally (notify!))))))))
 
 (def mail {:source "demo-mail/inbox/001" :revision "1"
            :fields {:name "Priya Example" :contact "priya@example.invalid"
@@ -219,12 +234,10 @@
                    :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
                    :experiments (vec (sort-by :position > (vals (:experiments s))))
                    :people people
-                   :members (mapv (fn [[id label]]
-                                    {:name label :role (if (= id owner) :owner :contributor)
-                                     :active (or (= id owner) (:enabled s))})
-                                  (sort-by val people))
-                   :agents [{:name speaker/label :handle "@guide" :policy :addressed
-                             :active (:guide-enabled s) :operations []}]
+                   :members (agents/members owner people (:enabled s))
+                   :agent-version (:agent-version s) :manage-agents? (= owner (:actor args))
+                   :agents (into [{:name speaker/label :handle "@guide" :policy :addressed
+                             :active (:guide-enabled s) :operations []}] (agents/visible s))
                    :recent (->> (vals (:receipts s)) (remove #(directory-ops (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
       (and (:admin? args) (:execution args))
@@ -234,11 +247,17 @@
       run (assoc :mail (assoc mail :case (mail-id owner))
                  :units (str (get (r/run-balance control run) intake/unit 0M))))))
 
-(defn can? [{:keys [owner people state delivery]} actor action]
+(defn can? [{:keys [owner people state delivery limited?]} actor action]
   (and (not @(:closed? delivery)) (contains? people actor)
        (if (= owner actor)
-         (contains? #{:read :assess :decide :contribute :admin} action)
+         (if limited?
+           (contains? #{:read :contribute :manage-agents} action)
+           (contains? #{:read :assess :decide :contribute :admin :manage-agents} action))
          (and (:enabled @state) (contains? #{:read :contribute} action)))))
+
+(defn available-tools [host actor]
+  (tools #(or (can? host actor %)
+              (and (= % :manage-agents) (get-in host [:personal actor]) (can? host actor :read)))))
 
 (defn- basic-rooms [host actor]
   (cond-> []
@@ -259,7 +278,9 @@
   (let [admin? (and (can? host actor :admin) (some? (directory-version host)))
         catalog (or (when admin? (some-> host :studio :state deref :catalog))
                     (directory/seed (:owner host)))
-        rooms (into (basic-rooms host actor)
+        personal (get-in host [:personal actor])
+        catalog (if personal (directory/with-personal catalog actor personal) catalog)
+        rooms (into (cond-> (basic-rooms host actor) personal (conj personal))
                     (filter #(when-let [room (room-host host %)] (can? room actor :read)))
                     (:created catalog))
         scope (directory/scope catalog actor rooms
@@ -357,7 +378,7 @@
               (let [prior (get-in @state [:receipts (:command cmd)])
                     post (when-not prior (conversation/message (:control host) (:command cmd)))
                     mine? (if prior (= actor (:actor prior)) (= (keyword actor) (:from post)))]
-                (when (and mine? post (= op :recover) (= :guide (:to post)))
+                (when (and mine? post (= op :recover))
                   (conversation/post! host actor
                                       (cond-> {:command (:command cmd) :text (:content post)}
                                         (:in-reply-to post) (assoc :reply (str (:in-reply-to post))))))
@@ -371,7 +392,7 @@
                     :benchmark-receipt (evaluation/receipt host actor (:command cmd))
                     :scorecard (assoc (evaluation/status host (:id cmd)) :selection (:id cmd))))
               :study study
-              (:set-guide :install-checklist :experiment :propose :resolve :access :create-room :create-memory :link-memory)
+              (:add-agent :set-agent :set-guide :install-checklist :experiment :propose :resolve :access :create-room :create-memory :link-memory)
               (do (when (= op :create-room) (bootstrap/prepare!))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (record! host actor cmd))
@@ -384,6 +405,11 @@
               :list (dispatch! owner cmd)))))
       (catch Exception e {:error (or (:reason (ex-data e)) :unavailable)}))))
 
+(defn- reserved-id? [{:keys [personal]} id]
+  ;; Creation commands also name stores. Never let a directory entry alias
+  ;; a private store, even if its identifier is known.
+  (some (fn [[actor room]] (or (= id room) (= id (agents/notes actor)))) personal))
+
 (defn invoke! [host actor op args]
   ;; The team monitor orders all admissions with membership changes. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
@@ -395,6 +421,7 @@
                        (= "team" (get args :room "team")) host
                        (some? (directory-version host)) (room-host host (:room args)))]
       (if (and (map? args) target (can? host actor :read)
+               (not (and (#{:create-room :create-memory} op) (reserved-id? host (:command args))))
                (or (not (contains? args :room)) (room-ops op)))
         (let [result (execute! target actor op (if (or path-op? (= :repl op)) args (dissoc args :room)))]
           ;; Recover a durable creation intent whose installation was interrupted.
@@ -414,11 +441,12 @@
   (let [conn (get-in control [:store :conn])
         workflow (hasch/uuid [::workspace owner])]
     (journal/install! conn)
+    (agents/install! conn)
     (own/install! conn)
     (let [ticket (own/acquire! conn workflow (hasch/uuid [::workspace 1]) (own/active @conn workflow))
           state (atom initial)
           delivery (delivery/owner state)
-          desk {:ticket ticket :workflow workflow :conn conn :notebook (atom {}) :evaluation (atom {})}]
+          desk {:projection agents/projection :ticket ticket :workflow workflow :conn conn :notebook (atom {}) :evaluation (atom {})}]
       (try
         (reset! state (reduce fold (cond-> initial
                                      (= :desktop-studio (:id control))

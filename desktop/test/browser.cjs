@@ -567,9 +567,9 @@ async function sharedMemory(page, restored) {
   assert.notEqual(child.native,room);
   assert.equal(child.memories.find(m=>m['native?']).id,child.native);
   await page.locator('.room-children').getByRole('link',{name:'Case review',exact:true}).waitFor();
-  assert.equal(roster.rooms.length,3);
+  assert.equal(roster.rooms.length,4);
   const [visible, forbidden] = mcp([['rooms',{}],['workspace',{room}]]);
-  assert.deepEqual(visible.rooms,['team']);
+  assert.deepEqual(visible.rooms,['team',visible.directory.find(r=>r['personal?']).id]);
   assert.equal(forbidden.error,'denied');
   if (restored) {
     assert.equal(child.memories.length,2);
@@ -643,6 +643,58 @@ async function sharedMemory(page, restored) {
   console.log('Private creation, MCP replay, explicit sharing, grant changes and three columns passed');
 }
 
+async function assistants(page, restored) {
+  const personal = reviewer => mcp([['rooms',{}]],reviewer)[0].directory.find(r=>r['personal?']);
+  const mine = personal(true), peer = personal(false);
+  assert.notEqual(mine.id,peer.id);
+  assert.notEqual(mine.native,peer.native);
+  for (const [reviewer,other] of [[true,peer],[false,mine]]) {
+    const [forbidden, notes] = mcp([['workspace',{room:other.id}],
+      ['files',{room:other.id,memory:other.native,generation:other.memories[0].generation}]],reviewer);
+    assert.equal(forbidden.error,'denied');
+    assert.equal(notes.error,'denied');
+  }
+  await page.getByRole('link',{name:'My assistants',exact:true}).click();
+  if (!restored) {
+    await page.getByRole('button',{name:'Room context',exact:true}).click();
+    await page.getByText('Add an agent',{exact:true}).click();
+    await page.getByLabel('Agent name').fill('Ada');
+    await page.getByLabel('Agent handle').fill('ada');
+    await page.getByLabel('Agent persona').selectOption('reviewer');
+    await page.getByRole('button',{name:'Add agent',exact:true}).click();
+    await page.getByLabel('Response policy for @ada').waitFor();
+    await page.getByRole('button',{name:'Room context',exact:true}).click();
+    const input=page.getByLabel('Team message');
+    await input.fill('Please @typo check');
+    await input.press('Enter');
+    await page.getByText(/Action refused · unknown-mention/).first().waitFor();
+    await input.fill('Please @ad');
+    await input.press('Enter');
+    assert.equal(await input.inputValue(),'Please @ada ');
+    await input.fill('Please @ada review the draft');
+    await input.press('Enter');
+  }
+  await page.locator('.conversation-scroll').getByText('Ada',{exact:true}).waitFor();
+  await page.locator('.conversation-scroll').getByText('Vár',{exact:true}).waitFor();
+  const workspace = (r,admin) => mcp([['workspace',{room:r.id}]],admin)[0];
+  assert.equal(workspace(mine,true).chat.length,3);
+  const theirs = workspace(peer,false);
+  assert.equal(theirs.chat.length,0);
+  assert.equal(theirs.agents.filter(a=>a.handle==='@var').length,1);
+  assert.equal(theirs.agents.some(a=>a.handle==='@ada'),false);
+  if (!restored) {
+    const command = () => require('node:crypto').randomUUID();
+    const change = {agent:theirs.agents.find(a=>a.handle==='@var').id,basis:theirs['agent-version'],policy:'manual'};
+    const [denied,changed] = mcp([['set-agent',{...change,room:'team',command:command()}],
+                                 ['set-agent',{...change,room:peer.id,command:command()}]]);
+    assert.equal(denied.error,'denied');
+    assert.ok(changed.receipt);
+  }
+  assert.equal(workspace(peer,false).agents.find(a=>a.handle==='@var').policy,'manual');
+  assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').policy,'always');
+  console.log('Per-user assistants, mention completion and two local replies passed');
+}
+
 async function team(context, page, button, restored) {
   const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
   const checklist = 'Confirm the callback time before assessment.';
@@ -707,7 +759,7 @@ async function team(context, page, button, restored) {
   }
   assert.equal(studio.chat[0].text,privateNote);
   const [roster, refused, teamView] = mcp([['rooms',{}],['workspace',{room:'studio'}],['workspace',{}]]);
-  assert.deepEqual(roster.rooms,['team']);
+  assert.deepEqual(roster.rooms,['team',roster.directory.find(r=>r['personal?']).id]);
   assert.equal(refused.error,'denied');
   assert.ok(!JSON.stringify(teamView).includes(privateNote));
   console.log('Private studio, independent drafts and scoped MCP access passed');
@@ -915,6 +967,7 @@ async function team(context, page, button, restored) {
       await blocks(page,studio);
       await backToNote(page,studio);
     }
+    await assistants(page,process.argv.includes('--restore'));
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

@@ -10,6 +10,7 @@
             [is.simm.desktop.rooms :as rooms]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
+            [is.simm.desktop.agents :as agents]
             [is.simm.desktop.operations :as ops]
             [jsonista.core :as json])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
@@ -112,7 +113,7 @@
     (cond-> (merge roster (ops/invoke! host actor :list (select-keys data [:after]))
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded
-                   :actions (mapv :name (ops/tools #(ops/can? host actor %)))))
+                   :actions (mapv :name (ops/available-tools host actor))))
       (:study? data) (assoc :study (ops/invoke! host actor :study {})
                             :evaluation (ops/invoke! host actor :scorecard
                                                     (cond-> {:room "studio"}
@@ -222,6 +223,7 @@
 (defn- with-team [path accounts streams serve]
   (let [owner (:actor (first accounts))
         people (into {} (map (juxt :actor :name) accounts))
+        personal (into {} (map (fn [actor] [actor (agents/personal actor)])) (keys people))
         workflow (intake/workflow-id (parse-uuid owner))
         notify! #(run! channel/invalidate! (vals streams))
         private! #(channel/invalidate! (get streams owner))]
@@ -239,13 +241,23 @@
                         (fn [desk]
                           (rooms/with-registry path with-desk
                             (fn [registry]
+                              (doseq [[actor id] personal]
+                                ((:install-for! registry) id "My assistants"
+                                 (fn [control ready!]
+                                   (ops/with-workspace control nil actor (select-keys people [actor]) nil
+                                     #(channel/invalidate! (get streams actor))
+                                     (fn [personal-desk]
+                                       (when (zero? (:agent-version @(:state personal-desk)))
+                                         (when-not (:receipt (ops/invoke! personal-desk actor :add-agent (agents/default-agent actor)))
+                                           (throw (ex-info "Personal assistant initialization failed" {}))))
+                                       (ready! (assoc personal-desk :limited? (not= actor owner))))))))
                               (let [catalog (:catalog @(:state desk))]
                                 (doseq [id (:created catalog)]
                                   ((:install! registry) id (get-in catalog [:rooms id :title]))))
                               (files/with-stores path
                                 (fn [file-conn]
                                   (serve (merge (rooms/sourced path "team" team) registry
-                                                {:studio (rooms/sourced path "studio" desk)
+                                                {:personal personal :studio (rooms/sourced path "studio" desk)
                                                  :file-conn file-conn})))))))))))))))))))
 
 (defn -main [path port]
