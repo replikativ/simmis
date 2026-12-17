@@ -81,6 +81,10 @@
 (defn view [{:keys [pane directory files editor waiting actions] :as state} dispatch!]
   (let [{:keys [path draft]} editor
         {:keys [revision document history error]} files
+        location (select-keys (layout/resource pane) [:block :fragment])
+        anchor (:block location)
+        offset (get-in document [:fragments (:fragment location)])
+        path (if anchor (or (:path document) path) path)
         paths (set (map :path (:files files)))
         selected (:revision editor)
         readonly? (or selected (and (layout/document pane) (not= "owned" (layout/room pane)))
@@ -90,8 +94,10 @@
         select! #(dispatch! [:editor pane %])
         addressed? (layout/resource pane)
         visit! #(dispatch! [:follow pane %])
-        open! #(visit! (merge (select-keys editor [:revision]) (if (map? %) % {:path %})))
-        wiki {:paths paths :open! open! :anchors (:anchors document)}
+        open! #(if (:room %)
+                 (dispatch! [:follow (layout/pane :room (:room %)) (:resource %)])
+                 (visit! (merge (select-keys editor [:revision]) (if (map? %) % {:path %}))))
+        wiki {:paths paths :destinations (:destinations document) :rooms (set (map :id directory)) :open! open!}
         edit! #(select! (assoc editor :draft %))
         save! (fn [data]
                 (dispatch! [:act (merge (session/file-request directory pane)
@@ -104,7 +110,7 @@
         displayed (or (:preview draft) document)
         heading (when addressed? (title-line displayed))
         body-start (+ (or (:body-from displayed) 0) (count heading))
-        state (assoc state :jump (:jump editor)
+        state (assoc state :jump (cond anchor {:id anchor :token anchor} offset {:offset offset :token (:fragment location)})
                      :selection (:block editor)
                      :select-block! (when-not locked?
                                       (fn [section]
@@ -129,7 +135,7 @@
         (when addressed? (el/span {:class "branch-divider"} "/"))
         (when revision (el/span {:title revision} (if selected "Historical revision" "main")))
         (when addressed?
-          (revision-history history locked? #(visit! {:revision % :path path})))
+          (revision-history history locked? #(visit! (assoc location :revision % :path path))))
         (when (and (:source? editor) (not draft))
           (el/button {:on-click #(select! (dissoc editor :source?))} "Back to note"))
         (when (and addressed? document (not draft) (not (:domain document)))
@@ -162,7 +168,7 @@
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
         (when (or selected error)
-          (el/button {:disabled locked? :on-click #(if addressed? (visit! {:path path}) (select! {}))} "Return to latest")))
+          (el/button {:disabled locked? :on-click #(if addressed? (visit! (assoc location :path path)) (select! {}))} "Return to latest")))
       (when (and error (some editor [:as-type :property :after-path]))
         (el/button {:on-click #(select! {})} "Reset property view"))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
@@ -209,7 +215,7 @@
                     (el/p {:role "alert"} "Unable to render this draft. Check the frontmatter and block markers. Your text is still here."))
                   (when stale?
                     (el/p {:role "alert"} "Memory changed. Your draft is preserved."
-                      (when (and (not new?) (= saved (:text document)))
+                      (when (and (not new?) (= (:path draft) (:path document)) (= saved (:text document)))
                         (el/button {:on-click #(edit! (assoc draft :basis revision))} "Continue on latest"))))
                   (when (and new? (paths (:path draft))) (el/p {:role "alert"} "A file already exists at this path."))
                   (let [cell (get-in draft [:region :cell])

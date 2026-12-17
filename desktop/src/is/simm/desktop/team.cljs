@@ -245,6 +245,18 @@
           (when (and units (allowed? state :access))
             (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
                     [:act {:op :access :enabled (not enabled) :basis generation}] waiting))))
+      (when (:execution (layout/resource pane))
+        (if-let [receipt (:selected-execution workspace)]
+          (el/div {:class "room-source"}
+            (el/strong {} (str (or (:path receipt) "Scratch") " · " (name (:status receipt))))
+            (when-let [mount (some #(when (and (= (:memory receipt) (:id %))
+                                               (= (:generation receipt) (:generation %))) %) (:memories info))]
+              (el/button {:on-click #(dispatch! [:follow (layout/attachment id mount)
+                                                 {:path (:path receipt) :revision (:basis receipt)}])}
+                "Open evaluated revision"))
+            (el/pre {} (:code receipt))
+            (notebook/output receipt))
+          (when workspace (el/p {:role "alert"} "Execution unavailable."))))
       (el/div {:class "conversation-scroll" :aria-label "Room messages" :role "log"
                :ref timeline/follow! :data-loading (str (nil? workspace))
                :data-cursor (or (:before window) (:anchor window) "live")}
@@ -289,6 +301,10 @@
                         (library/citation info text dispatch!)
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
+                          (el/button {:class "thread-action"
+                                      :on-click #(js/prompt "Copy Markdown link"
+                                                           (str "[Message](simmis:message/" (layout/room pane) "/" id ")"))}
+                            "Copy link")
                           (el/button {:class "thread-action"
                                       :on-click (fn [e]
                                                   (focus-composer! e)
@@ -456,6 +472,9 @@
                   (mapv (fn [{:keys [command path code status] :as receipt}]
                           (el/details {:key command}
                             (el/summary {} (str (or path "Scratch") " · " (name status)))
+                            (el/button {:on-click #(js/prompt "Copy Markdown link"
+                                                               (str "[Evaluation](simmis:execution/" (layout/room pane) "/" command ")"))}
+                              "Copy link")
                             (el/pre {} code)
                             (notebook/output receipt)))
                         (:executions workspace))))

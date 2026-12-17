@@ -204,10 +204,7 @@
                           (do (dispatch! [:draft x (assoc draft :text text)])
                               (dispatch! [:window x {}])
                               (dispatch! [:layout :open x]))))
-                :follow (do (dispatch! [:layout :visit (layout/address x (dissoc y :id))])
-                            (when (:id y)
-                              (swap! state assoc-in [:enquiries :editors (layout/focused (:layout @state)) :jump]
-                                     {:id (:id y) :token (str (random-uuid))})))
+                :follow (dispatch! [:layout :visit (layout/address x y)])
                 :window (swap! state assoc-in [:enquiries :windows x] y)
                 :editor (swap! state assoc-in [:enquiries :editors x] y)
                 :preview-markdown

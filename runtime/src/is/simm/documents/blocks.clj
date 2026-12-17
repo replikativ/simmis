@@ -8,7 +8,7 @@
             [hasch.core :as hasch]
             [is.simm.documents.markdown :as markdown]))
 
-(def profile {:id :simmis/markdown-blocks :version 1})
+(def profile {:id :simmis/markdown-blocks :version 2})
 (def ^:private max-group-depth 100)
 
 (defn- canonical-uuid [s]
@@ -26,6 +26,18 @@
           (if-let [id (canonical-uuid s)] {:kind :open :id id} {:kind :invalid})
           {:kind :invalid})
         (str/starts-with? text "<!-- /simmis:block") {:kind :invalid}))))
+
+(defn paragraph-anchor [source {:keys [kind from to]}]
+  (when (= :Paragraph kind)
+    (when-let [[suffix anchor] (re-find #"[ \t]+\^([A-Za-z0-9-]+)[ \t]*(?:\r?\n)?\z" (subs source from to))]
+      (let [end (- to (count suffix))]
+        (when (> end from) {:anchor anchor :end end :id (canonical-uuid anchor)})))))
+
+(defn- portable [source {:keys [from to] :as node}]
+  (let [{:keys [id end]} (paragraph-anchor source node)]
+    (when id
+      {:id id :identity-status :explicit :portable? true :from from :to to
+       :regions [{:from from :to end}] :syntax [(assoc node :to end)] :children []})))
 
 (defn- plain-block [document-id revision node]
   {:id (hasch/uuid [:provisional-block document-id revision (:from node) (:to node)])
@@ -83,9 +95,11 @@
                                                         :from (:from node) :to (:to node)})
                ;; Inside a group, multiple Markdown nodes belong to that ONE
                ;; semantic block. They do not each create a semantic child.
-               (if (> (count stack) 1)
-                 (update-in state [:stack (dec (count stack)) :syntax] conj node)
-                 (update state :stack append-block (plain-block document-id revision node))))))
+               (if-let [block (portable source node)]
+                 (update state :stack append-block block)
+                 (if (> (count stack) 1)
+                   (update-in state [:stack (dec (count stack)) :syntax] conj node)
+                   (update state :stack append-block (plain-block document-id revision node)))))))
          initial nodes)
         blocks (:children (first stack))
         all-blocks (mapcat #(tree-seq (comp seq :children) :children %) blocks)

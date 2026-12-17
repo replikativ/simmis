@@ -32,7 +32,7 @@
   (check (= repo/default-branch (repo/current-ref conn)) :unavailable)
   (when-not (d/entity @conn [:db/ident :file-save/id])
     (d/transact conn schema))
-  (when-not (d/entity @conn [:db/ident :kg/cut])
+  (when-not (d/entity @conn [:db/ident :kg/name])
     (check (nil? (repo/head-commit conn)) :unavailable)
     (d/transact conn kg/schema))
   (when-not (d/entity @conn [:db/ident :property/id])
@@ -141,6 +141,11 @@
     @snapshot
     (kg/at @snapshot revision)))
 
+(defn navigation [snapshot revision path]
+  (let [db (projection snapshot revision)]
+    (check db :unavailable)
+    {:destinations (kg/destinations db path) :fragments (kg/fragments db path)}))
+
 (defn links [snapshot revision path]
   (let [db (projection snapshot revision)]
     (check db :unavailable)
@@ -149,15 +154,47 @@
 (defn backlinks [conn revision path]
   (if-let [db (projection (atom @conn) revision)] (kg/backlinks db path) []))
 
-(defn knowledge [conn {:keys [path identity revision]}]
+(defn location [snapshot revision id]
+  (let [db (projection snapshot (revision! snapshot revision))
+        path (when db (:kg/file (kg/resolve-id db (parse-uuid id))))]
+    (check path :missing)
+    path))
+
+(defn publication
+  "Resolve a Memory selector to a published Geschichte revision. A Datahike
+   commit can also represent staging work, so follow its published HEAD.
+   For wall time select a whole publication by its Datahike transaction."
+  [snapshot {:keys [revision db-commit as-of]}]
+  (check (<= (count (filter some? [revision db-commit as-of])) 1) :invalid)
+  (let [db @snapshot
+        r (cond
+            db-commit
+            (do (check (uuid-text? db-commit) :invalid)
+                (let [at (d/commit-as-db db (parse-uuid db-commit))]
+                  (check at :missing)
+                  (head (atom at))))
+            (some? as-of)
+            (do (check (and (integer? as-of) (<= 0 as-of Long/MAX_VALUE)) :invalid)
+                (some->> (d/datoms db :aevt :kg/cut)
+                         (filter #(<= (inst-ms (:db/txInstant (d/entity db (:tx %)))) as-of))
+                         (reduce (fn [latest cut]
+                                   (if (or (nil? latest) (> (:tx cut) (:tx latest))) cut latest)) nil)
+                         :v))
+            :else (revision! snapshot revision))
+        cut (when r (first (d/datoms db :avet :kg/cut r)))]
+    (check cut :missing)
+    {:revision r :published-at (inst-ms (:db/txInstant (d/entity db (:tx cut))))
+     :publication-tx (:tx cut)}))
+
+(defn knowledge [conn {:keys [path identity] :as cmd}]
   (check (and (not= (some? path) (some? identity))
               (or (nil? identity) (uuid-text? identity))) :invalid)
   (when path (path! path))
   (let [snapshot (atom @conn)
-        r (revision! snapshot revision)
-        db (projection snapshot r)]
+        {:keys [revision] :as publication} (publication snapshot cmd)
+        db (kg/at @snapshot revision)]
     (check db :unavailable)
-    (assoc (kg/inspect db path identity) :revision r :head (head snapshot))))
+    (merge (kg/inspect db path identity) publication {:head (head snapshot)})))
 
 (defn preview
   "Derive editor ranges for supplied text only. No store access or evaluation."
@@ -192,15 +229,9 @@
                 form)
         _ (when (and (or (:property cmd) (:equals cmd)) (not type?)) (check false :invalid))]
     (cond-> (assoc doc :incoming (properties/incoming @snapshot entries path))
+      (kg/markdown? path)
+      (merge (navigation snapshot revision path))
       (and (nil? form) (kg/markdown? path)) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
-      (some #(str/includes? % "#^") (:links doc))
-      (assoc :anchors (let [db (projection snapshot revision)]
-                        (into {} (for [link (:links doc)
-                                       :let [id (second (re-find #"#\^([0-9a-f-]{36})$" link))]
-                                       :when (uuid-text? id)
-                                       :let [target (kg/resolve-id db (parse-uuid id))]
-                                       :when target]
-                                   [id (:kg/file target)]))))
       shape (assoc :form shape)
       type? (assoc :table (properties/table @snapshot entries shape cmd))
       (some #(= "ref" (:type %)) (:fields shape))
@@ -226,7 +257,7 @@
             result (cond
                      (or folder search) (listing tree cmd)
                      path (let [doc (enrich snapshot (document snapshot cmd) cmd)
-                                targets (link-targets (:links doc))]
+                                targets (into (link-targets (:links doc)) (keep :path (vals (:destinations doc))))]
                             (cond-> (assoc (merge (history snapshot) tree)
                                            :document doc :backlinks (backlinks snapshot (:revision tree) path))
                               focused (assoc :completions (mapv :path (take 100 (:files tree))))
@@ -251,7 +282,7 @@
   (doseq [p (keys (repo/index-tree conn)) path (keys writes)]
     (check (not (or (str/starts-with? path (str p "/")) (str/starts-with? p (str path "/"))))
            :conflict))
-  (doseq [[p bytes] writes] (repo/write! conn p bytes))
+  (doseq [[p bytes] writes] (if bytes (repo/write! conn p bytes) (repo/remove! conn p)))
   (repo/stage! conn (vec (keys writes)))
   (repo/prepare-commit conn {:author actor :message (str "Save " path)}))
 
@@ -275,10 +306,12 @@
                         [sources additions] (plan! snapshot)
                         writes (into {} (for [[p text] sources]
                                           (do (path! p)
-                                              (check (utf8? text) :invalid)
-                                              (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
-                                                (check (<= (alength bytes) 32768) :limit)
-                                                [p bytes]))))
+                                              (if (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path))
+                                                (do (check (nil? text) :invalid) [p nil])
+                                                (do (check (utf8? text) :invalid)
+                                                    (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
+                                                      (check (<= (alength bytes) 32768) :limit)
+                                                      [p bytes]))))))
                         plan (prepare! conn actor path writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row {:file-save/id id :file-save/actor actor
@@ -286,7 +319,7 @@
                         index (repo/index-tree conn)
                         docs (into {} (for [[p text] sources
                                            :let [content (get-in index [p :content])]]
-                                       (do (check content :unavailable) [p [text content]])))
+                                       (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
                         facts (into (vec (additions (second (docs path))))
                                     (kg/changes @snapshot docs))]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)

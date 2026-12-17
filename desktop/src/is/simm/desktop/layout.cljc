@@ -18,13 +18,17 @@
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
 (defn- uuid-text? [x] (and (string? x) (re-matches #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}" x)))
 (defn- valid-target? [tab]
-  (let [{:keys [thread path revision] :as t} (resource tab)]
+  (let [{:keys [thread anchor execution path revision block fragment] :as t} (resource tab)]
     (or (nil? t)
         (case (kind tab)
-          :room (and (= t {:thread thread}) (uuid-text? thread))
-          :memory (and (every? #{:path :revision} (keys t))
+          :room (and (= 1 (count t)) (every? #{:thread :anchor :execution} (keys t))
+                     (uuid-text? (or thread anchor execution)))
+          :memory (and (every? #{:path :revision :block :fragment} (keys t))
                        (string? path) (<= 1 (count path) 512)
-                       (or (nil? revision) (uuid-text? revision)))
+                       (or (nil? revision) (uuid-text? revision))
+                       (or (nil? block) (uuid-text? block))
+                       (or (nil? fragment)
+                           (and (nil? block) (string? fragment) (re-matches #"[^!\r\n]{1,512}" fragment))))
           false))))
 (defn- known [tab]
   (or (some #{tab} perspectives)
@@ -163,8 +167,11 @@
     (str (name (kind tab)) (when-not (= "team" (room tab)) (str "." (room tab)))
          (when-let [[_ id generation] (document tab)] (str "." id "." generation))
          (when (pos? (nth tab 2)) (str "~" (nth tab 2)))
-         (when-let [{:keys [thread path revision]} (resource tab)]
-           (if thread (str "!" thread) (str "!" revision "!" path))))
+         (when-let [{:keys [thread anchor execution path revision block fragment]} (resource tab)]
+           (cond thread (str "!" thread)
+                 anchor (str "!message:" anchor)
+                 execution (str "!execution:" execution)
+                 :else (str "!" revision (cond block (str "^" block) fragment (str "@" fragment)) "!" path))))
     (name tab)))
 (defn link [tab]
   (str "?workspace=" #?(:cljs (js/encodeURIComponent (route tab))
@@ -178,6 +185,14 @@
                (and root (re-matches #"(room|memory)(?:\.([a-z0-9-]{1,64}))?(?:\.([a-z0-9-]{1,64})\.([1-9][0-9]{0,8}))?(?:~([1-9][0-9]{0,3}))?" root))]
         (step layout [:open (cond-> [(keyword dest) (or id "team") (if copy (parse-long copy) 0)]
                               source (conj source (parse-long gen))
-                              item (conj (if path (cond-> {:path path} (seq item) (assoc :revision item))
-                                             {:thread item})))])
+                              item (conj (cond
+                                           path (let [[cut fragment] (str/split item #"@" 2)
+                                                      [revision block] (str/split cut #"\^" 2)]
+                                                  (cond-> {:path path}
+                                                    (seq revision) (assoc :revision revision)
+                                                    fragment (assoc :fragment fragment)
+                                                    block (assoc :block block)))
+                                           (str/starts-with? item "message:") {:anchor (subs item 8)}
+                                           (str/starts-with? item "execution:") {:execution (subs item 10)}
+                                           :else {:thread item})))])
         layout))))

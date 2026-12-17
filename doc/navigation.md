@@ -34,6 +34,26 @@
   Two panes may share a destination and have independent drafts. Back should
   restore the originating pane. A link carries no token, grant or database handle.
 
+## Milestone I checkpoint
+
+The desktop routes a block by UUID and a hint path in the selected Memory.
+An optional Geschichte revision pins both source and graph. The two read
+operations also accept a Datahike commit or as-of time, resolved to that
+revision. See [the selectors and Datalog examples](linking.md#reopen-the-evidence-at-a-publication).
+
+Messages open around an admitted public cursor, threads open by root, and
+private evaluations open by command ID for the current actor. A saved
+evaluation records the source Memory, grant generation, path, revision and
+unit it actually ran. Reopening this source requires a matching route.
+The desktop does not infer authorship from links, maintain a reverse index
+of room activity across stores, or reconstruct historical permissions.
+
+Keep follow-up work separate. Check a real shared vault with an Obsidian
+client, add reviewed Git import and external renames, and measure cold
+directory and history access. The synthetic [index check](linking.md#index-size-check)
+covers lookup only. Carry these cases into the model-backed room and
+workflow exercises before changing the default branch.
+
 ## Where the data lives today
 
 | Question | Current authority and lookup |

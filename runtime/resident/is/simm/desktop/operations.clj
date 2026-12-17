@@ -39,6 +39,8 @@
 (def directory-ops #{:create-room :create-memory :link-memory})
 (def file-ops #{:evaluate :files :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
+(def file-selector (assoc file-fields :revision text-field :db-commit id-field
+                          :as-of {:type "integer" :minimum 0}))
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
 (def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
                     :basis {:type "integer" :minimum 0}})
@@ -48,12 +50,12 @@
                  create-fields [:command :title :basis]]
    :create-memory ["Create a private standalone Memory. An optional parent Memory groups it." :admin
                    create-fields [:command :title :basis]]
-   :knowledge ["Read one Markdown outline and its outgoing references at a published revision. Supply either path or explicit page/block identity." :read
-               (assoc file-fields :path text-field :identity id-field :revision text-field) [:memory :generation]]
-   :files ["Read a Memory tree, optional Markdown file and revision history. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries. Omit room for direct ownership." :read
-           (assoc file-fields :path text-field :revision text-field :if-head text-field
+   :knowledge ["Read one Markdown outline and its outgoing references at a published revision. Supply path or explicit page/block identity. Select at most one Geschichte revision, Datahike db-commit or as-of (inclusive Unix milliseconds)." :read
+               (assoc file-selector :path text-field :identity id-field) [:memory :generation]]
+   :files ["Read a Memory tree, optional Markdown file and revision history. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries. Omit room for direct ownership." :read
+           (assoc file-selector :path text-field :if-head text-field
                   :as-type text-field :property text-field :equals text-field
-                  :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
+                  :locate id-field :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
                   :focused {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
    :install-crm ["Install the contact and matter vocabulary at Schema/managed.edn in this Memory." :admin
                  collection-command [:memory :generation :path :command :basis]]
@@ -75,8 +77,8 @@
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 32768 :minLength 0)}
                       [:path :text]]
-   :edit-block ["Promote a section by UTF-16 position, move identity to destination (optional before UUID), or set properties using the managed record JSON with empty body. Supply the observed Memory basis." :admin
-                (assoc collection-command :kind {:type "string" :enum ["promote" "move" "properties"]}
+   :edit-block ["Promote a section by UTF-16 position, move identity to destination (optional before UUID), rename an ordinary Markdown file to destination, or set properties using the managed record JSON with empty body. Supply the observed Memory basis." :admin
+                (assoc collection-command :kind {:type "string" :enum ["promote" "move" "rename" "properties"]}
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field :text (assoc text-field :maxLength 32768))
                 [:memory :generation :path :kind :command :basis]]
@@ -107,7 +109,7 @@
    :decide ["Record a human intake decision. No mail is sent." :decide
             {:command id-field :case id-field :revision id-field
              :decision {:type "string" :enum ["approved" "rejected"]}} [:command :case :revision :decision]]
-   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {:before id-field :anchor id-field :thread id-field :limit {:type "integer" :minimum 1 :maximum 200}} []]
+   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {:before id-field :anchor id-field :execution id-field :thread id-field :limit {:type "integer" :minimum 1 :maximum 200}} []]
    :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
@@ -225,7 +227,9 @@
                              :active (:guide-enabled s) :operations []}]
                    :recent (->> (vals (:receipts s)) (remove #(directory-ops (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
-      (:admin? args) (assoc :executions (notebook/history host owner))
+      (and (:admin? args) (:execution args))
+      (assoc :selected-execution (:execution (notebook/lookup host (:actor args) (:execution args))))
+      (:admin? args) (assoc :executions (notebook/history host (:actor args)))
       (and source (:admin? args)) (assoc :source source)
       run (assoc :mail (assoc mail :case (mail-id owner))
                  :units (str (get (r/run-balance control run) intake/unit 0M))))))
@@ -304,9 +308,15 @@
                       (select-keys unit [:code :offset]))))
            authorize!))
         :knowledge (files/knowledge conn cmd)
-        :files (if (collections/managed? path)
-                 (collections/browse conn cmd)
-                 (block-editor/browse conn cmd))
+        :files (let [snapshot (atom @conn)
+                     revision (if (or (:db-commit cmd) (:as-of cmd))
+                                (:revision (files/publication snapshot cmd)) revision)
+                     path (if-let [id (:locate cmd)]
+                            (files/location snapshot revision id) path)
+                     request (assoc cmd :path path :revision revision)]
+                 (if (collections/managed? path)
+                   (collections/browse snapshot request)
+                   (block-editor/browse snapshot request)))
         :file-receipt {:recorded (files/receipt conn actor command)}
         (:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection)
         (let [result (case op
@@ -342,7 +352,7 @@
                               (bootstrap/source root room-id (:revision cmd) (:path cmd)))
                           (:source host)))
               :document (document host actor cmd)
-              :workspace (observe host (assoc cmd :admin? (can? host actor :admin)))
+              :workspace (observe host (assoc cmd :actor actor :admin? (can? host actor :admin)))
               (:receipt :recover)
               (let [prior (get-in @state [:receipts (:command cmd)])
                     post (when-not prior (conversation/message (:control host) (:command cmd)))

@@ -173,7 +173,7 @@
                       (if (= start (:at active)) ((:editor active) nil) (markdown/view part wiki))))))]
     (let [cells (into {} (map (juxt :offset identity)) units)
           {:keys [select-block! jump selection]} state
-          target (some #(when (some #{(:id jump)} (:groups %)) (:from %)) sections)]
+          target (or (:offset jump) (some #(when (some #{(:id jump)} (:groups %)) (:from %)) sections))]
       (el/div {:class "notebook-page" :ref follow-block!}
         (mapv
          (fn [{:keys [from to groups kind] :as section}]

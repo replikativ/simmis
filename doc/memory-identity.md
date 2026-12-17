@@ -20,7 +20,8 @@ at a particular generation. A UUID, file path or database value grants no access
 3. A canonical UUID in YAML `simmis-id` identifies a page. Ordinary `id`
    remains user data. A top-level `<!-- simmis:block UUID -->` and matching
    `<!-- /simmis:block -->` enclose a durable group, possibly with nested
-   groups. Page and block identities share one namespace per Memory.
+   groups. A paragraph may instead end in a space and `^UUID`.
+   Page and block identities share one namespace per Memory.
    Code samples and quoted markers never claim identity. Under version 1
    `simmis.blocks`, metadata names explicit groups in that document.
    Declarations are inert. Only the trusted schema writer validates and
@@ -61,8 +62,9 @@ from graph queries. Never use the current graph as a historical fallback.
 
 Use `simmis_knowledge` with the same Memory and generation obtained from
 `simmis_rooms`. Supply the room for an attachment, or omit it for an owned
-Memory. Exactly one selector is required. The optional revision is a
-Geschichte commit UUID. For example, from a trusted host with an admitted
+Memory. Supply exactly one of path and identity. The optional revision is a
+Geschichte commit UUID. See [temporal selectors](linking.md#reopen-the-evidence-at-a-publication)
+for Datahike commit and as-of selection. For example, from a trusted host with an admitted
 connection the equivalent reads are
 
 ```clojure
@@ -97,12 +99,13 @@ See [[Procedures/Follow-up|next steps]].
 <!-- /simmis:block -->
 ```
 
-A canonical `#^UUID` fragment in a wiki reference selects an explicit group
-or page in the same Memory. The path is only a hint for that spelling.
-The desktop resolves these links at the requested cut, including the
-pathless form `[[#^UUID|label]]`. Normal links still follow paths. The index does not implement automatic renames, basename
-search or short Obsidian anchors. This development format requires fresh
-stores. There is no import or automatic backfill from older profiles.
+Use `[[Cases/Overview.md#^UUID|label]]` to link to an explicit block in
+another note. A new binding requires a matching page. A pathless
+`[[#^UUID|label]]` starts on the current page. Browser block routes use the
+UUID at the selected publication, with the path as a hint. A page-scoped
+short anchor like `^sample` does not grant Memory-wide identity. See
+[linking](linking.md) for aliases, historical pins, typed queries and
+safe move limits. This development format requires fresh stores.
 
 ## C · Editing and moving blocks
 
@@ -118,8 +121,8 @@ the same Memory coordinates as a file write, plus `:path`, the observed
 `:basis`, and a fresh `:command` UUID. Retry the same command on uncertainty.
 
 * `:kind "promote"` takes `:position` from a section’s `:from` in
-  `simmis_files`. It wraps one whole syntax node, including a complete list
-  or fence, and assigns a UUID. Individual nested list items remain ordinary
+  `simmis_files`. It appends a caret UUID to a paragraph. A complete list
+  or fence gets paired comment delimiters. Individual nested list items remain ordinary
   Markdown. A heading alone cannot become a group because it scopes other
   content. Read the resulting sections to get the ID.
 * `:kind "properties"` takes `:identity` and `:text` containing the managed
@@ -136,8 +139,13 @@ the same Memory coordinates as a file write, plus `:path`, the observed
   to insert before it, otherwise append. Moving a group carries its subtree
   and declarations. The writer checks ownership over both projections and
   publishes the staged files, index, cut and receipt in one transaction.
-  A copied UUID is still rejected. Automatic cloning and link remapping are
-  deferred.
+  The same publication patches supported inbound links. Cross-page moves
+  with relative links, local links, short anchors or headings in the moved
+  content are conservatively refused. A copied UUID is still rejected.
+* `:kind "rename"` takes a new `:destination` path for an ordinary Markdown
+  file. It verifies the observed basis and updates supported inbound links.
+  An unsupported inbound source or ambiguous short name can prevent
+  the entire rename.
 
 ## Subsequent work for discussion
 * D — navigation, backlink UI and authorized citations between documents,

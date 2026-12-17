@@ -89,3 +89,14 @@
     (is (= l (layout/step swapped [:swap])))
     (is (= [room studio] (layout/showing (layout/step l [:exchange :history room]))))
     (is (= 3 (count (layout/showing (layout/step l [:alongside studio])))))))
+
+(deftest scoped-navigation-roundtrips
+  (let [id (str (random-uuid)) revision (str (random-uuid))]
+    (doseq [tab [(layout/address room {:anchor id})
+                 (layout/address room {:execution id})
+                 (layout/address room {:thread id})
+                 (layout/address studio {:path "Docs/Test!.md" :revision revision :block id})
+                 (layout/address studio {:path "Docs/Test.md" :fragment "^sample"})
+                 (layout/address [:memory "studio" 0 "team" 8]
+                                 {:path "Test.md" :fragment "Counting visits" :revision revision})]]
+      (is (= tab (layout/focused (layout/from-url (layout/initial) (layout/route tab))))))))

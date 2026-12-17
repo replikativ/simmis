@@ -27,10 +27,14 @@
     (let [page (first (str/split target #"#" 2))]
       (some paths [page (str page ".md")]))))
 
-(defn destination [{:keys [paths anchors]} target]
-  (if-let [id (second (re-find #"#\^([0-9a-f-]{36})$" target))]
-    (when-let [path (get anchors id)] {:path path :id id})
-    (wiki-path paths target)))
+(defn destination [{:keys [paths rooms destinations]} target & [url?]]
+  (if-let [[_ kind room id] (re-matches #"simmis:(message|thread|execution)/([a-z0-9-]+)/([0-9a-f-]{36})" target)]
+    (when (contains? rooms room)
+      {:room room :resource {(case kind "message" :anchor "execution" :execution :thread) id}})
+    (let [k (str (if url? "url:" "wiki:") target)]
+      (if (contains? destinations k)
+        (get destinations k)
+        (when-not url? (wiki-path paths target))))))
 
 (defn- wiki-link [{:keys [open!] :as wiki} token]
   (let [target (.-target token)]
@@ -48,6 +52,11 @@
                                       (nodes (.-tokens token) (inc depth)) text)]
                       (case (.-type token)
                         "wikilink" (wiki-link wiki token)
+                        "link" (if-let [dest (and wiki (destination wiki (.-href token) true))]
+                                 (el/button {:class "wiki-link" :type "button"
+                                             :on-click (fn [e] (.stopPropagation e) ((:open! wiki) dest))}
+                                   (children))
+                                 (.-raw token))
                         "space" nil
                         "heading" (el/element (case (.-depth token) 1 :h1 2 :h2 3 :h3 :h4) {} (children))
                         "paragraph" (el/p {} (children))

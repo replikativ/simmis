@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.session :as session]
+            [is.simm.desktop.layout :as layout]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn view [{:keys [pane files editor waiting directory actions]} dispatch!]
@@ -15,7 +16,7 @@
           busy? (boolean (or waiting (:refreshing? files) (:draft editor) (:form-draft editor) (not= basis (:revision files))))
           send! #(dispatch! [:act (merge (session/file-request directory pane)
                                           {:op :edit-block :path path :basis basis} %) pane])
-          link (str "[[#^" id "|block]]")
+          link (str "[[" path "#^" id "|block]]")
           targets (distinct (mapcat :groups (remove #(some #{id} (:groups %)) sections)))
           excerpt (fn [target]
                     (let [{:keys [from to]} (some #(when (some #{target} (:groups %)) %) sections)]
@@ -34,12 +35,17 @@
                     (str "Level " (inc i) " · " (subs group 0 8)))) (range) groups))
         (when id
           (el/div {:class "memory-links"}
-            (el/button {:disabled (boolean (not path))
+            (el/button {:disabled (boolean (or (not path) (:revision editor) (re-find #"[#|\[\]]" path)))
                         :on-click #(if-let [clipboard (.-clipboard js/navigator)]
                                      (-> (.writeText clipboard link)
                                          (.catch (fn [] (js/prompt "Copy block reference" link))))
                                      (js/prompt "Copy block reference" link))}
-              "Copy block reference")))
+              "Copy block reference")
+            (el/button {:on-click #(js/prompt "Copy revision citation"
+                                               (str js/location.origin js/location.pathname
+                                                    (layout/link (layout/address pane {:path path :block id
+                                                                                       :revision (:revision files)}))))}
+              "Cite revision")))
         (when (and path (not (:revision editor)) (some #{"simmis_edit-block"} actions))
           (if-not id
             (el/button {:disabled busy? :on-click #(send! {:kind "promote" :position from})}

@@ -19,12 +19,15 @@
                    :db/cardinality (if (= :many mode) :db.cardinality/many :db.cardinality/one)}
             mode (assoc :db/index true)
             (= :unique mode) (assoc :db/unique :db.unique/value)))
-        [[:kg/cut :string :unique] [:kg/id :uuid :unique] [:kg/page :string :unique] [:kg/asset :string :unique]
+        [[:annotation/block :uuid :index] [:annotation/field :uuid :index]
+         [:annotation/text :string :index] [:annotation/integer :long :index] [:annotation/ref :uuid :index]
+         [:kg/cut :string :unique] [:kg/id :uuid :unique] [:kg/page :string :unique] [:kg/asset :string :unique]
          [:kg/file :string :index] [:kg/content :uuid] [:kg/kind :keyword]
          [:kg/explicit :boolean] [:kg/parent :uuid :index] [:kg/ordinal :long]
          [:kg/from :long] [:kg/to :long] [:kg/level :long]
          [:kg/types :uuid :many] [:kg/properties :uuid :many] [:kg/declarations :string]
-         [:kg/source :uuid :index] [:kg/group :uuid :index] [:kg/target :string :index] [:kg/fragment :string]
+         [:kg/source :uuid :index] [:kg/group :uuid :index] [:kg/target :string :index] [:kg/fragment :string :index]
+         [:kg/name :string :many] [:kg/anchor :string :index] [:kg/href :string]
          [:kg/destination :uuid :index] [:kg/label :string]]))
 
 (defn markdown? [path] (boolean (re-find #"(?i)\.(md|markdown)$" path)))
@@ -39,16 +42,36 @@
   (when (str/starts-with? (or fragment "") "^")
     (identity/canonical-uuid (subs fragment 1))))
 
-(defn- edge [page revision path source {:keys [kind from to target fragment label]}]
+(defn- names-for [path doc]
+  (let [base (last (str/split path #"/"))
+        aliases (get-in doc [:frontmatter :properties "aliases"])]
+    (distinct (concat [base (str/replace base #"(?i)\.md$" "")]
+                      (filter #(and (string? %) (not (str/blank? %)))
+                              (if (sequential? aliases) aliases [aliases]))))))
+
+(defn- local-link [path {:keys [kind target] :as ref}]
+  (if (not= kind :link) ref
+      (when-not (re-find #"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)" target)
+        (try
+          (let [[raw fragment] (str/split target #"#" 2)
+                decode #(java.net.URLDecoder/decode (str/replace % "+" "%2B") "UTF-8")
+                root (.resolve (java.nio.file.Path/of "/" (into-array String [])) path)
+                relative (if (empty? raw) root (.resolveSibling root (decode raw)))]
+            (assoc ref :href target :fragment (some-> fragment decode)
+                   :target (subs (str (.normalize relative)) 1)))
+          (catch IllegalArgumentException _ nil)))))
+
+(defn- edge [page revision path source {:keys [kind from to target fragment label href]}]
   (let [id (destination fragment)]
     (cond-> {:kg/id (hasch/uuid [:link page revision from to])
              :kg/file path :kg/kind kind :kg/from from :kg/to to
              :kg/source source :kg/target (str/trim target)}
       fragment (assoc :kg/fragment fragment)
+      href (assoc :kg/href href)
       label (assoc :kg/label label)
       id (assoc :kg/destination id))))
 
-(defn- outline [page revision path groups scopes]
+(defn- outline [page revision path groups scopes source]
   ;; Thread the heading stack through siblings in one scope. Lists supply
   ;; their own nesting. A group boundary resets the local heading stack.
   (let [ordinals (volatile! {})
@@ -65,12 +88,18 @@
                          owner (or (second (peek stack)) parent)
                          n (get @ordinals owner 0)
                          group? (= :explicit (:identity-status node))
+                         anchor (or (:anchor (blocks/paragraph-anchor source node))
+                                    (when heading-level
+                                      (-> (subs source from to) str/trim
+                                          (str/replace #"^#{1,6}\s+" "")
+                                          (str/replace #"\s+#+$" ""))))
                          key (or id (hasch/uuid [:outline page revision kind from to]))]
                      (vswap! ordinals assoc owner (inc n))
                      (vswap! rows conj
                              (declared (cond-> {:kg/id key :kg/file path :kg/kind (or kind :group)
                                                :kg/from from :kg/to to :kg/explicit group?
                                                :kg/parent owner :kg/ordinal n}
+                                         anchor (assoc :kg/anchor (if heading-level anchor (str "^" anchor)))
                                          heading-level (assoc :kg/level (long heading-level)))
                                        (get scopes key)))
                      (if group?
@@ -109,10 +138,10 @@
         scopes (metadata/decode (get-in doc [:frontmatter :properties]) ids)
         _ (check (not= :invalid (:status scopes)) :invalid)
         page (declared {:kg/id id :kg/page path :kg/file path :kg/kind :page
-                        :kg/content content :kg/explicit (= :explicit identity-status)}
+                        :kg/name (vec (names-for path doc)) :kg/content content :kg/explicit (= :explicit identity-status)}
                        (:page scopes))
-        rows (outline id (:revision doc) path blocks (:blocks scopes))
-        refs (md/references doc)]
+        rows (outline id (:revision doc) path blocks (:blocks scopes) text)
+        refs (keep #(local-link path %) (md/link-references doc))]
     (into (into [page] rows) (occurrences id (:revision doc) path rows refs))))
 
 (defn- by [db attr value]
@@ -127,39 +156,36 @@
 
 (defn- replacement [db paths rows]
   (let [prior (into {} (map (juxt :kg/id identity)) (mapcat #(by db :kg/file %) paths))
-        wanted (set (map :kg/id rows))]
+        next-rows (into {} (map (juxt :kg/id identity)) rows)
+        wanted (set (keys next-rows))]
     (check (= (count rows) (count wanted)) :conflict)
     (doseq [{id :kg/id :as row} rows]
       (if-let [old (prior id)]
         (check (and (= (:kg/kind old) (:kg/kind row))
                     (= (:kg/explicit old) (:kg/explicit row))) :conflict)
         (check (nil? (d/entity db [:kg/id id])) :conflict)))
-    (into (vec (for [[id row] prior :when (not (wanted id))]
-                 [:db.fn/retractEntity (:db/id row)]))
+    (into (vec (concat
+                (for [[id row] prior :when (not (wanted id))]
+                  [:db.fn/retractEntity (:db/id row)])
+                ;; Only validated property commands can assert typed values.
+                ;; A raw edit invalidates them, a move keeps them intact.
+                (for [[id row] prior
+                      :when (and (= :group (:kg/kind row))
+                                 (not= (:kg/declarations row) (:kg/declarations (next-rows id))))
+                      fact (by db :annotation/block id)]
+                  [:db.fn/retractEntity (:db/id fact)])))
           (mapcat
            (fn [row]
              (if-let [old (prior (:kg/id row))]
                (let [eid (:db/id old)]
                  (conj (vec (for [{:keys [a v]} (d/datoms db :eavt eid)
                                   :when (or (not (contains? row a))
-                                            (and (#{:kg/types :kg/properties} a)
+                                            (and (#{:kg/types :kg/properties :kg/name} a)
                                                  (not (some #{v} (get row a)))))]
                               [:db/retract eid a v]))
                        (assoc row :db/id eid)))
                [row])))
           rows)))
-
-(defn changes [db documents]
-  ;; Check ownership over all affected pages. A moved group keeps its
-  ;; entity, while an ID outside this set is still a conflict.
-  (let [repository (:geschichte.repo/id (query/repository db))
-        pages (filterv (comp markdown? key) documents)
-        rows (mapcat (fn [[path [text content]]] (project repository path text content)) pages)]
-    (into (replacement db (map key pages) rows)
-          ;; Exact non-Markdown paths shadow extensionless wiki links too.
-          (for [p (keys documents)
-                :when (and (not (markdown? p)) (not (d/entity db [:kg/asset p])))]
-            {:kg/asset p}))))
 
 (defn at [db revision]
   (when-let [cut (first (d/datoms db :avet :kg/cut revision))]
@@ -173,20 +199,115 @@
   (or (:kg/page (d/entity db [:kg/page path]))
       (:kg/asset (d/entity db [:kg/asset path]))))
 
+(defn- unique-match [xs]
+  (let [[one two] (take 2 xs)] (when-not two one)))
+
+(defn- page-for [db edge]
+  (let [target (:kg/target edge)]
+    (cond
+      (empty? target) (:kg/file edge)
+      (:kg/href edge) (exact db target)
+      :else (or (exact db target)
+                (exact db (str target ".md"))
+                (:kg/page (unique-match (by db :kg/name target)))))))
+
+(defn changes [db documents]
+  ;; Check ownership over all affected pages. A moved group keeps its
+  ;; entity, while an ID outside this set is still a conflict.
+  (let [repository (:geschichte.repo/id (query/repository db))
+        pages (filterv (comp markdown? key) documents)
+        projected (mapcat (fn [[path [text content]]] (when text (project repository path text content))) pages)
+        groups (into {} (for [r projected :when (= :group (:kg/kind r))] [(:kg/id r) (:kg/file r)]))
+        ;; Initial binding needs a matching page. An arbitrary UUID in an
+        ;; imported vault must not jump to an unrelated Memory-wide block.
+        rows (for [row projected]
+               (if-let [id (:kg/destination row)]
+                 (let [old (resolve-id db id)
+                       file (or (groups id)
+                                (when (and (= :group (:kg/kind old))
+                                           (not (contains? documents (:kg/file old))))
+                                  (:kg/file old)))]
+                   (if (and file (or (= file (:kg/target row)) (= file (page-for db row))))
+                     row (dissoc row :kg/destination)))
+                 row))]
+    (into (replacement db (map key pages) rows)
+          ;; Exact non-Markdown paths shadow extensionless wiki links too.
+          (for [p (keys documents)
+                :when (and (not (markdown? p)) (not (d/entity db [:kg/asset p])))]
+            {:kg/asset p}))))
+
+(defn- bound-id [db edge]
+  (or (:kg/destination edge)
+      (when-let [id (destination (:kg/fragment edge))]
+        (let [e (resolve-id db id)]
+          (when (and (= :group (:kg/kind e)) (= (:kg/file e) (page-for db edge))) id)))))
+
 (defn- target-page [db edge]
-  (if-let [id (:kg/destination edge)]
-    (:kg/file (resolve-id db id))
-    (let [target (:kg/target edge)]
-      (or (exact db target)
-          (:kg/page (d/entity db [:kg/page (str target ".md")]))))))
+  (if-let [id (destination (:kg/fragment edge))]
+    (when (bound-id db edge) (:kg/file (resolve-id db id)))
+    (page-for db edge)))
+
+(defn- block-incoming [db id]
+  (filter #(= id (bound-id db %)) (by db :kg/fragment (str "^" id))))
+
+(defn fragments [db path]
+  (into {} (for [[k rows] (group-by :kg/anchor (by db :kg/file path))
+                 :when (and k (= 1 (count rows)))]
+             [k (:kg/from (first rows))])))
+
+(defn destinations [db path]
+  ;; Include unresolved occurrences so clients never guess after ambiguity.
+  (into {}
+        (for [edge (by db :kg/file path) :when (:kg/source edge)
+              :let [fragment (:kg/fragment edge)
+                    key (if-let [href (:kg/href edge)] (str "url:" href)
+                          (str "wiki:" (:kg/target edge) (when fragment (str "#" fragment))))
+                    page (target-page db edge)
+                    id (bound-id db edge)
+                    anchor (when (and page fragment (not id))
+                             (unique-match (filter #(= fragment (:kg/anchor %)) (by db :kg/file page))))]]
+          [key (when (and page (or (not fragment) id anchor))
+                 (cond-> {:path page}
+                   id (assoc :block (str id))
+                   anchor (assoc :fragment fragment)))])))
 
 (defn- incoming [db path]
   (let [short (str/replace path #"\.md$" "")
-        names (cond-> [path] (and (not= short path) (not (exact db short))) (conj short))
-        inbound (mapcat #(by db :kg/target %) names)
+        names (distinct (concat [path short] (:kg/name (d/entity db [:kg/page path]))))
+        inbound (concat (mapcat #(by db :kg/target %) names)
+                        (filter #(= "" (:kg/target %)) (by db :kg/file path)))
         anchored (for [row (by db :kg/file path) :when (:kg/explicit row)
-                       edge (by db :kg/destination (:kg/id row))] edge)]
-    (concat (remove :kg/destination inbound) anchored)))
+                       edge (block-incoming db (:kg/id row))] edge)]
+    (concat
+     (for [edge inbound
+           :when (not (destination (:kg/fragment edge)))
+           :let [resolved (page-for db edge)]
+           :when (or (= path resolved)
+                     (and (nil? resolved) (nil? (exact db path)) (not (:kg/href edge))
+                          (some #{(:kg/target edge)} [short path])))]
+       edge)
+     anchored)))
+
+(defn check-rename! [db path destination]
+  ;; Changing name candidates can turn ambiguity into a silently wrong
+  ;; destination or shadow a previously unique short link. Resolve these
+  ;; references explicitly before renaming. Only inspect affected spellings.
+  (let [old (set (:kg/name (d/entity db [:kg/page path])))
+        future (set (names-for destination nil))
+        exact-names (set [destination (str/replace destination #"\.md$" "")])]
+    (doseq [name (distinct (concat old future exact-names))
+            edge (by db :kg/target name)
+            :when (and (not (:kg/href edge)) (not (:kg/destination edge)))
+            :let [current (page-for db edge)]]
+      (check (or (= path current)
+                 (and (not (exact-names name))
+                      (or (exact db name) (exact db (str name ".md"))
+                          (and (not (old name)) (nil? current)))))
+             :conflict))))
+
+(defn inbound [db path ids]
+  (let [edges (if ids (mapcat #(block-incoming db %) ids) (incoming db path))]
+    (map #(select-keys % [:kg/file :kg/from :kg/to :kg/target :kg/kind :kg/href :kg/fragment]) edges)))
 
 (defn backlinks [db path]
   (into [] (comp (map :kg/file) (distinct) (take 100)) (incoming db path)))
@@ -205,7 +326,7 @@
         rows (by db :kg/file file)
         incoming-rows (take 101 (if (:kg/page root)
                                   (incoming db file)
-                                  (by db :kg/destination (:kg/id root))))
+                                  (block-incoming db (:kg/id root))))
         inside? #(or (nil? (:kg/from root))
                      (and (<= (:kg/from root) (:kg/from %)) (<= (:kg/to %) (:kg/to root))))]
     {:root (summary root)

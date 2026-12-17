@@ -89,7 +89,9 @@
         (:region draft) (assoc :inline true)))))
 
 (defn- window-for [q pane]
-  (merge (get-in q [:windows pane]) (select-keys (panes/resource pane) [:thread])))
+  (let [resource (panes/resource pane)]
+    (merge (get-in q [:windows pane] (select-keys resource [:anchor]))
+           (select-keys resource [:thread :execution]))))
 
 (defn- editor-for [q pane]
   (merge (get-in q [:editors pane]) (select-keys (panes/resource pane) [:path :revision])))
@@ -127,6 +129,7 @@
       (when-let [request (file-request (:directory q) pane)]
         (let [{:keys [entity] :as editor} (editor-for q pane)]
           (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
+            (:block (panes/resource pane)) (assoc :locate (:block (panes/resource pane)))
             (and (not (:revision editor)) (get-in editor [:block :id])) (assoc :block-id (get-in editor [:block :id]))
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
             (seq (:search entity)) (assoc :reference-search (:search entity)))))))

@@ -2,6 +2,8 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [geschichte.repo :as repo]
+            [datahike.api :as d]
+            [is.simm.desktop.knowledge :as kg]
             [is.simm.documents.markdown :as markdown]
             [is.simm.desktop.block-editor :as block]
             [is.simm.desktop.collections :as coll]
@@ -286,6 +288,13 @@
              (is (.contains (:text (read! "A.md")) "tag: example # preserve\r\n"))
              (is (= {field "Ada"} (get-in (model "A.md") [:record :values])))
              (is (nil? (:block-model (block/browse c {:path "A.md" :block-id group :revision (head)}))))
+             ;; A raw source change may not retroactively validate the
+             ;; declarations at that same immutable publication.
+             (write! "A.md" (.replace ^String (:text (read! "A.md")) "Ada" "Eve"))
+             (let [imported (head)]
+               (is (empty? (d/datoms @c :avet :annotation/block (parse-uuid group))))
+               (is (= :invalid (result #(apply! (props {field "Eve"})))))
+               (is (= imported (head))))
              (is (:receipt (apply! (props {field "Lin"}))))
              (write! "Link.md" (str "[[A#^" group "|example]]"))
              (let [prior (head)
@@ -297,7 +306,13 @@
                (is (= (inc history) (count (:history (files/history c)))))
                (is (= "A.md" (group-at {:revision prior})))
                (is (= "B.md" (group-at {})))
-               (is (= "B.md" (get-in (files/browse c {:path "Link.md"}) [:document :anchors group])))
+               (is (= "B.md" (get-in (files/browse c {:path "Link.md"}) [:document :destinations (str "wiki:B.md#^" group) :path])))
+               (is (= (str "[[B.md#^" group "|example]]") (:text (read! "Link.md"))))
+               (let [q '[:find ?v ?path :in $ ?field
+                         :where [?a :annotation/field ?field] [?a :annotation/text ?v]
+                                [?a :annotation/block ?block] [?b :kg/id ?block] [?b :kg/file ?path]]]
+                 (is (= #{["Lin" "B.md"]} (d/q q @c (parse-uuid field))))
+                 (is (= #{["Lin" "A.md"]} (d/q q (kg/at @c prior) (parse-uuid field)))))
                (is (not (.contains (:text (read! "A.md")) group)))
                (is (.contains (:text (read! "B.md")) "Prose."))
                (is (= {field "Lin"} (get-in (model "B.md") [:record :values])))
@@ -328,3 +343,63 @@
           source (outline/parse (str second-block "\n" content))
           reordered (outline/transfer {"a" source} "a" outer "a" target-id)]
       (is (= [outer inner target-id] (mapv :id (:groups (outline/parse (reordered "a")))))))))
+
+(deftest portable-links-and-temporal-renames
+  (rehearsal
+   (fn [root]
+     (files/with-store root "studio"
+       (fn [c]
+         (let [write! #(files/save! c "editor" (edit (files/head c) %1 %2))
+               block (id)
+               page "Docs/Method.md"
+               target #(get-in (files/browse c {:path "Index.md"}) [:document :destinations (str "wiki:" %)])
+               _ (write! page (str "---\naliases: [Counting]\n---\n# Method\n\nNotes ^sample\n\nMeasure ^" block "\n"))
+               _ (write! "Index.md" "[[Method]] [[Counting|count]] [[Docs/Method#^sample]] [[Docs/Method#Method]] `[[Method]]`")
+               prior (files/head c)
+               cid (str (d/commit-id @c))
+               ms (:published-at (files/knowledge c {:path page}))
+               rename! #(block/write! c "editor" {:kind "rename" :op :edit-block :path page
+                                                   :destination % :basis (files/head c) :command (id)})]
+           (write! "Else.md" (str "[[#^" block "]] [[Else#^" block "]]"))
+           (is (every? (comp nil? :resolved) (:references (files/knowledge c {:path "Else.md"}))))
+           (write! "Sub/Read.md" "[read](../Docs/Method.md#^sample) and `[example](../Docs/Method.md)`")
+           (is (= {:path page} (target "Counting") (target "Method")))
+           (is (= "^sample" (:fragment (target "Docs/Method#^sample"))))
+           (is (= "Method" (:fragment (target "Docs/Method#Method"))))
+           (write! "Other/Method.md" "---\naliases: [Counting]\n---\nDifferent ^sample\n")
+           (is (nil? (target "Counting")))
+           (is (nil? (target "Method")))
+           (is (= :invalid (result #(rename! "Other/Method.md"))))
+           (is (= :conflict (result #(rename! "New/Procedure.md"))))
+           (write! "Index.md" "[[Docs/Method#^sample]] [[Docs/Method#Method]] `[[Method]]`")
+           (is (:receipt (rename! "New/Procedure.md")))
+           (is (= "New/Procedure.md" (get-in (files/knowledge c {:identity block}) [:root :file])))
+           (is (= "[[New/Procedure.md#^sample]] [[New/Procedure.md#Method]] `[[Method]]`"
+                  (:text (files/document c {:path "Index.md"}))))
+           (is (= "[read](../New/Procedure.md#^sample) and `[example](../Docs/Method.md)`"
+                  (:text (files/document c {:path "Sub/Read.md"}))))
+           (doseq [s [{:revision prior} {:as-of ms} {:db-commit cid}]]
+             (let [r (files/knowledge c (assoc s :identity block))]
+               (is (= page (get-in r [:root :file])))
+               (is (= prior (:revision r)))))
+           (is (= :missing (result #(files/knowledge c {:path page :as-of 0}))))
+           (is (= :invalid (result #(files/knowledge c {:path page :as-of ms :revision prior}))))))))))
+
+
+(deftest unsupported-relocations-are-atomic
+  (rehearsal
+   (fn [root]
+     (files/with-store root "team"
+       (fn [c]
+         (let [write! #(files/save! c "editor" (edit (files/head c) %1 %2))
+               block (id)]
+           (write! "Other.md" "Different ^sample")
+           (doseq [body ["See [[#^sample]]" "Local ^sample" "# Heading" "[read](relative.md)"]]
+             (write! "Note.md" (str "Here ^sample\n\n<!-- simmis:block " block " -->\n\n"
+                                    body "\n\n<!-- /simmis:block -->\n"))
+             (let [basis (files/head c)]
+               (is (= :invalid (result #(block/write! c "editor"
+                                                    {:op :edit-block :kind "move" :identity block
+                                                     :path "Note.md" :destination "Other.md"
+                                                     :command (id) :basis basis}))))
+               (is (= basis (files/head c)))))))))))

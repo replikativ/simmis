@@ -35,10 +35,12 @@
         _ (write! "Review.md"
                   (group source
                          (str "[[Research/Method|procedure]] [[Research/Method#Measure]]\n"
-                              "[[Research/Method#^" target "|original]] [[#^" target "|again]]\n"
+                              "[[Research/Method#^" target "|original]] [[Research/Method.md#^" target "|again]]\n"
                               "[[Research/Method#^sample]] [[Method]] [[Counting]] [[Missing]]\n"
                               "![[Research/Method]] [regular](Research/Method.md) `[[Literal]]`")))
         prior (files/head conn)
+        cid (str (d/commit-id @conn))
+        instant (:published-at (files/knowledge conn {:path "Review.md"}))
         refs #(mapv (fn [e] (select-keys e [:kind :target :fragment :label :resolved]))
                     (:references (files/knowledge conn {:path "Review.md"})))
         before (refs)
@@ -51,14 +53,18 @@
         now (d/q incoming db target)]
     (prn :before before :after after :prior-incoming old :current-incoming now
          :children (d/q children db target))
+    (doseq [selector [{:db-commit cid} {:as-of instant} {:revision prior}]]
+      (let [result (files/knowledge conn (assoc selector :identity (str target)))]
+        (assert (= prior (:revision result)))
+        (assert (= "Research/Method.md" (get-in result [:root :file])))))
     (assert (= 2 (count old) (count now)))
     (assert (= #{"Research/Method.md"} (set (map last old))))
     (assert (= #{"Research/Results.md"} (set (map last now))))
     (assert (= #{"original" "again"} (set (map #(nth % 3) now))))
     (assert (= #{:Paragraph} (set (map second (d/q children db target)))))
-    (assert (= 9 (count after)))
+    (assert (= 10 (count after)))
     (assert (= ["Research/Method.md" "Research/Method.md" "Research/Results.md" "Research/Results.md"
-                "Research/Method.md" nil nil nil "Research/Method.md"] (mapv :resolved after)))))
+                "Research/Method.md" "Research/Method.md" "Research/Method.md" nil "Research/Method.md" "Research/Method.md"] (mapv :resolved after)))))
 
 (defn -main [& _]
   (let [root (.toFile (Files/createTempDirectory "link-probe" (make-array FileAttribute 0)))]

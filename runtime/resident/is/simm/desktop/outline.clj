@@ -1,7 +1,8 @@
 (ns is.simm.desktop.outline
   "Source transformations for the Memory editor. All offsets refer to one
    admitted revision. No HTML recognition or UUID inference in the browser."
-  (:require [is.simm.documents.blocks :as blocks]
+  (:require [clojure.string :as str]
+            [is.simm.documents.blocks :as blocks]
             [is.simm.documents.markdown :as md]
             [jsonista.core :as json])
   (:import [java.io StringReader]
@@ -52,12 +53,17 @@
   ;; A list is indivisible here. A heading owns a section, so don't change
   ;; its scope by wrapping just the heading.
   (let [{:keys [from to kind]} (require! (some #(when (= offset (:from %)) %) (sections doc)))
-        nl (newline-of source)]
+        nl (newline-of source)
+        body (subs source from to)
+        prose (str/replace body #"\s+$" "")]
+    (require! (not (blocks/paragraph-anchor source {:kind kind :from from :to to})))
     (require! (and (not= kind :Heading)
                    (or (= from (:body-from doc)) (#{\newline \return} (nth source (dec from))))))
     (checked (splice source from to
-                     (str "<!-- simmis:block " id " -->" nl nl (subs source from to)
-                          nl nl "<!-- /simmis:block -->" nl nl))
+                     (if (= kind :Paragraph)
+                       (str prose " ^" id (subs body (count prose)))
+                       (str "<!-- simmis:block " id " -->" nl nl body
+                            nl nl "<!-- /simmis:block -->" nl nl)))
              (conj (ids doc) id))))
 
 (defn- mapping [^MappingNode node key]

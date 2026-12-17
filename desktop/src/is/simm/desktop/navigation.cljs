@@ -28,7 +28,9 @@
 
 (defn label [names tab]
   (when-let [title (and (layout/room tab) (get names (assoc (layout/base tab) 2 0)))]
-    (str (cond (layout/thread tab) (str "Thread · " title)
+    (str (cond (:anchor (layout/resource tab)) (str "Message · " title)
+               (:execution (layout/resource tab)) (str "Execution · " title)
+               (layout/thread tab) (str "Thread · " title)
                (:path (layout/resource tab)) (str (last (str/split (:path (layout/resource tab)) #"/"))
                                                 (when (:revision (layout/resource tab)) " · history"))
                :else title) (when (pos? (nth tab 2)) (str " · " (inc (nth tab 2)))))))
