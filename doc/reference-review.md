@@ -1,0 +1,91 @@
+# What the replacement must account for
+
+[Component map](simmis-map.md) · [Current desktop](desktop-migration.md) · [Rollout](rollout.md)
+
+## Review method
+
+Use this record when planning a slice, before removing an old path and before
+switching the default desktop. Keep the [specification](simmis-spec.md) authoritative
+for the intended behavior. The old implementation supplies evidence about what
+people could do. Preserve outcomes even when the owner or architecture changes.
+
+1. Start with `scripts/review-reference.py`. It checks every original view name
+   against the component map. Use `--files` for the full reference file list and
+   `--find 'knowledge.bases|memory.owner|memory.policy'` to search both trees.
+   Use the original terms as well as the proposed names. Follow callers into
+   services, agent code, RPC, resources and tests. Check the actual mounted path.
+2. Have an independent reviewer trace the old task from entry point to durable
+   effect and back to the user. Ask another reviewer at broad checkpoints to
+   check the new implementation against S1–S9, including what a headless agent
+   can observe and change. Reconcile contradictory evidence against the code.
+3. For each behavior record the original evidence, decision, replacement owner,
+   and an exercise below. Mark uncertain or disconnected paths explicitly.
+   **Keep** describes an obligation. **Change** records an intentional difference.
+   **Later** preserves scope without blocking earlier slices. **Open** needs a
+   decision before relying on the behavior.
+4. To close a row, link the replacement test or reproducible human walkthrough
+   and revision, and update the [capability inventory](desktop-migration.md#capability-inventory).
+   Exercise failure and recovery as well as success. Document accepted losses
+   before deleting the last working implementation. Leave gaps visible.
+
+## First comparison
+
+Reference `1431c5a`, replacement `7eb2ab1`. Three independent static reviews
+covered Memory, team interaction, and the shell and business perspectives.
+The inventory spans 528 source files, 578 test-tree files, 98 example files,
+73 resources, 30 scripts, 9 public files and 8 extension files. It counts all
+44 view entry points. These counts measure search scope only. No end-to-end
+parity is certified here. All exercises below are outstanding on the replacement.
+
+### Room and Memory ownership · S1–4
+
+The [older KB model](../src/is/simm/model/knowledge_bases.clj) had multiple
+access paths. The [later file authority tests](../test/is/simm/authority/memory_remote_test.clj)
+exercise an owned default. The [prototype](../runtime/resident/is/simm/desktop/operations.clj)
+offers a room checklist. Combining many-to-many sharing with Geschichte
+revision identity is a deliberate design change.
+
+| Decision and evidence | Replacement exercise |
+|---|---|
+| **Keep** room sharing and read-only markers. **Change** to one file-backed Memory identity. **Open** direct person-to-person sharing without a room. | Give A and B distinct defaults. Attach A’s default read-only to B. Show both navigation directions only where discoverable. Change B’s default while editing. Neither a retry nor a draft can migrate. Remove the B attachment and keep A usable. |
+| **Keep** [coordinated creation](../test/is/simm/model/knowledge_rooms_integration_test.clj). | Interrupt installation before publication and lose the final reply. Reconcile one room, default attachment, membership and messages. Creating a Memory alone starts no funded agent. |
+| **Keep** [agent targets](../test/is/simm/agents/memory_policy_test.clj), [receipts](../test/is/simm/agents/memory_write_test.clj) and [link scope](../test/is/simm/agents/memory_links_test.clj). | Repeat a write through Clojure, MCP and UI. Distinguish trunk, proposal and child world. Recover an uncertain outcome. A pending branch link must not appear as an adopted revision. |
+| **Keep** [subscription identity](../test/is/simm/runtimes/owned_memory_changes_test.clj) and [metadata demand](../test/is/simm/uis/web/desktop/memory_metadata_test.cljc). | Replace a target with byte-identical content during subscription setup. Regrant after withdrawal and discard late results. Missing data and unrequested data render differently. |
+| **Keep** [drafts](../test/is/simm/uis/web/desktop/memory_actions_test.cljs) and [editing](../test/is/simm/uis/web/desktop/memory_editor_test.clj). | Duplicate a pane, save in one, type further, move it, then deliver an old acknowledgement. Preserve both drafts, the receipt and any conflict. |
+| **Later** [saved reports](../test/is/simm/uis/web/desktop/memory_saved_views_test.cljc), [cells](../test/is/simm/uis/web/desktop/memory_cells_test.clj), selective Office corrections and [knowledge processing](../test/is/simm/model/knowledge_processing_test.clj). | Reproduce the report from saved source, show changed inputs, preserve untouched source on correction and retain pending ingestion evidence until a decision. |
+
+### Outside the shell · S2, S4, S5, S8, S9
+
+| Decision and evidence | Replacement exercise |
+|---|---|
+| **Keep** distinct capabilities for [MCP](../src/is/simm/runtimes/mcp.clj) reads, work and worker control. **Change** to a shared operation catalog. | Compare available tools and results against Clojure and UI for each role. Read historical Attempt evidence separately from current workspace files. Test [workspace export](../scripts/mcp_workspace.py) as an explicit capability. No need to preserve old tool names. |
+| **Keep** durable [scheduled occurrences](../test/is/simm/ops/owned_schedule_occurrences_test.clj) and [worker reconciliation](../test/is/simm/ops/worker_recovery_test.clj). | Restart after admission or ambiguous dispatch. Recover the original selection and allowance once. Expiry alone cannot demonstrate that physical work stopped or return its funding. |
+| **Later** [browser capture](../extension/service-worker.js), mail, Git and other source adapters. | Separate manual capture from automatic collection. Demonstrate source identity, consent, duplicate delivery and withdrawal before enabling a connector. Web capture is distinct from legal enquiry intake. |
+| **Keep** [shipped workflow definitions](../resources/is/simm/workflows) and [evaluation fixtures](../examples/workflows) as references. | Trace one marketing evaluation from case to checker and retained result. The [legal benchmark](../examples/workflows/legal-matter-normalized/README.md) supplies checker components only. Test a working intake flow independently. |
+
+### Team, conversation and media · S1–4, S6
+
+The [new team pane](../desktop/src/is/simm/desktop/team.cljs) has real posting
+and replay. The host supplies the last 50 messages with author, ID and text.
+A new root on each send does not exercise threaded discussion.
+
+| Decision and evidence | Replacement exercise |
+|---|---|
+| **Keep** [workspace creation](../src/is/simm/uis/web/desktop/views/workspace_creation.cljs), [personal rooms](../src/is/simm/model/personal_rooms.clj) and [room assignments](../src/is/simm/uis/web/desktop/views/room_settings.cljc). | Put the same agent in two rooms with distinct roles and response policies. Change model mid-delivery. Assignment cannot create funding or start a schedule. |
+| **Keep** [dispatch](../test/is/simm/agents/dispatch_test.clj) and [failed join isolation](../test/is/simm/agents/join_failure_isolation_test.clj). | Resolve room-local mentions and reject ambiguous handles. Exercise always, mention and manual policies. Preserve the human post if nobody wakes. One unavailable agent must not silence the rest. Keep failures in the correct thread. |
+| **Keep** [transcript context](../test/is/simm/uis/chat_history_test.cljs), [notifications](../src/is/simm/model/message_notify_broadcast.clj) and [session isolation](../test/is/simm/uis/web/desktop/roster_notify_epoch_test.cljs). | Follow a reply outside the loaded window, load its ancestor and return to the unread anchor. Exercise all, mentions and muted. Avoid duplicate notices for the sender or visible room. Never project private prompts. |
+| **Keep** [typed messages](../src/is/simm/uis/web/desktop/views/chat.cljc) and [run actions](../src/is/simm/uis/web/desktop/run_actions.cljs). | Open a proposal, result, capture or digest from its conversation. Inspect related runs, grouped tools, approvals and cost. Cancel or promote through the same operation as MCP. Dedicated steering and general uploads need new evidence. Voice playback alone proves neither. |
+| **Later** [Jitsi and column lifetime](../src/is/simm/uis/web/desktop/views/columns.cljc). **Change** to explicit rejoin. | Move the host column, then transfer the call between columns. Check exactly one live connection and visible leave control. Restoring the layout must not request a meeting automatically. The old static participant and recordings labels prove no live roster. |
+| **Later** [time-windowed grants](../src/is/simm/model/screen_grants.clj), [historical descriptions](../test/is/simm/runtimes/screen_history_test.clj) and [delivery](../test/is/simm/uis/web/desktop/screen_delivery_test.cljs). **Open** personal mirroring and history retention policy. | The old path automatically included a personal room and allowed replay of closed windows. Require separate choices for recording and audiences. Exercise stopping future delivery, withdrawing historical access and deleting retained content independently. |
+| **Keep** [authenticated media behavior](../test/is/simm/runtimes/workspace_media_wire_test.clj). | Seek after a permission change, verify exact revision, HEAD, ETag and unsatisfiable ranges, and reopen an Office preview from a long-lived tab. |
+
+### Workspace and business perspectives · S3–7
+
+| Decision and evidence | Replacement exercise |
+|---|---|
+| **Keep** [resource routes](../src/is/simm/uis/web/desktop/routes.cljc) and [tab healing](../test/is/simm/uis/web/desktop/tab_heal_test.cljc). **Open** number of simultaneous columns. | Open in place, a new tab and another column. Round-trip a block or thread link without encoding the pane instance. Preserve world and work selectors through restore before and after roster arrival. The [current layout](../desktop/src/is/simm/desktop/layout.cljc) has two visible panes and fixed room IDs. |
+| **Keep** [Tasks](../src/is/simm/ops/tasks.clj), [Feed](../src/is/simm/ops/feed.clj) and [cross-room refresh](../src/is/simm/uis/web/desktop/perspectives_sync.cljs). | Mix typed pages, dispatches and proposals. Include unassigned work in the legacy personal filter or explicitly relabel. File once and see one transition everywhere. Reconnect with a changed filter and less access. The intake queue covers only its own workflow. |
+| **Keep** [global books](../src/is/simm/ops/accounting_report.clj), [team reports](../src/is/simm/ops/book_report.clj) and [governed book branches](../test/is/simm/ops/book_fork_test.clj). | Restore Accounting independently of agent wallets. Show unavailable books and orphan postings. Exercise all five report modes, per-commodity precision, report period and transaction cut. Label live versus historical totals. Drill into a run only with unambiguous provenance. Reject a booking off trunk and recheck the governor on adoption. |
+| **Keep** [SCI blocks](../src/is/simm/uis/web/desktop/block_editor.cljs), [widget actions](../src/is/simm/uis/web/desktop/widget_sandbox.cljs) and [cell receipts](../src/is/simm/uis/web/desktop/memory_cells.cljc). **Change** by extending to programmable tabs later. | Rendering cannot write. Recheck viewer authority for an explicit action, roll back a refused prediction, distinguish schema changes from value edits and disconnect stale output. The old widget used RPC. The [sandbox panel](../src/is/simm/uis/web/desktop/views/sandbox_panel.cljc) was an inspector. |
+| **Keep** [scoped time](../src/is/simm/uis/web/desktop/db_signal.cljc), [history graph](../src/is/simm/uis/web/desktop/views/history_subway.cljc) and [partial review](../test/is/simm/ops/run_world_proposals_test.clj). **Later** global timeline. | Freeze one resource while another stays live. Distinguish transaction times from commit ancestry and label unknown authors. Accept one component and reject another. Hold the world through the last decision. Missing evidence or settlement failure leaves recoverable work. The current intake journal covers decisions only. |
+| **Keep** [workflow setup](../src/is/simm/uis/web/desktop/views/workflow_setup.cljs), [attempt costs](../test/is/simm/uis/attempt_board_test.clj) and [comparisons](../src/is/simm/uis/web/desktop/views/leaderboard.cljc). | Confirm exact source, model origin, finite funding and cadence. Distinguish unknown, list and paid cost. Report paired comparisons, uncertainty and exclusions. Restart between execution and publication without repeating the run. A recorded campaign does not demonstrate live execution. |

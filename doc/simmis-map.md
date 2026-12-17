@@ -1,7 +1,7 @@
 # Replacement map and acceptance gates
 
 [Draft specification](simmis-spec.md) · [Formal model](../formal/README.md) ·
-[What ships today](desktop-migration.md)
+[What ships today](desktop-migration.md) · [Behavior reviews](reference-review.md)
 
 ## A. Ownership inventory
 
@@ -20,7 +20,7 @@ without committing to a one-for-one port.
 |---|---|---|
 | core, nav, columns, status_bar | S3, S6 workspace. Reuse intake layout transformations and theme. Room and Memory tabs use scoped references. Extend these to other resources. | Deep link, keyboard, split, pin, resize, restore and heal after withdrawal. |
 | workspace_creation, new_contact, new_room, room_settings, profile, settings, admin, personal_connections, model_picker | S1–2 organization and host. Keep scoped settings and provisioning. | Actor switch cancels work owned by the session. Role changes affect open and restored views. |
-| chat, agent_inspector, run_inspector, run_history | S1–4 Dvergr conversation and run projections. Preserve group conversation, thread, attachment, streaming, cost, steering and cancellation. | Two humans and one SCI participant. Reconnect during a tool group. One transcript and one charge. |
+| chat, agent_inspector, run_inspector, run_history | S1–4 Dvergr conversation and run projections. Preserve group conversation, threads, media, streaming, cost and cancellation. Treat dedicated steering and general uploads as new work. | Two humans and one SCI participant. Reconnect during a tool group. One transcript and one charge. |
 | memory, memory_navigation, files, types, new_kb, kb_settings, mermaid | S1, S3, S6 Memory. Geschichte tree and content, Datahike metadata and backlinks. Keep exact source, blocks, Rich/Outline, typed views and search. | Open beside chat. Rename, stale edit, link, historical read and revoked blob. |
 | add_source, conversation_capture, room_digest, github_sync, mail | S2, S4 source ingestion. Keep evidence and capture. Defer connector-specific UI. | Imported material cannot invoke effects. Repeated ingestion preserves source identity. |
 | feed, tasks, schedules, workflow_setup, workflows | S1–4 cross-room perspectives and room programs. | Same item and status locally and globally. Schedule survives restart and respects current grants. |
@@ -31,13 +31,13 @@ without committing to a one-for-one port.
 ### Behaviors outside the view inventory
 
 Counting the view files misses nested components and session-owned resources.
-Treat these as acceptance cases for S2, S3 and S6. The single-room prototype
+Treat these as acceptance cases for S2, S3 and S6. The collaborative prototype
 has yet to pass them. Media implementation can follow the core workspace.
 
 | Reference | Replacement exercise |
 |---|---|
 | [Navigation](../src/is/simm/uis/web/desktop/views/nav.cljc), [tab healing](../src/is/simm/uis/web/desktop/tab_heal.cljc), [columns](../src/is/simm/uis/web/desktop/views/columns.cljc) | Open two rooms and duplicate a page beside a thread. Move, pin, deep link and restore them in either roster arrival order. Test a context panel for members and pins, backlinks and outline, or filters. Withdrawing one room leaves the others usable. |
-| [Message renderer](../src/is/simm/uis/web/desktop/views/chat.cljc), [composer](../src/is/simm/uis/web/desktop/chat_tiptap_input.cljs), [host calls](../src/is/simm/uis/web/desktop/chat_remote.cljc) | The old composer, optimistic list and fork controls also live in columns. Reconcile a local send with the canonical Dvergr message. Preserve unread position, follow a thread, jump to a linked page revision and inspect a run. Reading a transcript cannot settle business work. |
+| [Message renderer](../src/is/simm/uis/web/desktop/views/chat.cljc), [composer](../src/is/simm/uis/web/desktop/chat_tiptap_input.cljs), [host calls](../src/is/simm/uis/web/desktop/chat_remote.cljc) | Columns also owned the composer and optimistic list. Inline fork bars had been removed. Follow [run promotion](../src/is/simm/uis/web/desktop/run_actions.cljs) through proposal settlement. Reconcile a local send with the canonical Dvergr message. Preserve unread position, follow a thread, jump to a linked page revision and inspect a run. Reading a transcript cannot settle business work. |
 | [Memory targets](../src/is/simm/uis/web/desktop/memory_owner.cljc), [drafts](../src/is/simm/uis/web/desktop/memory_edit_owners.cljc), [saved views](../src/is/simm/uis/web/desktop/memory_saved_views.cljc) | Open one document twice, edit independently and rename it. Preserve drafts across a competing write, recheck the target on save, and render the same properties in a saved table and an application form. |
 | [Jitsi call hosts](../src/is/simm/uis/web/desktop/views/columns.cljc), [meeting authorization](../src/is/simm/runtimes/auth_config.clj) | Preserve one connected call through tab changes and column moves. Verify explicit leave, fresh authorization on rejoin and withdrawal during a call. No automatic rejoin from layout restore. |
 | [Capture](../src/is/simm/uis/web/desktop/screen_share.cljs), [grants](../src/is/simm/model/screen_grants.clj), [intake](../src/is/simm/runtimes/screen_intake.clj), [recordings](../src/is/simm/runtimes/screen_recording.clj) | Share one source with two rooms. Revoke one while processing a frame, expire the other by losing its heartbeat, verify stop and test private replay and deletion independently. Require explicit recording opt-in in the replacement. |
