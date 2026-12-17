@@ -120,7 +120,11 @@ Run `scripts/room-contracts.sh memory` for the [selection tests](../runtime/test
 The model is pure. A client cannot supply the grant map or certify its own
 basis. The host still needs durable provisioning, admission and receipt
 storage, serialized policy changes and a final check at effect and response
-boundaries. The current desktop and MCP still expose room checklists.
+boundaries. The [fictional desktop](desktop-port.md#collaboration-operations)
+exercises direct ownership, native checklists and main-branch file history
+with read-only secondary attachments. It implements a single local admission
+fence and two roles. Delegating writable secondary access, cross-organization
+authority and arbitrary program installation remain outside this profile.
 
 ### Example of a shared application contract
 

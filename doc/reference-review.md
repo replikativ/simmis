@@ -165,3 +165,34 @@ Two independent source reviews compared the replacement with legacy Simmis.
   [declarations](../src/is/simm/uis/web/desktop/memory_declarations.cljc).
   Check an exact schema and source revision, rename, required fields,
   unknown-field preservation and a stale form submission from MCP.
+
+## A.1 and first C/D integration · 72d21e25 through 1d249520
+
+The [browser rehearsal](../desktop/test/browser.cjs) uses a fictional
+consultation and a research question. The [runtime suite](../runtime/test/is/simm/desktop/suite.clj)
+covers failures independently of the browser. The [walkthrough](desktop-port.md#rehearse-a-fictional-consultation)
+uses the same operations as MCP and the Clojure host.
+
+| Legacy obligation | Exercised here | Remaining work |
+|---|---|---|
+| Owned, shared and room-granted Memories | Independent creation under a navigation parent, read-only attachment and withdrawal, retained original, reverse navigation and permission checks on conditional reads | Direct grants to another principal, writable secondary links, moving mounts and cross-organization grants |
+| Reviewed room initialization | Shared offline bundle, source provenance, interruption, committed edits, deletions, uncommitted work and explicit installation recovery | Alternate repository profiles, code review and activation of edited programs |
+| Addressed agents | Two humans, explicit local Guide, pause, restart, idempotent replay, thread windows over private traffic and two independent panes | Multiple assignments, unread positions, background delivery, model streaming, stop, cost and tool approval |
+| Files and wiki | Nested Markdown, exact historical source, link traversal and pinned discussion through a current attachment | Folder paging, search, backlinks, block identities, rename/move, merge, rich and Office editing, IndexedDB integration |
+| Metaschema | User-editable Matter template, server validation, required fields, choices, stable record ID and pinned schema | Multiple types, block declarations, reference properties, indexed entity queries and explicit migrations |
+
+Reviewers traced old room setup, agent addressing, sharing and declarations,
+then checked the implementation for stale views, replay and missing evidence.
+The checks exposed a paused retry losing its receipt, duplicate panes sharing
+a cursor, stale raw form repinning and an interrupted installation reported
+as complete. The host keeps passive receipts separate from explicit recovery.
+The UI retains original draft fields and preserves uniform line endings.
+Mixed endings require exact-source editing through MCP. No legacy feature
+path has been deleted.
+
+The host still serializes admission and local work across the demo. The
+history cursor bounds message bodies, while selecting IDs may scan history.
+The first view of a Memory opens its local store and reads the complete
+tree and at most 100 commits. A stable subscription checks the head after
+authorization and reuses the previous result when unchanged. This does not
+establish performance on a large repository or suitability for sensitive data.

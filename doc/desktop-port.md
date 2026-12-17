@@ -94,10 +94,47 @@ The [IndexedDB experiment](browser-replica.md) is a separate test build.
    Reattaching produces a new reference. Choose a default explicitly after
    removing the old default. Proposals in the original team remain there.
 
-This profile uses one main-branch checklist per room. Sharing grants a read
-of approved text and revision through another path. It does not share the
-origin's transcript, proposals or intake balance through that operation.
-The full Geschichte document editor remains on the [agenda](desktop-agenda.md).
+Each room retains a native checklist and a main-branch Geschichte file
+store. An attachment exposes the approved checklist when one exists, plus
+that Memory's files and their history. The originating conversation, pending
+proposals and intake wallet stay with the original room.
+
+### Rehearse a fictional consultation
+
+1. Choose **+ New Memory**, enter **Practice files** and choose **Studio
+   notes** as its navigation parent. Open the new Memory. There is no
+   additional chat or implicit grant. Only the reviewer owns this Memory.
+2. Select **New file**. Save `Notes.md`, then `Procedures/Welcome.md`
+   with the text `Review [[Notes]]`. Follow the link, edit the note and
+   use **Revision history** to reopen an earlier version. Historical files
+   are read-only. **Return to latest** returns to the current tree.
+3. Choose **New form template**. Review the example JSON in the Markdown
+   editor and save it under `Types/matter.md`. Enter **Priya Example**,
+   choose **In review** and create the record. Both the browser and MCP use
+   the same validated save. Records live at `Records/<uuid>.md`. The schema
+   defines required text and choice fields. A changed definition leaves
+   existing records readable against their pinned schema. Migration needs a
+   separate decision. There is no automatic link to a real case or mailbox.
+4. In **Research studio**, open **Room context** and attach **Practice
+   files** read-only. Open the attachment and select **Welcome.md**.
+   **Discuss revision** adds a reference to the conversation draft. Review
+   and post it. Following the reference opens that exact revision through the
+   current attachment. Detaching invalidates the path and leaves the owner's
+   original intact. The message text itself remains part of room history.
+5. In chat, send `@guide intake name contact`. The local Guide identifies
+   the missing field. Send `@guide research callback delays` for a research
+   outline. Reply to a message or open its thread in a duplicate pane. The
+   Guide only sees an explicitly addressed message. It has no provider,
+   tool, document or wallet grant. It cannot make an intake decision.
+6. Open **Room context** to inspect the actual SCI Guide, pause or enable
+   it, and browse the separate imported room starter. The host verifies the
+   [pinned bundle](../starter/is/simm/documents/starter_bundle.clj) offline.
+   It imports source once and preserves local changes across reopen. Importing
+   `user.clj` never executes it. Only the bundled Guide is activated here.
+
+Use fictional examples in a private room for case records. Files in the
+Team room and their history are readable by both demo identities. The local
+reviewer can commit files directly. The checklist still uses proposal review.
 
 ## Walk through the team workspace
 
@@ -155,6 +192,28 @@ the proposal in Memory. `simmis_receipt` checks the caller's own team command
 ID. Enquiry assessment and decision have their own journal. Retry those with
 the original event or command and revision. The host rechecks rights for
 every operation. No arbitrary interpreter or network access is offered.
+
+### Collaboration operations
+
+Use the identifiers and generations returned by `simmis_rooms`. In a trusted
+Clojure host, remove the `simmis_` prefix and pass the keyword to
+`is.simm.desktop.operations/invoke!`. The browser uses this same catalog.
+
+| Operation | Arguments and result |
+|---|---|
+| `simmis_create-memory` | UUID command, title, current directory basis and optional parent Memory. Read direct ownership from `owned`. |
+| `simmis_files` | Memory ID and generation. Include room for an attachment. Omit room for direct ownership. Optional path and revision select one file. The result includes the tree and up to 100 commits. Reuse `if-head` only for an identical request. |
+| `simmis_save-file` | Same scope, UUID command, path, text and observed revision as basis. Empty stores use `"empty"`. Reuse the entire command for retry. Secondary attachments are read-only. |
+| `simmis_file-receipt` | Check your command in the authorized Memory without writing. |
+| `simmis_workspace` | Optional room, thread root UUID and exclusive before-message UUID. Pass the returned `older` cursor for another page. |
+| `simmis_post` | Room, UUID command, text and optional reply-message UUID. Only a leading `@guide` addresses the local resident. |
+| `simmis_program`, `simmis_set-guide` | Inspect the bundled source and empty effect table. Change enabled state with room, UUID command, enabled boolean and current guide-version as basis. |
+| `simmis_source` | Room for starter metadata. Add path and revision for verified source at the installed head. |
+| `simmis_recover` | Explicitly finish your interrupted room installation in studio or your local Guide post in the original room by command ID. A passive receipt only confirms the original entry. |
+
+Markdown is limited to 32 KiB per file. Project forms use fenced JSON and
+plain text. Records and definitions are versioned documents. General typed
+Datahike projections and the legacy declaration model remain separate work.
 
 ## Run a room program at the REPL
 
@@ -236,6 +295,8 @@ if Chrome or Chromium is outside the PATH. Run
 creates a temporary profile and checks live updates, a lost approval
 recovered through MCP, interrupted chat, membership withdrawal, campaign
 lineage, host restart and duplicate email import. The regular demo profile is untouched.
+
+Run `clojure -M:test -m is.simm.desktop.suite` from `runtime/` for host, source, conversation and file tests.
 
 For pure state, layout and notification tests only, run
 `clojure -M:test -m is.simm.desktop.test-runner` from `desktop/`.

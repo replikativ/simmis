@@ -6,7 +6,7 @@ This is the engineering sequence for the replacement desktop. Customer rollout
 is staged separately. Use the names below in issues and reviews to distinguish
 desktop phases from rollout phases and the B1–B6 verification checks.
 
-Current [workspace and shell checkpoint](reference-review.md#workspace-and-shell-rehearsal--0b6b522-3c05e60-b71d728) · [Try the demo](desktop-port.md#compare-a-private-room-and-a-shared-memory)
+Current [A.1 and C/D checkpoint](reference-review.md#a1-and-first-cd-integration--72d21e25-through-1d249520) · [workspace and shell checkpoint](reference-review.md#workspace-and-shell-rehearsal--0b6b522-3c05e60-b71d728) · [Try the demo](desktop-port.md#compare-a-private-room-and-a-shared-memory)
 
 ## What counts as progress
 
@@ -63,10 +63,10 @@ and scoped withdrawal. A pure catalog test alone leaves integration open.
 
 ### A.1 · Resource identity and navigation
 
-Start with explicit private child creation and independent identifiers for
-new native Memories. Next exercise standalone ownership and direct access,
-mounts without implied grants, reverse links filtered by visibility and
-detaching the last path without deleting data. Require explicit Memory,
+The local reviewer can create private children and standalone Memories,
+attach a read-only path and detach it without deleting data. The next
+exercise is a separate direct grant to a second principal with withdrawal
+while a file or proposal is open. Require explicit Memory,
 branch and generation on proposals before adding writable secondary paths.
 
 At each A.1, C and D checkpoint, have a reviewer trace a legacy user action
@@ -166,6 +166,7 @@ Run from the repository root with the [desktop prerequisites](desktop-port.md#te
 
 ```sh
 ./scripts/review-reference.py
+(cd runtime && clojure -M:test -m is.simm.desktop.suite)
 (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
 ./scripts/test-resident-desktop.sh
 ./scripts/test-replica.sh remote
