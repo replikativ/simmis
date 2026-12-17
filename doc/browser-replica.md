@@ -94,10 +94,9 @@ Run `scripts/test-replica.sh remote` with the same Chromium and Playwright
 dependencies. Set `SLOW_LINK=1` for a loopback TCP proxy that adds 20 ms
 each way and limits each direction to 20 Mbps. Set `CONCURRENT=1` for a
 second simultaneous 16 MiB object. The fixture uses sibling checkouts
-konserve-sync, konserve-binary and kabel. Override via `KONSERVE_SYNC_DIR`,
-`KONSERVE_DIR` and `KABEL_DIR`. Only tiered.cljc and client.cljs overlay
-the released Konserve and Kabel jars. `RELEASED_KABEL=1` skips the client
-overlay for comparison.
+konserve-sync and konserve-binary. Override via `KONSERVE_SYNC_DIR` and
+`KONSERVE_DIR`. Only tiered.cljc overlays the released Konserve jar.
+Both peers use the Kabel release pinned by Konserve Sync.
 
 One JVM file store holds two versions of a synthetic note. The host pins
 the room's default Memory to a Datahike commit. A short-lived JWT binds a

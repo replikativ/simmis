@@ -37,10 +37,7 @@ case "${1:-indexes}" in
 EDN
     if [[ $1 == remote ]]; then
       cp "$here/desktop/bench/remote_replica.cljs" test/replica.cljs
-      mkdir -p test/konserve test/is/simm test/kabel
-      if [[ -z ${RELEASED_KABEL:-} ]]; then
-        cp "${KABEL_DIR:-$here/../kabel}/src/kabel/client.cljs" test/kabel/
-      fi
+      mkdir -p test/konserve test/is/simm
       cp "${KONSERVE_DIR:-$here/../konserve-binary}/src/konserve/tiered.cljc" test/konserve/
       cp "$here/runtime/src/is/simm/memory.clj" test/is/simm/
       overrides=(-Sdeps "{:deps {metosin/jsonista {:mvn/version \"1.0.2\"} org.replikativ/geheimnis {:mvn/version \"0.2.41\"} org.replikativ/konserve-sync {:local/root \"${KONSERVE_SYNC_DIR:-$here/../konserve-sync}\"}}}")
