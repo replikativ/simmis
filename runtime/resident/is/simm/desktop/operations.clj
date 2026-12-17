@@ -43,8 +43,9 @@
                  create-fields [:command :title :basis]]
    :create-memory ["Create a private standalone Memory. An optional parent Memory groups it." :admin
                    create-fields [:command :title :basis]]
-   :files ["Read a Memory tree, optional Markdown file and revision history. Omit room for direct ownership." :read
-           (assoc file-fields :path text-field :revision text-field :if-head text-field) [:memory :generation]]
+   :files ["Read a Memory tree, optional Markdown file and revision history. Folder (/ for root) or search returns 100 path entries per page without bodies. Use focused with path for only linked entries. Omit room for direct ownership." :read
+           (assoc file-fields :path text-field :revision text-field :if-head text-field
+                  :focused {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
    :save-file ["Commit a Markdown file to an owned or native Memory at the observed revision." :admin
                (assoc file-fields :path text-field :text (assoc text-field :maxLength 32768 :minLength 0)
                       :command id-field :basis text-field) [:memory :generation :path :text :command :basis]]
@@ -69,7 +70,7 @@
    :decide ["Record a human intake decision. No mail is sent." :decide
             {:command id-field :case id-field :revision id-field
              :decision {:type "string" :enum ["approved" "rejected"]}} [:command :case :revision :decision]]
-   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {:before id-field :thread id-field} []]
+   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {:before id-field :anchor id-field :thread id-field} []]
    :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
@@ -169,6 +170,12 @@
                    :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
                    :experiments (vec (sort-by :position > (vals (:experiments s))))
                    :people people
+                   :members (mapv (fn [[id label]]
+                                    {:name label :role (if (= id owner) :owner :contributor)
+                                     :active (or (= id owner) (:enabled s))})
+                                  (sort-by val people))
+                   :agents [{:name speaker/label :handle "@guide" :policy :addressed
+                             :active (:guide-enabled s) :operations []}]
                    :recent (vec (take-last 12 (sort-by :position (remove #(directory-ops (:op %)) (vals (:receipts s)))))))
       (and source (:admin? args)) (assoc :source source)
       run (assoc :mail (assoc mail :case (mail-id owner))
@@ -229,11 +236,7 @@
     (require! (= generation (:generation basis)) :stale)
     (let [conn ((:file-conn host) memory)]
       (case op
-        :files (let [head (files/head conn)]
-                 (if (= head (:if-head cmd))
-                   {:unchanged? true}
-                   (cond-> (merge {:head head} (files/history conn) (files/tree conn revision))
-                     path (assoc :document (files/document conn cmd)))))
+        :files (files/browse conn cmd)
         :file-receipt {:recorded (files/receipt conn actor command)}
         :save-file (let [result (files/save! conn actor (dissoc cmd :op))]
                      ((:notify! host))

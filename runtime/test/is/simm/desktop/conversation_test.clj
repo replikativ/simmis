@@ -35,6 +35,8 @@
             (d/post! room (assoc secret :ts ts)))
           (let [hidden (str (:id secret))]
             (is (= :invalid (:error (invoke! :workspace {:before hidden}))))
+            (is (= :invalid (:error (invoke! :workspace {:anchor hidden}))))
+            (is (= ["Project"] (mapv :text (:chat (invoke! :workspace {:anchor thread})))))
             (is (= :denied (:error (invoke! :post (assoc request :reply hidden))))))
           (let [latest (invoke! :workspace {})
                 ;; A newer public append between pages must not shift the cut.
@@ -54,6 +56,8 @@
                   earlier (invoke! :workspace {:thread thread :before (:older latest)})
                   all (into (:chat earlier) (:chat latest))
                   reply (last all)]
+              (is (= {:author "Example" :id thread :text "Project"} (:root latest) (:root earlier)))
+              (is (= :denied (:error (invoke! :workspace {:thread (str (:id secret))}))))
               (is (= 54 (count all)))
               (is (every? #(= thread (:thread %)) all))
               (is (= speaker/label (:author reply)))

@@ -23,11 +23,19 @@
    {:db/ident :file-save/digest :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
    {:db/ident :file-save/revision :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
 
+(def ^:private link-schema
+  [{:db/ident :wiki/content :db/valueType :db.type/string :db/cardinality :db.cardinality/one
+    :db/unique :db.unique/identity}
+   {:db/ident :wiki/target :db/valueType :db.type/string :db/cardinality :db.cardinality/many
+    :db/index true}])
+
 (defn install! [conn]
   (repo/init! conn {:name "Memory"})
   (check (= repo/default-branch (repo/current-ref conn)) :unavailable)
   (when-not (d/entity @conn [:db/ident :file-save/id])
-    (d/transact conn schema)))
+    (d/transact conn schema))
+  (when-not (d/entity @conn [:db/ident :wiki/content])
+    (d/transact conn link-schema)))
 
 (defn- open! [root id]
   (check (or (#{"team" "studio"} id) (uuid-text? id)) :invalid)
@@ -80,6 +88,26 @@
          entries (when-not (= r "empty") (repo/tree-at snapshot (parse-uuid r)))]
      {:revision r :files (mapv (fn [[path entry]] {:path path :size (:size entry)}) entries)})))
 
+(defn listing
+  "Project one directory or path search from a published tree, without blobs."
+  [{:keys [files revision]} {:keys [folder search after-path]}]
+  (let [prefix (if (= folder "/") "" (str folder "/"))
+        needle (some-> search str/trim str/lower-case)
+        _ (check (and (not (and folder search)) (or folder (seq needle))) :invalid)
+        entries (->> files
+                     (keep (fn [{:keys [path] :as file}]
+                             (cond
+                               needle (when (str/includes? (str/lower-case path) needle) file)
+                               (str/starts-with? path prefix)
+                               (if-let [i (str/index-of path "/" (count prefix))]
+                                 {:path (subs path 0 i) :folder? true}
+                                 file))))
+                     distinct (sort-by :path)
+                     (drop-while #(and after-path (not (pos? (compare (:path %) after-path)))))
+                     (take 101) vec)]
+    {:revision revision :files (vec (take 100 entries))
+     :next (when (> (count entries) 100) (:path (nth entries 99)))}))
+
 (defn history [conn]
   (let [snapshot (atom @conn)]
     {:revision (head snapshot)
@@ -107,6 +135,27 @@
     (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
       (String. ^bytes raw StandardCharsets/UTF_8))))
 
+(defn- links [text]
+  (->> (re-seq #"\[\[([^\[\]|\r\n]+)(?:\|[^\[\]\r\n]*)?\]\]" text)
+       (map (comp str/trim second)) (remove str/blank?) distinct vec))
+
+(defn- link-row [content text]
+  ;; Content identifiers are immutable. A historical read joins these hints
+  ;; against the selected commit, never against the live working tree.
+  (let [targets (into #{} (keep #(not-empty (first (str/split % #"#" 2)))) (links text))]
+    (cond-> {:wiki/content (str content)}
+      (seq targets) (assoc :wiki/target targets))))
+
+(defn backlinks [conn revision path]
+  (let [snapshot (atom @conn)
+        entries (repo/tree-at snapshot (parse-uuid revision))
+        short (str/replace path #"\.md$" "")
+        names (cond-> [path] (and (not= short path) (not (contains? entries short))) (conj short))
+        matches (set (d/q '[:find [?content ...] :in $ [?name ...]
+                            :where [?e :wiki/target ?name] [?e :wiki/content ?content]]
+                          @snapshot names))]
+    (into [] (comp (filter #(contains? matches (str (:content (val %))))) (map key) (take 100)) entries)))
+
 (defn document [conn {:keys [path revision]}]
   (path! path)
   (let [snapshot (atom @conn)
@@ -115,17 +164,37 @@
     (check text :missing)
     (if-let [form (forms/project path text r (partial source snapshot))]
       {:path path :revision r :text text :form form :links []}
-      {:path path :revision r :text text
-       ;; Plain link hints, never selectors for an implicit read.
-       :links (->> (re-seq #"\[\[([^\[\]|\r\n]+)(?:\|[^\[\]\r\n]*)?\]\]" text)
-                   (map (comp str/trim second)) (remove str/blank?) distinct vec)})))
+      {:path path :revision r :text text :links (links text)})))
+
+(defn browse
+  "Project a listing, a document or a Memory overview from one snapshot.
+   A focused read returns metadata only for the document's wiki targets."
+  [conn {:keys [revision path folder search focused if-head] :as cmd}]
+  (let [snapshot (atom @conn)
+        current (head snapshot)]
+    (check (not (and path (or folder search))) :invalid)
+    (check (or (not focused) path) :invalid)
+    (if (= current if-head)
+      {:unchanged? true}
+      (let [tree (tree snapshot revision)
+            result (cond
+                     (or folder search) (listing tree cmd)
+                     path (let [doc (document snapshot cmd)
+                                targets (into #{} (mapcat (fn [link]
+                                                            (let [p (first (str/split link #"#" 2))]
+                                                              [p (str p ".md")]))) (:links doc))]
+                            (cond-> (assoc (merge (history snapshot) tree)
+                                           :document doc :backlinks (backlinks snapshot (:revision tree) path))
+                              focused (update :files #(filterv (comp targets :path) %))))
+                     :else (merge (history snapshot) tree))]
+        (assoc result :head current)))))
 
 (defn receipt [conn actor command]
   (boolean (and actor (uuid-text? command)
                 (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
 
-(defn- publish [db plan row]
-  (conj (repo/prepared-commit-tx db plan) row))
+(defn- publish [db plan row references]
+  (conj (repo/prepared-commit-tx db plan) row references))
 
 (defn- prepare! [conn actor path bytes]
   ;; An interrupted preparation can leave private stages or untracked content.
@@ -165,6 +234,8 @@
                         row {:file-save/id id :file-save/actor actor
                              :file-save/digest digest :file-save/revision target}]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
-                    (d/transact conn [[:db.fn/call publish plan row]])
+                    (let [content (get-in (repo/index-tree conn) [path :content])]
+                      (check content :unavailable)
+                      (d/transact conn [[:db.fn/call publish plan row (link-row content text)]]))
                     target)))]
         {:receipt {:command command :path path :revision (str revision)}}))))

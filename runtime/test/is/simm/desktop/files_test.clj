@@ -117,3 +117,26 @@
            (is (= #{:stale :published} (set (map #(if (:receipt @%) :published @%) calls))))
            (is (= 1 (count (:files (files/tree c)))))
            (is (= 1 (count (:history (files/history c)))))))))))
+
+(deftest bounded-folder-and-search-projections
+  (let [tree {:revision "v1" :files (mapv #(hash-map :path (format "Cases/%03d.md" %)) (range 103))}
+        page (files/listing tree {:folder "Cases"})]
+    (is (= [{:path "Cases" :folder? true}] (:files (files/listing tree {:folder "/"}))))
+    (is (= 100 (count (:files page))))
+    (is (= 3 (count (:files (files/listing tree {:folder "Cases" :after-path (:next page)})))))
+    (is (= [{:path "Cases/102.md"}] (:files (files/listing tree {:search "cases/102"}))))))
+
+(deftest backlinks-follow-the-published-revision
+  (rehearsal
+   (fn [root]
+     (files/with-store root (id)
+       (fn [c]
+         (let [save (fn [p s] (get-in (files/save! c "actor" (edit (files/head c) p s)) [:receipt :revision]))
+               _ (save "Home.md" "Start")
+               linked (save "Docs/Welcome.md" "[[Home#Next|go]]")
+               removed (save "Docs/Welcome.md" "Gone")]
+           (is (= ["Docs/Welcome.md"] (files/backlinks c linked "Home.md")))
+           (is (= ["Home.md"] (mapv :path (:files (files/browse c {:revision linked :path "Docs/Welcome.md" :focused true})))))
+           (is (= [] (:files (files/browse c {:path "Docs/Welcome.md" :focused true}))))
+           (is (= #{:revision :head :next :files} (set (keys (files/browse c {:folder "/"})))))
+           (is (= [] (files/backlinks c removed "Home.md")))))))))
