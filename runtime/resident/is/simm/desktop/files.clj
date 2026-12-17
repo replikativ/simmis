@@ -138,11 +138,11 @@
     (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
       (String. ^bytes raw StandardCharsets/UTF_8))))
 
-(defn- links [text]
+(defn links [text]
   (->> (re-seq #"\[\[([^\[\]|\r\n]+)(?:\|[^\[\]\r\n]*)?\]\]" text)
        (map (comp str/trim second)) (remove str/blank?) distinct vec))
 
-(defn- link-row [content text]
+(defn link-row [content text]
   ;; Content identifiers are immutable. A historical read joins these hints
   ;; against the selected commit, never against the live working tree.
   (let [targets (into #{} (keep #(not-empty (first (str/split % #"#" 2)))) (links text))]
@@ -267,6 +267,7 @@
 
 (defn save! [conn actor {:keys [path text basis] :as cmd}]
   (path! path)
+  (check (not (re-find #"^(Entities|Collections)/" path)) :invalid)
   (commit-source!
    conn actor cmd
    (fn [snapshot]

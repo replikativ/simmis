@@ -1,7 +1,8 @@
 (ns is.simm.schema.crm
   "Executable design example. The fixture's qualified keys are immutable IDs,
    independent of display names. No database or UI dependencies."
-  (:require [clojure.set :as set]
+  (:require [clojure.string :as str]
+            [clojure.set :as set]
             [hasch.core :as hasch]
             [katzen.acset :as ac]))
 
@@ -66,26 +67,29 @@
     {:asserted asserted :types types
      :fields (filterv #(types (:dom %)) fields)}))
 
+(defn validate-row! [id {:keys [fields values]} target-types]
+  (check (every? (set (map :name fields)) (keys values)) :orphaned-value id)
+  (doseq [{:keys [name codom required cardinality]} fields]
+    (let [v (values name)
+          many? (= cardinality :many)
+          xs (if (contains? values name) (if many? v [v]) [])]
+      (when (and many? (contains? values name)) (check (set? v) :expected-set name))
+      (check (or (not required) (seq xs)) :required name)
+      (doseq [x xs]
+        (check (case codom
+                 :String (and (string? x) (not (str/blank? x)))
+                 :Long (int? x)
+                 (contains? (target-types x) codom))
+               :invalid-value [id name])))))
+
 (defn project
   "Validate a complete candidate graph. Resolve references against the same
    proposed world, including when a role was removed from the target."
   [plan rows]
   (let [world (into {} (map (fn [[id {:keys [roles values]}]]
                               [id (assoc (describe plan roles) :values values)]) rows))]
-    (doseq [[id {:keys [fields values]}] world]
-      (check (every? (set (map :name fields)) (keys values)) :orphaned-value id)
-      (doseq [{:keys [name codom required cardinality]} fields]
-        (let [v (values name)
-              many? (= cardinality :many)
-              xs (if (contains? values name) (if many? v [v]) [])]
-          (when (and many? (contains? values name)) (check (set? v) :expected-set name))
-          (check (or (not required) (seq xs)) :required name)
-          (doseq [x xs]
-            (check (case codom
-                     :String (string? x)
-                     :Long (int? x)
-                     (contains? (get-in world [x :types]) codom))
-                   :invalid-value [id name])))))
+    (doseq [[id row] world]
+      (validate-row! id row #(get-in world [% :types])))
     world))
 
 (def contacts

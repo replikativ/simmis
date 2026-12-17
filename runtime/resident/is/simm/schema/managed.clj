@@ -1,7 +1,7 @@
 (ns is.simm.schema.managed
-  "Experimental host adapter for a single vocabulary per disposable Memory.
+  "Host adapter for a single versioned vocabulary per Memory.
    The host supplies the connection, actor and policy fence. Room code sees
-   only the scoped operations. Requires the :local-katzen alias."
+   only the scoped operations."
   (:require [clojure.edn :as edn]
             [clojure.set :as set]
             [clojure.walk :as walk]
@@ -18,7 +18,7 @@
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
-(defn- read-definition [snapshot basis]
+(defn read-definition [snapshot basis]
   (when-not (= "empty" basis)
     (let [revision (parse-uuid basis)]
       (check (and revision (repo/commit-by-id snapshot revision)) :missing)
@@ -49,7 +49,7 @@
 (defn- names-of [{:keys [objects attrs homs]}]
   (into (set objects) (map :name) (concat attrs homs)))
 
-(defn- compile-definition [{:keys [schema ids]}]
+(defn compile-definition [{:keys [schema ids]}]
   (validate! schema)
   (check (and (= (names-of schema) (set (keys ids)))
               (every? uuid? (vals ids)) (apply distinct? (vals ids))) :invalid-identity)
@@ -104,7 +104,7 @@
     {:columns (installation-tx @snapshot (:native next-plan) owned (nil? old))
      :tx [:db.fn/call installation-tx (:native next-plan) owned (nil? old)]}))
 
-(defn- source-text [definition]
+(defn source-text [definition]
   ;; Receipts bind the bytes. Retrying a decoded plan must not depend on
   ;; how the transport iterated its keyword maps or requirement sets.
   (let [ordered (walk/postwalk (fn [x]
@@ -117,9 +117,9 @@
     (check (= definition (edn/read-string text)) :invalid)
     text))
 
-(defn- record-path [id]
+(defn record-path [id]
   (check (uuid? id) :invalid-id)
-  (str "Records/" id ".md"))
+  (str "Entities/" id ".md"))
 
 (defn- record-text [{:keys [roles values body] :as record}]
   ;; Persistent IDs only. No path, current alias or local Datahike entity ID.
@@ -128,22 +128,25 @@
               (map? values) (every? uuid? (keys values)) (string? body)) :invalid-record)
   (str "```simmis-record\n" (source-text (dissoc record :body)) "\n```\n" body))
 
-(defn- records [snapshot revision]
-  (let [commit (parse-uuid revision)]
-    (into {}
-          (for [p (keys (repo/tree-at snapshot commit))
-                :when (.startsWith ^String p "Records/")]
-            (let [id (some-> (re-matches #"Records/([0-9a-f-]{36})\.md" p) second parse-uuid)
-                  text (String. ^bytes (repo/read-at snapshot commit p) StandardCharsets/UTF_8)
-                  [_ fields body] (re-matches #"(?s)```simmis-record\n(.*?)\n```\n(.*)" text)]
-              (check (and id (= p (record-path id)) fields) :invalid-record)
-              (let [record (assoc (edn/read-string fields) :body body)]
-                (check (= text (record-text record)) :invalid-record)
-                [id record]))))))
+(defn read-record [snapshot revision id]
+  (when-let [raw (repo/read-at snapshot (parse-uuid revision) (record-path id))]
+    (let [text (String. ^bytes raw StandardCharsets/UTF_8)
+          [_ fields body] (re-matches #"(?s)```simmis-record\n(.*?)\n```\n(.*)" text)]
+      (check fields :invalid-record)
+      (let [record (assoc (edn/read-string fields) :body body)]
+        (check (= text (record-text record)) :invalid-record)
+        record))))
 
-(defn- logical [definition rows]
-  (let [plan (compile-definition definition)
-        aliases (set/map-invert (:ids definition))
+(defn- records [snapshot revision]
+  (into {}
+        (for [p (keys (repo/tree-at snapshot (parse-uuid revision)))
+              :when (.startsWith ^String p "Entities/")]
+          (let [id (some-> (re-matches #"Entities/([0-9a-f-]{36})\.md" p) second parse-uuid)]
+            (check (and id (= p (record-path id))) :invalid-record)
+            [id (read-record snapshot revision id)]))))
+
+(defn- decoded [definition plan rows]
+  (let [aliases (set/map-invert (:ids definition))
         many (into #{} (keep #(when (= :many (:cardinality %)) (:name %))) (:fields plan))
         decode (fn [[id value]]
                  (let [k (aliases id)]
@@ -151,11 +154,13 @@
                      (do (check (and (vector? value) (= (count value) (count (set value)))) :invalid-list)
                          [k (set value)])
                      [k value])))]
-    {:plan plan :rows rows
-     :world (crm/project plan
-                         (into {} (for [[id {:keys [roles values]}] rows]
-                                    [id {:roles (set (map aliases roles))
-                                         :values (into {} (map decode) values)}])))}))
+    (into {} (for [[id {:keys [roles values]}] rows]
+               [id {:roles (set (map aliases roles))
+                    :values (into {} (map decode) values)}]))))
+
+(defn- logical [definition rows]
+  (let [plan (compile-definition definition)]
+    {:plan plan :rows rows :world (crm/project plan (decoded definition plan rows))}))
 
 (defn- row-facts [{:keys [ids]} {:keys [bindings]} {:keys [fields types values]}]
   (into (set (map #(vector :simmis.row/type (ids %)) types))
@@ -195,31 +200,60 @@
              [:db/add [:simmis.row/id id] a v])]
     (assoc model :db (if (seq tx) (d/db-with seeded (vec tx)) seeded))))
 
-(defn- write-record! [conn actor command basis id record]
+(defn- write-record! [conn actor route command basis id record]
   (files/commit-source!
-   conn actor {:command command :basis basis :path (record-path id) :text (record-text record)}
+   conn actor (merge route {:command command :basis basis :path (record-path id) :text (record-text record)})
    (fn [snapshot]
-     (let [{:keys [definition plan rows world]} (model-at snapshot basis)
-           candidate (:world (logical definition (assoc rows id record)))
-           tx (replacement definition plan id (world id) (candidate id))]
-       (fn [_] tx)))))
+     (let [definition (read-definition snapshot basis)
+           _ (check definition :no-schema)
+           ids (:ids definition)
+           aliases (set/map-invert ids)
+           plan (compile-definition definition)
+           db @snapshot
+           old (read-record snapshot basis id)
+           entity (d/entity db [:simmis.row/id id])
+           _ (check (= (some? old) (some? entity)) :binding-missing)
+           describe (fn [r]
+                      (let [{:keys [roles values]} (get (decoded definition plan {id r}) id)]
+                        (assoc (crm/describe plan roles) :values values)))
+           prior (when old (describe old))
+           row (describe record)
+           targets (fn [target]
+                     (if (= id target) (:types row)
+                         (when (uuid? target)
+                           (set (map aliases (:simmis.row/type (d/entity db [:simmis.row/id target])))))))]
+       (crm/validate-row! id row targets)
+       ;; Removing a role may invalidate an incoming reference. Check the
+       ;; indexed edges whose codomain was lost, excluding the row being replaced.
+       (doseq [{:keys [name codom]} (get-in definition [:schema :homs])
+               :when (and (contains? (:types prior) codom) (not (contains? (:types row) codom)))]
+         (check (not-any? #(not= (:e %) (:db/id entity))
+                          (d/datoms db :avet ((:bindings plan) name) (:db/id entity))) :invalid-value))
+       (fn [content]
+         (conj (replacement definition plan id prior row)
+               (files/link-row content (:body record))))))))
 
 (defn operations
   "Bind one Memory. with-access runs the thunk under the host's current
    access fence, including on receipt retries. Never give SCI the connection."
-  [conn actor with-access]
-  {:save-record!
+  ([conn actor with-access] (operations conn actor with-access {}))
+  ([conn actor with-access route]
+   (let [route (select-keys route [:room :memory :generation])]
+    {:save-record!
    (fn [command basis id record]
-     (with-access :edit #(write-record! conn actor command basis id record)))
+     (with-access :edit #(write-record! conn actor route command basis id record)))
    :record
    (fn [revision id]
      (with-access :read
        (fn []
          (let [snapshot (atom @conn)
                basis (or revision (files/head snapshot))
-               {:keys [rows world]} (model-at snapshot basis)]
-           (check (contains? rows id) :missing)
-           {:basis basis :record (rows id) :types (:types (world id))}))))
+               definition (read-definition snapshot basis)
+               row (when definition (read-record snapshot basis id))]
+           (check row :missing)
+           (let [plan (compile-definition definition)
+                 asserted (get-in (decoded definition plan {id row}) [id :roles])]
+             {:basis basis :record row :types (:types (crm/describe plan asserted))})))))
    :discover
    (fn [revision]
      (with-access :read
@@ -251,7 +285,7 @@
        (fn []
          (check (= #{:schema :ids} (set (keys definition))) :invalid)
          (files/commit-source!
-          conn actor {:command command :path path :basis basis :text (source-text definition)}
+          conn actor (merge route {:command command :path path :basis basis :text (source-text definition)})
           (fn [snapshot]
             (let [{:keys [tx]} (prepare snapshot basis definition)]
-              (fn [_] [tx])))))))})
+              (fn [_] [tx])))))))})))

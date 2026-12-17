@@ -6,7 +6,7 @@ still uses versioned Markdown and the typed fact index.
 
 ## Logical decision
 
-Start with the [CRM example](../runtime/examples/is/simm/schema/crm.clj).
+Start with the [CRM example](../runtime/resident/is/simm/schema/crm.clj).
 Use katzen's schema map for objects, scalar attributes and relationships.
 Add a Simmis requirement graph to the same declaration. Treat assignment
 as an assertion. Compute the transitive closure for reads, validation and
@@ -131,7 +131,7 @@ Before switching, test the following conditions.
 
 ## Managed installation checkpoint
 
-The [managed adapter](../runtime/schema-probe/is/simm/schema/managed.clj)
+The [managed adapter](../runtime/resident/is/simm/schema/managed.clj)
 uses the pure `katzen.acset.datahike/schema-tx` planner from katzen commit
 `db593cc`. The earlier measurement harness deliberately retains the original
 0.1.11 constructor. To exercise installation with the sibling katzen checkout,
@@ -141,7 +141,7 @@ run from `runtime`
 clojure -M:test:local-katzen -m is.simm.schema.managed-test
 ```
 
-The [exercise](../runtime/schema-probe/is/simm/schema/managed_test.clj)
+The [exercise](../runtime/test/is/simm/schema/managed_test.clj)
 creates a file-backed Memory with an existing Markdown document and forks its
 Datahike store. A Dvergr resident runs SCI code to read the current head and
 request one specific reviewed plan. Its host retains the plan, command ID,
@@ -178,7 +178,7 @@ or MCP operation exposes the experimental installer.
 ## Fresh Memory reconstruction
 
 The same test command also creates a fresh set of managed records under
-`Records/<uuid>.md` with a typed EDN header and a Markdown body. A record
+`Entities/<uuid>.md` with a typed EDN header and a Markdown body. A record
 asserts roles and stores fields by stable UUID. References carry target UUIDs.
 Many values are distinct ordered vectors in the document and sets in the
 search index. Read the source for display order. This is an isolated format
