@@ -1,8 +1,9 @@
 # CRM schema and Datahike comparison
 
-This is an isolated experiment for the [desktop agenda](desktop-agenda.md#next-cross-cutting-exercises).
-It changes no store format. The running [Memory writer](memory-properties.md)
-still uses versioned Markdown and the typed fact index.
+The [desktop](desktop-port.md#contacts-and-matters) now uses the managed
+writer for structured entities. This document records the earlier comparison,
+the installation contract and the reference implementation used in tests.
+Ordinary wiki pages keep their [Markdown properties](memory-properties.md).
 
 ## Logical decision
 
@@ -134,11 +135,11 @@ Before switching, test the following conditions.
 The [managed adapter](../runtime/resident/is/simm/schema/managed.clj)
 uses the pure `katzen.acset.datahike/schema-tx` planner from katzen commit
 `db593cc`. The earlier measurement harness deliberately retains the original
-0.1.11 constructor. To exercise installation with the sibling katzen checkout,
+0.1.11 constructor. To exercise installation with the pinned dependency,
 run from `runtime`
 
 ```sh
-clojure -M:test:local-katzen -m is.simm.schema.managed-test
+clojure -M:test -m is.simm.schema.managed-test
 ```
 
 The [exercise](../runtime/test/is/simm/schema/managed_test.clj)
@@ -167,13 +168,12 @@ types need explicit migration. A matching unowned attribute still fails.
 The test deliberately interrupts publication, so expect an injected Datahike
 transaction error before the successful retry.
 
-The probe is opt-in. It covers a single trusted EDN vocabulary with String,
-Long and reference fields. It has no general data conversion engine. The
-test supplies a local authorization fence. Production still needs binding to
-actual membership, Memory generation and branch, a released katzen dependency,
-and bounded reads for large projects.
-Ordinary Markdown writes retain their current property index. No desktop
-or MCP operation exposes the experimental installer.
+The local demo exposes a constrained vocabulary through the desktop and
+MCP. Both installation and record editing require the reviewer and a
+writable path. The generic adapter separates the two access checks.
+Independent delegation of these rights remains open. Field values support
+String, Long and references. A released katzen version and production
+membership integration remain prerequisites for deployment.
 
 ## Fresh Memory reconstruction
 
@@ -181,13 +181,12 @@ The same test command also creates a fresh set of managed records under
 `Entities/<uuid>.md` with a typed EDN header and a Markdown body. A record
 asserts roles and stores fields by stable UUID. References carry target UUIDs.
 Many values are distinct ordered vectors in the document and sets in the
-search index. Read the source for display order. This is an isolated format
-experiment. Do not mix it with the desktop's current records in a store.
+search index. Read the source for display order. The desktop reserves this namespace. Simple form records under
+`Records/` and typed wiki pages can coexist in the same Memory.
 
 The host validates the proposed graph including references into an edited
 entity, then publishes the source and receipt with the exact native additions
-and retractions. A record edit and schema installation require separate
-permissions. The reference reader resolves the selected tree and schema,
+and retractions. The host checks the permission for the requested action. The reference reader resolves the selected tree and schema,
 creates an empty Datahike value, seeds identities, then resolves references.
 It never uses current projected values to interpret an older record.
 
@@ -197,9 +196,9 @@ independent edits on a fork, ordered lists, exact Markdown, alias changes,
 and release/reopen of the store. Reject stale writes, duplicate list values
 and role changes that invalidate an incoming relationship.
 
-This checks semantic recovery. The reader still scans the entire selected
-record set and the writer validates a complete graph. Before using it for
-large Memories, compare incremental reads and updates against this reference.
-The exercise excludes deletions, concurrent branch merges and production
-authorization. Preserve ordinary wiki links and document editing when the
-desktop adopts the new source model.
+The live writer validates the edited record, its targets and indexed
+incoming references affected by lost roles. Historical reconstruction
+still scans the selected tree. Page by domain UUID so rebuilding local
+entity IDs preserves the cursor. The desktop suite tests a continuation
+after the head advances. Deletion, concurrent merges, large historical
+reads and production authorization remain open.

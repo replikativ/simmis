@@ -181,7 +181,9 @@ file-backed queries and a divergent Datahike branch. The [installation rehearsal
 adds atomic schema publication from a scoped Dvergr resident, historical
 discovery and refusal of incompatible changes. The [fresh Memory test](schema-probe.md#fresh-memory-reconstruction)
 compares live and rebuilt facts across revisions and forks. Keep legacy import
-out of scope. Bounded projections and cross-client work remain open. These exercises
+out of scope. The [desktop checkpoint](reference-review.md#managed-memory-guide-and-campaign-checkpoint)
+covers CRM tables, room checklists and nested offline comparisons across
+the browser and MCP. Historical reads and flexible views need more work. These exercises
 do not supersede the conversation, replication or deployment gates.
 
 1. **Specify the CRM example.** Demonstrate one Person who is both Customer

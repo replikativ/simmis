@@ -336,3 +336,29 @@ No legacy suite was run for this review.
   Retain [cost distinctions](../test/is/simm/uis/attempt_board_test.clj),
   [comparisons](../test/is/simm/uis/leaderboard_test.clj) and
   [notification retries](../test/is/simm/ops/benchmark_notifications_test.clj).
+
+## Managed Memory, Guide and campaign checkpoint
+
+The legacy property editor, saved views, room context and experiment tables
+were reviewed again against the running replacement. The [walkthrough](desktop-port.md#contacts-and-matters)
+uses a fictional consultation and an unrelated campaign to check reuse.
+
+| Legacy behavior | Current implementation and evidence | Still open |
+|---|---|---|
+| Inherited properties, reference search and reverse navigation | Managed roles share field IDs. The editor asks for reference choices only for the roles being edited. Search by title or ID and retain the current value independently. `collections_test.clj` exercises strict payloads, historical pages, schema extensions and links. | Search can scan the type. Add indexed text search, more scalar controls, archived relationships and richer type editing. |
+| Files, wiki and tables | Versioned entity Markdown, ordinary Markdown forms and saved role tables use the same authorized Memory path. `managed_test.clj` checks live versus reconstructed facts. `desktop/test/browser.cjs` covers forms, a shared attachment, a dual-role contact and a linked matter. | Ordinary page templates and managed roles still have separate schema semantics. General computed views, rich editing, file moves, merge review and agent-defined presentation remain open. |
+| Participants, mentions and automation | The room retains Guide source identity, pause state and a configurable checklist. `conversation_test.clj` checks paging and interrupted delivery across replacement and restart. Only an initial address invokes the resident. | General agent installation, scheduling, paid execution controls, streaming output, calls and screen sharing. |
+| Evaluation tables and nested execution | Campaigns exposes an offline Dvergr comparison with certified Attempts and child Runs. `evaluation_test.clj` interrupts publication and checks unchanged Run IDs on recovery. A user can prepare a summary draft or download Markdown. | General dataset selection, editable SCI views, publication to a versioned Memory, independent adoption and funded training. |
+
+The current server admits schema installation and entity edits through the
+same reviewer policy. A read-only mount does not transfer edit rights.
+The browser uses server projections. Tiered browser replication remains a
+separate experiment. The accounting and deployment gates in the agenda
+still apply.
+
+At `3df134c` the runtime suite passed 476 assertions, the schema suite
+passed 79 and the desktop suite passed 136. The headless rehearsal passed
+both initial operation and fresh JVM recovery. A separate fictional profile
+confirmed the same Scorecard ID in the displayed result, Markdown summary
+and unposted Studio draft. The inventory accounts for 44 legacy view names.
+That count measures inventory coverage only.

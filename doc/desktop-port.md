@@ -329,3 +329,63 @@ Run `clojure -M:test -m is.simm.desktop.suite` from `runtime/` for host, source,
 
 For pure state, layout and notification tests only, run
 `clojure -M:test -m is.simm.desktop.test-runner` from `desktop/`.
+
+## Contacts and matters
+
+Use fictional data in a private writable Memory. Open **All files** and
+choose **Set up CRM**. Reopen the catalog at `Schema/managed.edn`.
+
+1. Select **Person**, expand **Customize Person** and add the text property
+   `preferred-language`. Add a derived role such as `subscriber` to see the
+   same property on its form. New properties are optional.
+2. Select **Customer**, click **New record**, then add **Partner**.
+   Fill in the name once and set Customer status to Active. Add a wiki link
+   in the notes. Save, follow the link and check the backlink.
+3. Under **Contacts & matters**, choose **Customer**, filter Customer status
+   by the exact value Active and save a view named Active clients. Open
+   `Collections/Active clients.edn` to repeat that selection on current data.
+   Saved columns are fixed at creation. Open history for a past result.
+4. Create a **Matter**, search for a client by name or record ID and select
+   the result. Add a Document or Deadline referencing that matter. A due
+   value is text. The demo sends no reminders and makes no legal decision.
+
+The Clojure entry point is `is.simm.desktop.operations/invoke!` on an
+authorized workspace. MCP exposes the same operation names prefixed with
+`simmis_`. Use `rooms` for the route and generation, then `files` for the
+head. A standalone owner omits room. Supply a fresh command UUID and the
+observed head as basis for each change. Retry an ambiguous write with the
+same arguments. Inspect `file-receipt` after reconnecting.
+
+* `install-crm` and `extend-crm` write `Schema/managed.edn`. Extensions
+  take `as-type`, `property` and `kind` (role, text, integer or ref).
+  A ref also takes a target role.
+* `files` on that path returns `document.domain` with role memberships,
+  field UUIDs and a table. Use `as-type`, optional `property` and `equals`,
+  then `after-path` from the previous table's next cursor. Pin the revision
+  across pages. Send comma-separated `editing-roles` and optionally
+  `reference-search` to request choices for an editor.
+* `save-entity` writes `Entities/<uuid>.md`. Its text is a JSON object with
+  roles, values keyed by field UUID, and body. Values are strings or lists
+  of strings. References use record UUIDs. `save-collection` takes the role
+  and optional equality filter at `Collections/<name>.edn`.
+
+## Room workflows and evidence
+
+In **Room context**, inspect Guide and open **Guide checklist**. Review and
+install `contact summary consent`. Send `@guide check contact summary`.
+The local speaker reports the missing key. It cannot verify the values.
+The `program` operation exposes the source and version. Use that version
+as basis for `install-checklist` or `set-guide`. The original post pins the
+installation receipt, including when delivery resumes after a restart.
+
+In **Campaigns**, **Run comparison** starts an offline Studio experiment.
+Open a case to inspect its Attempt, parent Run, worker and settlement.
+Select an earlier comparison by date, download the summary or start a
+Research studio draft. Review the draft before posting. Three cases
+cannot establish a winner. The recorded warehouse study is independent.
+
+Use `benchmark` with room `studio` and a command UUID. Check
+`benchmark-receipt` for admission and `scorecard` for the report, optionally
+by exact ID. Observing a result starts no work. Resume an interrupted
+comparison with the same command. Restart recovery can publish a certified
+result without rerunning its workers.
