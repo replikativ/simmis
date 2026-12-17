@@ -154,7 +154,7 @@ Two independent source reviews compared the replacement with legacy Simmis.
 * **Change** room grouping to an explicit navigation parent. Legacy
   [groups](../src/is/simm/model/rooms.clj) suppressed implicit Dvergr parents.
   Keep worlds, access and budgets independent.
-* **Recover in C** the reviewed [starter bundle](../src/is/simm/documents/starter_bundle.clj)
+* **Recover in C** the reviewed [starter bundle](../starter/is/simm/documents/starter_bundle.clj)
   and [initialization](../src/is/simm/documents/profile.clj) provenance.
   Preserve edits and deletions on reopen. Importing source must not execute it.
   Require a verified source when installing a dependent program. Compare

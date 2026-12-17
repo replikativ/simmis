@@ -33,7 +33,7 @@
                                                 "dvergr/intake/core.clj" "dvergr/intake/schema.clj" "dvergr/mail/inbox.clj"])
           (throw (ex-info "Pinned starter is incomplete" {})))
       packaged (bundle/assemble files)
-      destination (io/file "resources" bundle/resource)]
+      destination (io/file "starter" bundle/resource)]
   (io/make-parents destination)
   (spit destination (str (pr-str packaged) "\n") :encoding "UTF-8")
   (println "Packaged" (count files) "files from" actual)

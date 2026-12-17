@@ -54,6 +54,7 @@
     (cljs-release nil))
   (println "Copying sources + static assets...")
   (b/copy-dir {:src-dirs ["src" "runtime/src" "resources"] :target-dir class-dir})
+  (b/copy-dir {:src-dirs ["starter/is"] :target-dir (str class-dir "/is")})
   ;; The web app: index.html, css, release js. Excluded: cljs-runtime
   ;; (dev-only), source maps stay (small, useful for beta debugging).
   (b/copy-dir {:src-dirs ["public"]
