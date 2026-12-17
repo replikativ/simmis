@@ -113,7 +113,10 @@
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded
                    :actions (mapv :name (ops/tools #(ops/can? host actor %)))))
-      (:study? data) (assoc :study (ops/invoke! host actor :study {})))))
+      (:study? data) (assoc :study (ops/invoke! host actor :study {})
+                            :evaluation (ops/invoke! host actor :scorecard
+                                                    (cond-> {:room "studio"}
+                                                      (:scorecard-id data) (assoc :id (:scorecard-id data))))))))
 
 (defn- api! [{:keys [state sessions streams] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")

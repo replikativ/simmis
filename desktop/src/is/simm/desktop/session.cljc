@@ -1,6 +1,7 @@
 (ns is.simm.desktop.session
   "Own transient editor state across layout and roster transitions."
-  (:require [is.simm.desktop.layout :as panes]))
+  (:require [clojure.string :as str]
+            [is.simm.desktop.layout :as panes]))
 
 (defn change-layout
   "Retire editor state only when a pane actually leaves the layout.
@@ -20,11 +21,15 @@
                           (= pane (:origin q)) (dissoc :origin)))))
             (assoc state :layout next-layout) removed)))
 
+(def file-writes #{:save-file :save-entity :install-crm :extend-crm :save-collection})
+
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     (nil? command) cmd
-    (#{:save-file :file-receipt} op)
+    (#{:benchmark :benchmark-receipt} op)
+    {:op :benchmark-receipt :command command :room "studio"}
+    (or (file-writes op) (= :file-receipt op))
     (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)
     :else {:op (if (#{:create-room :post :recover} op) :recover :receipt)
            :room (if (#{:create-room :create-memory :link-memory} op) "studio" (or room "team"))
@@ -39,14 +44,17 @@
     q
     (cond-> (assoc q :issue error :working? false)
       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
-      (not unknown?) (dissoc :waiting :origin)
+      (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) (= :experiment (:op cmd))) (update :drafts dissoc :parent)
-      (and (nil? error) origin (= :save-file (:op cmd))
+      (and (nil? error) origin (file-writes (:op cmd))
+           (or (not (contains? q :submitted-editor))
+               (= (:submitted-editor q) (get-in q [:editors origin])))
            (or (get-in q [:editors origin :form-draft])
                (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
       (update :editors dissoc origin)
-      (and (nil? error) origin (#{:post :propose} (:op cmd)) (= (:text cmd) (get-in drafts [origin :text]))
+      (and (nil? error) origin (#{:post :propose} (:op cmd))
+           (= (:submitted-draft q) (get-in drafts [origin :draft-id])) (= (:text cmd) (get-in drafts [origin :text]))
            (= (:reply cmd) (reply-to origin (get drafts origin))))
       (update :drafts dissoc origin))))
 
@@ -85,10 +93,16 @@
 
 (defn- file-interest [q pane]
   (when-let [request (file-request (:directory q) pane)]
-    (merge request (select-keys (editor-for q pane) [:path :revision :as-type :property :equals :after-path]))))
+    (let [{:keys [entity] :as editor} (editor-for q pane)]
+      (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
+        (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
+        (seq (:search entity)) (assoc :reference-search (:search entity))))))
 
 (defn interests [{:keys [layout enquiries]}]
-  (let [basic (panes/interests layout)]
+  (let [base (panes/interests layout)
+        basic (cond-> base
+                (and (:study? base) (:scorecard-id enquiries))
+                (assoc :scorecard-id (:scorecard-id enquiries)))]
     (assoc basic
            :rail (rail-requests enquiries)
            :windows (into {} (for [pane (panes/showing layout)
@@ -117,7 +131,7 @@
                                   :files (when (= (:request result) (file-interest q pane))
                                            (:data result))})
         (= :inbox kind) (merge (select-keys q [:cases :pending]))
-        (= :campaigns kind) (assoc :study (:study q) :drafts (select-keys (:drafts q) [:parent]))
+        (= :campaigns kind) (assoc :study (:study q) :evaluation (:evaluation q) :scorecard-id (:scorecard-id q) :drafts (select-keys (:drafts q) [:parent]))
         (not= :campaigns kind) (assoc :workspace (cond (= room "owned") {:files-only? true :memory (second path)}
                                                        path (get-in q [:documents path])
                                                        (seq window) (get-in q [:pages (panes/route pane)])

@@ -338,3 +338,20 @@
 .property-table table { border-collapse:collapse; font-size:13px; text-align:left; }
 .property-table :is(td,th) { padding:7px; border-bottom:1px solid var(--mono-border); white-space:nowrap; }
 .property-designer summary { cursor:pointer; padding:6px 0; }
+
+/* A collection and a document share the same pane and theme. */
+.collection, .collection-card { display:grid; gap:14px; min-width:0; }
+.collection .role-list, .collection-values { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.collection .role-list button, .collection .role-list span {
+  border:1px solid var(--mono-border); border-radius:14px; padding:4px 10px; font-size:12px;
+}
+.collection .role-list .chosen, .collection .role-list span { background:#31765b20; border-color:#4485699c; }
+.collection .role-list .inherited { font-style:italic; }
+.collection-grid th { font-weight:500; opacity:.8; }
+.collection-grid tbody tr:hover { background:#708cbd10; }
+.collection-grid td span + span::before {content:", ";}
+.collection-card { padding:12px 4px; line-height:1.5; }
+.collection-card .property-input { grid-template-columns:minmax(120px,32%) 1fr; border-top:1px solid var(--mono-border); padding-top:10px; }
+.collection-card .property-input strong {font-size:12px;opacity:.8;}
+.collection-card h2 { margin:0; }
+.collection .entity-form textarea { width:100%; box-sizing:border-box; background:transparent; color:inherit; padding:12px; border-radius:6px; border:1px solid var(--mono-border); }

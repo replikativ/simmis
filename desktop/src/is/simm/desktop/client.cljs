@@ -98,12 +98,12 @@
                    :else (swap! state #(-> % (assoc :status :online :notice nil)
                                            (update :enquiries q/project result)
                                            (session/change-layout layout/reconcile (:directory result) (:owned result))
-                                           (update :enquiries merge {:study nil :version nil
+                                           (update :enquiries merge {:study nil :evaluation nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
                                                                                  (= (:owned result) (get-in % [:enquiries :owned])))
                                                                               (get-in % [:enquiries :names])
                                                                               (nav/labels (:directory result) (:owned result)))}
-                                                   (select-keys result [:actions :loaded :rooms :directory :owned :browsers :pages :documents :version :study]))))))))
+                                                   (select-keys result [:actions :loaded :rooms :directory :owned :browsers :pages :documents :version :study :evaluation]))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
@@ -137,19 +137,25 @@
                     token (:token @link)
                     k (str "simmis.team." (:actor @link))
                     cmd (or waiting (cond-> action
-                                      (not= :import (:op action)) (assoc :command (str (random-uuid)))))]
+                                      (and (not= :import (:op action)) (nil? (:command action))) (assoc :command (str (random-uuid)))))]
                 (when (and (not working?) (if waiting (= action :retry) (map? action)))
                   (if-not (save! js/sessionStorage k cmd)
                     (swap! state assoc-in [:enquiries :issue] :storage)
                     (do
-                      (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane :issue nil :recovered nil)
+                      (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane
+                            :submitted-draft (if waiting (get-in @state [:enquiries :submitted-draft])
+                                               (get-in @state [:enquiries :drafts pane :draft-id]))
+                            :submitted-editor (if waiting (get-in @state [:enquiries :submitted-editor])
+                                                 (get-in @state [:enquiries :editors pane])) :issue nil :recovered nil)
                       ((:send! transport) token cmd
                        (fn [{:keys [error] :as reply}]
-                         (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused :limit :missing} error)))]
+                         (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused :busy :limit :missing
+                                                          :invalid-value :invalid-record :required :orphaned-value :invalid-list
+                                                          :migration-required :invalid-id :invalid-field :invalid-identity} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
-                             (when (and attached (not error) (= :save-file (:op cmd))
+                             (when (and attached (not error) (session/file-writes (:op cmd))
                                         (not= (:path cmd) (:path (layout/resource attached))))
                                (when (and (not (get-in @state [:enquiries :editors attached]))
                                           (= attached (layout/focused (:layout @state))))
@@ -196,7 +202,9 @@
                            (fn [result]
                              (when (= request (get-in @state [:enquiries :sources x]))
                                (swap! state assoc-in [:enquiries :sources x] result)))))
-                :draft (swap! state assoc-in [:enquiries :drafts x] y)
+                :scorecard (swap! state assoc-in [:enquiries :scorecard-id] x)
+                :draft (swap! state assoc-in [:enquiries :drafts x]
+                              (if (map? y) (assoc y :draft-id (random-uuid)) y))
                 :change (swap! state assoc-in [:enquiries :draft x] y)
                 :edit (swap! state update :enquiries q/edit x)
                 :inspect (do (dispatch! [:edit x]) (dispatch! [:layout :open :intake]))

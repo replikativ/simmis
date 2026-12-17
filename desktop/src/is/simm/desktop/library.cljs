@@ -4,6 +4,7 @@
             [is.simm.desktop.layout :as layout]
             [is.simm.desktop.session :as session]
             [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.collections :as collections]
             [is.simm.desktop.markdown :as markdown]
             [org.replikativ.spindel.dom.elements :as el]))
 
@@ -69,7 +70,7 @@
 (defn view [{:keys [pane directory files editor waiting actions]} dispatch!]
   (let [{:keys [path draft]} editor
         {:keys [revision document history error]} files
-        ending (when document (line-ending (:text document)))
+        ending (when (:text document) (line-ending (:text document)))
         paths (set (map :path (:files files)))
         selected (:revision editor)
         readonly? (or selected (and (layout/document pane) (not= "owned" (layout/room pane)))
@@ -83,6 +84,7 @@
                 (dispatch! [:act (merge (session/file-request directory pane)
                                        (select-keys data [:path :text :basis])
                                        {:op :save-file}) pane]))
+        write! #(dispatch! [:act (merge (session/file-request directory pane) %) pane])
         stale? (and draft (not= revision (:basis draft)))
         locked? (boolean (or draft waiting (:form-draft editor)))
         ready? (and revision (or (not path) (= path (:path document)))
@@ -93,6 +95,12 @@
           (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files")
           (el/strong {} "Files"))
         (when revision (el/span {:title revision} (if selected "Historical revision" "main")))
+        (when (and (not addressed?) ready?)
+          (if (paths collections/schema-path)
+            (el/button {:disabled locked? :on-click #(open! collections/schema-path)} "Contacts & matters")
+            (when-not readonly?
+              (el/button {:disabled locked? :on-click #(write! {:op :install-crm :basis revision
+                                                               :path collections/schema-path})} "Set up CRM"))))
         (when (and (not addressed?) ready? (not readonly?) (not (paths "Types/matter.md")))
           (el/button {:disabled locked? :on-click #(edit! (assoc (forms/example) :new? true :basis revision))}
                      "New form template"))
@@ -135,6 +143,14 @@
                                                    (and (:new? draft) (paths (:path draft)))))
                             :on-click #(save! draft)} "Save file")
                 (el/button {:disabled (boolean waiting) :on-click #(select! (dissoc editor :draft))} "Discard draft")))
+            (:domain document)
+            (el/div {:class "file-editor"}
+              (collections/view document editor select! open! write! readonly? waiting)
+              (when (seq (:links document))
+                (el/div {:class "file-toolbar"}
+                  (mapv (fn [link]
+                          (when-let [target (wiki-target paths link)]
+                            (el/button {:key link :on-click #(open! target)} link))) (:links document)))))
             document
             (el/div {:class "file-editor"}
               (el/div {:class "file-toolbar"}

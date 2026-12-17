@@ -15,21 +15,31 @@
                             :choices ["New" "In review" "Closed"]}
                            {:id "notes" :type "text" :label "Notes"}]})})
 
-(defn- control [{:keys [label type required choices many]} value disabled? change! candidates]
+(defn- control [{:keys [label type required choices many targets]} value disabled? change! candidates]
   (let [options (case type "boolean" ["true" "false"] "choice" choices nil)
         required? (and required (not many))
         input! #(change! (.. % -target -value))]
-    (if options
+    (cond
+      targets
+      (el/element :select {:aria-label label :required required? :disabled disabled? :on-input input!}
+        (el/element :option {:value "" :selected (empty? value)} "Choose…")
+        (when (and (seq value) (not (some #(= value (:id %)) (take 100 targets))))
+          (el/element :option {:value value :selected true} value))
+        (mapv (fn [{:keys [id title]}]
+                (el/element :option {:key id :value id :selected (= id value)}
+                  (str title " · " (subs id 0 6)))) (take 100 targets)))
+      options
       (el/element :select {:aria-label label :required required? :disabled disabled? :on-input input!}
         (el/element :option {:value "" :selected (empty? value)} "Choose…")
         (mapv #(el/element :option {:key % :value % :selected (= value %)} %) options))
+      :else
       (el/input {:aria-label label :required required? :disabled disabled? :on-input input!
                  :type (case type "integer" "number" "date" "date" "text")
                  :maxlength 2000 :value value
                  :list (when (= type "ref") candidates)
                  :placeholder (when (= type "ref") "Path in this Memory")}))))
 
-(defn- property-input [{:keys [id label required many type] :as field} values disabled? change! candidates open!]
+(defn property-input [{:keys [id label required many type] :as field} values disabled? change! candidates open!]
   (let [v (get values id)
         xs (if many (vec v) [v])
         rows (if (seq xs) xs [""])]

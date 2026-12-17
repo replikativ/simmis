@@ -106,3 +106,10 @@
                                              cmd {} false)]
     (is (empty? (:editors (apply-reply "one"))))
     (is (= "two" (get-in (apply-reply "two") [:editors origin :draft :text])))))
+
+(deftest matching-text-in-a-new-draft-survives-old-ack
+  (let [pane (layout/pane :memory "studio")
+        cmd {:op :propose :text "same" :command "old"}
+        q {:origin pane :waiting cmd :submitted-draft 1
+           :drafts {pane {:text "same" :draft-id 2}}}]
+    (is (= (:drafts q) (:drafts (session/finish-command q cmd {} false))))))

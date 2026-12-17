@@ -3,6 +3,7 @@
   (:require [is.simm.desktop.layout :as layout]
             [is.simm.desktop.session :as session]
             [is.simm.desktop.library :as library]
+            [is.simm.desktop.scorecard :as scorecard]
             [is.simm.desktop.separator :as separator]
             [is.simm.desktop.navigation :as navigation]
             [clojure.string :as str]
@@ -121,6 +122,7 @@
               (el/p {:key (str position)}
                 (str (people actor) " · "
                      (case op
+                       :install-checklist "updated the Guide checklist"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
                        :resolve (name decision)
                        :access (if enabled "restored access" "withdrew access")
@@ -156,7 +158,6 @@
         show! #(dispatch! [:window pane %])
         root (:root workspace)
         visible (into {} (map (juxt :id identity)) (cond-> chat root (conj root)))
-        chat (if root (remove #(= (:id root) (:id %)) chat) chat)
         target (some #(when (:default? %) %) (:memories info))]
     (el/div {:class "conversation"}
       (el/div {:class "conversation-heading"}
@@ -192,7 +193,11 @@
                         (when reply
                           (let [parent (or parent (visible reply))]
                             (el/button {:class "parent-preview" :title "Go to parent message"
-                                        :on-click #(show! {:anchor reply})}
+                                        :on-click (fn [e]
+                                                    (if (= (:id root) reply)
+                                                      (some-> (.-currentTarget e) (.closest ".conversation")
+                                                              (.querySelector ".thread-root") (.focus))
+                                                      (show! {:anchor reply})))}
                               (if parent (str "↳ " (:author parent) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
                                   "↳ Show parent"))))
                         (el/p {:style {:white-space "pre-wrap"}} text)
@@ -212,7 +217,7 @@
             (el/p {} (if target (str "Default memory · " (:title target))
                          "Choose a default memory in Room context."))))
         (when root
-          (el/div {:class "thread-root"}
+          (el/div {:class "thread-root" :tabindex -1}
             (el/strong {} (str "Thread · " (:author root)))
             (el/p {} (:text root))
             (library/citation info (:text root) dispatch!)
@@ -245,9 +250,10 @@
 
 (defn- money [n] (str (when (neg? n) "−") "€" (.toLocaleString (js/Math.round (js/Math.abs n)) "en-CA")))
 
-(defn- campaigns [{:keys [study waiting drafts]} dispatch!]
+(defn- campaigns [{:keys [study waiting drafts] :as state} dispatch!]
   (let [parent (:parent drafts)]
     (el/div {:class "team-stack"}
+      (scorecard/view state dispatch!)
       (el/h2 {} "Kettle & Pine")
       (el/p {} (str "Recorded warehouse simulation · " (:draws study)
                     " demand draws. Profit covers four campaign weeks and five carryover weeks. Saving a plan commits no spend."))
@@ -292,6 +298,26 @@
               (el/div {} (button dispatch! "Branch comparison" [:branch command] waiting))))
           (:experiments workspace))))
 
+(defn- checklist [{:keys [workspace waiting pane] :as state} dispatch!]
+  (let [fields (str/join " " (get-in workspace [:checklist :fields]))
+        version (:guide-version workspace)]
+    (el/details {:class "room-source"}
+      (el/summary {} "Guide checklist")
+      (el/p {} (if (seq fields) (str "Try @guide check " fields) "No checklist installed."))
+      (when (allowed? state :install-checklist)
+        (el/form {:key (str version)
+                  :on-submit (fn [e]
+                               (.preventDefault e)
+                               (let [text (.get (js/FormData. (.-currentTarget e)) "fields")]
+                                 (when (js/confirm (str "Use these fields for future @guide check messages in this room?\n" text))
+                                   (dispatch! [:act {:op :install-checklist :room (layout/room pane)
+                                                     :text text :basis version}]))))}
+          (el/p {} "Enter up to 12 distinct lowercase keys separated by spaces. Guide checks reported keys only. No tools or model calls.")
+          (el/input {:aria-label "Required checklist keys" :name "fields" :required true
+                     :placeholder "contact summary consent" :maxlength 240
+                     :pattern "[a-z][a-z0-9\\-]{0,31}( [a-z][a-z0-9\\-]{0,31}){0,11}"})
+          (el/button {:type "submit" :disabled (boolean waiting)} "Review checklist"))))))
+
 (defn- context [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [{:keys [basis pending]} workspace
         memory? (= :memory (layout/kind pane))
@@ -333,6 +359,7 @@
                         (when (= policy :addressed)
                           (el/span {} (str "Address " handle " intake or " handle " research. Only the addressed message is read.")))))
                     (:agents workspace))
+              (checklist state dispatch!)
               (when (allowed? state :set-guide)
                 (let [enabled (:guide-enabled workspace)]
                   (el/div {:class "file-toolbar"}
@@ -362,7 +389,7 @@
                              (.focus opener))))}
     (el/div {:class "team-view tasks-view"}
       (when (and waiting (not working?))
-        (button dispatch! (if (#{:recover :receipt :file-receipt} (:op waiting)) "Check interrupted command"
+        (button dispatch! (if (#{:recover :receipt :file-receipt :benchmark-receipt} (:op waiting)) "Check interrupted command"
                               (str "Retry " (name (:op waiting)))) [:act :retry] false))
       (when recovered
         (el/p {:role "status"} (if (= :recorded recovered)

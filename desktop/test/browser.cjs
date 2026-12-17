@@ -43,6 +43,7 @@ async function collaboration(page, restored) {
     const record = files.find(f => f.path.startsWith('Records/'));
     assert.equal(call('files',{...ref,path:record.path}).document.form.values.client,'Priya Example');
     assert.equal(call('files',{...ref,path:'Types/project.md'}).document.table.rows[0].values.name[0],'Initial contact');
+    assert.equal(call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain.table.rows[0].title,'Elena Example');
     await page.locator('.file-tree').getByRole('button',{name:'Welcome.md'}).click();
     await page.getByText('Review [[Notes]]',{exact:true}).waitFor();
     assert.equal(call('workspace',{room:'studio'}).chat.filter(m=>m.text.includes('Research plan')).length,1);
@@ -114,6 +115,50 @@ async function collaboration(page, restored) {
   await page.locator('.file-tree').getByRole('button',{name:'project.md',exact:true}).click();
   await page.locator('.property-table').getByRole('button',{name:'Notes.md'}).waitFor();
   console.log('Created a type, extended its schema, typed a Markdown page and queried its relation through MCP');
+  await click('All files');
+  await click('Set up CRM');
+  await page.getByText('Customize Person',{exact:true}).click();
+  await page.getByLabel('Property or role key').fill('preferred-language');
+  await click('Add to schema');
+  await page.getByLabel('Collection property').locator('option').filter({hasText:'Preferred language'}).waitFor({state:'attached'});
+  await click('Customer');
+  await click('New record');
+  await click('Partner');
+  await page.getByLabel('Party · Name').fill('Elena Example');
+  await page.getByLabel('Person · Email').fill('elena@example.test');
+  await page.getByLabel('Customer · Status').fill('Active');
+  await page.getByLabel('Partner · Status').fill('Trial');
+  await page.getByLabel('Record notes').fill('See [[Notes]]');
+  await click('Save record');
+  await page.getByRole('heading',{name:'Elena Example'}).waitFor();
+  await click('Contacts & matters');
+  await click('Customer');
+  await page.getByLabel('Collection property').selectOption({label:'Customer · Status'});
+  await page.getByLabel('Match value').fill('Active');
+  await click('Filter');
+  await ready('Reset');
+  await page.getByLabel('View name').fill('Active clients');
+  await click('Save view');
+  await page.waitForURL(/Collections/);
+  await click('Elena Example');
+  await page.getByText('elena@example.test',{exact:true}).waitFor();
+  await click('Contacts & matters');
+  await click('Matter');
+  await click('New record');
+  await page.getByLabel('Matter · Title').fill('Initial assessment');
+  await page.getByLabel('Search references').fill('Elena');
+  await click('Search references');
+  await page.getByLabel('Matter · Client').selectOption({index:1});
+  await click('Save record');
+  await page.getByRole('heading',{name:'Initial assessment'}).waitFor();
+  await click('Elena Example');
+  await page.getByRole('heading',{name:'Elena Example'}).waitFor();
+  const managed = call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain;
+  assert.equal(managed.table.rows[0].title,'Elena Example');
+  const person = 'Entities/'+managed.table.rows[0].id+'.md';
+  assert.equal(call('files',{...ref,path:person}).document.incoming[0].field,'Client');
+  assert.equal(mcp([['files',{...ref,path:person}]])[0].error,'denied');
+  console.log('Managed CRM record, saved customer table, linked matter and MCP evidence passed');
   const attach = mode => call('link-memory',{command:uuid(),memory:id,destination:'studio',
       mode,basis:call('rooms').version});
   assert.ok(attach('attach').receipt);
@@ -134,7 +179,7 @@ async function collaboration(page, restored) {
   assert.ok(attach('detach').receipt);
   await link(title+' · Research studio').waitFor({state:'detached'});
   assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
-  assert.equal(call('files',ref).files.length,5);
+  assert.equal(call('files',ref).files.length,9);
   console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
   await link('Research studio').click();
   const context = page.getByRole('button',{name:'Room context',exact:true}).first();
@@ -146,15 +191,26 @@ async function collaboration(page, restored) {
   await page.getByText(/Room source ·/).click();
   await click('user.clj');
   await page.locator('.room-source pre').filter({hasText:call('source',{room:'studio',path:'user.clj',revision:source.revision}).text.slice(0,20)}).waitFor();
+  await page.getByText('Guide checklist',{exact:true}).first().click();
+  await page.getByLabel('Required checklist keys').first().fill('contact summary');
+  page.once('dialog', dialog=>dialog.accept());
+  await click('Review checklist');
+  await page.getByText('Try @guide check contact summary',{exact:true}).first().waitFor();
   await click('Pause Guide');
   await ready('Enable Guide');
   assert.equal(call('post',{room:'studio',command:uuid(),text:'@guide help'}).error,'paused');
   await click('Enable Guide');
   await ready('Pause Guide');
   await context.click();
+  await page.getByLabel('Team message').fill('@gu');
+  await page.getByLabel('Team message').press('Enter');
+  assert.equal(await page.getByLabel('Team message').inputValue(),'@guide ');
   await page.getByLabel('Team message').fill('@guide research callback delays');
   await click('Post message');
   await page.getByText(/Research plan — callback delays/).first().waitFor();
+  await page.getByText('Guide activity',{exact:true}).first().click();
+  await page.getByText(/0 model calls/).first().waitFor();
+  await ready('Inspect program');
   await click('Duplicate Research studio');
   await page.getByRole('button',{name:'View thread'}).first().click();
   await ready('Latest in room');
@@ -385,6 +441,11 @@ async function team(context, page, button, restored) {
     await peer.close();
     console.log('Colleague chat, Memory proposal, approval and pinned withdrawal passed');
     await nav(page, 'Campaigns');
+    assert.equal(mcp([['scorecard',{room:'studio'}]],true)[0].report,null);
+    await button('Run comparison').click();
+    await page.getByText(/^Scorecard /).waitFor({timeout:60000});
+    await page.locator('summary').filter({hasText:'screened /'}).first().click();
+    await page.getByText(/^Child Run /).first().waitFor();
     await button('Save €2,500').click();
     await nav(page, 'Research');
     await button('Reject proposal').click();
@@ -398,6 +459,10 @@ async function team(context, page, button, restored) {
     await page.getByText(checklist, {exact:true}).first().waitFor();
     await nav(page, 'Research');
   }
+  const [{report}] = mcp([['scorecard',{room:'studio'}]],true);
+  assert.equal(report.attempts.length,6);
+  assert.ok(report.attempts.some(a=>!a.passed));
+  assert.equal(report.attempts.flatMap(a=>a.steps).filter(s=>s.id).length,3);
   await page.getByText('Branched from', {exact:false}).waitFor();
   const [snapshot] = mcp([['workspace', {}]]);
   assert.equal(snapshot.page, checklist);
@@ -427,6 +492,7 @@ async function team(context, page, button, restored) {
   const page = await context.newPage();
   const button = name => page.getByRole('button', {name, exact: true}).first();
   const status = name => page.locator('.intake-assessment').getByText(name, {exact: true}).waitFor();
+  let disconnected = true;
   async function open(p) {
     await p.goto(origin + '/?workspace=intake');
     assert.equal(await p.locator('meta[name=dev-reviewer]').count(),0);
@@ -438,16 +504,16 @@ async function team(context, page, button, restored) {
     assert.equal(status,401);
     await p.locator('#login-email').fill('intake@example.invalid');
     await p.locator('#login-password').fill(config.match(/:password "([^"]+)"/)[1]);
-    await p.getByText('Sign in', {exact: true}).click();
+    await p.locator('#login-password').press('Enter');
+    if (disconnected) {
+      await p.getByText('Offline', {exact: true}).waitFor();
+      disconnected = false;
+    }
     await p.locator('.intake-editor').waitFor();
   }
   try {
-    let disconnected = true;
     await page.route('**/observe', route => disconnected ? route.abort() : route.continue());
-    const opening = open(page);
-    await page.getByText('Offline', {exact: true}).waitFor();
-    disconnected = false;
-    await opening;
+    await open(page);
     await page.getByText('Online', {exact: true}).waitFor();
     console.log('Initial subscription recovered after a disconnect');
     if (!process.argv.includes('--restore')) {
