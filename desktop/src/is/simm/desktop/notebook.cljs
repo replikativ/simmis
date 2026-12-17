@@ -41,7 +41,9 @@
 (defn- cell [{:keys [pane workspace directory waiting editor]} dispatch!
              {:keys [path revision text]} {:keys [id offset code end]}]
   (let [rows (:executions workspace)
-        latest (some #(when (and (= id (:unit %)) (= revision (:basis %))) %) rows)]
+        runs (filter #(and (= id (:unit %)) (= revision (:basis %))) rows)
+        running? (= :running (:status (first runs)))
+        displayed (if running? (second runs) (first runs))]
     (el/div {:key id :class "saved-cell"}
       (when end
         (source/view {:id [(layout/route pane) id] :path "cell.clj" :value code
@@ -49,9 +51,11 @@
       (el/button {:disabled (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
                   :on-click #(dispatch! [:act (merge (session/file-request directory pane)
                                                     {:op :evaluate :path path :basis revision :unit id}) pane])}
-        (if end (str "Run cell · line " (count (str/split (subs text 0 offset) #"\r\n|[\r\n]" -1)))
-            "Run saved file"))
-      (when latest (output latest)))))
+        (if running?
+          (if displayed "Evaluating… · previous result below" "Evaluating…")
+          (if end (str "Run cell · line " (count (str/split (subs text 0 offset) #"\r\n|[\r\n]" -1)))
+              "Run saved file")))
+      (when displayed (output displayed)))))
 
 (defn- clicked-offset [e source]
   ;; Rendered text may omit emphasis markers or decode entities. Trust a

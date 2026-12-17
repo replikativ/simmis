@@ -186,9 +186,9 @@
                         (el/input {:type "checkbox" :checked (boolean auto?)
                                    :on-change #(edit! (assoc draft :auto? (.. % -target -checked)))})
                         "Autosave"))
-                    (el/button {:disabled (boolean (or invalid? (not dirty?))) :on-click #(save! draft)}
+                    (el/button {:class "draft-save" :disabled (boolean (or invalid? (not dirty?))) :on-click #(save! draft)}
                       (if (and (not dirty?) (not new?)) "Saved" "Save file"))
-                    (el/button {:disabled (boolean waiting) :on-click #(select! (dissoc editor :draft))}
+                    (el/button {:class "draft-end" :disabled (boolean waiting) :on-click #(select! (dissoc editor :draft))}
                       (if dirty? "Discard draft" "Done")))
                   (when stale?
                     (el/p {:role "alert"} "Memory changed. Your draft is preserved."

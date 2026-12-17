@@ -17,6 +17,23 @@
         (.catch (fn [_] {:error :unavailable}))
         (.finally #(js/clearTimeout timer)))))
 
+(defn- request-data! [token path data ^js abort]
+  ;; Each idle tab used to hold one HTTP/1.1 connection for 20 seconds.
+  ;; Share only the right to wait for a given wakeup, never session data.
+  ;; New cursors must not block readers catching up on an older cursor.
+  (if (and (= path "/observe") (:cursor data) (.-locks js/navigator))
+    (let [start (js/performance.now)
+          signal (.-signal abort)]
+      (-> (.request (.-locks js/navigator) (str "simmis.observe." (:cursor data))
+                    #js {:signal signal}
+                    (fn [_]
+                      ;; After waiting behind another tab, reconcile immediately
+                      ;; even if its poll ended on timeout without a cursor change.
+                      (post! token path (if (> (- (js/performance.now) start) 1000)
+                                          (dissoc data :cursor) data) abort)))
+          (.catch (fn [_] {:error :unavailable}))))
+    (post! token path data abort)))
+
 (defn- reuse-files [previous result]
   ;; Only within this subscription. The server checks the actor and attachment
   ;; generation before each unchanged response. A denial drops the old data.
@@ -42,7 +59,7 @@
                     key (if (= path "/command") abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
-                (.then (post! token path data abort)
+                (.then (request-data! token path data abort)
                        (fn [response]
                          (when (identical? abort (get @requests key))
                            (swap! requests dissoc key)

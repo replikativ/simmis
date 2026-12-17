@@ -72,7 +72,7 @@ async function transcript(p) {
   console.log('Chat opened the retained comparison without another run');
 }
 
-async function notebook(p,restored) {
+async function notebook(p,restored,open) {
   const path='Experiments/Calculation.md';
   const ref={room:'studio',memory:'studio',generation:2};
   const head=mcp([['files',ref]],true)[0].head;
@@ -93,7 +93,13 @@ async function notebook(p,restored) {
   const edited=await src.locator('.cm-line').filter({hasText:'★'}).innerText();
   assert.match(edited,/\*\*b\w*★\w*d\*\*/);
   await src.press('Control+z');
-  await src.press('Control+End');await src.press('Enter');await p.keyboard.insertText('More text');
+  await src.press('Control+End');await src.press('Enter');
+  await src.press('Tab');
+  assert.ok(await src.evaluate(el=>el===document.activeElement));
+  assert.equal((await src.locator('.cm-line').last().textContent()),'  ');
+  await src.press('Shift+Tab');
+  assert.ok(await src.evaluate(el=>el===document.activeElement));
+  await p.keyboard.insertText('More text');
   await p.getByRole('checkbox',{name:'Autosave'}).check();
   await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
   const result=mcp([['files',{...ref,path}]],true)[0];assert.equal(result.document.text,text.replace('**bold**','**bold**\nMore text'));
@@ -109,7 +115,17 @@ async function notebook(p,restored) {
     });
     watchPage.observe(document.body,{subtree:true,childList:true});
   });
-  await p.getByRole('button',{name:/Run cell/}).click();await p.getByText('⇒ 42',{exact:true}).first().waitFor();
+  // Six idle HTTP/1.1 long polls used to starve the command until a 20s timeout.
+  const peers=await Promise.all(Array.from({length:5},()=>p.context().newPage()));
+  try {
+    await Promise.all(peers.map(open));
+    await p.bringToFront();
+    await p.getByRole('button',{name:/Run cell/}).click();
+    await p.getByText('⇒ 42',{exact:true}).first().waitFor({timeout:10000});
+    console.log('Six tabs can observe without blocking cell execution');
+  } finally {
+    await Promise.all(peers.map(peer=>peer.close()));
+  }
   const chart = p.locator('.notebook-page .notebook-report');
   assert.equal(await chart.getByRole('cell',{name:'Ready'}).innerText(),'Ready');
   assert.equal(await chart.locator('.report-track div').last().evaluate(el=>el.style.width),'5%');
@@ -730,7 +746,7 @@ async function team(context, page, button, restored) {
     await team(context, page, button, process.argv.includes('--restore'));
     await sharedMemory(page, process.argv.includes('--restore'));
     await collaboration(page, process.argv.includes('--restore'));
-    await notebook(page, process.argv.includes('--restore'));
+    await notebook(page, process.argv.includes('--restore'), open);
     if (process.argv.includes('--restore')) await transcript(page);
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();

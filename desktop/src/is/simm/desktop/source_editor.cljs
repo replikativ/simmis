@@ -4,7 +4,7 @@
    registry or a forked computation. Disconnect releases the native editor."
   (:require ["@codemirror/state" :refer [EditorState Compartment]]
             ["@codemirror/view" :refer [EditorView keymap lineNumbers drawSelection Decoration]]
-            ["@codemirror/commands" :refer [defaultKeymap history historyKeymap]]
+            ["@codemirror/commands" :refer [defaultKeymap history historyKeymap indentMore indentLess]]
             ["@codemirror/language" :refer [StreamLanguage syntaxTree syntaxHighlighting defaultHighlightStyle]]
             ["@codemirror/lang-markdown" :refer [markdown]]
             ["@codemirror/lang-json" :refer [json]]
@@ -96,11 +96,24 @@
           false))
       false)))
 
+(defn- indent! [^js view out?]
+  ;; Keep Tab inside editable Markdown, including a fresh empty line.
+  ;; Escape then Tab retains CodeMirror's keyboard exit. Do not split a
+  ;; subtree when moving the first or outermost bullet is impossible.
+  (let [state (.-state view)
+        main (.. state -selection -main)]
+    (when-not (.-readOnly state)
+      (or (shift-item! view out?)
+          (and (.-empty main)
+               (boolean (re-find #"^ *[-+*] " (.-text (.lineAt (.-doc state) (.-head main))))))
+          ((if out? indentLess indentMore) view)
+          true))))
+
 (defn- language-extension [name]
   (case name
     ("markdown" "inline")
-    #js [(.of keymap #js [#js {:key "Tab" :run #(shift-item! % false)}
-                          #js {:key "Shift-Tab" :run #(shift-item! % true)}])
+    #js [(.of keymap #js [#js {:key "Tab" :run #(indent! % false)}
+                          #js {:key "Shift-Tab" :run #(indent! % true)}])
          (markdown #js {:extensions GFM :codeLanguages #(grammar (str/lower-case %))})
          (.-lineWrapping EditorView)
          (if (= name "inline") (.of (.-decorations EditorView) prose) (lineNumbers))]

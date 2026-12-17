@@ -458,6 +458,9 @@
   border:1px solid var(--mono-border); border-radius:9px; box-shadow:0 4px 15px #0002; padding:5px;
 }
 .edit-actions { font-size:12px; color:var(--mono-text-secondary); justify-content:flex-end; }
+/* Keep the toolbar on the same lines when a save receipt arrives. */
+.edit-actions .draft-save { min-inline-size:6em; }
+.edit-actions .draft-end { min-inline-size:8em; }
 .notebook-page .source-editor[data-language="inline"] { margin:.6em 0; border:0; background:transparent; border-radius:0; overflow:visible; }
 .notebook-page .source-editor[data-language="inline"] .cm-editor { min-height:0; max-height:none; }
 .notebook-page .source-editor[data-language="inline"] .cm-content { padding:0; }

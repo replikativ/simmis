@@ -144,6 +144,8 @@ to edit that region in place. The region extends to the surrounding runnable
 cells or page boundaries. **Inline** reveals Markdown syntax on the active
 line. In space-indented bullet lists use Tab and Shift+Tab to move an item
 with its children, Enter to continue and ordinary undo to reverse an edit.
+On a blank or plain line Tab indents and Shift+Tab removes indentation.
+Press Escape followed by Tab to move focus out of the editor.
 **Markdown** switches to the entire draft with line numbers, including the
 title and fences. Use **Edit file** to start directly in that mode. Type `[[` for suggestions from the first 100 paths.
 Use tree search for other paths. **Save file** commits to Geschichte.
@@ -167,7 +169,8 @@ These are fabricated counts for a staffing exercise.
 ~~~~
 
 Choose **Done**, review the code and explicitly run the saved cell. Expect a
-bar chart and 12. In **Personal REPL**, enter
+bar chart and 12. During a rerun the cell marks the previous result as such
+and keeps it visible when available for that revision. In **Personal REPL**, enter
 `(simmis.report/table ["Queue" "Cases"] queue)` and press Ctrl+Enter. Open
 the result in the history. The cell and scratch prompt share your private
 Dvergr document session for this room. Other rooms and Guide have separate
@@ -402,7 +405,12 @@ and can be reconciled on the same account. Do not use a shared browser.
 
 Spindel observes committed changes. The server captures the notification
 cursor before reading the room. A long poll wakes on change or after 20 seconds
-to reconcile service health. The journal position determines which changed
+to reconcile service health. Where Web Locks are available, tabs on this
+origin take turns waiting on the same cursor so idle subscriptions leave
+HTTP/1.1 connections free for actions. Each tab fetches its own authorized
+projection. Initial reads and commands bypass the lock. Browsers without
+Web Locks still poll independently and many tabs can delay writes.
+The journal position determines which changed
 enquiries to send. A gap or reconnect causes a fresh read. The browser can
 retry a command explicitly. Merely viewing a queue cannot start work or debit
 a grant. History is enquiry history, separate from experiment ancestry.
