@@ -271,3 +271,6 @@
 @container pane (max-height: 360px) {
   .context-divider { display: none; }
 }
+
+.room-children { margin-inline-start: 12px; padding-inline-start: 6px; border-inline-start: 1px solid currentColor; }
+.directory-create select { width: 100%; background: inherit; color: inherit; }

@@ -141,3 +141,27 @@ lifecycle beyond this fixture. Checklist commands always target the native
 room. File identity across edits, inactive scroll restoration, real message
 windows, mixed visibility and lazy snapshots in the desktop remain separate
 acceptance cases. No old UI path was retired.
+
+## A.1 · Room creation and Memory ownership
+
+Two independent source reviews compared the replacement with legacy Simmis.
+
+* **Keep** the separate owned, directly shared and room-granted paths in
+  [knowledge bases](../src/is/simm/model/knowledge_bases.clj). Folder nesting
+  and typed blocks do not establish a general parent relation between stores.
+  Mounting an independent Memory is an extension. New private rooms have
+  separate native Memory IDs. Their checklist still lives in the source room.
+* **Change** room grouping to an explicit navigation parent. Legacy
+  [groups](../src/is/simm/model/rooms.clj) suppressed implicit Dvergr parents.
+  Keep worlds, access and budgets independent.
+* **Recover in C** the reviewed [starter bundle](../src/is/simm/documents/starter_bundle.clj)
+  and [initialization](../src/is/simm/documents/profile.clj) provenance.
+  Preserve edits and deletions on reopen. Importing source must not execute it.
+  Require a verified source when installing a dependent program. Compare
+  [agent dispatch](../src/is/simm/agents/room_agents.clj) for room-local mentions,
+  response policy, unavailable agents and accidental broadcast.
+* **Recover in D** [file operations](../src/is/simm/uis/web/desktop/memory_remote.cljc),
+  Markdown at any path, durable page and block references, and multiple
+  [declarations](../src/is/simm/uis/web/desktop/memory_declarations.cljc).
+  Check an exact schema and source revision, rename, required fields,
+  unknown-field preservation and a stale form submission from MCP.

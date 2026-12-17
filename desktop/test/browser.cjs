@@ -27,25 +27,47 @@ async function sharedMemory(page, restored) {
   if (!restored) {
     await page.getByText('+ New private room',{exact:true}).click();
     await page.getByLabel('Room name').fill('Case review');
+    await page.getByLabel('Parent room').selectOption('team');
     await click('Create room');
   }
   await link('Case review').waitFor();
   const [roster] = mcp([['rooms',{}]],true);
   const room = roster.directory.find(r => r.title === 'Case review').id;
+  const child = roster.directory.find(r=>r.id===room);
+  assert.equal(child.parent,'team');
+  assert.notEqual(child.native,room);
+  assert.equal(child.memories.find(m=>m['native?']).id,child.native);
+  await page.locator('.room-children').getByRole('link',{name:'Case review',exact:true}).waitFor();
   assert.equal(roster.rooms.length,3);
   const [visible, forbidden] = mcp([['rooms',{}],['workspace',{room}]]);
   assert.deepEqual(visible.rooms,['team']);
   assert.equal(forbidden.error,'denied');
   if (restored) {
-    assert.equal(roster.directory.find(r=>r.id===room).memories.length,2);
+    assert.equal(child.memories.length,2);
+    const shared = roster.directory.find(r=>r.id==='studio').memories.find(m=>m.id===child.native);
+    assert.equal(shared['read-only?'],true);
+    const [document] = mcp([['document',{room:'studio',memory:shared.id,generation:shared.generation}]],true);
+    assert.match(document.page,/working notes/);
     await link('Memory · Case review').click();
     await page.getByText('Read only · shared from another room').waitFor();
     return;
   }
-  const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',basis:before.version}],
+  const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',parent:'team',basis:before.version}],
                                ['receipt',{command:room,room:'studio'}]],true);
   assert.equal(again.receipt.command,room);
   assert.equal(receipt.recorded,true);
+  assert.equal(again.receipt.native,child.native);
+  const [wrong, missing, own] = mcp([
+    ['create-room',{command:room,title:'Case review',parent:'studio',basis:before.version}],
+    ['create-room',{command:require('node:crypto').randomUUID(),title:'Orphan',parent:'missing',basis:roster.version}],
+    ['document',{room,memory:child.native,generation:child.memories[0].generation}]],true);
+  assert.equal(wrong.error,'conflict');
+  assert.equal(missing.error,'denied');
+  assert.match(own.page,/working notes/);
+  await link('Case review notes').click();
+  await click('Document context');
+  await page.locator('.context-body').getByRole('button',{name:'Case review',exact:true}).waitFor();
+  await click('Document context');
   await link('Case review').click();
   await click('Room context');
   await click('Dock below');
@@ -85,6 +107,10 @@ async function sharedMemory(page, restored) {
   await page.locator('.context-body').nth(1).waitFor();
   assert.equal(await page.locator('section.column').count(),3);
   await click('Join columns');
+  const [latest] = mcp([['rooms',{}]],true);
+  const [attached] = mcp([['link-memory',{command:require('node:crypto').randomUUID(),
+    destination:'studio',memory:child.native,mode:'attach',basis:latest.version}]],true);
+  assert.equal(attached.receipt.memory,child.native);
   console.log('Private creation, MCP replay, explicit sharing, grant changes and three columns passed');
 }
 

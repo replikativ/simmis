@@ -61,6 +61,20 @@ same shell with a marketing comparison to expose legal-specific assumptions.
 **Exit** is the shared-Memory exercise with a restart, reordered responses
 and scoped withdrawal. A pure catalog test alone leaves integration open.
 
+### A.1 · Resource identity and navigation
+
+Start with explicit private child creation and independent identifiers for
+new native Memories. Next exercise standalone ownership and direct access,
+mounts without implied grants, reverse links filtered by visibility and
+detaching the last path without deleting data. Require explicit Memory,
+branch and generation on proposals before adding writable secondary paths.
+
+At each A.1, C and D checkpoint, have a reviewer trace a legacy user action
+from UI through authorization to storage. Compare it against the replacement
+and record the exercise or explicit deferral in [reference review](reference-review.md).
+Include source installation and addressed speakers in C, and a project type
+with a generated form, stable references and server validation in D.
+
 ## B · Spindel workspace
 
 Build the shell against A's destinations while the host work proceeds.

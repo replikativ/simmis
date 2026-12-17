@@ -114,7 +114,11 @@ The directory lists authorized paths and their generations. For a linked
 read, pass `room`, `memory` and `generation` to `simmis_document`.
 The reviewer can call `simmis_create-room` with a UUID command, title and
 the current directory version as basis. The UUID also identifies the new
-room. Use `simmis_link-memory` with a new command, basis, destination room,
+room. An optional `parent` names an existing room in the directory. The new
+room is still private and receives its own conversation and store. Navigation
+does not grant membership, delegate funds, fork an interpreter or copy files.
+Use the returned `native` ID for its Memory. Never infer it from the room ID.
+Use `simmis_link-memory` with a new command, basis, destination room,
 source Memory and mode (`attach`, `default` or `detach`). Recover these two
 administrative receipts in `studio`. A room's native checklist remains the
 explicit target of workspace, propose and resolve even when a different
@@ -129,6 +133,40 @@ the proposal in Memory. `simmis_receipt` checks the caller's own team command
 ID. Enquiry assessment and decision have their own journal. Retry those with
 the original event or command and revision. The host rechecks rights for
 every operation. No arbitrary interpreter or network access is offered.
+
+## Run a room program at the REPL
+
+From `runtime/` start `clojure -M`. This runs the [team program](../runtime/resident/is/simm/rooms/team.clj)
+in an isolated SCI resident. The two host operations simulate execution and
+acknowledgement locally. No model or desktop session is needed.
+
+```clojure
+(require '[dvergr.room.resident :as r]
+         '[is.simm.rooms.host :as rooms])
+
+(let [ops {:execute {:invoke (constantly :completed)}
+           :ack {:invoke (fn [request] (println "Acknowledged" request))}}
+      opts (rooms/resident :team (rooms/source :team) ops nil)
+      session (r/open! (assoc opts :initial []))]
+  (try
+    (prn (r/step! session {:id 1 :request [:delegate :research]}))
+    (prn (r/step! session {:id 2 :request [:wait]}))
+    (prn (select-keys (r/observe session) [:state :position]))
+    (finally (r/close! session))))
+```
+
+The first step returns `:completed`, the second returns `:wait`. The observed
+state is `[[:delegate :research] [:wait]]` at position 2. Each step feeds
+one input to the same Spindel task. The [campaign host](../runtime/resident/is/simm/rooms/team_host.clj)
+validates the current lead, enforces ordering and bounds work in the real
+exercise. This example uses volatile state. A durable resident also needs
+host-controlled storage, workflow ID and revision.
+
+For an embedded desktop host, call `is.simm.desktop.operations/invoke!` with
+the host, authenticated actor, operation keyword and arguments. For example,
+`(ops/invoke! host actor :workspace {:room "team"})`. Obtain the host and
+actor inside a trusted session. A separate REPL can use the stdio MCP bridge
+to interact with the running desktop without opening its stores again.
 
 ## Rehearse intake corrections
 

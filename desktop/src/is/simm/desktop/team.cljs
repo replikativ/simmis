@@ -180,7 +180,7 @@
   (let [{:keys [basis pending people enabled]} workspace
         memory? (= :memory (layout/kind pane))
         id (layout/room pane)
-        source (or (:memory workspace) id)]
+        source (or (:memory workspace) (:native (navigation/room-info directory id)))]
     (el/aside {:class "pane-context" :style {:--context-height (str (:height state) "cqh")}}
       (when context?
         (separator/control "Context height" false (:height state) 20 65

@@ -30,8 +30,8 @@
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
 (def ^:private operations
-  {:create-room ["Create a private room with its own Memory." :admin
-                 {:command id-field :title (assoc text-field :maxLength 80)
+  {:create-room ["Create a private room with its own Memory. Optional parent groups rooms without sharing access." :admin
+                 {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
                   :basis {:type "integer" :minimum 0}} [:command :title :basis]]
    :link-memory ["Attach read-only, detach or select a private room's default Memory." :admin
                  {:command id-field :destination text-field :memory text-field
@@ -110,7 +110,7 @@
         request (assoc cmd :actor actor)
         prior (get-in s [:receipts command])]
     (if prior
-      (do (require! (= request (dissoc prior :position :evidence)) :conflict)
+      (do (require! (= request (dissoc prior :position :evidence :native)) :conflict)
           (own/transact! (:conn host) (:ticket host) [])
           {:receipt prior})
       (do
@@ -124,6 +124,7 @@
           :resolve (let [candidate (get-in s [:pending proposal])]
                      (require! (and candidate (or (= :experiment (:op candidate)) (= decision :rejected) (= (:basis s) (:basis candidate)))) :stale)))
         (try {:receipt (journal/record! host fold (cond-> request
+                                                   (= op :create-room) (assoc :native (str (random-uuid)))
                                                    (= op :experiment) (assoc :evidence (evidence cmd))))}
              (finally (notify!)))))))
 
@@ -201,7 +202,7 @@
   (let [{:keys [catalog scope]} (directory-view host actor)
         basis (memory/admit catalog scope room [memory :main] :read)]
     (require! (= generation (:generation basis)) :stale)
-    (assoc (select-keys @(:state (room-host host memory)) [:page :basis])
+    (assoc (select-keys @(:state (room-host host (get-in catalog [:memories memory :source]))) [:page :basis])
            :room room :memory memory :generation generation)))
 
 (defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]

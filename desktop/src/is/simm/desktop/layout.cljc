@@ -7,8 +7,8 @@
 (defn kind [tab] (if (vector? tab) (first tab) tab))
 (defn room [tab] (when (vector? tab) (second tab)))
 (defn document [tab] (when (and (vector? tab) (= 5 (count tab))) [(room tab) (nth tab 3) (nth tab 4)]))
-(defn attachment [room {:keys [id generation]}]
-  (if (= room id) (pane :memory room) [:memory room 0 id generation]))
+(defn attachment [room {:keys [id generation native?]}]
+  (if native? (pane :memory room) [:memory room 0 id generation]))
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
 (defn- known [tab]
   (or (some #{tab} perspectives)

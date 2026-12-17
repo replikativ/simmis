@@ -6,8 +6,8 @@
 (defn run [& events] (reduce layout/step (layout/initial) events))
 (def studio (layout/pane :memory "studio"))
 (def room (layout/pane :room "team"))
-(def directory [{:id "team" :memories [{:id "team"}]}
-                {:id "studio" :memories [{:id "studio"} {:id "team" :generation 8}]}])
+(def directory [{:id "team" :memories [{:id "team" :native? true}]}
+                {:id "studio" :memories [{:id "studio-notes" :native? true} {:id "team" :generation 8}]}])
 
 (deftest saved-preferences-are-projected-before-use
   (doseq [bad [nil 42 {} {:columns "bad"} {:columns [42 {:tabs [:unknown]}]}]]

@@ -25,6 +25,15 @@
     (el/summary {} label)
     items))
 
+(defn- room-tree [directory link]
+  (let [children (group-by :parent directory)]
+    (letfn [(branch [{:keys [id]}]
+              (el/div {:key id}
+                (link (layout/pane :room id))
+                (when-let [nested (children id)]
+                  (el/div {:class "room-children"} (mapv branch nested)))))]
+      (mapv branch (children nil)))))
+
 (defn tree [{:keys [enquiries filter]} dispatch! link]
   (let [{:keys [directory names version waiting actions working? issue]} enquiries
         matches? #(str/includes? (str/lower-case %) (str/lower-case (or filter "")))
@@ -39,7 +48,7 @@
         (el/button {:on-click #(dispatch! [:act :retry])} "Retry directory change"))
       (when (and issue (not waiting))
         (el/p {:role "alert"} (str "Action refused · " (name issue))))
-      (group "Rooms" (vec rooms))
+      (group "Rooms" (if (str/blank? filter) (room-tree directory link) (vec rooms)))
       (group "Memories" (vec memories))
       (when (and version (some #{"simmis_create-room"} actions))
         (el/details {:class "directory-create"}
@@ -48,10 +57,16 @@
                     (fn [e]
                       (.preventDefault e)
                       (let [form (.-currentTarget e)
+                            parent (.-value (.querySelector form "select"))
                             title (str/trim (.-value (.querySelector form "input")))]
                         (when (and (seq title) (not waiting))
-                          (dispatch! [:act {:op :create-room :title title :basis version}]))))}
+                          (dispatch! [:act (cond-> {:op :create-room :title title :basis version}
+                                             (seq parent) (assoc :parent parent))]))))}
             (el/element :input {:required true :maxlength 80 :placeholder "Room name" :aria-label "Room name"})
+            (el/element :select {:aria-label "Parent room"}
+              (el/element :option {:value ""} "Top level")
+              (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id} title)) directory))
+            (el/span {} "Private even when nested")
             (el/button {:type "submit" :disabled (boolean waiting)} "Create room")))))))
 
 (defn links [{:keys [directory pane version waiting]} dispatch!]
@@ -74,7 +89,7 @@
                 (when (and editable? read-only?) (change "detach" source (str "Detach " title)))))
             memories)
       (when editable?
-        (mapv (fn [{source :id :keys [title]}]
+        (mapv (fn [{source :native :keys [title]}]
                 (when-not (some #(= source (:id %)) memories)
                   (change "attach" source (str "Attach from " title " · read only"))))
               directory)))))
