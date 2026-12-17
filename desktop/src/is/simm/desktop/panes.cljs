@@ -123,6 +123,6 @@
     :history (history state dispatch!)
     :intake (intake state dispatch!)
     (let [k (layout/kind perspective)]
-      (if (if (= k :campaigns) (:study state) (:workspace state))
+      (if (case k :campaigns (:study state) :room true (:workspace state))
         (team/view (assoc state :pane perspective) dispatch! k)
         (el/p {:class "tasks-view"} "Loading workspace…")))))

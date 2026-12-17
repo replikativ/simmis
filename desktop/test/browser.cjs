@@ -20,6 +20,45 @@ function mcp(calls, reviewer = false) {
   return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
 }
 
+async function transcript(p) {
+  const uuid=()=>require('node:crypto').randomUUID();
+  const post=text=>['post',{room:'studio',command:uuid(),text}];
+  const label='Transcript '+uuid().slice(0,6);
+  const receipts=mcp(Array.from({length:54},(_,i)=>post(label+' **entry '+i+'**')),true);
+  assert.ok(receipts.every(r=>r.receipt));
+  await p.goto(origin+'/?workspace=room.studio');
+  const box=p.locator('.conversation-scroll').first();
+  const rows=box.locator('[data-message]');
+  await box.getByText('entry 53',{exact:true}).last().waitFor();
+  assert.equal(await rows.count(),50);
+  await box.evaluate(b=>b.scrollTop=-b.scrollHeight);
+  await box.locator('.jump-live').waitFor();
+  const visible=()=>box.evaluate(b=>{
+    const top=b.getBoundingClientRect().top;
+    const row=[...b.querySelectorAll('[data-message]')].find(r=>r.getBoundingClientRect().bottom>top);
+    return [row.dataset.message, Math.round(row.getBoundingClientRect().top-top)];
+  });
+  const [anchor,y]=await visible();
+  const check=async()=>assert.equal(await box.locator('[data-message="'+anchor+'"]').evaluate(
+    r=>Math.round(r.getBoundingClientRect().top-r.closest('.conversation-scroll').getBoundingClientRect().top)),y);
+  await box.locator('.earlier').click();
+  await box.getByText('entry 0',{exact:true}).last().waitFor();
+  await check();
+  assert.ok(mcp([post(label+' live')],true)[0].receipt);
+  await box.getByRole('button',{name:'Newer messages'}).waitFor();
+  await check();
+  await box.locator('.jump-live').click();
+  await box.getByText(label+' live',{exact:true}).waitFor();
+  const composer=p.locator('.message-composer').first();
+  await composer.getByRole('button',{name:'Cite file'}).click();
+  const search=composer.getByLabel('Search files to cite');
+  await search.fill('Calculation');await search.press('Enter');
+  await composer.getByRole('button',{name:'Experiments/Calculation.md',exact:true}).click();
+  assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/studio\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
+  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
+  console.log('Pinned history, arrival during reading, Markdown and draft-only citation passed');
+}
+
 async function notebook(p,restored) {
   const path='Experiments/Calculation.md';
   const ref={room:'studio',memory:'studio',generation:2};
@@ -237,6 +276,9 @@ async function collaboration(page, restored) {
   await page.getByLabel('Team message').fill('@gu');
   await page.getByLabel('Team message').press('Enter');
   assert.equal(await page.getByLabel('Team message').inputValue(),'@guide ');
+  await page.getByLabel('Team message').fill('/res');
+  await page.getByLabel('Team message').press('Enter');
+  assert.equal(await page.getByLabel('Team message').inputValue(),'@guide research ');
   await page.getByLabel('Team message').fill('@guide research callback delays');
   await click('Post message');
   await page.getByText(/Research plan — callback delays/).first().waitFor();
@@ -622,6 +664,7 @@ async function team(context, page, button, restored) {
     await sharedMemory(page, process.argv.includes('--restore'));
     await collaboration(page, process.argv.includes('--restore'));
     await notebook(page, process.argv.includes('--restore'));
+    if (process.argv.includes('--restore')) await transcript(page);
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

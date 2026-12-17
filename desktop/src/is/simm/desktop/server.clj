@@ -105,7 +105,7 @@
                                                          (assoc :if-head (get (:heads data) pane))))}]))
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
-                         [pane (ops/invoke! host actor :workspace request)]))
+                         [pane {:request request :data (ops/invoke! host actor :workspace request)}]))
         requested (when (vector? (:rooms data)) (set (:rooms data)))
         loaded (into {} (for [room rooms :when (contains? requested room)]
                           [room (ops/invoke! host actor :workspace {:room room})]))]

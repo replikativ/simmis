@@ -3,6 +3,8 @@
   (:require [is.simm.desktop.layout :as layout]
             [is.simm.desktop.session :as session]
             [is.simm.desktop.library :as library]
+            [is.simm.desktop.timeline :as timeline]
+            [is.simm.desktop.markdown :as markdown]
             [is.simm.desktop.scorecard :as scorecard]
             [is.simm.desktop.separator :as separator]
             [is.simm.desktop.navigation :as navigation]
@@ -23,7 +25,53 @@
   (when-let [box (some-> (.-currentTarget event) (.closest ".conversation") (.querySelector "textarea"))]
     (.focus box)))
 
-(defn- compose [{:keys [workspace drafts waiting pane]} dispatch! op]
+(defn- picker [{:keys [pane directory editor files] :as state} dispatch!]
+  (let [room (layout/room pane)
+        attachments (:memories (navigation/room-info directory room))
+        selection (:picker editor)
+        request (:citation state)
+        select! #(dispatch! [:editor pane (assoc editor :picker %)])
+        base (select-keys request [:memory :generation])
+        open! #(select! {:memory (:id %) :generation (:generation %) :folder "/"})]
+    (when (seq attachments)
+      (if-not request
+        (el/button {:class "thread-action" :on-click #(open! (or (some (fn [m] (when (:default? m) m)) attachments)
+                                                                 (first attachments)))}
+          "Cite file")
+        (el/div {:class "revision-picker"}
+          (el/div {:class "file-toolbar"}
+            (mapv (fn [m]
+                    (el/button {:key (:id m) :disabled (= (:memory request) (:id m))
+                                :on-click #(open! m)} (:title m))) attachments)
+            (el/button {:on-click #(select! nil)} "Close"))
+          (el/input {:placeholder "Search paths and press Enter" :aria-label "Search files to cite"
+                     :on-keydown (fn [e]
+                                   (when (and (= "Enter" (.-key e)) (not (.-isComposing e)))
+                                     (let [needle (str/trim (.. e -target -value))]
+                                       (select! (merge base (if (seq needle) {:search needle} {:folder "/"}))))))})
+          (when (not= "/" (:folder request))
+            (el/button {:on-click #(select! (assoc base :folder "/"))} "Back to root"))
+          (cond
+            (nil? files) (el/span {} "Loading…")
+            (:error files) (el/span {} "Files unavailable")
+            (empty? (:files files)) (el/span {} "No files here")
+            :else
+            (mapv (fn [{:keys [path folder?]}]
+                    (el/button {:key path
+                                :on-click (fn [e]
+                                            (if folder?
+                                              (select! (assoc base :folder path))
+                                              (let [ref (library/reference directory
+                                                          (layout/attachment room {:id (:memory base) :generation (:generation base)})
+                                                          path (:revision files))]
+                                                (focus-composer! e)
+                                                (select! nil)
+                                                (dispatch! [:cite pane ref]))))}
+                      (str path (when folder? "/")))) (:files files)))
+          (when (:next files)
+            (el/button {:on-click #(select! (assoc selection :after-path (:next files)))} "More files")))))))
+
+(defn- compose [{:keys [workspace drafts waiting pane] :as state} dispatch! op]
   (let [memory? (= op :propose)
         {:keys [basis page agents chat root]} workspace
         draft (or (get drafts pane) (when memory? {:basis basis :text page}))
@@ -44,11 +92,18 @@
                      (some (fn [{:keys [handle active]}]
                              (when (and active (str/starts-with? handle (str/lower-case (str/trim text))))
                                handle)) agents))
-        complete! #(edit! (str suggestion " "))]
+        shortcuts (when-not (or memory? (:dismissed? draft))
+                    (filterv #(and (:value %) (<= (count (:value %)) 4000)) (timeline/suggestions workspace text)))
+        complete! #(edit! (if suggestion (str suggestion " ") (:value (first shortcuts))))]
     (el/div {:class (if memory? "team-stack" "team-stack message-composer")}
       (when (:reply draft)
         (el/button {:class "thread-action" :on-click #(dispatch! [:draft pane (dissoc draft :reply)])}
           (str "Reply to " (or (:author parent) "earlier message") " · cancel")))
+      (when (seq shortcuts)
+        (el/div {:class "composer-menu"}
+          (mapv (fn [{:keys [name label value]}]
+                  (el/button {:key name :on-click (fn [e] (focus-composer! e) (edit! value))}
+                    (el/strong {} name) (el/span {} label))) shortcuts)))
       (when suggestion
         (el/button {:class "thread-action"
                     :on-click (fn [e] (focus-composer! e) (complete!))}
@@ -60,26 +115,35 @@
          ;; The command retains its submitted draft. A newer reply selection
          ;; or body must stay editable while the acknowledgement is in flight.
          :disabled (boolean (and waiting memory?))
-         :on-input #(edit! (.. % -target -value))
+         :on-input (fn [event]
+                     (let [box (.-target event)]
+                       (when-not memory?
+                         (set! (.. box -style -height) "auto")
+                         (set! (.. box -style -height) (str (.-scrollHeight box) "px")))
+                       (edit! (.-value box))))
          :on-keydown (fn [e]
                        (when-not (or memory? (.-isComposing e) (= 229 (.-keyCode e)))
                          (cond
-                           (and suggestion (= "Escape" (.-key e)))
+                           (and (or suggestion (seq shortcuts)) (= "Escape" (.-key e)))
                            (do (.stopPropagation e)
                                (dispatch! [:draft pane (assoc draft :dismissed? true)]))
                            (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
                            (do (.preventDefault e)
                                (when-not (.-repeat e)
                                  (cond
-                                   suggestion (complete!)
+                                   (or suggestion (seq shortcuts)) (complete!)
                                    (not disabled?) (dispatch! send)))))))})
       (if stale?
         (button dispatch! "Checklist changed · reload latest" [:draft pane nil] waiting)
         (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
+          (when-not memory? (picker state dispatch!))
           (when (and (not memory?) (:guide-enabled workspace) (empty? text))
             (el/button {:class "thread-action" :title "Address the local Guide"
                         :on-click (fn [e] (focus-composer! e) (edit! "@guide "))}
               "@guide"))
+          (when (and (not memory?) (empty? text))
+            (el/button {:class "thread-action" :aria-label "Composer commands"
+                        :on-click (fn [e] (focus-composer! e) (edit! "/"))} "/"))
           (when-not memory?
             (el/element :small {:style {:color "var(--mono-text-secondary)"}}
               (if paused? "Guide is paused. Remove @guide to post to the room." "Enter to send · Shift+Enter for a new line")))
@@ -96,7 +160,7 @@
   (let [{:keys [page basis pending people]} workspace
         shared? (layout/document (:pane state))]
     (el/div {:class "team-stack"}
-      (el/h2 {} (navigation/label (:names state) (:pane state)))
+      (when-not (layout/resource (:pane state)) (el/h2 {} (navigation/label (:names state) (:pane state))))
       (library/view state dispatch!)
       (when-not (or (:files-only? workspace) (layout/resource (:pane state)))
         (el/div {:class "team-stack"}
@@ -138,11 +202,14 @@
         (.toLocaleTimeString at js/undefined #js {:hour "2-digit" :minute "2-digit"})))))
 
 (defn- guide-activity [{:keys [pane context?] :as state} dispatch!
-                       {:keys [source-id current? model-calls tool-calls]}]
+                       {:keys [source-id current? model-calls tool-calls checklist]}]
   (el/details {:class "room-source"}
     (el/summary {} "Guide activity")
     (el/p {} (str "Local SCI · " model-calls " model calls · " tool-calls " tool calls"))
-    (el/p {} "Input was the addressed message only.")
+    (el/p {} (if checklist
+                (str "Checklist at the time of this turn · " (str/join ", " (:fields checklist)))
+                "Guide read the addressed message without a checklist."))
+    (when checklist (el/code {} (str "Checklist " (:command checklist))))
     (el/code {} (str "Program " source-id))
     (when (and current? (allowed? state :program))
       (el/button {:class "thread-action"
@@ -156,6 +223,12 @@
         id (layout/room (:pane state))
         info (navigation/room-info (:directory state) id)
         show! #(dispatch! [:window pane %])
+        limit (or (:chat-limit workspace) 50)
+        earlier! #(show! (if (< limit 200)
+                           (cond-> (assoc window :limit (+ 50 limit))
+                             (not (or (:before window) (:anchor window)))
+                             (assoc :anchor (:id (last chat))))
+                           {:before (:older workspace) :limit limit}))
         root (:root workspace)
         visible (into {} (map (juxt :id identity)) (cond-> chat root (conj root)))
         target (some #(when (:default? %) %) (:memories info))]
@@ -170,21 +243,28 @@
           (when (and units (allowed? state :access))
             (button dispatch! (if enabled "Withdraw colleague access" "Restore colleague access")
                     [:act {:op :access :enabled (not enabled) :basis generation}] waiting))))
-      (el/div {:class "conversation-scroll" :aria-label "Room messages" :role "log"}
+      (el/div {:class "conversation-scroll" :aria-label "Room messages" :role "log"
+               :ref timeline/follow! :data-loading (str (nil? workspace))
+               :data-cursor (or (:before window) (:anchor window) "live")}
+        (el/button {:class "jump-live"
+                    :on-click (fn [e]
+                                (set! (.-scrollTop (.closest (.-currentTarget e) ".conversation-scroll")) 0)
+                                (show! {}))}
+          "↓ Latest")
         (el/div {:class "file-toolbar"}
           (el/span {} (if (:guide-enabled workspace) "Guide · local · no model cost" "Guide paused"))
-          (when (:older workspace)
-            (el/button {:class "thread-action" :on-click #(show! {:before (:older workspace)})} "Earlier messages"))
           (when (:newer workspace)
-            (el/button {:class "thread-action" :on-click #(show! {:anchor (:newer workspace)})} "Newer messages"))
+            (el/button {:class "thread-action" :on-click #(show! {:anchor (:newer workspace) :limit limit})} "Newer messages"))
           (when (seq window)
             (el/button {:class "thread-action" :on-click #(if (layout/thread pane)
                                                             (dispatch! [:layout :open (layout/base pane)])
                                                             (show! {}))} "Latest in room")))
         (if (or root (seq chat))
           (el/div {:class "conversation-log"}
-            (mapv (fn [{:keys [author text id thread reply time parent] evidence :guide-activity}]
-                    (el/div {:key id :class (str "message-row" (when (= id (:anchor workspace)) " anchored"))}
+            (when (:older workspace)
+              (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
+            (mapv (fn [{:keys [author text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+                    (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :aria-hidden "true"}
                         (some-> author first str/upper-case))
                       (el/div {}
@@ -200,7 +280,11 @@
                                                       (show! {:anchor reply})))}
                               (if parent (str "↳ " (:author parent) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
                                   "↳ Show parent"))))
-                        (el/p {:style {:white-space "pre-wrap"}} text)
+                        (timeline/activity work)
+                        (when work-truncated? (el/span {} "Showing the first 32 actions only"))
+                        (markdown/view text)
+                        (when (and (= "studio" (layout/room pane)) (allowed? state :scorecard))
+                          (timeline/reference text dispatch!))
                         (library/citation info text dispatch!)
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/button {:class "thread-action"
@@ -222,8 +306,8 @@
             (el/p {} (:text root))
             (library/citation info (:text root) dispatch!)
             (when (or (:before window) (:anchor window)) (el/button {:on-click #(show! {})} "Latest replies")))))
-      (if (and (layout/thread pane) (not root))
-        (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading thread…"))
+      (if (or (nil? workspace) (and (layout/thread pane) (not root)))
+        (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
         (compose state dispatch! :post)))))
 
 (defn- inbox [{:keys [workspace cases waiting pending] :as state} dispatch!]
@@ -357,9 +441,18 @@
                         (el/strong {} name)
                         (el/span {} (if active "Enabled" "Paused"))
                         (when (= policy :addressed)
-                          (el/span {} (str "Address " handle " intake or " handle " research. Only the addressed message is read.")))))
+                          (el/span {} (str "Address " handle " intake or " handle " research. Use / for commands.")))))
                     (:agents workspace))
               (checklist state dispatch!)
+              (when (seq (:executions workspace))
+                (el/details {:class "room-source"}
+                  (el/summary {} "Your recent evaluations")
+                  (mapv (fn [{:keys [command path code status value message]}]
+                          (el/details {:key command}
+                            (el/summary {} (str (or path "Scratch") " · " (name status)))
+                            (el/pre {} code)
+                            (when (or value message) (el/pre {} (or value message)))))
+                        (:executions workspace))))
               (when (allowed? state :set-guide)
                 (let [enabled (:guide-enabled workspace)]
                   (el/div {:class "file-toolbar"}
@@ -400,4 +493,4 @@
                                 (str "Action refused · " (name issue)))))
       ((case perspective :room room :memory memory :inbox inbox :campaigns campaigns :research research)
        state dispatch!))
-    (when (layout/room pane) (context state dispatch!))))
+    (when (and (:workspace state) (layout/room pane)) (context state dispatch!))))

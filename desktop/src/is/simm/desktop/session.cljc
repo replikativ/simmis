@@ -111,12 +111,22 @@
       (assoc q :issue :close-another-folder)
       (dissoc next :issue))))
 
+(defn- citation-request [q pane]
+  (let [room (panes/room pane)
+        picker (get-in q [:editors pane :picker])
+        attachment (select-keys picker [:memory :generation])]
+    (when (and (= :room (panes/kind pane)) (:memory picker)
+               (some #(and (= (:memory picker) (:id %)) (= (:generation picker) (:generation %)))
+                     (:memories (some #(when (= room (:id %)) %) (:directory q)))))
+      (merge {:room room} attachment (select-keys picker [:search :folder :after-path])))))
+
 (defn- file-interest [q pane]
-  (when-let [request (file-request (:directory q) pane)]
-    (let [{:keys [entity] :as editor} (editor-for q pane)]
-      (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
-        (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
-        (seq (:search entity)) (assoc :reference-search (:search entity))))))
+  (or (citation-request q pane)
+      (when-let [request (file-request (:directory q) pane)]
+        (let [{:keys [entity] :as editor} (editor-for q pane)]
+          (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
+            (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
+            (seq (:search entity)) (assoc :reference-search (:search entity)))))))
 
 (defn interests [{:keys [layout enquiries]}]
   (let [base (panes/interests layout)
@@ -138,6 +148,7 @@
         path (panes/document pane)
         editor (editor-for q pane)
         window (window-for q pane)
+        page (get-in q [:pages (panes/route pane)])
         result (get-in q [:browsers (panes/route pane)])]
     (case kind
       :intake (select-keys q [:actions :cases :editing :draft :pending :sending? :error])
@@ -146,6 +157,7 @@
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version])
                                  {:drafts (select-keys (:drafts q) [pane])
                                   :window window
+                                  :citation (citation-request q pane)
                                   :source-file (get-in q [:sources pane])
                                   :editor editor
                                   :files (when (= (:request result) (file-interest q pane))
@@ -154,7 +166,8 @@
         (= :campaigns kind) (assoc :study (:study q) :evaluation (:evaluation q) :scorecard-id (:scorecard-id q) :drafts (select-keys (:drafts q) [:parent]))
         (not= :campaigns kind) (assoc :workspace (cond (= room "owned") {:files-only? true :memory (second path)}
                                                        path (get-in q [:documents path])
-                                                       (seq window) (get-in q [:pages (panes/route pane)])
+                                                       (seq window) (when (= (:request page) (assoc window :room room))
+                                                                      (:data page))
                                                        :else
                                                        (get-in q [:loaded room])))))))
 

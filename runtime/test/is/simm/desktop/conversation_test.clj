@@ -37,6 +37,9 @@
                   (is (= (min 50 (inc i)) (count (:chat view))))
                   (is (= (= i 50) (some? (:older view)))))))
             (d/post! room (assoc secret :ts ts)))
+          (is (= (mapv str (range 51))
+                 (mapv :text (:chat (invoke! :workspace {:thread thread :limit 100})))))
+          (is (= :invalid (:error (invoke! :workspace {:limit 201}))))
           (let [hidden (str (:id secret))]
             (is (= :invalid (:error (invoke! :workspace {:before hidden}))))
             (is (= :invalid (:error (invoke! :workspace {:anchor hidden}))))
@@ -53,6 +56,12 @@
             ;; Return to the same next page even after another root arrived.
             (is (= (-> latest :chat last :id) (:newer earlier)))
             (is (= (:chat latest) (:chat (invoke! :workspace {:anchor (:newer earlier)}))))
+            (let [first-page (invoke! :workspace {:anchor thread :limit 20})
+                  advance #(invoke! :workspace {:anchor (:newer %) :limit 20})
+                  pages (take 4 (iterate advance first-page))]
+              (is (= (concat ["Project"] (map str (range 51)) ["Another thread"])
+                     (distinct (mapcat #(map :text (:chat %)) pages))))
+              (is (nil? (:newer (last pages)))))
             (is (= {:author "Example" :text "Project"} (-> latest :chat first :parent))))
           (let [ack (invoke! :post request)
                 request-id (get-in ack [:receipt :message])]
@@ -171,6 +180,8 @@
        (fn [admin colleague]
          (is (= ["name"] (get-in (admin :program {}) [:checklist :fields])))
          (is (:receipt (colleague :post pinned)))
+         (is (= ["contact" "summary"]
+                (-> (colleague :workspace {}) :chat last :guide-activity :checklist :fields)))
          (is (= "Checklist — confirm summary." (:text (last (:chat (colleague :workspace {}))))))))
       (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))
 
@@ -186,8 +197,17 @@
         (fn [room invoke!]
           (d/post! room hidden)
           (d/post! room response)
+          (d/post! room (d/message :agent :team "Finished" nil
+                                   {:role :assistant
+                                    :activities [{:activity/id (random-uuid)
+                                                  :activity/kind :tool :activity/verb :invoke
+                                                  :activity/status :failed :activity/tool-name "lookup"
+                                                  :activity/outcome "private detail"}]}))
           (let [view (invoke! :workspace {})
                 row (first (:chat view))]
+            (is (= {:kind :tool :verb :invoke :tool "lookup" :status :failed}
+                   (dissoc (get-in view [:chat 1 :work 0]) :id)))
+            (is (not (.contains (pr-str view) "private detail")))
             (is (= "public outcome" (:text row)))
             (is (nil? (:parent row)))
             (is (nil? (:reply row)))

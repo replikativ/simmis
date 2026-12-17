@@ -29,7 +29,7 @@
   (let [path (first (str/split link #"#"))]
     (some paths [path (str path ".md")])))
 
-(defn- reference [directory pane path revision]
+(defn reference [directory pane path revision]
   (let [{:keys [memory generation]} (session/file-request directory pane)]
     (str "simmis:memory/" memory "/" generation "/" revision "/" (js/encodeURIComponent path))))
 

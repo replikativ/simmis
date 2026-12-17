@@ -386,3 +386,25 @@
 .saved-cell .cm-editor { min-height:0; }
 .notebook-page .editable-prose { min-height:1.5em; }
 .reading-view input[type=checkbox] { width:auto; margin-right:.5em; }
+
+/* A transcript keeps its own scroll anchor, including in split panes. */
+.conversation-scroll { overflow-anchor: none; }
+.conversation-log { flex-shrink: 0; gap: 16px; }
+.room-desktop .conversation-scroll .jump-live { display: none; }
+.room-desktop .reading-history .jump-live {
+  display: block; position: sticky; bottom: 8px; z-index: 1; margin: -32px auto 0;
+  border-radius: 18px; background: var(--mono-bg-base); box-shadow: 0 2px 9px #0002;
+}
+.message-row .reading-view { margin: 4px 0; overflow-wrap: anywhere; }
+.message-row .reading-view pre { overflow-x: auto; white-space: pre; padding: 10px; background: var(--mono-bg-overlay); }
+.assistant-message .message-avatar { border-radius: 50%; background: var(--mono-bg-overlay); }
+.work-group { padding: 6px 0; font-size: 13px; color: var(--mono-text-secondary); overflow-wrap: anywhere; }
+.work-group summary { cursor: pointer; }
+.work-item, .composer-menu button { display: flex; gap: 12px; align-items: baseline; }
+.work-item { justify-content: space-between; }
+.composer-menu, .revision-picker { display: grid; flex-basis: 100%; gap: 4px; max-height: 22vh; overflow: auto; }
+.room-desktop .composer-menu button, .room-desktop .revision-picker button {
+  text-align: left; border: 0; background: transparent; overflow-wrap: anywhere;
+}
+.room-desktop .composer-menu button:hover, .room-desktop .revision-picker button:hover { background: var(--mono-bg-overlay); }
+.composer-menu span { color: var(--mono-text-secondary); }

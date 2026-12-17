@@ -131,3 +131,20 @@
     (is (nil? (save (assoc q :waiting {:op :post}))))
     (is (nil? (save (assoc-in q [:editors p :draft :id] 2))))
     (is (= ["A" "B" "v2"] ((juxt :text :saved :basis) (get-in result [:editors p :draft]))))))
+
+(deftest transcript-and-citations-match-the-request
+  (let [room (layout/pane :room "studio")
+        key (layout/route room)
+        picker {:memory "notes" :generation 3 :folder "/"}
+        state {:status :online :layout (layout/step (layout/initial) [:open room])
+               :enquiries {:directory [{:id "studio" :memories [{:id "notes" :generation 3}]}]
+                           :windows {room {:limit 100}}
+                           :pages {key {:request {:room "studio" :limit 100} :data {:chat ["correct"]}}}
+                           :editors {room {:picker picker}}
+                           :browsers {key {:request (assoc picker :room "studio") :data {:revision "pinned"}}}}}
+        data #(get-in (session/render-items nil %) [0 :data])]
+    (is (= ["correct"] (:chat (:workspace (data state)))))
+    (is (nil? (:workspace (data (assoc-in state [:enquiries :windows room :limit] 150)))))
+    (is (= "pinned" (:revision (:files (data state)))))
+    (is (nil? (:files (data (assoc-in state [:enquiries :directory 0 :memories 0 :generation] 4)))))
+    (is (empty? (:browsers (session/interests (assoc-in state [:enquiries :directory] [])))))))

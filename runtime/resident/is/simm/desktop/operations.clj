@@ -96,7 +96,7 @@
    :decide ["Record a human intake decision. No mail is sent." :decide
             {:command id-field :case id-field :revision id-field
              :decision {:type "string" :enum ["approved" "rejected"]}} [:command :case :revision :decision]]
-   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {:before id-field :anchor id-field :thread id-field} []]
+   :workspace ["Read the team conversation, checklist, proposals and evidence." :read {:before id-field :anchor id-field :thread id-field :limit {:type "integer" :minimum 1 :maximum 200}} []]
    :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
@@ -125,14 +125,14 @@
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
           (assoc operations :rooms ["List accessible rooms." :read {} []]) room-ops))
 
-(defn- valid? [{:keys [type format enum properties required minimum minLength maxLength]} v]
+(defn- valid? [{:keys [type format enum properties required minimum maximum minLength maxLength]} v]
   (case type
     "object" (and (map? v) (every? #(contains? v %) required)
                   (every? (fn [[k value]] (when-let [spec (properties k)] (valid? spec value))) v))
     "string" (and (string? v) (or (= 0 minLength) (not (str/blank? v))) (<= (count v) (or maxLength 4000))
                   (or (not= format "uuid") (= v (str (parse-uuid v))))
                   (or (nil? enum) (some #{v} enum)))
-    "integer" (and (integer? v) (<= minimum v Long/MAX_VALUE))
+    "integer" (and (integer? v) (<= minimum v (or maximum Long/MAX_VALUE)))
     "boolean" (boolean? v)
     false))
 
