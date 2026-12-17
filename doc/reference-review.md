@@ -397,13 +397,13 @@ where useful. Keep one authoritative copy of the file in Geschichte.
 
 ### What to retain
 
-1. [Markdown](../src/is/simm/documents/markdown.clj) keeps exact source and
+1. [Markdown](../runtime/src/is/simm/documents/markdown.clj) keeps exact source and
    UTF-16 offsets. A syntax node, a heading in an outline and a durable
-   knowledge object have distinct lifetimes. [Grouping](../src/is/simm/documents/blocks.clj)
+   knowledge object have distinct lifetimes. [Grouping](../runtime/src/is/simm/documents/blocks.clj)
    gives unmarked content provisional IDs. Paired top-level comment markers
    identify a durable group of paragraphs, lists and independently identified
    children. Opening a file must never manufacture durable IDs.
-2. [Metadata](../src/is/simm/documents/metadata.clj) allows separate page and
+2. [Metadata](../runtime/src/is/simm/documents/metadata.clj) allows separate page and
    block scopes in frontmatter. Under `simmis.blocks`, each explicit UUID
    has its own types, property bindings and values. A label used for display
    in a wiki link is independent of an alias for a schema field. Use the
@@ -456,7 +456,7 @@ the original classpath for the rich codec, edits, tables and footnotes.
 The original tests demonstrate reusable behavior.
 They do not establish that the current desktop implements block semantics.
 Today the desktop can open exact Memory path links and aliases in prose.
-Its file-level hints can still count a literal example inside code.
+The [Memory projection](memory-identity.md) now indexes parsed wiki occurrences and excludes literal code.
 The current inline mode decorates a source buffer and typed records still
 have their own edit form.
 

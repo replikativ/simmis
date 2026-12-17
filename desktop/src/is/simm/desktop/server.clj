@@ -163,8 +163,8 @@
         (locking state
           (when-let [{:keys [actor mcp]} (active host token)]
             (when (and (= actor (:owner host))
-                       (or (#{:rooms :document :files} (:op data))
-                           (#{"simmis_rooms" "simmis_document" "simmis_files"} (get-in data [:params :name]))))
+                       (or (#{:rooms :document :files :knowledge} (:op data))
+                           (#{"simmis_rooms" "simmis_document" "simmis_files" "simmis_knowledge"} (get-in data [:params :name]))))
               (vreset! cut (version)))
             (case uri
               "/command" (ops/invoke! host actor (:op data) (dissoc data :op))

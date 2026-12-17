@@ -8,6 +8,7 @@
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.properties :as properties])
   (:import [java.nio.charset StandardCharsets]))
@@ -25,19 +26,14 @@
    {:db/ident :file-save/digest :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
    {:db/ident :file-save/revision :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
 
-(def ^:private link-schema
-  [{:db/ident :wiki/content :db/valueType :db.type/string :db/cardinality :db.cardinality/one
-    :db/unique :db.unique/identity}
-   {:db/ident :wiki/target :db/valueType :db.type/string :db/cardinality :db.cardinality/many
-    :db/index true}])
-
 (defn install! [conn]
   (repo/init! conn {:name "Memory"})
   (check (= repo/default-branch (repo/current-ref conn)) :unavailable)
   (when-not (d/entity @conn [:db/ident :file-save/id])
     (d/transact conn schema))
-  (when-not (d/entity @conn [:db/ident :wiki/content])
-    (d/transact conn link-schema))
+  (when-not (d/entity @conn [:db/ident :kg/cut])
+    (check (nil? (repo/head-commit conn)) :unavailable)
+    (d/transact conn kg/schema))
   (when-not (d/entity @conn [:db/ident :property/id])
     (d/transact conn properties/schema)))
 
@@ -139,28 +135,28 @@
     (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
       (String. ^bytes raw StandardCharsets/UTF_8))))
 
-(defn links [text]
-  (->> (re-seq #"\[\[([^\[\]|\r\n]+)(?:\|[^\[\]\r\n]*)?\]\]" text)
-       (map (comp str/trim second)) (remove str/blank?) distinct vec))
+(defn- projection [snapshot revision]
+  (if (= revision (head snapshot))
+    @snapshot
+    (kg/at @snapshot revision)))
 
-(defn link-row [content text]
-  ;; Content identifiers are immutable. A historical read joins these hints
-  ;; against the selected commit, never against the live working tree.
-  (let [targets (into #{} (keep #(not-empty (first (str/split % #"#" 2)))) (links text))]
-    (cond-> {:wiki/content (str content)}
-      (seq targets) (assoc :wiki/target targets))))
-
-(defn- markdown? [path] (boolean (re-find #"(?i)\.(md|markdown)$" path)))
+(defn links [snapshot revision path]
+  (let [db (projection snapshot revision)]
+    (check db :unavailable)
+    (kg/links db path)))
 
 (defn backlinks [conn revision path]
+  (if-let [db (projection (atom @conn) revision)] (kg/backlinks db path) []))
+
+(defn knowledge [conn {:keys [path identity revision]}]
+  (check (and (not= (some? path) (some? identity))
+              (or (nil? identity) (uuid-text? identity))) :invalid)
+  (when path (path! path))
   (let [snapshot (atom @conn)
-        entries (repo/tree-at snapshot (parse-uuid revision))
-        short (str/replace path #"\.md$" "")
-        names (cond-> [path] (and (not= short path) (not (contains? entries short))) (conj short))
-        matches (set (d/q '[:find [?content ...] :in $ [?name ...]
-                            :where [?e :wiki/target ?name] [?e :wiki/content ?content]]
-                          @snapshot names))]
-    (into [] (comp (filter #(contains? matches (str (:content (val %))))) (map key) (filter markdown?) (take 100)) entries)))
+        r (revision! snapshot revision)
+        db (projection snapshot r)]
+    (check db :unavailable)
+    (assoc (kg/inspect db path identity) :revision r :head (head snapshot))))
 
 (defn document [conn {:keys [path revision]}]
   (path! path)
@@ -168,10 +164,10 @@
         r (revision! snapshot revision)
         text (source snapshot path r)]
     (check text :missing)
-    (if-let [form (when (markdown? path) (forms/project path text r (partial source snapshot)))]
-      {:path path :revision r :text text :form form :links (if-let [body (:body form)] (links body) [])}
+    (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
+      {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
       (let [units (notebook/units path text)]
-        (cond-> {:path path :revision r :text text :links (if (markdown? path) (links text) [])}
+        (cond-> {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
           (seq units) (assoc :units (vec (take 24 units))))))))
 
 (defn- enrich [snapshot doc cmd]
@@ -187,7 +183,7 @@
                 form)
         _ (when (and (or (:property cmd) (:equals cmd)) (not type?)) (check false :invalid))]
     (cond-> (assoc doc :incoming (properties/incoming @snapshot entries path))
-      (and (nil? form) (markdown? path)) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
+      (and (nil? form) (kg/markdown? path)) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
       shape (assoc :form shape)
       type? (assoc :table (properties/table @snapshot entries shape cmd))
       (some #(= "ref" (:type %)) (:fields shape))
@@ -270,7 +266,10 @@
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
                     (let [content (get-in (repo/index-tree conn) [path :content])]
                       (check content :unavailable)
-                      (d/transact conn [[:db.fn/call publish plan row (additions content)]]))
+                      (let [facts (into (vec (additions content)) (kg/changes @snapshot path text content))]
+                        (d/transact conn [[:db.fn/call publish plan row
+                                           (cond-> facts
+                                             (not= target (:head plan)) (conj {:kg/cut (str target)}))]])))
                     target)))]
         {:receipt {:command command :path path :revision (str revision)}}))))
 
@@ -280,8 +279,7 @@
   (commit-source!
    conn actor cmd
    (fn [snapshot]
-     (let [form (when (markdown? path)
+     (let [form (when (kg/markdown? path)
                   (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
        (fn [content]
-         (into [(link-row content (cond form (or (:body form) "") (markdown? path) text :else ""))]
-               (properties/facts content form)))))))
+         (properties/facts content form))))))

@@ -195,11 +195,13 @@
                       (when (and (not new?) (= saved (:text document)))
                         (el/button {:on-click #(edit! (assoc draft :basis revision))} "Continue on latest"))))
                   (when (and new? (paths (:path draft))) (el/p {:role "alert"} "A file already exists at this path."))
-                  (let [props {:id [(layout/route pane) id (get-in draft [:region :start])] :path (:path draft)
-                               :inline? (and markdown? inline?) :selection (:selection draft)
+                  (let [cell (get-in draft [:region :cell])
+                        props {:id [(layout/route pane) id (get-in draft [:region :start])]
+                               :path (if cell "cell.clj" (:path draft))
+                               :inline? (and (not cell) markdown? inline?) :selection (:selection draft)
                                :links (or (:completions files) (mapv :path (:files files)))
                                :read-only? (or readonly? (and new? waiting))
-                               :label "Markdown source" :auto-focus? (not new?)}
+                               :label (if cell "Edit Clojure cell" "Markdown source") :auto-focus? (not new?)}
                         render! (fn [prefix suffix]
                                   (source/view
                                    (assoc props
@@ -209,7 +211,7 @@
                                                                      :text (str prefix v suffix)))))))]
                     (if-let [{:keys [original start end body-start]} (:region draft)]
                       (notebook/page state dispatch! wiki body-start original nil
-                                     {:at start :editor (render! (subs (:text original) 0 start)
+                                     {:at start :cell cell :editor (render! (subs (:text original) 0 start)
                                                                 (subs (:text original) end))})
                       (render! "" ""))))))
             (:domain document)

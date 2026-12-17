@@ -39,7 +39,7 @@
     (when (or value-truncated? stdout-truncated? stderr-truncated?) (el/element :small {} "Output truncated"))))
 
 (defn- cell [{:keys [pane workspace directory waiting editor]} dispatch!
-             {:keys [path revision text]} {:keys [id offset code end]}]
+             {:keys [path revision text]} {:keys [id offset code end]} & [edit-cell!]]
   (let [rows (:executions workspace)
         runs (filter #(and (= id (:unit %)) (= revision (:basis %))) rows)
         running? (= :running (:status (first runs)))
@@ -48,6 +48,8 @@
       (when end
         (source/view {:id [(layout/route pane) id] :path "cell.clj" :value code
                       :label "Saved Clojure cell" :read-only? true}))
+      (when edit-cell!
+        (el/button {:disabled (boolean (or waiting running?)) :on-click edit-cell!} "Edit cell"))
       (el/button {:disabled (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
                   :on-click #(dispatch! [:act (merge (session/file-request directory pane)
                                                     {:op :evaluate :path path :basis revision :unit id}) pane])}
@@ -69,6 +71,17 @@
       (+ start (.-anchorOffset selection))
       0)))
 
+(defn- edit-code! [edit! {:keys [text] :as document} body-start {:keys [offset end id]}]
+  ;; Flexmark can remove container prefixes from the executable text. Only
+  ;; splice ordinary fences. For a nested or empty fence edit the whole file.
+  (let [raw (subs text offset end)
+        [_ opener body] (re-matches #"((?:```+|~~~+)[^\r\n]*\r?\n)([\s\S]*?)(?:\r?\n)[ \t]*(?:```+|~~~+)[ \t]*[\r\n]*" raw)
+        start (+ offset (count opener))]
+    (if (and body (or (zero? offset) (= "\n" (subs text (dec offset) offset))))
+      (edit! true 0 {:cell id :start start :end (+ start (count body)) :body-start body-start
+                     :original (select-keys document [:text :path :revision :units])})
+      (edit! false start))))
+
 (defn page [state dispatch! wiki body-start {:keys [text units] :as document} edit! & [active]]
   ;; Keep exact original boundaries throughout an edit, including after
   ;; autosave moves the head. Only the active region contributes new bytes.
@@ -89,7 +102,10 @@
       (mapv (fn [start unit]
               (el/div {:key (:id unit)}
                 (prose start (:offset unit))
-                (cell state dispatch! document unit)))
+                (if (= (:id unit) (:cell active))
+                  (el/div {:class "saved-cell"} (:editor active))
+                  (cell state dispatch! document unit
+                        (when edit! #(edit-code! edit! document body-start unit))))))
             (cons body-start (map :end units)) units)
       (prose (or (:end (last units)) body-start) (count text)))))
 

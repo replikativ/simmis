@@ -229,9 +229,7 @@
                :when (and (contains? (:types prior) codom) (not (contains? (:types row) codom)))]
          (check (not-any? #(not= (:e %) (:db/id entity))
                           (d/datoms db :avet ((:bindings plan) name) (:db/id entity))) :invalid-value))
-       (fn [content]
-         (conj (replacement definition plan id prior row)
-               (files/link-row content (:body record))))))))
+       (fn [_] (replacement definition plan id prior row))))))
 
 (defn operations
   "Bind one Memory. with-access runs the thunk under the host's current

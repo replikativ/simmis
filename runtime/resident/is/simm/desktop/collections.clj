@@ -144,7 +144,7 @@
                             :roles (mapv (comp name aliases) (sort roles))
                             :values (into {} (for [[k v] values]
                                                [(str k) (if (vector? v) (mapv str v) (str v))]))}]
-                (assoc doc :incoming (vec (take 100 incoming)) :links (files/links body)
+                (assoc doc :incoming (vec (take 100 incoming)) :links (files/links snapshot rev path)
                        :domain (assoc model :record record)))
               (assoc doc :domain (assoc model :table (table db definition plan fs (descriptor snapshot rev path) cmd))))]
         (merge (files/history snapshot)

@@ -116,8 +116,10 @@ reuse that column's tab or Shift-click to open alongside. The same filename
 under two different folders has two addresses. A read-only route under a
 Memory carries its own room and grant generation. Use **Document context**
 to inspect its linked teams, revision and indexed backlinks. Backlinks cover
-up to 100 matching paths. The host indexes wiki hints on save, including
-no-op saves. Content last saved before this index was installed may be absent.
+up to 100 matching paths. The host indexes wiki occurrences on publication, excluding literal examples
+inside code and comments. See [Memory identity](memory-identity.md) for the
+headless outline and block lookup contract. Start with a fresh development
+profile. Stores with commits predating the index require a separate rebuild.
 The Markdown reader displays common formatting and code. Write
 `[[Procedures/Follow-up|callback procedure]]` to show **callback procedure**
 as an inline link to `Procedures/Follow-up.md` in this Memory. Use the
@@ -168,7 +170,11 @@ These are fabricated counts for a staffing exercise.
 ```
 ~~~~
 
-Choose **Done**, review the code and explicitly run the saved cell. Expect a
+Choose **Done**. Use **Edit cell** to change the code inside an ordinary
+Clojure fence without editing the surrounding Markdown. An empty or nested
+fence can open the whole file instead. Save and choose **Done** before running
+the saved revision. Editing or saving will never execute the code.
+For the original example, explicitly run the saved cell. Expect a
 bar chart and 12. During a rerun the cell marks the previous result as such
 and keeps it visible when available for that revision. In **Personal REPL**, enter
 `(simmis.report/table ["Queue" "Cases"] queue)` and press Ctrl+Enter. Open

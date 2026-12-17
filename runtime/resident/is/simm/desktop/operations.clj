@@ -36,7 +36,7 @@
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
 (def directory-ops #{:create-room :create-memory :link-memory})
-(def file-ops #{:evaluate :files :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
+(def file-ops #{:evaluate :files :knowledge :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
 (def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
@@ -47,6 +47,8 @@
                  create-fields [:command :title :basis]]
    :create-memory ["Create a private standalone Memory. An optional parent Memory groups it." :admin
                    create-fields [:command :title :basis]]
+   :knowledge ["Read one Markdown outline and its outgoing references at a published revision. Supply either path or explicit page/block identity." :read
+               (assoc file-fields :path text-field :identity id-field :revision text-field) [:memory :generation]]
    :files ["Read a Memory tree, optional Markdown file and revision history. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries. Omit room for direct ownership." :read
            (assoc file-fields :path text-field :revision text-field :if-head text-field
                   :as-type text-field :property text-field :equals text-field
@@ -267,7 +269,7 @@
 (defn- file-operation! [host actor {:keys [op room memory generation revision path command] :as cmd}]
   (let [{:keys [catalog scope admin?]} (directory-view host actor)
         entry (get-in catalog [:memories memory])
-        action (if (= op :files) :read :decide)
+        action (if (#{:files :knowledge} op) :read :decide)
         basis (if room
                 (memory/admit catalog scope room [memory :main] action)
                 (do (require! (and admin? (= actor (:owner entry))) :denied) entry))]
@@ -292,6 +294,7 @@
                (merge (select-keys cmd [:path :basis :memory :generation :unit])
                       (select-keys unit [:code :offset]))))
            authorize!))
+        :knowledge (files/knowledge conn cmd)
         :files (if (collections/managed? path)
                  (collections/browse conn cmd)
                  (files/browse conn cmd))
@@ -315,7 +318,7 @@
                 id (mail-id owner)]
             (case op
               :rooms (describe host actor)
-              (:evaluate :files :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
+              (:evaluate :files :knowledge :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
               :execution (notebook/lookup host actor (:command cmd))
               :repl (notebook/submit! host actor cmd #(hash-map :code (:text cmd))
                                       #(require! (can? host actor :admin) :denied))

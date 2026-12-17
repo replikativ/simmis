@@ -21,7 +21,9 @@
 (defn- wiki-link [{:keys [paths open!]} token]
   (let [target (.-target token)
         page (first (str/split target #"#" 2))
-        path (some paths [page (str page ".md")])]
+        ;; A UUID fragment follows identity, never the former occupant's path.
+        path (when-not (re-find #"#\^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$" target)
+               (some paths [page (str page ".md")]))]
     (if path
       (el/button {:class "wiki-link" :type "button" :title target
                   :on-click (fn [e] (.stopPropagation e) (open! path))}

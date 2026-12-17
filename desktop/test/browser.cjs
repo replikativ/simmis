@@ -84,7 +84,7 @@ async function notebook(p,restored,open) {
     assert.equal(mcp([['files',{...ref,path}]],true)[0].document.text,text.replace('**bold**','**bold**\nMore text'));
     return;
   }
-  const ack=mcp([['save-file',{...ref,basis:head,path,text,command:require('crypto').randomUUID()}]],true)[0];assert.ok(ack.receipt,JSON.stringify(ack));
+  const ack=mcp([['save-file',{...ref,basis:head,path,text:text.replace('def x 40','def x 39'),command:require('crypto').randomUUID()}]],true)[0];assert.ok(ack.receipt,JSON.stringify(ack));
   await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
   await p.locator('.editable-prose strong').filter({hasText:'bold'}).first().click();
   const src=p.locator('.source-editor[data-language="inline"] .cm-content');
@@ -102,7 +102,20 @@ async function notebook(p,restored,open) {
   await p.keyboard.insertText('More text');
   await p.getByRole('checkbox',{name:'Autosave'}).check();
   await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
-  const result=mcp([['files',{...ref,path}]],true)[0];assert.equal(result.document.text,text.replace('**bold**','**bold**\nMore text'));
+  await p.getByRole('button',{name:'Done',exact:true}).click();
+  await p.getByRole('button',{name:'Edit cell',exact:true}).click();
+  const code=p.locator('.cm-content[aria-label="Edit Clojure cell"]');
+  await code.press('Control+Home');await code.press('End');await code.press('ArrowLeft');
+  await code.press('Backspace');await code.press('Backspace');await p.keyboard.insertText('40');
+  assert.equal(await p.getByRole('button',{name:/Run cell/}).count(),0);
+  await p.getByRole('button',{name:'Save file',exact:true}).click();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  const [result,graph,stale]=mcp([['files',{...ref,path}],['knowledge',{...ref,path}],['knowledge',{...ref,path,generation:ref.generation+1}]],true);
+  assert.equal(result.document.text,text.replace('**bold**','**bold**\nMore text'));
+  assert.equal(graph.revision,result.head);
+  assert.ok(graph.outline.some(n=>n.kind==='FencedCodeBlock'));
+  assert.equal(stale.error,'stale');
+  assert.equal(mcp([['knowledge',{...ref,path}]])[0].error,'denied');
   await p.getByRole('button',{name:'Done',exact:true}).click();
   await p.getByText('Personal REPL',{exact:true}).click();
   await p.evaluate(()=>{
