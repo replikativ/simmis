@@ -134,7 +134,7 @@ async function collaboration(page, restored) {
     assert.equal(call('files',{...ref,path:'Types/project.md'}).document.table.rows[0].values.name[0],'Initial contact');
     assert.equal(call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain.table.rows[0].title,'Elena Example');
     await page.locator('.file-tree').getByRole('button',{name:'Welcome.md'}).click();
-    await page.getByText('Review [[Notes]]',{exact:true}).waitFor();
+    await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
     assert.equal(call('workspace',{room:'studio'}).chat.filter(m=>m.text.includes('Research plan')).length,1);
     console.log('Recovered standalone files, typed record and Guide turn');
     return;
@@ -147,9 +147,9 @@ async function collaboration(page, restored) {
   await ready('Notes.md');
   await click('New file');
   await page.getByLabel('File path').fill('Procedures/Welcome.md');
-  await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes]]');
+  await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes|Team notes]] and `[[Notes]]`');
   await click('Save file');
-  await page.getByText('Review [[Notes]]',{exact:true}).waitFor();
+  await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
   await click('Browse '+title);
   const explorer = page.locator('.memory-explorer');
   const search = page.getByLabel('Find files in '+title);
@@ -160,7 +160,8 @@ async function collaboration(page, restored) {
   await click('Focus Procedures');
   await explorer.getByRole('button',{name:'Welcome.md'}).waitFor();
   await click('Browse '+title);
-  await click('Notes');
+  assert.equal(await page.locator('.reading-view .wiki-link').count(),1);
+  await click('Team notes');
   await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
   await click('Document context');
   await page.locator('.context-body').getByRole('button',{name:'Procedures/Welcome.md'}).waitFor();
@@ -224,6 +225,7 @@ async function collaboration(page, restored) {
   await page.getByLabel('Record notes').fill('See [[Notes]]');
   await click('Save record');
   await page.getByRole('heading',{name:'Elena Example'}).waitFor();
+  await page.locator('.collection-card .wiki-link').filter({hasText:'Notes'}).waitFor();
   await click('Contacts & matters');
   await click('Customer');
   await page.getByLabel('Collection property').selectOption({label:'Customer · Status'});
@@ -246,6 +248,7 @@ async function collaboration(page, restored) {
   await page.getByRole('heading',{name:'Initial assessment'}).waitFor();
   await click('Elena Example');
   await page.getByRole('heading',{name:'Elena Example'}).waitFor();
+  await page.locator('.collection-card .wiki-link').filter({hasText:'Notes'}).waitFor();
   const managed = call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain;
   assert.equal(managed.table.rows[0].title,'Elena Example');
   const person = 'Entities/'+managed.table.rows[0].id+'.md';
@@ -308,7 +311,16 @@ async function collaboration(page, restored) {
   await page.getByText(/0 model calls/).first().waitFor();
   await ready('Inspect program');
   await click('Duplicate Research studio');
-  await page.getByRole('button',{name:'View thread'}).first().click();
+  const threadAction = page.getByRole('button',{name:'View thread'}).first();
+  const actions = threadAction.locator('..');
+  assert.equal(await page.locator('.conversation-scroll').getByText(/no model cost/).count(),0);
+  await threadAction.focus();
+  assert.equal(await actions.evaluate(el=>getComputedStyle(el).opacity),'1');
+  await threadAction.evaluate(el=>el.blur());
+  await page.mouse.move(0,0);
+  assert.equal(await actions.evaluate(el=>getComputedStyle(el).opacity),'0');
+  await actions.locator('..').hover();
+  await threadAction.click();
   await ready('Latest in room');
   assert.equal(await page.getByRole('button',{name:'Latest in room'}).count(),1);
   const threadPane = page.locator('section.column').filter({has:page.locator('.thread-root')});

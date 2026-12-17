@@ -25,10 +25,6 @@
     (el/div {:class "file-tree"}
       (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries)))))
 
-(defn- wiki-target [paths link]
-  (let [path (first (str/split link #"#"))]
-    (some paths [path (str path ".md")])))
-
 (defn reference [directory pane path revision]
   (let [{:keys [memory generation]} (session/file-request directory pane)]
     (str "simmis:memory/" memory "/" generation "/" revision "/" (js/encodeURIComponent path))))
@@ -78,6 +74,7 @@
         addressed? (layout/resource pane)
         visit! #(dispatch! [:follow pane %])
         open! #(visit! (assoc (select-keys editor [:revision]) :path %))
+        wiki {:paths paths :open! open!}
         edit! #(select! (assoc editor :draft %))
         save! (fn [data]
                 (dispatch! [:act (merge (session/file-request directory pane)
@@ -172,12 +169,7 @@
                                              (edit! (assoc draft :selection selection :text v)))}))))
             (:domain document)
             (el/div {:class "file-editor"}
-              (collections/view document editor select! open! write! readonly? waiting)
-              (when (seq (:links document))
-                (el/div {:class "file-toolbar"}
-                  (mapv (fn [link]
-                          (when-let [target (wiki-target paths link)]
-                            (el/button {:key link :on-click #(open! target)} link))) (:links document)))))
+              (collections/view document editor select! open! write! readonly? waiting wiki))
             document
             (el/div {:class "file-editor"}
               (el/div {:class "file-toolbar"}
@@ -211,21 +203,14 @@
                 (source/view {:id (layout/route pane) :path path :value (:text document)
                               :label "Markdown preview" :read-only? true})
                 (if-let [body (get-in document [:form :body])]
-                  (markdown/view body)
+                  (markdown/view body wiki)
                   (when-not (:form document)
                     (if md?
-                      (notebook/page state dispatch!
+                      (notebook/page state dispatch! wiki
                                      (if (and executable? (not locked?)) document (dissoc document :units))
                                      (when-not (or readonly? locked?) begin!))
                       (source/view {:id (layout/route pane) :path path :value (:text document)
                                     :label "Source preview" :read-only? true})))))
               (when executable?
-                (notebook/controls state dispatch! document))
-              (when (seq (:links document))
-                (el/div {:class "file-toolbar"}
-                  (el/strong {} "Wiki links")
-                  (mapv (fn [link]
-                          (if-let [target (wiki-target paths link)]
-                            (el/button {:key link :disabled locked? :on-click #(open! target)} link)
-                            (el/span {:key link} (str link " · unresolved")))) (:links document)))))
+                (notebook/controls state dispatch! document)))
             :else (el/p {} (if (seq paths) "Select a file." "This Memory has no files yet."))))))))

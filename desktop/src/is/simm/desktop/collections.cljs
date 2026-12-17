@@ -75,24 +75,24 @@
                   (el/button {:key (:id x) :on-click #(open! (entity-path (:id x)))} (:title x))
                   (el/span {:key x} x))) xs))
 
-(defn- record-card [{:keys [fields record roles options]} open!]
+(defn- record-card [{:keys [fields record roles]} open! wiki]
   (let [effective (applicable roles (:roles record))]
     (el/div {:class "collection-card"}
       (el/h2 {} (:title record))
       (el/div {:class "role-list"}
         (mapv #(el/span {:key %} (str/capitalize %)) (:roles record)))
-      (mapv (fn [{:keys [id target many] :as field}]
+      (mapv (fn [{:keys [id label target many] :as field}]
               (let [raw (get (:values record) id)
                     xs (if many raw [raw])]
-                (when (seq raw)
-                  (el/div {:key id :class "property-input"}
-                    (el/strong {} (group-label field))
+                (when (and (seq raw) (not (and (#{"Name" "Title"} label) (= raw (:title record)))))
+                  (el/div {:key id :class "record-field"}
+                    (el/span {} (if (= 1 (count (:roles record))) label (group-label field)))
                     (el/div {:class "collection-values"}
                       (cells (if target
                                (mapv (fn [x] (or (get-in record [:references x])
                                                 {:id x :title x})) xs) xs) open!))))))
             (filterv #(effective (:role %)) fields))
-      (markdown/view (:body record)))))
+      (markdown/view (:body record) wiki))))
 
 (defn- grid [{:keys [roles table]} editor select! open! save! revision writable?]
   (let [{:keys [role columns rows next property equals]} table
@@ -163,7 +163,7 @@
         (mapv (fn [{:keys [id label]}] (el/element :option {:key id :value id} label)) roles))
       (el/button {:type "submit"} "Add to schema"))))
 
-(defn view [{:keys [domain revision path]} editor select! open! save! readonly? waiting]
+(defn view [{:keys [domain revision path]} editor select! open! save! readonly? waiting wiki]
   (let [{:keys [record table]} domain
         draft (:entity editor)
         stale? (and draft (not= (:basis draft) revision))
@@ -182,5 +182,5 @@
       (when stale? (el/p {:role "alert"} "Memory changed. Preserve your edits before reloading."))
       (cond draft (edit-record domain draft update! save! #(select! (dissoc editor :entity))
                                open! (boolean (or stale? waiting readonly?)))
-            record (record-card domain open!)
+            record (record-card domain open! wiki)
             :else (grid domain editor select! open! save! revision writable?)))))

@@ -65,7 +65,7 @@
       (+ start (.-anchorOffset selection))
       0)))
 
-(defn page [state dispatch! {:keys [text units] :as document} edit!]
+(defn page [state dispatch! wiki {:keys [text units] :as document} edit!]
   ;; The server's parser owns the literal and offsets. Never bind a Run
   ;; button to a client parser's guess at the nth code fence.
   (let [prose (fn [start end]
@@ -75,7 +75,7 @@
                              :on-click (fn [e]
                                          (when (and edit! (.-isCollapsed (js/getSelection)))
                                            (edit! true (+ start (clicked-offset e part)))))}
-                      (markdown/view part)))))]
+                      (markdown/view part wiki)))))]
     (el/div {:class "notebook-page"}
       (mapv (fn [start unit]
               (el/div {:key (:id unit)}

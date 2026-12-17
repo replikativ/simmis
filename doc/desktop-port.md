@@ -118,7 +118,12 @@ Memory carries its own room and grant generation. Use **Document context**
 to inspect its linked teams, revision and indexed backlinks. Backlinks cover
 up to 100 matching paths. The host indexes wiki hints on save, including
 no-op saves. Content last saved before this index was installed may be absent.
-The Markdown reader displays common formatting and code. Embedded HTML and
+The Markdown reader displays common formatting and code. Write
+`[[Procedures/Follow-up|callback procedure]]` to show **callback procedure**
+as an inline link to `Procedures/Follow-up.md` in this Memory. Use the
+exact path from the Memory root. Missing targets remain inert. The current
+reader opens the page only, even when a heading fragment is present.
+Embedded HTML and
 external images stay inert. **View source** shows the stored text.
 
 Use the plus row under each section to create a private resource at the root.
@@ -187,6 +192,9 @@ with Enter. Check the draft before sending. **Guide activity** records the
 program identity and checklist used for that reply, even if fields change.
 Public activity groups expose up to 32 action descriptions with status.
 Prompts, private reasoning and tool payloads stay out of the projection.
+
+Hover over a message or use Tab to reveal **Reply** and the thread action.
+Touch layouts keep the controls visible. Guide status lives in Room context.
 
 **Earlier messages** expands the visible history from 50 to 200, then pages
 backward. Expansion pins the upper boundary. Use **Newer messages** to

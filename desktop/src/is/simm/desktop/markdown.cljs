@@ -1,16 +1,41 @@
 (ns is.simm.desktop.markdown
   "Render a small vocabulary of Markdown as ordinary Spindel elements.
    Never inject HTML, load author-supplied URLs or evaluate code."
-  (:require ["marked" :refer [marked]]
+  (:require ["marked" :refer [marked Marked]]
+            [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn view [source]
+(def ^:private wiki-markdown
+  ;; Let Marked select inline prose. Backticks, fences and escaped examples
+  ;; must not acquire navigation controls.
+  (Marked. #js {:extensions
+                #js [#js {:name "wikilink" :level "inline"
+                          :start (fn [s] (.indexOf s "[["))
+                          :tokenizer
+                          (fn [s]
+                            (when-let [[raw target label]
+                                       (re-find #"^\[\[([^\[\]|\r\n]+)(?:\|([^\[\]\r\n]+))?\]\]" s)]
+                              #js {:type "wikilink" :raw raw :target (str/trim target)
+                                   :text (str/trim (or label target))}))}]}))
+
+(defn- wiki-link [{:keys [paths open!]} token]
+  (let [target (.-target token)
+        page (first (str/split target #"#" 2))
+        path (some paths [page (str page ".md")])]
+    (if path
+      (el/button {:class "wiki-link" :type "button" :title target
+                  :on-click (fn [e] (.stopPropagation e) (open! path))}
+        (.-text token))
+      (el/span {:class "unresolved-link" :title (str "Unresolved · " target)} (.-text token)))))
+
+(defn view [source & [wiki]]
   (letfn [(nodes [tokens depth]
             (mapv (fn [token]
                     (let [text (or (.-text token) (.-raw token) "")
                           children #(if (and (< depth 24) (.-tokens token))
                                       (nodes (.-tokens token) (inc depth)) text)]
                       (case (.-type token)
+                        "wikilink" (wiki-link wiki token)
                         "space" nil
                         "heading" (el/element (case (.-depth token) 1 :h1 2 :h2 3 :h3 :h4) {} (children))
                         "paragraph" (el/p {} (children))
@@ -42,5 +67,5 @@
                         (.-raw token))))
                   tokens))]
     (try
-      (el/div {:class "reading-view"} (nodes (.lexer marked source) 0))
+      (el/div {:class "reading-view"} (nodes (if wiki (.lexer wiki-markdown source) (.lexer marked source)) 0))
       (catch :default _ (el/pre {} source)))))

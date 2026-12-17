@@ -385,3 +385,97 @@ establish authority to expose prompts or tool data to another participant.
 The room log stays authoritative. The client requests bounded windows and
 directory listings. The separate browser replica, media, accounting and
 enterprise integration exercises remain on the agenda.
+
+## Recovering the continuous Markdown editor and semantic blocks
+
+There were two distinct editors. The [older block editor](../src/is/simm/uis/web/desktop/block_editor.cljs)
+wrote Datahike entities through distributed operations. The later
+[continuous editor](../src/is/simm/uis/web/desktop/rich_editor.cljs) mounted
+one Tiptap document with protected semantic boundaries. Use this second
+interaction model in the new desktop. Preserve the old outliner's gestures
+where useful. Keep one authoritative copy of the file in Geschichte.
+
+### What to retain
+
+1. [Markdown](../src/is/simm/documents/markdown.clj) keeps exact source and
+   UTF-16 offsets. A syntax node, a heading in an outline and a durable
+   knowledge object have distinct lifetimes. [Grouping](../src/is/simm/documents/blocks.clj)
+   gives unmarked content provisional IDs. Paired top-level comment markers
+   identify a durable group of paragraphs, lists and independently identified
+   children. Opening a file must never manufacture durable IDs.
+2. [Metadata](../src/is/simm/documents/metadata.clj) allows separate page and
+   block scopes in frontmatter. Under `simmis.blocks`, each explicit UUID
+   has its own types, property bindings and values. A label used for display
+   in a wiki link is independent of an alias for a schema field. Use the
+   same trusted property definition for a page, a block and a record.
+   [Property patches](../src/is/simm/documents/property_source.clj) preserve
+   comments, line endings and unrelated fields. Keep raw source accessible
+   when the patch cannot be made safely.
+3. [Rich documents](../src/is/simm/documents/rich_document.cljc) protect
+   opaque syntax and block boundaries. The [host](../src/is/simm/documents/rich.clj)
+   checks source ownership, ranges and topology again. Keep this second
+   check even if the client refuses the edit. Use CodeMirror for whole-file
+   source and local code. A continuous prose edit should keep its selection
+   and scroll position without replacing the page with an edit form.
+4. [Block lookup](../src/is/simm/documents/block_reference.clj) follows an
+   explicit UUID within one repository snapshot across a move. Ambiguity
+   fails closed. [Backlinks](../src/is/simm/documents/backlinks.clj) identify
+   the innermost containing block. That resolver only accepts canonical
+   Markdown routes. It deliberately excludes wiki spellings. Preserve this
+   distinction when adding an explicit Obsidian-compatible resolver.
+
+### Integration order
+
+* Extract the portable source, grouping, metadata and rich-edit code with
+  its existing tests. The old storage adapter imports the previous Spindel
+  engine. Replace its snapshot and writer boundaries. Do not bring the old
+  desktop runtime into the new application.
+* Project a single saved file with two nested blocks through the existing
+  authorized file operation. Derive links, outline, code units and source
+  spans from the same parse. Resolve exact paths and aliases, local headings,
+  named anchors and qualified block IDs explicitly. Never guess among
+  duplicate names. Pin historical navigation to the selected commit.
+* Exercise an inline edit, then an explicit structural move. Recheck the
+  Memory generation, revision and permission at commit. Preserve child bytes
+  and block references, reject a duplicate ID and a stale draft, and compare
+  the browser, Clojure and MCP projections after reopening.
+* Let a reviewer select a block, assign an existing type and edit one
+  property without changing the page's value of the same name. Show a
+  query table spanning both scopes and navigate each row back to its
+  source. Replace the current file-level regex hint index only after these
+  tests cover fenced examples, comments and renamed targets.
+
+### Evidence and limits
+
+52 tests with 692 assertions passed for Markdown, grouping, property source,
+rich documents and links on the new runtime classpath with the old parser
+dependencies. A separate 24 tests with 206 assertions passed on the original
+classpath for metadata, governed properties, explicit projections, block
+references and backlinks. Another 39 tests with 630 assertions passed on
+the original classpath for the rich codec, edits, tables and footnotes.
+The original tests demonstrate reusable behavior.
+They do not establish that the current desktop implements block semantics.
+Today the desktop can open exact Memory path links and aliases in prose.
+Its file-level hints can still count a literal example inside code.
+The current inline mode decorates a source buffer and typed records still
+have their own edit form.
+
+A direct probe of the original [rich-text codec](../src/is/simm/documents/rich_text.cljc)
+found a specific gap. These are JVM results on the original dependencies.
+A rich value of `nil` means the paragraph needs source fallback.
+
+| Paragraph | Source parser | Rich model |
+|---|---|---|
+| `See [[Notes\|Team notes]].` | target Notes, label Team notes | nil |
+| `See [[File#Heading\|caption]].` | target File, fragment Heading, label caption | nil |
+| `See [Team notes](Notes.md).` | ordinary Markdown link | editable |
+| Literal wiki spelling in inline code | no reference | editable |
+
+Add a round-trippable inline wiki node to the shared rich codec before
+adopting that editor. Preserve the exact raw token during surrounding edits,
+expose its target and label when editing the link, and handle missing and
+ambiguous destinations without changing source. Check copy, paste, undo,
+and edits on either side of the link in both runtimes. On the host,
+`rich/apply-edits` currently reparses the document per edited region. Keep
+its structural checks and measure a many-region edit before deciding whether
+to batch validation into one final parse.

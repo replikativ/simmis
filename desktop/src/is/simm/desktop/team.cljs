@@ -252,11 +252,10 @@
                                 (set! (.-scrollTop (.closest (.-currentTarget e) ".conversation-scroll")) 0)
                                 (show! {}))}
           "↓ Latest")
-        (el/div {:class "file-toolbar"}
-          (el/span {} (if (:guide-enabled workspace) "Guide · local · no model cost" "Guide paused"))
-          (when (:newer workspace)
-            (el/button {:class "thread-action" :on-click #(show! {:anchor (:newer workspace) :limit limit})} "Newer messages"))
-          (when (seq window)
+        (when (seq window)
+          (el/div {:class "file-toolbar"}
+            (when (:newer workspace)
+              (el/button {:class "thread-action" :on-click #(show! {:anchor (:newer workspace) :limit limit})} "Newer messages"))
             (el/button {:class "thread-action" :on-click #(if (layout/thread pane)
                                                             (dispatch! [:layout :open (layout/base pane)])
                                                             (show! {}))} "Latest in room")))
@@ -288,14 +287,15 @@
                           (timeline/reference text dispatch!))
                         (library/citation info text dispatch!)
                         (when evidence (guide-activity state dispatch! evidence))
-                        (el/button {:class "thread-action"
-                                    :on-click (fn [e]
-                                                (focus-composer! e)
-                                                (dispatch! [:draft pane (assoc (get drafts pane) :reply id)]))}
-                          "Reply")
-                        (when (and thread (not root))
-                          (el/button {:class "thread-action" :on-click #(dispatch! [:layout :visit (layout/address pane {:thread thread})])}
-                            (if reply "View thread" "Open thread"))))))
+                        (el/div {:class "message-actions"}
+                          (el/button {:class "thread-action"
+                                      :on-click (fn [e]
+                                                  (focus-composer! e)
+                                                  (dispatch! [:draft pane (assoc (get drafts pane) :reply id)]))}
+                            "Reply")
+                          (when (and thread (not root))
+                            (el/button {:class "thread-action" :on-click #(dispatch! [:layout :visit (layout/address pane {:thread thread})])}
+                              (if reply "View thread" "Open thread")))))))
                   chat))
           (el/div {:class "conversation-empty"}
             (el/strong {} (if units "Start a conversation" "Start a private discussion"))
@@ -441,6 +441,7 @@
                       (el/div {:key handle :class "memory-links"}
                         (el/strong {} name)
                         (el/span {} (if active "Enabled" "Paused"))
+                        (when (= handle "@guide") (el/span {} "Runs locally · no model calls"))
                         (when (= policy :addressed)
                           (el/span {} (str "Address " handle " intake or " handle " research. Use / for commands.")))))
                     (:agents workspace))

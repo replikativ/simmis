@@ -351,8 +351,6 @@
 .collection-grid tbody tr:hover { background:#708cbd10; }
 .collection-grid td span + span::before {content:", ";}
 .collection-card { padding:12px 4px; line-height:1.5; }
-.collection-card .property-input { grid-template-columns:minmax(120px,32%) 1fr; border-top:1px solid var(--mono-border); padding-top:10px; }
-.collection-card .property-input strong {font-size:12px;opacity:.8;}
 .collection-card h2 { margin:0; }
 .collection .entity-form textarea { width:100%; box-sizing:border-box; background:transparent; color:inherit; padding:12px; border-radius:6px; border:1px solid var(--mono-border); }
 
@@ -414,3 +412,31 @@
 }
 .notebook-report .report-track div { height: .72em; background: var(--accent); }
 .notebook-report td { overflow-wrap: anywhere; }
+
+/* Keep row actions out of the reading flow on pointer-driven desktops. */
+.message-row { position: relative; }
+.message-actions { display: flex; gap: 4px; }
+.room-desktop .message-actions button {
+  font: inherit; font-size: 12px; color: var(--mono-text-secondary);
+  border: 0; background: transparent; padding: 4px 8px; border-radius: 6px;
+}
+.room-desktop .message-actions button:hover,
+.room-desktop .message-actions button:focus-visible { background: var(--mono-bg-overlay); color: var(--mono-text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .message-actions {
+    position: absolute; right: 0; top: -10px; background: var(--mono-bg-base);
+    border: 1px solid var(--mono-border); padding: 2px; border-radius: 8px;
+    opacity: 0; pointer-events: none; box-shadow: 0 2px 6px #0001;
+  }
+  .message-row:hover .message-actions, .message-actions:focus-within { opacity: 1; pointer-events: auto; }
+}
+.room-desktop .file-editor .wiki-link, .room-desktop .collection-card .collection-values button {
+  display: inline; font: inherit; padding: 0; border: 0; border-radius: 0;
+  background: none; color: var(--accent); text-decoration: underline; text-underline-offset: .18em;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+.room-desktop .file-editor .wiki-link:hover { text-decoration-color: currentColor; }
+.unresolved-link { color: var(--mono-text-secondary); text-decoration: underline dotted; }
+.record-field { display: grid; grid-template-columns: minmax(80px, 22%) minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.record-field > span { color: var(--mono-text-secondary); font-size: 13px; }
+.collection-card .reading-view { padding-top: 8px; border-top: 1px solid var(--mono-border); }
