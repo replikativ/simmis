@@ -114,3 +114,30 @@ and after restart. The browser exercises duplicate drafts and moves. The late
 reply and partial roster loss are simulated in the pure tests. Shared document
 conflicts, pending payload removal on partial withdrawal and accessible context
 placement remain open.
+
+### Workspace and shell rehearsal · 0b6b522, 3c05e60, b71d728
+
+The [host rehearsal](../runtime/test/is/simm/desktop/intake_test.clj) drops
+a committed detach acknowledgement. Private links become unavailable while
+the directory owner is fenced. Reopening restores the durable version and
+recognizes a retry. The native team path remains available. The authority
+review also found that admin receipts needed a studio route and shutdown
+had to await private room startup. The registry now joins each installation
+before returning control to the HTTP handler and drains owners on exit.
+
+The [browser rehearsal](../desktop/test/browser.cjs) creates a private room,
+replays its creation through MCP, verifies colleague exclusion, attaches the
+team checklist, changes the default, detaches a pin and tries the old grant
+after reattachment. It checks three independent stacks, restored contexts,
+column moves with a selected text range, separate footer heights, wide docking,
+a narrow menu and Escape. The [session tests](../desktop/test/is/simm/desktop/session_test.clj)
+check identity reuse for unchanged Spindel items during typing. The final
+static review reported no further demo blocker.
+
+**Still open.** The local roster has two actors and fixed private ownership.
+A shared path grants a read only to someone who can already read both rooms.
+General delegation and cross-organization sharing require a policy and grant
+lifecycle beyond this fixture. Checklist commands always target the native
+room. File identity across edits, inactive scroll restoration, real message
+windows, mixed visibility and lazy snapshots in the desktop remain separate
+acceptance cases. No old UI path was retired.

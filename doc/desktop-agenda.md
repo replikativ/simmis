@@ -6,10 +6,12 @@ This is the engineering sequence for the replacement desktop. Customer rollout
 is staged separately. Use the names below in issues and reviews to distinguish
 desktop phases from rollout phases and the B1–B6 verification checks.
 
+Current [workspace and shell checkpoint](reference-review.md#workspace-and-shell-rehearsal--0b6b522-3c05e60-b71d728) · [Try the demo](desktop-port.md#compare-a-private-room-and-a-shared-memory)
+
 ## What counts as progress
 
 Start from Simmis `f6387a06`, legacy `1431c5a8` and T3 `a5b1bffa`.
-The current two-room demo has a checklist, a last-50 transcript, a two-column
+The starting two-room demo has a checklist, a last-50 transcript, a two-column
 split and one session projection. The catalog and [browser read experiment](browser-replica.md)
 are tested separately. Neither is the desktop data path. The [reference review](reference-review.md)
 tracks old behaviors and intentional differences. Use its Keep, Change, Later

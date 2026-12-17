@@ -1,6 +1,6 @@
 # Run the Simmis resident desktop
 
-The Spindel v2 desktop connects a fictional team to two Dvergr rooms and a
+The Spindel v2 desktop starts with two Dvergr rooms, a fictional team and a
 durable intake process. A reviewer and a colleague can use the same workspace
 through the browser or a local MCP client. See the [migration map](desktop-migration.md)
 for what is still missing.
@@ -52,6 +52,31 @@ roster check. A link such as `?workspace=memory.studio~1` identifies a copy,
 and contains no access grant. The browser stores layout preferences locally.
 The [IndexedDB experiment](browser-replica.md) is a separate test build.
 
+### Compare a private room and a shared Memory
+
+1. Sign in as the reviewer and choose **New private room**. Name it **Case
+   review**. Open it under **Rooms**. It has its own Dvergr store and an
+   editable notes page. Creating it does not provision an agent or grant.
+2. Open **Room context** and **Attach from Team room · read only**.
+   Select **Use Memory by default**. **Open checklist** now follows that
+   path. The private room's own notes still appear under **Memories**.
+   **Document context** shows the rooms through which you can reach this
+   Memory. The colleague sees the team path only.
+3. Shift-click a different destination to open it alongside. Duplicate a
+   document into a third column. Each stack has its own active tab. Use the
+   move button with the keyboard, drag tabs to exchange them, or swap the
+   first two stacks. **Join columns** keeps the focused pane. Context opens
+   below split panes. Resize it with the divider or its Up and Down keys.
+   A wide single pane also offers a right dock.
+4. Pin the shared path. Detach it in **Case review**. The pin goes away.
+   Reattaching produces a new reference. Choose a default explicitly after
+   removing the old default. Proposals in the original team remain there.
+
+This profile uses one main-branch checklist per room. Sharing grants a read
+of approved text and revision through another path. It does not share the
+origin's transcript, proposals or intake balance through that operation.
+The full Geschichte document editor remains on the [agenda](desktop-agenda.md).
+
 ## Walk through the team workspace
 
 * **Inbox** shows a fictional consultation email and open work. Assess the
@@ -85,6 +110,16 @@ the full demo reviewer identity. There is no separate delegated agent identity.
 A program with local filesystem access to both accounts can read both.
 
 Discover tools with `tools/list` and accessible rooms with `simmis_rooms`.
+The directory lists authorized paths and their generations. For a linked
+read, pass `room`, `memory` and `generation` to `simmis_document`.
+The reviewer can call `simmis_create-room` with a UUID command, title and
+the current directory version as basis. The UUID also identifies the new
+room. Use `simmis_link-memory` with a new command, basis, destination room,
+source Memory and mode (`attach`, `default` or `detach`). Recover these two
+administrative receipts in `studio`. A room's native checklist remains the
+explicit target of workspace, propose and resolve even when a different
+read-only path is the navigation default.
+
 Pass `"room": "studio"` to workspace, post, propose, resolve and receipt
 for the reviewer-only room. Omitting the room selects `team`. The room scopes
 the command ID, so always retry against the original room. Read `simmis_workspace` for the checklist
