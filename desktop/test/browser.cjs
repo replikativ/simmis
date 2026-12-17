@@ -57,16 +57,30 @@ async function transcript(p) {
   assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/studio\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
   assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
   console.log('Pinned history, arrival during reading, Markdown and draft-only citation passed');
+
+  const [comparison]=mcp([['scorecard',{room:'studio'}]],true);
+  const id=comparison.report.id;
+  await p.goto(origin+'/?workspace=campaigns');
+  await p.getByRole('button',{name:'Discuss in Research studio'}).click();
+  const body=p.getByLabel('Team message').first();
+  assert.ok((await body.inputValue()).includes('Scorecard '+id));
+  await p.getByRole('button',{name:'Post message',exact:true}).first().click();
+  await p.getByRole('button',{name:'Inspect comparison'}).click();
+  await p.getByText('Scorecard '+id,{exact:true}).waitFor();
+  assert.equal(await p.getByLabel('Retained comparison').inputValue(),id);
+  assert.equal(mcp([['scorecard',{room:'studio'}]],true)[0].report.id,id);
+  console.log('Chat opened the retained comparison without another run');
 }
 
 async function notebook(p,restored) {
   const path='Experiments/Calculation.md';
   const ref={room:'studio',memory:'studio',generation:2};
   const head=mcp([['files',ref]],true)[0].head;
-  const text='# Test\n\nText **bold**\n\n```clojure\n(def x 40) (+ x 2)\n```';
+  const text='# Test\n\nText **bold**\n\n```clojure\n(def x 40)\n(simmis.report/bars ["Status" "Count"] [["Ready" x] ["Review" 2]])\n(+ x 2)\n```';
   if (restored) {
     const [workspace]=mcp([['workspace',{room:'studio'}]],true);
     assert.deepEqual(workspace.executions.map(x=>x.value),['41','42']);
+    assert.deepEqual(workspace.executions[1].report,{kind:'bars',columns:['Status','Count'],rows:[['Ready',40],['Review',2]]});
     assert.equal(mcp([['files',{...ref,path}]],true)[0].document.text,text+'\nMore text');
     return;
   }
@@ -80,6 +94,9 @@ async function notebook(p,restored) {
   const result=mcp([['files',{...ref,path}]],true)[0];assert.equal(result.document.text,text+'\nMore text');
   await p.getByRole('button',{name:'Done',exact:true}).click();
   await p.getByRole('button',{name:/Run cell/}).click();await p.getByText('⇒ 42',{exact:true}).first().waitFor();
+  const chart = p.locator('.notebook-page .notebook-report');
+  assert.equal(await chart.getByRole('cell',{name:'Ready'}).innerText(),'Ready');
+  assert.equal(await chart.locator('.report-track div').last().evaluate(el=>el.style.width),'5%');
   await p.getByText('Personal REPL',{exact:true}).click();
   const scratch=p.locator('.cm-content[aria-label="Scratch Clojure"]');await scratch.click();await p.keyboard.insertText('(inc x)');await scratch.press('Control+Enter');
   await p.locator('summary').filter({hasText:'(inc x)'}).first().click();

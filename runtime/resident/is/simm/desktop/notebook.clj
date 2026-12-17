@@ -6,7 +6,8 @@
             [datahike.api :as d]
             [dvergr.room.ownership :as own]
             [dvergr.sandbox :as sandbox]
-            [hasch.core :as hasch])
+            [hasch.core :as hasch]
+            [sci.core :as sci])
   (:import [com.vladsch.flexmark.parser Parser]
            [com.vladsch.flexmark.ast FencedCodeBlock]))
 
@@ -64,17 +65,61 @@
       {:recorded true :execution (record desk row)}
       {:recorded false})))
 
+(defn- display-number? [n]
+  (or (and (int? n) (<= -9007199254740991 n 9007199254740991))
+      (and (double? n) (Double/isFinite n))))
+
+(defn report [kind columns rows]
+  ;; Bound and copy the data while inside SCI evaluation. No lazy objects,
+  ;; handlers, markup or transport capabilities cross into the receipt.
+  (let [title? #(and (string? %) (<= 1 (count %) 60) (not (str/blank? %)))
+        cell? #(or (nil? %) (boolean? %) (display-number? %) (and (string? %) (<= (count %) 240)))
+        bars? (= kind :bars)]
+    (when-not (and (#{:table :bars} kind)
+                   (vector? columns) (<= 1 (count columns) 10)
+                   (every? title? columns) (apply distinct? columns)
+                   (vector? rows) (<= 1 (count rows) 50)
+                   (every? #(and (vector? %) (= (count %) (count columns)) (every? cell? %)) rows)
+                   (or (not bars?)
+                       (and (= 2 (count columns))
+                            (every? (fn [[label value]]
+                                      (and (title? label) (display-number? value) (not (neg? value)))) rows)))
+                   (<= (reduce + (map count (filter string? (mapcat identity rows)))) 4000))
+      (throw (ex-info "Invalid report. Check column names, scalar cells and row dimensions." {})))
+    {:kind kind :columns (mapv identity columns) :rows (mapv #(mapv identity %) rows)}))
+
+(defonce ^:private ^ThreadLocal active-report (ThreadLocal.))
+
+(defn- emit! [kind columns rows]
+  ;; SCI definitions may retain this function across commands. Dvergr
+  ;; evaluates inline. Only the current worker can fill its receipt.
+  (let [slot (.get active-report)]
+    (when-not slot (throw (ex-info "No active evaluation." {})))
+    (when-not (compare-and-set! slot nil (report kind columns rows))
+      (throw (ex-info "Only one report per evaluation." {})))
+    :reported))
+
+(defn- configure-report! [interpreter]
+  (sci/merge-opts interpreter
+                  {:namespaces {'simmis.report {'table (partial emit! :table)
+                                                'bars (partial emit! :bars)}}}))
+
 (defn- evaluate [room actor code authorize!]
   (try
-    (let [r (binding [*print-level* 8 *print-length* 100]
+    (let [slot (atom nil)
+          r (binding [*print-level* 8 *print-length* 100]
+              (.set active-report slot)
               (sandbox/eval-document! room actor code
                                       {:authorize! authorize! :timeout-ms 3000
+                                       :configure! configure-report!
                                        :output-limit 4000 :realize? true}))]
       (cond-> (assoc (select-keys r [:value :stdout :stderr :session-quarantined?
                                      :value-truncated? :stdout-truncated? :stderr-truncated?])
                      :status (if (:success r) :complete :failed))
+        (and (:success r) @slot) (assoc :report @slot)
         (:error r) (assoc :message (apply str (take 500 (get-in r [:error :message]))))))
-    (catch Exception _ {:status :failed :message "Document session unavailable."})))
+    (catch Exception _ {:status :failed :message "Document session unavailable."})
+    (finally (.remove active-report))))
 
 (defn submit! [{:keys [control conn ticket notebook notify!] :as desk} actor
                {:keys [command] :as request} resolve! authorize!]

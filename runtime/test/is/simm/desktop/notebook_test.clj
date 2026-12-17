@@ -32,7 +32,7 @@
          (let [invoke (partial ops/invoke! desk owner)
                ref {:room "studio" :generation 2 :memory "studio" :path "Math.clj"}
                save (invoke :save-file (assoc ref :basis "empty" :command (command)
-                                              :text "(def x 40) (+ x 2)"))
+                                              :text "(def x 40) (def chart simmis.report/bars) (+ x 2)"))
                doc (:document (invoke :files ref))
                cmd (assoc ref :command id :basis (:revision doc) :unit (get-in doc [:units 0 :id]))
                join! #(when-let [worker (:worker @(:notebook desk))] (deref worker 10000 :timeout))]
@@ -48,6 +48,12 @@
            (is (:receipt (invoke :repl {:room "studio" :text "(inc x)" :command (command)})))
            (join!)
            (is (= ["41" "42"] (mapv :value (:executions (invoke :workspace {:room "studio"})))))
+           (doseq [kind [:table :bars]]
+             (let [code (str "(" (if (= kind :bars) "chart" "simmis.report/table") " [\"Case\" \"Count\"] [[\"Ready\" x]])")]
+               (is (:receipt (invoke :repl {:room "studio" :text code :command (command)})))
+               (join!)
+               (is (= {:kind kind :columns ["Case" "Count"] :rows [["Ready" 40]]}
+                      (get-in (invoke :workspace {:room "studio"}) [:executions 0 :report])))))
            (is (nil? (:executions (ops/invoke! desk peer :workspace {})))))))
       (open! (fn [desk]
                (is (= "42" (get-in (ops/invoke! desk owner :execution {:room "studio" :command id})
@@ -79,3 +85,11 @@
                   (is (:receipt (invoke!)))
                   (is (identical? (:worker prior) (:worker @(:notebook desk))))))))))
       (finally (doseq [f (reverse (file-seq dir))] (io/delete-file f true))))))
+
+(deftest report-shapes-are-bounded-and-inert
+  (is (thrown? Exception (#'nb/emit! :table ["X"] [[1]])))
+  (doseq [bad [[["a" -1]] [["a" ##Inf]] [[1 2]] [["a"]] [["a" {:on-click "code"}]]]]
+    (is (thrown? Exception (nb/report :bars ["Name" "Count"] bad))))
+  (is (thrown? Exception (nb/report :table ["Name"] (vec (repeat 51 ["ok"])))))
+  (is (thrown? Exception (nb/report :table ["Name"] [["ok"] [(fn [])]])))
+  (is (thrown? Exception (nb/report :table ["Name" "Name"] [["a" "b"]]))))

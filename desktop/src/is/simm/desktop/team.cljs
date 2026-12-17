@@ -4,6 +4,7 @@
             [is.simm.desktop.session :as session]
             [is.simm.desktop.library :as library]
             [is.simm.desktop.timeline :as timeline]
+            [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.markdown :as markdown]
             [is.simm.desktop.scorecard :as scorecard]
             [is.simm.desktop.separator :as separator]
@@ -447,11 +448,11 @@
               (when (seq (:executions workspace))
                 (el/details {:class "room-source"}
                   (el/summary {} "Your recent evaluations")
-                  (mapv (fn [{:keys [command path code status value message]}]
+                  (mapv (fn [{:keys [command path code status] :as receipt}]
                           (el/details {:key command}
                             (el/summary {} (str (or path "Scratch") " · " (name status)))
                             (el/pre {} code)
-                            (when (or value message) (el/pre {} (or value message)))))
+                            (notebook/output receipt)))
                         (:executions workspace))))
               (when (allowed? state :set-guide)
                 (let [enabled (:guide-enabled workspace)]

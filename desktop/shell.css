@@ -408,3 +408,9 @@
 }
 .room-desktop .composer-menu button:hover, .room-desktop .revision-picker button:hover { background: var(--mono-bg-overlay); }
 .composer-menu span { color: var(--mono-text-secondary); }
+.notebook-report .report-track {
+  display: inline-block; width: clamp(42px, 12vw, 170px); background: var(--mono-bg-overlay);
+  margin-right: 10px; border-radius: 3px; overflow: hidden;
+}
+.notebook-report .report-track div { height: .72em; background: var(--accent); }
+.notebook-report td { overflow-wrap: anywhere; }

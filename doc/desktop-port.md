@@ -125,6 +125,76 @@ Use the plus row under each section to create a private resource at the root.
 Use the plus beside a parent to preselect it. A child Memory is independent
 of both a folder inside a Memory and a read-only attachment to a room.
 
+### Edit and run a notebook
+
+Open a Markdown file in a room's own Memory as the reviewer. Click prose
+to edit. **Inline** decorates the stored Markdown and reveals punctuation on
+the active line. **Markdown** shows source with line numbers. Both use one
+CodeMirror buffer. Type `[[` for suggestions from the first 100 paths.
+Use tree search for other paths. **Save file** commits to Geschichte.
+**Autosave** is opt-in for an existing file and waits for its preceding
+receipt. A changed head stops autosave. Review the other version before
+continuing. **Continue on latest** is available only if the saved text of
+this file has stayed identical. A draft is local to its tab and session.
+
+For a synthetic example, save the following as `Reports/Intake.md`.
+
+~~~~markdown
+# Review queue
+
+These are fabricated counts for a staffing exercise.
+
+```clojure
+(def queue [["Ready for review" 7] ["Missing contact" 3] ["No summary" 2]])
+(simmis.report/bars ["Queue" "Cases"] queue)
+(reduce + (map second queue))
+```
+~~~~
+
+Choose **Done**, review the code and explicitly run the saved cell. Expect a
+bar chart and 12. In **Personal REPL**, enter
+`(simmis.report/table ["Queue" "Cases"] queue)` and press Ctrl+Enter. Open
+the result in the history. The cell and scratch prompt share your private
+Dvergr document session for this room. Other rooms and Guide have separate
+interpreters. A restart or quarantined session loses definitions. The
+receipts survive. Reading a page or receipt never evaluates code.
+
+A report accepts a vector of 1–10 unique, nonblank column names and a vector
+of 1–50 equally wide row vectors. Cells may be strings, finite doubles, safe
+integers, booleans or nil. Use up to 60 characters per heading, 240 per text
+cell and 4,000 across text cells. Bars require a label and a nonnegative
+number. Only one report can be emitted per evaluation. Controls and markup
+cannot be embedded. A report is private execution output. Citing a revision
+shares the source location with people who already have access. It does
+not publish results.
+
+The server selects up to 24 closed `clj` or `clojure` fences or the entire
+saved `.clj`, `.cljc` or `.bb` file. All run in the same SCI dialect.
+Other source types are for editing and inspection. Managed records,
+standalone Memories and read-only mounts have no saved execution action.
+The worker uses a three-second cooperative timeout and bounded output.
+Use trusted fictional inputs only. SCI in the server JVM does not provide
+process isolation. Interrupted work has an unknown outcome. Inspect the
+original command before considering a fresh evaluation.
+
+### Read and discuss work
+
+In a team or thread, type `/` to quote the latest visible post or draft a
+Guide request. Enter selects a suggestion. Enter again sends the draft.
+Shift+Enter inserts a newline. **Cite file** browses attached Memories and
+inserts a path pinned to its grant generation and revision. Search by path
+with Enter. Check the draft before sending. **Guide activity** records the
+program identity and checklist used for that reply, even if fields change.
+Public activity groups expose up to 32 action descriptions with status.
+Prompts, private reasoning and tool payloads stay out of the projection.
+
+**Earlier messages** expands the visible history from 50 to 200, then pages
+backward. Expansion pins the upper boundary. Use **Newer messages** to
+advance or **↓ Latest** to follow live messages again. The reader's place
+is local to the mounted transcript. In **Campaigns**, discuss a completed
+comparison in Research studio, post the draft, then choose **Inspect
+comparison** to reopen its evidence without starting another run.
+
 ### Rehearse a fictional consultation
 
 1. Choose **+ Add memory**, enter **Practice files** and choose **Studio
@@ -219,7 +289,8 @@ and the replacement `text`. Keep the exact request for retry. The human sees
 the proposal in Memory. `simmis_receipt` checks the caller's own team command
 ID. Enquiry assessment and decision have their own journal. Retry those with
 the original event or command and revision. The host rechecks rights for
-every operation. No arbitrary interpreter or network access is offered.
+every operation. The reviewer can explicitly use a private SCI document
+session. The Guide has no interpreter or network grant.
 
 ### Collaboration operations
 
@@ -233,7 +304,10 @@ Clojure host, remove the `simmis_` prefix and pass the keyword to
 | `simmis_files` | Memory ID and generation. Include room for an attachment. Omit room for direct ownership. Optional path and revision select one file. Use `focused` with a path to receive only linked file metadata alongside the document, backlinks and history. Use `folder` (root `/`) or `search` for metadata and pass `next` as `after-path` to continue. Reuse `if-head` only for an identical request. |
 | `simmis_save-file` | Same scope, UUID command, path, text and observed revision as basis. Empty stores use `"empty"`. Reuse the entire command for retry. Secondary attachments are read-only. |
 | `simmis_file-receipt` | Check your command in the authorized Memory without writing. |
-| `simmis_workspace` | Optional room, thread root UUID and exclusive before-message UUID. Pass the returned `older` cursor for another page. Use `anchor` instead of `before` to include a specific public message at the end of the page. Thread results also carry the authorized root. |
+| `simmis_workspace` | Optional room, thread root UUID and exclusive before-message UUID. Pass the returned `older` cursor for another page. Use `anchor` instead of `before` to include a specific public message at the end of the page. Thread results also carry the authorized root. Optional `limit` is 1–200, default 50. Reuse it with `anchor` set to `newer`. The final forward page may overlap. |
+| `simmis_evaluate` | Reviewer only. Pass room, native Memory ID, generation, path, the document revision as basis, one saved unit ID from `document.units` as unit and a new UUID command. |
+| `simmis_repl` | Reviewer only. Pass room, text and UUID command for a scratch expression. |
+| `simmis_execution` | Query your own receipt by room and command. Check execution status and optional report. An admission receipt alone does not establish success. |
 | `simmis_post` | Room, UUID command, text and optional reply-message UUID. Only a leading `@guide` addresses the local resident. |
 | `simmis_program`, `simmis_set-guide` | Inspect the bundled source and empty effect table. Change enabled state with room, UUID command, enabled boolean and current guide-version as basis. |
 | `simmis_source` | Room for starter metadata. Add path and revision for verified source at the installed head. |

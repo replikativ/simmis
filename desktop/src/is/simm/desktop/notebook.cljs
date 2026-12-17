@@ -7,13 +7,31 @@
             [is.simm.desktop.source-editor :as source]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn output [{:keys [status value stdout stderr command message session-quarantined?
+(defn- report-view [{:keys [kind columns rows]}]
+  (let [peak (when (= kind :bars) (apply max (map second rows)))
+        cell (fn [value]
+               (el/element :td {}
+                 (when (and peak (number? value))
+                   (el/div {:class "report-track" :aria-hidden "true"}
+                     (el/div {:style {:width (str (if (pos? peak) (* 100 (/ value peak)) 0) "%")}})))
+                 (if (nil? value) "—" (str value))))]
+    (el/div {:class "property-table notebook-report"}
+      (el/element :table {}
+        (el/element :thead {}
+          (el/element :tr {} (mapv #(el/element :th {:scope "col"} %) columns)))
+        (el/element :tbody {}
+          (mapv (fn [row] (el/element :tr {} (mapv cell row))) rows))))))
+
+(defn output [{:keys [report status value stdout stderr command message session-quarantined?
                       value-truncated? stdout-truncated? stderr-truncated?]}]
   (el/div {:class "execution-output" :title command}
     (when (seq stdout) (el/pre {} stdout))
     (when (seq stderr) (el/pre {} stderr))
     (case status
-      :complete (el/pre {} (str "⇒ " value))
+      :complete (el/div {}
+                  (when report (report-view report))
+                  (when-not (and report (= ":reported" value))
+                    (el/pre {} (str "⇒ " value))))
       :failed (el/p {:role "alert"} (str message (when session-quarantined? " · Session reset")))
       :running (el/p {:role "status"} "Evaluating…")
       :interrupted (el/p {} "Interrupted · outcome unknown. Review before starting again.")
