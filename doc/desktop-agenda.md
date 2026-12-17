@@ -177,7 +177,9 @@ Use the [review](reference-review.md#schema-and-workflow-review) and
 [interface options](semantic-interfaces.md#resident-desktop-proposal-for-discussion).
 
 The [first CRM and storage probe](schema-probe.md) covers logical roles,
-file-backed queries and a divergent Datahike branch. The resident writer,
+file-backed queries and a divergent Datahike branch. The [installation rehearsal](schema-probe.md#managed-installation-checkpoint)
+adds atomic schema publication from a scoped Dvergr resident, historical
+discovery and refusal of incompatible changes. Native document projection,
 history reconstruction and cross-client work remain open. These exercises
 do not supersede the conversation, replication or deployment gates.
 

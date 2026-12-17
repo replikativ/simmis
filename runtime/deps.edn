@@ -1,7 +1,9 @@
 {:paths ["src" "resident"]
  :deps {is.simm/starter {:local/root "../starter"}
         org.replikativ/dvergr {:mvn/version "0.2.397"}}
- :aliases {:local-dvergr {:override-deps {org.replikativ/dvergr {:local/root "../../dvergr"}}}
+ :aliases {:local-katzen {:extra-paths ["schema-probe"]
+                           :override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}
+           :local-dvergr {:override-deps {org.replikativ/dvergr {:local/root "../../dvergr"}}}
            :raster-test {:extra-paths ["optional"]
                          :extra-deps {org.replikativ/foerster-raster {:mvn/version "0.1.15"}}
                          :jvm-opts ["--enable-preview" "--enable-native-access=ALL-UNNAMED" "--add-modules=jdk.incubator.vector"

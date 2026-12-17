@@ -24,33 +24,41 @@
 (defn- check [ok reason data]
   (when-not ok (throw (ex-info (name reason) {:reason reason :at data}))))
 
-(defn- closure [types requires path t]
-  (check (types t) :unknown-type t)
-  (check (not (path t)) :cycle t)
-  (reduce set/union #{t} (map #(closure types requires (conj path t) %) (requires t))))
+(defn- memberships [types requires]
+  ;; Compute each type once even for a densely connected role hierarchy.
+  (check (every? types (mapcat identity (vals requires))) :unknown-type requires)
+  (loop [pending types resolved {}]
+    (if (empty? pending)
+      resolved
+      (let [t (first (filter #(every? resolved (requires %)) pending))]
+        (check t :cycle pending)
+        (recur (disj pending t)
+               (assoc resolved t (reduce set/union #{t} (map resolved (requires t)))))))))
 
 (defn ident [k]
   ;; Deterministic only for this fixed vocabulary. Real installations need a
   ;; persistent ID allocator, so changing a user-facing alias is a rename.
   (keyword "crm" (str "p-" (hasch/uuid [::field k]))))
 
-(defn plan [{:keys [objects requires attrs homs attr-types] :as s}]
-  (let [types (set objects)
-        fields (into (vec attrs) homs)
-        ids (mapv :name fields)]
-    (check (= (count objects) (count types)) :duplicate-type objects)
-    (check (every? types (keys requires)) :unknown-type requires)
-    (check (and (every? qualified-keyword? ids) (= (count ids) (count (set ids))))
-           :ambiguous-property ids)
-    (doseq [{:keys [dom name cardinality]} fields]
-      (check (and (types dom) (#{:one :many} (or cardinality :one))) :invalid-field name))
-    (doseq [{:keys [codom name]} attrs]
-      (check (and ((set attr-types) codom) (#{:String :Long} codom)) :unsupported-scalar name))
-    (doseq [{:keys [codom name]} homs]
-      (check (types codom) :unknown-type name))
-    (let [bindings (zipmap ids (map ident ids))]
-      {:memberships (into {} (map (fn [t] [t (closure types requires #{} t)]) objects))
-       :fields fields :bindings bindings :native (ac/rename-schema s bindings)})))
+(defn plan
+  ([s] (plan s ident))
+  ([{:keys [objects requires attrs homs attr-types] :as s} binding-for]
+   (let [types (set objects)
+         fields (into (vec attrs) homs)
+         ids (mapv :name fields)]
+     (check (= (count objects) (count types)) :duplicate-type objects)
+     (check (every? types (keys requires)) :unknown-type requires)
+     (check (and (every? qualified-keyword? ids) (= (count ids) (count (set ids))))
+            :ambiguous-property ids)
+     (doseq [{:keys [dom name cardinality]} fields]
+       (check (and (types dom) (#{:one :many} (or cardinality :one))) :invalid-field name))
+     (doseq [{:keys [codom name]} attrs]
+       (check (and ((set attr-types) codom) (#{:String :Long} codom)) :unsupported-scalar name))
+     (doseq [{:keys [codom name]} homs]
+       (check (types codom) :unknown-type name))
+     (let [bindings (zipmap ids (map binding-for ids))]
+       {:memberships (memberships types requires)
+        :fields fields :bindings bindings :native (ac/rename-schema s bindings)}))))
 
 (defn describe [{:keys [memberships fields]} asserted]
   (check (and (set? asserted) (seq asserted) (every? memberships asserted)) :unknown-type asserted)

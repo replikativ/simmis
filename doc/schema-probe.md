@@ -128,3 +128,49 @@ Before switching, test the following conditions.
    a custom pane, including revoked access and rejected stale writes. Include
    an immutable Scorecard as the second source. Continue the workflow and
    evaluation exercises in the original agenda.
+
+## Managed installation checkpoint
+
+The [managed adapter](../runtime/schema-probe/is/simm/schema/managed.clj)
+uses the pure `katzen.acset.datahike/schema-tx` planner from katzen commit
+`db593cc`. The earlier measurement harness deliberately retains the original
+0.1.11 constructor. To exercise installation with the sibling katzen checkout,
+run from `runtime`
+
+```sh
+clojure -M:test:local-katzen -m is.simm.schema.managed-test
+```
+
+The [exercise](../runtime/schema-probe/is/simm/schema/managed_test.clj)
+creates a file-backed Memory with an existing Markdown document and forks its
+Datahike store. A Dvergr resident runs SCI code to read the current head and
+request one specific reviewed plan. Its host retains the plan, command ID,
+policy check and connection. A different installation needs another grant.
+The host provides three operations inside the Memory's access fence.
+
+* `(discover revision)` reads the declaration, stable type and field UUIDs
+  and effective memberships. Pass nil for the latest committed version.
+* `(preview schema renames)` returns a candidate definition, current basis and
+  missing column names. Renames map new aliases to prior aliases. Preview
+  allocates candidate UUIDs without storing them. Retain the exact plan for
+  approval and retry.
+* `(install! command plan)` checks current installation authority, rejects
+  stale or conflicting writes and retries a matching receipt. The shared
+  source writer publishes the Geschichte ref, receipt and physical schema
+  together. A second physical check runs inside the transaction. Private
+  staging may survive interruption and is reset on the next write.
+
+A field alias change keeps the native attribute and its existing values.
+Labels and new optional fields can change. Removal, changed effective
+membership, incompatible field contracts and required additions to existing
+types need explicit migration. A matching unowned attribute still fails.
+The test deliberately interrupts publication, so expect an injected Datahike
+transaction error before the successful retry.
+
+The probe is opt-in. It covers a single trusted EDN vocabulary with String,
+Long and reference fields. It has no general data conversion engine. The
+test supplies a local authorization fence. Production still needs binding to
+actual membership, Memory generation and branch, a released katzen dependency,
+and recovery of the native projection from a selected Geschichte tree.
+Ordinary Markdown writes retain their current property index. No desktop
+or MCP operation exposes the experimental installer.

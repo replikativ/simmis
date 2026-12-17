@@ -216,8 +216,8 @@
   (boolean (and actor (uuid-text? command)
                 (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
 
-(defn- publish [db plan row references facts]
-  (into (conj (repo/prepared-commit-tx db plan) row references) facts))
+(defn- publish [db plan row additions]
+  (into (conj (repo/prepared-commit-tx db plan) row) additions))
 
 (defn- prepare! [conn actor path bytes]
   ;; An interrupted preparation can leave private stages or untracked content.
@@ -233,12 +233,13 @@
   (repo/stage! conn [path])
   (repo/prepare-commit conn {:author actor :message (str "Save " path)}))
 
-(defn save!
-  "Serialize preparation per Memory. Publish its receipt and Geschichte ref
+(defn commit-source!
+  "Trusted host helper. The caller admits the exact path and supplies an
+   admission function from snapshot to (content-id -> additional tx-data).
+   Serialize preparation per Memory. Publish its receipt and Geschichte ref
    in one transaction. Replays refer to the original revision, even after
    further commits. Including the admitted attachment binds a retry to it."
-  [conn actor {:keys [command basis path text room memory generation]}]
-  (path! path)
+  [conn actor {:keys [command basis path text room memory generation]} admit]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
               (or (= "empty" basis) (uuid-text? basis)) (utf8? text)) :invalid)
   (let [id (parse-uuid command)
@@ -252,8 +253,7 @@
                   (:file-save/revision prior))
               (do (check (= basis (head conn)) :stale)
                   (let [snapshot (atom @conn)
-                        form (forms/admit! path text basis
-                                           (fn [p r] (path! p) (source snapshot p r)))
+                        additions (admit snapshot)
                         plan (prepare! conn actor path bytes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row {:file-save/id id :file-save/actor actor
@@ -261,8 +261,16 @@
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
                     (let [content (get-in (repo/index-tree conn) [path :content])]
                       (check content :unavailable)
-                      (d/transact conn [[:db.fn/call publish plan row
-                                         (link-row content (if form (or (:body form) "") text))
-                                         (properties/facts content form)]]))
+                      (d/transact conn [[:db.fn/call publish plan row (additions content)]]))
                     target)))]
         {:receipt {:command command :path path :revision (str revision)}}))))
+
+(defn save! [conn actor {:keys [path text basis] :as cmd}]
+  (path! path)
+  (commit-source!
+   conn actor cmd
+   (fn [snapshot]
+     (let [form (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r)))]
+       (fn [content]
+         (into [(link-row content (if form (or (:body form) "") text))]
+               (properties/facts content form)))))))
