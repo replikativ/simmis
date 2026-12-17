@@ -61,6 +61,23 @@
       (el/strong {} "Revision")
       (el/code {} (:revision document)))))
 
+(defn- revision-history [history locked? visit!]
+  (when (seq history)
+    (el/details {:class "document-history"}
+      (el/summary {} "Revision history")
+      (el/div {:class "file-tree"}
+        (mapv (fn [{:keys [revision message]}]
+                (el/button {:key revision :disabled locked? :title revision
+                            :on-click (fn [e]
+                                        (set! (.-open (.closest (.-currentTarget e) "details")) false)
+                                        (visit! revision))}
+                  (str (subs revision 0 7) " · " message))) history)))))
+
+(defn- title-line [document]
+  (when (and (:text document) (not (:form document))
+             (= "markdown" (source/language (:path document))))
+    (re-find #"^# [^\r\n]+(?:\r?\n|$)" (:text document))))
+
 (defn view [{:keys [pane directory files editor waiting actions] :as state} dispatch!]
   (let [{:keys [path draft]} editor
         {:keys [revision document history error]} files
@@ -84,18 +101,42 @@
         stale? (and draft (not= revision (:basis draft)))
         locked? (boolean (or draft waiting (:form-draft editor) (:entity editor)))
         md? (= "markdown" (source/language path))
-        begin! (fn [inline? & [offset]]
+        heading (when addressed? (title-line document))
+        begin! (fn [inline? & [offset region]]
                  (edit! {:id (random-uuid) :path path :text (:text document) :saved (:text document)
-                         :basis revision :inline? inline?
+                         :basis revision :inline? inline? :region region
                          :selection (when offset {:anchor offset :head offset})}))
         ready? (and revision (or (not path) (= path (:path document)))
                     (or (not selected) (= selected revision)))]
-    (el/div {:class "file-browser"}
-      (el/div {:class "file-toolbar"}
+    (el/div {:class (if addressed? "file-browser open-document" "file-browser")}
+      (el/div {:class (if addressed? "file-toolbar document-heading" "file-toolbar")}
+        (when addressed?
+          (el/div {:class "document-title" :title path}
+            (if heading (markdown/view heading wiki)
+                (el/h1 {} (or (get-in document [:domain :record :title])
+                              (last (str/split path #"/")))))))
         (if addressed?
           (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files")
           (el/strong {} "Files"))
+        (when addressed? (el/span {:class "branch-divider"} "/"))
         (when revision (el/span {:title revision} (if selected "Historical revision" "main")))
+        (when addressed?
+          (revision-history history locked? #(visit! {:revision % :path path})))
+        (when (and addressed? document (not draft) (not (:domain document)))
+          (el/details {:class "document-actions"}
+            (el/summary {:aria-label "Document actions" :title "Document actions"} "•••")
+            (el/div {:class "file-tree"
+                     :on-click #(set! (.-open (.closest (.-currentTarget %) "details")) false)}
+              (when-not readonly?
+                (el/button {:disabled locked? :on-click #(begin! false)} "Edit file"))
+              (when md?
+                (el/button {:disabled locked? :on-click #(select! (update editor :source? not))}
+                  (if (:source? editor) "Close source" "View source")))
+              (when-not (= "owned" (layout/room pane))
+                (el/button {:disabled locked?
+                            :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
+                                                   (reference directory pane path revision)])}
+                  "Discuss revision")))))
         (when (and (not addressed?) ready?)
           (if (paths collections/schema-path)
             (el/button {:disabled locked? :on-click #(open! collections/schema-path)} "Contacts & matters")
@@ -119,16 +160,10 @@
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
       (when (or ready? draft)
         (el/div {:class (if addressed? "document-pane" "file-panes")}
-          (el/div {}
-            (when-not addressed? (file-tree (:files files) open! path locked?))
-            (when (seq history)
-              (el/details {:class "file-tree"}
-                (el/summary {} "Revision history")
-                (mapv (fn [{:keys [revision message]}]
-                        (el/button {:key revision :disabled locked? :title revision
-                                    :on-click #(if addressed? (visit! {:revision revision :path path})
-                                                  (select! {:revision revision}))}
-                          (str (subs revision 0 7) " · " message))) history))))
+          (when-not addressed?
+            (el/div {}
+              (file-tree (:files files) open! path locked?)
+              (revision-history history locked? #(select! {:revision %}))))
           (cond
             draft
             (el/div {:class "file-editor"}
@@ -142,9 +177,9 @@
                     invalid? (or stale? waiting readonly? (str/blank? (:path draft))
                                  (and new? (paths (:path draft))))]
                 (el/div {:class "document-editor"}
-                  (el/div {:class "file-toolbar"}
+                  (el/div {:class "file-toolbar edit-actions"}
                     (when markdown?
-                      (el/button {:on-click #(edit! (update draft :inline? not))}
+                      (el/button {:on-click #(edit! (-> draft (update :inline? not) (dissoc :region :selection)))}
                         (if inline? "Markdown" "Inline")))
                     (when-not new?
                       (el/label {:class "autosave"}
@@ -160,27 +195,28 @@
                       (when (and (not new?) (= saved (:text document)))
                         (el/button {:on-click #(edit! (assoc draft :basis revision))} "Continue on latest"))))
                   (when (and new? (paths (:path draft))) (el/p {:role "alert"} "A file already exists at this path."))
-                  (source/view {:id [(layout/route pane) id] :path (:path draft) :inline? (and markdown? inline?)
-                                :value text :selection (:selection draft)
-                                :links (or (:completions files) (mapv :path (:files files)))
-                                :read-only? (and new? waiting)
-                                :label "Markdown source" :auto-focus? (not new?)
-                                :on-change (fn [v selection]
-                                             (edit! (assoc draft :selection selection :text v)))}))))
+                  (let [props {:id [(layout/route pane) id (get-in draft [:region :start])] :path (:path draft)
+                               :inline? (and markdown? inline?) :selection (:selection draft)
+                               :links (or (:completions files) (mapv :path (:files files)))
+                               :read-only? (or readonly? (and new? waiting))
+                               :label "Markdown source" :auto-focus? (not new?)}
+                        render! (fn [prefix suffix]
+                                  (source/view
+                                   (assoc props
+                                          :value (subs text (count prefix) (- (count text) (count suffix)))
+                                          :on-change (fn [v selection]
+                                                       (edit! (assoc draft :selection selection
+                                                                     :text (str prefix v suffix)))))))]
+                    (if-let [{:keys [original start end body-start]} (:region draft)]
+                      (notebook/page state dispatch! wiki body-start original nil
+                                     {:at start :editor (render! (subs (:text original) 0 start)
+                                                                (subs (:text original) end))})
+                      (render! "" ""))))))
             (:domain document)
             (el/div {:class "file-editor"}
               (collections/view document editor select! open! write! readonly? waiting wiki))
             document
             (el/div {:class "file-editor"}
-              (el/div {:class "file-toolbar"}
-                (when-not addressed? (el/strong {} path))
-                (when-not (= "owned" (layout/room pane))
-                  (el/button {:disabled locked?
-                              :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
-                                                     (reference directory pane path revision)])}
-                             "Discuss revision"))
-                (when-not readonly?
-                  (el/button {:disabled locked? :on-click #(begin! (and md? (not (:form document))))} "Edit file")))
               (when (and (not readonly?) (seq (:types document)))
                 (el/details {:class "property-designer"}
                   (el/summary {} "Assign properties")
@@ -195,10 +231,6 @@
               (forms/table document editor select! open! locked?)
               (forms/view document readonly? (boolean waiting) save! (:form-draft editor)
                           #(select! (assoc editor :form-draft %)) open! (layout/route pane))
-              (when md?
-                (el/div {:class "file-toolbar"}
-                  (el/button {:on-click #(select! (update editor :source? not))}
-                    (if (:source? editor) "Close source" "View source"))))
               (if (:source? editor)
                 (source/view {:id (layout/route pane) :path path :value (:text document)
                               :label "Markdown preview" :read-only? true})
@@ -206,8 +238,8 @@
                   (markdown/view body wiki)
                   (when-not (:form document)
                     (if md?
-                      (notebook/page state dispatch! wiki
-                                     (if (and executable? (not locked?)) document (dissoc document :units))
+                      (notebook/page state dispatch! wiki (count heading)
+                                     (if executable? document (dissoc document :units))
                                      (when-not (or readonly? locked?) begin!))
                       (source/view {:id (layout/route pane) :path path :value (:text document)
                                     :label "Source preview" :read-only? true})))))

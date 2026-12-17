@@ -1,5 +1,5 @@
 (ns is.simm.desktop.source-editor
-  "A controlled CodeMirror foreign view. Source/selection live in caller signals;
+  "A CodeMirror foreign view. Signals retain the source and selection for remounts;
    native editor handles live only on their own DOM element, never in a global
    registry or a forked computation. Disconnect releases the native editor."
   (:require ["@codemirror/state" :refer [EditorState Compartment]]
@@ -59,10 +59,49 @@
                        js/undefined))})
     (.set Decoration marks true)))
 
+(defn- shift-item! [^js view out?]
+  ;; Only consume Tab inside a simple bullet item. Preserve its descendants
+  ;; and continuation lines in a single undoable transaction.
+  (let [state (.-state view)
+        selection (.. state -selection -main)
+        doc (.-doc state)
+        pos (.-head selection)
+        ^js item (loop [^js node (.resolveInner (syntaxTree state) pos -1)]
+               (when node
+                 (case (.-name node)
+                   "ListItem" node
+                   ("FencedCode" "CodeBlock" "Blockquote") nil
+                   (recur (.-parent node)))))]
+    (if (and item (.-empty selection) (= "BulletList" (.. item -parent -name))
+             (if out?
+               (= "ListItem" (some-> item .-parent .-parent .-name))
+               (= "ListItem" (some-> (aget item "prevSibling") .-name))))
+      (let [line (.lineAt doc (.-from item))
+            sibling (if out? (.. item -parent -parent) (aget item "prevSibling"))
+            previous (.lineAt doc (.-from sibling))
+            width (if out? (- (- (.-from item) (.-from line))
+                              (- (.-from sibling) (.-from previous)))
+                      (count (re-find #"[-+*] +" (.-text previous))))
+            lines (mapv #(.line doc %) (range (.-number line) (inc (.-number (.lineAt doc (.-to item))))))]
+        (if (and (<= 2 width 5) (re-find #"^ *[-+*] " (.-text line))
+                 (re-find #"^ *[-+*] " (.-text previous))
+                 (or (not out?) (every? #(or (str/blank? (.-text %))
+                                              (str/starts-with? (.-text %) (.repeat " " width))) lines)))
+          (do (.dispatch view #js {:changes (to-array
+                                             (for [l lines :when (not (str/blank? (.-text l)))]
+                                               #js {:from (.-from l) :to (+ (.-from l) (if out? width 0))
+                                                    :insert (if out? "" (.repeat " " width))}))
+                                   :scrollIntoView true :userEvent "input.indent"})
+              true)
+          false))
+      false)))
+
 (defn- language-extension [name]
   (case name
     ("markdown" "inline")
-    #js [(markdown #js {:extensions GFM :codeLanguages #(grammar (str/lower-case %))})
+    #js [(.of keymap #js [#js {:key "Tab" :run #(shift-item! % false)}
+                          #js {:key "Shift-Tab" :run #(shift-item! % true)}])
+         (markdown #js {:extensions GFM :codeLanguages #(grammar (str/lower-case %))})
          (.-lineWrapping EditorView)
          (if (= name "inline") (.of (.-decorations EditorView) prose) (lineNumbers))]
     #js [(lineNumbers) (or (grammar name) #js [])]))
@@ -151,8 +190,13 @@
       (try
         (case attribute
           "data-source"
-          (let [text (source el)]
-            (when (not= text (.toString (.. view -state -doc)))
+          (let [text (source el)
+                current (.toString (.. view -state -doc))]
+            ;; A mounted draft is the single writer for its owner. A frame
+            ;; can echo an older input after another keystroke. Only previews
+            ;; receive external replacements. Reset a draft with a new owner.
+            (when (and (not= "true" (.getAttribute el "data-draft"))
+                       (not= text current))
               ;; An authoritative replacement (reload, rollback, remote source)
               ;; is NOT a local edit. A fresh state prevents native undo from
               ;; reintroducing text from the previous document revision.
@@ -164,12 +208,8 @@
             (disconnect! el)
             (mount! el)
             (when focused? (.focus (.-simmisEditorView el))))
-          "data-selection"
-          (let [^js next (selection el (.. view -state -doc -length))
-                ^js current (.. view -state -selection -main)]
-            (when (or (not= (.-anchor next) (.-anchor current))
-                      (not= (.-head next) (.-head current)))
-              (.dispatch view #js {:selection next})))
+          ;; Selection props restore a mount. The live editor already owns the
+          ;; selection. An earlier frame must never undo more recent movement.
           "data-language"
           (.dispatch view #js {:effects (.reconfigure (.-simmisLanguage el)
                                                      (language-extension new))})
@@ -190,7 +230,7 @@
                connectedCallback() { (~{})(this); }
                disconnectedCallback() { (~{})(this); }
                attributeChangedCallback(name, oldValue, newValue) { (~{})(this, name, oldValue, newValue); }
-               static get observedAttributes() { return ['data-owner', 'data-source', 'data-selection', 'data-language', 'data-read-only']; }
+               static get observedAttributes() { return ['data-owner', 'data-source', 'data-language', 'data-read-only']; }
              })"
                   (fn [el] (mount! el)) (fn [el] (disconnect! el))
                   (fn [el a old new] (sync! el a old new))))))
@@ -200,7 +240,7 @@
 (defn view [{:keys [id path value selection read-only? on-change on-evaluate label auto-focus? inline? links]}]
   (foreign-node
    {:tag :simmis-source-editor :key id :class "source-editor"
-    :data-owner (pr-str id)
+    :data-owner (pr-str id) :data-draft (str (boolean on-change))
     :aria-label (or label "File source")
     :data-source (or value "") :data-language (if inline? "inline" (language path))
     :data-links (js/JSON.stringify (clj->js (or links [])))

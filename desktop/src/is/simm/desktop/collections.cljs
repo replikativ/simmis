@@ -78,7 +78,6 @@
 (defn- record-card [{:keys [fields record roles]} open! wiki]
   (let [effective (applicable roles (:roles record))]
     (el/div {:class "collection-card"}
-      (el/h2 {} (:title record))
       (el/div {:class "role-list"}
         (mapv #(el/span {:key %} (str/capitalize %)) (:roles record)))
       (mapv (fn [{:keys [id label target many] :as field}]

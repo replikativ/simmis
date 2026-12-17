@@ -479,3 +479,41 @@ and edits on either side of the link in both runtimes. On the host,
 `rich/apply-edits` currently reparses the document per edited region. Keep
 its structural checks and measure a many-region edit before deciding whether
 to batch validation into one final parse.
+
+### Incremental rendering and links back to conversations
+
+The Spindel v2 examples at `2fc7a01b` ran in release mode in Chromium.
+The block editor retained its ten contenteditable nodes through indent,
+outdent and insertion. The fixed-height scroll demo mounted 14 of 10,000
+rows at the top and retained 12 overlapping rows after scrolling 240 px.
+These probes establish DOM reuse. They do not measure total computation
+or cover variable-height messages. The desktop currently pins 0.2.214.
+
+Keep rendering in Spindel. The [shell](../desktop/src/is/simm/desktop/shell.cljs)
+uses `ifor-each` for columns. An unchanged DOM node inside a column can
+still incur parsing or rendering work. Measure those costs separately.
+For a block editor, key by stable block identity and keep each item's
+render dependencies explicit, including link resolution and editability.
+Use a foreign element only where native editor state needs one owner.
+[The browser test](../desktop/test/browser.cjs) checks that execution
+keeps the heading, notebook, code editor and scratch editor connected.
+A pending action disables execution without changing the cell structure.
+
+For chat, start with explicit **Earlier messages** and **Latest**.
+Compare a narrow position rail with automatic paging on long discussions
+that include expanded tool output. Test whether people can return to a
+specific exchange without losing their place. Preserve the visible message
+and its pixel offset across updates. Do not assume fixed heights or a known
+total. Keep navigation independent of how much history is mounted.
+
+* Reuse the [authorized window](../runtime/resident/is/simm/desktop/conversation.clj)
+  for links from a document to a room, optional thread and immutable message ID.
+  The current anchor ends the window at the message. Highlight it, offer newer
+  context and restore the document position on Back.
+* For agent-created files, associate the exact Memory, path and Geschichte
+  revision with the creating run and any public message evidenced by its
+  receipt. Keep explicit user citations distinct from creation evidence.
+  A run without a public message must not acquire a fabricated chat link.
+* Recheck access on each side when projecting backlinks or opening a link.
+  Cover revoked access, private runs, renamed files, old revisions and targets
+  outside the current window. Avoid leaking message excerpts or counts.

@@ -440,3 +440,27 @@
 .record-field { display: grid; grid-template-columns: minmax(80px, 22%) minmax(0, 1fr); gap: 10px; align-items: baseline; }
 .record-field > span { color: var(--mono-text-secondary); font-size: 13px; }
 .collection-card .reading-view { padding-top: 8px; border-top: 1px solid var(--mono-border); }
+
+/* A single title row keeps revision and source controls off the page. */
+.file-browser.open-document { border:0; padding:0; max-width:850px; width:100%; margin-inline:auto; }
+.document-heading { align-items:baseline; margin-bottom:8px; gap:6px; color:var(--mono-text-secondary); font-size:12px; }
+.document-title { flex:1 1 18rem; min-width:0; color:var(--mono-text-primary); overflow-wrap:anywhere; }
+.document-title h1, .document-title .reading-view h1 { margin:0; font-size:clamp(22px,2.2vw,32px); letter-spacing:-.025em; line-height:1.25; }
+.document-heading > button, .document-heading summary, .edit-actions button {
+  border:0; padding:5px; font:inherit; border-radius:5px; cursor:pointer;
+}
+.document-heading details { position:relative; }
+.document-heading summary { list-style:none; }
+.document-heading summary:hover, .document-heading details[open] summary { background:var(--mono-bg-overlay); }
+.document-heading details .file-tree {
+  position:absolute; z-index:4; inset-inline-end:0; top:100%; width:max-content;
+  max-width:min(300px,62vw); max-height:40vh; overflow:auto; background:var(--mono-bg-base);
+  border:1px solid var(--mono-border); border-radius:9px; box-shadow:0 4px 15px #0002; padding:5px;
+}
+.edit-actions { font-size:12px; color:var(--mono-text-secondary); justify-content:flex-end; }
+.notebook-page .source-editor[data-language="inline"] { margin:.6em 0; border:0; background:transparent; border-radius:0; overflow:visible; }
+.notebook-page .source-editor[data-language="inline"] .cm-editor { min-height:0; max-height:none; }
+.notebook-page .source-editor[data-language="inline"] .cm-content { padding:0; }
+.notebook-page .reading-view { font:inherit; }
+.notebook-page { font:16px/1.75 system-ui,sans-serif; }
+.notebook-page .saved-cell { font-size:14px; }

@@ -63,7 +63,7 @@
                                       (when (.-task token)
                                         (el/input {:type "checkbox" :disabled true :checked (boolean (.-checked token))}))
                                       (children))
-                        "text" (children)
+                        "text" (if (.-tokens token) (el/span {} (children)) text)
                         (.-raw token))))
                   tokens))]
     (try

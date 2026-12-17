@@ -123,8 +123,15 @@ The Markdown reader displays common formatting and code. Write
 as an inline link to `Procedures/Follow-up.md` in this Memory. Use the
 exact path from the Memory root. Missing targets remain inert. The current
 reader opens the page only, even when a heading fragment is present.
-Embedded HTML and
-external images stay inert. **View source** shows the stored text.
+Embedded HTML and external images stay inert. Open **•••** next to the
+title for **View source**, **Edit file** and **Discuss revision** when available.
+Revision history opens separately. For notes with a leading Markdown
+`# Title`, the first heading appears once in the document header.
+
+For an Obsidian vault, treat this as a Markdown subset. A link label works
+independently of YAML aliases. Front matter is preserved as text. There is
+no basename search across folders, block navigation, attachment import or
+GitHub synchronization in this desktop. The text write limit is 32 KiB per file.
 
 Use the plus row under each section to create a private resource at the root.
 Use the plus beside a parent to preselect it. A child Memory is independent
@@ -133,9 +140,12 @@ of both a folder inside a Memory and a read-only attachment to a room.
 ### Edit and run a notebook
 
 Open a Markdown file in a room's own Memory as the reviewer. Click prose
-to edit. **Inline** decorates the stored Markdown and reveals punctuation on
-the active line. **Markdown** shows source with line numbers. Both use one
-CodeMirror buffer. Type `[[` for suggestions from the first 100 paths.
+to edit that region in place. The region extends to the surrounding runnable
+cells or page boundaries. **Inline** reveals Markdown syntax on the active
+line. In space-indented bullet lists use Tab and Shift+Tab to move an item
+with its children, Enter to continue and ordinary undo to reverse an edit.
+**Markdown** switches to the entire draft with line numbers, including the
+title and fences. Use **Edit file** to start directly in that mode. Type `[[` for suggestions from the first 100 paths.
 Use tree search for other paths. **Save file** commits to Geschichte.
 **Autosave** is opt-in for an existing file and waits for its preceding
 receipt. A changed head stops autosave. Review the other version before

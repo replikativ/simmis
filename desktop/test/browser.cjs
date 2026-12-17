@@ -81,7 +81,7 @@ async function notebook(p,restored) {
     const [workspace]=mcp([['workspace',{room:'studio'}]],true);
     assert.deepEqual(workspace.executions.map(x=>x.value),['41','42']);
     assert.deepEqual(workspace.executions[1].report,{kind:'bars',columns:['Status','Count'],rows:[['Ready',40],['Review',2]]});
-    assert.equal(mcp([['files',{...ref,path}]],true)[0].document.text,text+'\nMore text');
+    assert.equal(mcp([['files',{...ref,path}]],true)[0].document.text,text.replace('**bold**','**bold**\nMore text'));
     return;
   }
   const ack=mcp([['save-file',{...ref,basis:head,path,text,command:require('crypto').randomUUID()}]],true)[0];assert.ok(ack.receipt,JSON.stringify(ack));
@@ -96,17 +96,49 @@ async function notebook(p,restored) {
   await src.press('Control+End');await src.press('Enter');await p.keyboard.insertText('More text');
   await p.getByRole('checkbox',{name:'Autosave'}).check();
   await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
-  const result=mcp([['files',{...ref,path}]],true)[0];assert.equal(result.document.text,text+'\nMore text');
+  const result=mcp([['files',{...ref,path}]],true)[0];assert.equal(result.document.text,text.replace('**bold**','**bold**\nMore text'));
   await p.getByRole('button',{name:'Done',exact:true}).click();
+  await p.getByText('Personal REPL',{exact:true}).click();
+  await p.evaluate(()=>{
+    const selectors=['.document-title h1','.notebook-page','.saved-cell','.saved-cell .cm-content','.notebook details','.notebook .cm-content'];
+    const refs=selectors.map(k=>document.querySelector(k));
+    if(refs.some(n=>!n)) throw Error('Missing notebook surface');
+    window.removed=[];
+    window.watchPage=new MutationObserver(ms=>{
+      for(const m of ms) for(const n of m.removedNodes) refs.forEach((r,i)=>{if(n.contains(r)) removed.push(selectors[i]);});
+    });
+    watchPage.observe(document.body,{subtree:true,childList:true});
+  });
   await p.getByRole('button',{name:/Run cell/}).click();await p.getByText('⇒ 42',{exact:true}).first().waitFor();
   const chart = p.locator('.notebook-page .notebook-report');
   assert.equal(await chart.getByRole('cell',{name:'Ready'}).innerText(),'Ready');
   assert.equal(await chart.locator('.report-track div').last().evaluate(el=>el.style.width),'5%');
-  await p.getByText('Personal REPL',{exact:true}).click();
   const scratch=p.locator('.cm-content[aria-label="Scratch Clojure"]');await scratch.click();await p.keyboard.insertText('(inc x)');await scratch.press('Control+Enter');
   await p.locator('summary').filter({hasText:'(inc x)'}).first().click();
   await p.getByText('⇒ 41',{exact:true}).first().waitFor();
-  console.log("Inline editing, autosave, Markdown cell and private REPL passed");
+  assert.deepEqual(await p.evaluate(()=>{watchPage.disconnect();return removed}),[]);
+  assert.ok(await p.locator('.notebook details').first().evaluate(el=>el.open));
+  console.log("Inline editing, autosave, stable cell and REPL DOM passed");
+
+  const listPath='Experiments/Outline.md';
+  const outline='# Outline\n\n- First\n- Next\n  - Child';
+  const [save]=mcp([['save-file',{...ref,basis:result.head,path:listPath,text:outline,command:require('crypto').randomUUID()}]],true);
+  assert.ok(save.receipt,JSON.stringify(save));
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(listPath));
+  await p.getByText('Next',{exact:true}).click();
+  const list=p.locator('.source-editor[data-language="inline"] .cm-content');
+  await list.press('Control+Home');await list.press('ArrowDown');await list.press('End');
+  const lines=()=>list.locator('.cm-line').allTextContents();
+  await list.press('Tab');
+  assert.deepEqual(await lines(),['- First','  - Next','    - Child']);
+  await list.press('Shift+Tab');
+  assert.deepEqual(await lines(),['- First','- Next','  - Child']);
+  await list.press('Control+End');await list.press('Enter');await p.keyboard.insertText('Another');
+  assert.equal((await lines()).at(-1),'  - Another');
+  await p.getByRole('button',{name:'Save file',exact:true}).click();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  assert.equal(mcp([['files',{...ref,path:listPath}]],true)[0].document.text,outline+'\n  - Another');
+  console.log('Outline subtree indent, outdent, continuation and source preservation passed');
 }
 
 async function collaboration(page, restored) {
@@ -267,6 +299,7 @@ async function collaboration(page, restored) {
   await page.locator('.file-tree').getByRole('button',{name:'Notes.md',exact:true}).click();
   await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
+  await page.getByLabel('Document actions').click();
   await click('Discuss revision');
   assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
   await click('Post message');

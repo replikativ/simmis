@@ -38,7 +38,7 @@
       nil)
     (when (or value-truncated? stdout-truncated? stderr-truncated?) (el/element :small {} "Output truncated"))))
 
-(defn- cell [{:keys [pane workspace directory waiting]} dispatch!
+(defn- cell [{:keys [pane workspace directory waiting editor]} dispatch!
              {:keys [path revision text]} {:keys [id offset code end]}]
   (let [rows (:executions workspace)
         latest (some #(when (and (= id (:unit %)) (= revision (:basis %))) %) rows)]
@@ -46,7 +46,7 @@
       (when end
         (source/view {:id [(layout/route pane) id] :path "cell.clj" :value code
                       :label "Saved Clojure cell" :read-only? true}))
-      (el/button {:disabled (boolean (or waiting (some #(= :running (:status %)) rows)))
+      (el/button {:disabled (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
                   :on-click #(dispatch! [:act (merge (session/file-request directory pane)
                                                     {:op :evaluate :path path :basis revision :unit id}) pane])}
         (if end (str "Run cell · line " (count (str/split (subs text 0 offset) #"\r\n|[\r\n]" -1)))
@@ -65,28 +65,33 @@
       (+ start (.-anchorOffset selection))
       0)))
 
-(defn page [state dispatch! wiki {:keys [text units] :as document} edit!]
-  ;; The server's parser owns the literal and offsets. Never bind a Run
-  ;; button to a client parser's guess at the nth code fence.
-  (let [prose (fn [start end]
-                (when (< start end)
-                  (let [part (subs text start end)]
+(defn page [state dispatch! wiki body-start {:keys [text units] :as document} edit! & [active]]
+  ;; Keep exact original boundaries throughout an edit, including after
+  ;; autosave moves the head. Only the active region contributes new bytes.
+  (let [prose (fn [from to]
+                (let [raw (subs text from to)
+                      start (+ from (count (re-find #"^(?:\r?\n)+" raw)))
+                      end (max start (- to (count (re-find #"(?:\r?\n)+$" raw))))
+                      part (subs text start end)]
+                  (when (< start end)
                     (el/div {:class (when edit! "editable-prose")
                              :on-click (fn [e]
                                          (when (and edit! (.-isCollapsed (js/getSelection)))
-                                           (edit! true (+ start (clicked-offset e part)))))}
-                      (markdown/view part wiki)))))]
+                                           (edit! true (clicked-offset e part)
+                                                  {:start start :end end :body-start body-start
+                                                   :original (select-keys document [:text :path :revision :units])})))}
+                      (if (= start (:at active)) (:editor active) (markdown/view part wiki))))))]
     (el/div {:class "notebook-page"}
       (mapv (fn [start unit]
               (el/div {:key (:id unit)}
                 (prose start (:offset unit))
                 (cell state dispatch! document unit)))
-            (cons 0 (map :end units)) units)
-      (prose (or (:end (last units)) 0) (count text)))))
+            (cons body-start (map :end units)) units)
+      (prose (or (:end (last units)) body-start) (count text)))))
 
 (defn controls [{:keys [pane workspace waiting editor] :as state} dispatch! document]
   (let [rows (:executions workspace)
-        busy? (boolean (or waiting (some #(= :running (:status %)) rows)))
+        busy? (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
         scratch (:scratch editor)
         text (or (:text scratch) "")
         run! #(when (and (not busy?) (not (str/blank? text)))
