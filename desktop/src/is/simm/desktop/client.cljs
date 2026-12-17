@@ -3,6 +3,7 @@
             [is.simm.desktop.enquiries :as q]
             [is.simm.desktop.layout :as layout]
             [is.simm.desktop.panes :as panes]
+            [is.simm.desktop.session :as session]
             [is.simm.desktop.shell :as shell]
             [is.simm.desktop.transport :as transport]
             [org.replikativ.spindel.core :as sp :include-macros true]
@@ -84,7 +85,7 @@
                    (q/gap? (:enquiries @state) result) :resync
                    :else (swap! state #(-> % (assoc :status :online :notice nil)
                                            (update :enquiries q/project result)
-                                           (update :layout layout/reconcile (:rooms result))
+                                           (session/change-layout layout/reconcile (:rooms result))
                                            (update :enquiries merge (select-keys result [:actions :loaded :rooms :study]))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
@@ -124,17 +125,10 @@
                     (do
                       (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane :issue nil :recovered nil)
                       ((:send! transport) token cmd
-                       (fn [{:keys [error recorded]}]
+                       (fn [{:keys [error] :as reply}]
                          (let [unknown? (and error (not (#{:invalid :denied :conflict :stale :paused} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
-                           (swap! state update :enquiries
-                                  (fn [qs]
-                                    (cond-> (assoc qs :issue error :working? false)
-                                      (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
-                                      (not unknown?) (dissoc :waiting :origin)
-                                      (and (nil? error) (= :experiment (:op cmd))) (update :drafts dissoc :parent)
-                                      (and (nil? error) pane (= (:text cmd) (get-in qs [:drafts pane :text])))
-                                      (update :drafts dissoc pane))))
+                           (swap! state update :enquiries session/finish-command cmd reply unknown?)
                            (refresh!)))))))))
             (dispatch! [[op x y :as event]]
               (case op
@@ -147,11 +141,8 @@
                                                          "The desktop is unavailable.")})))))
                 :logout (do ((:logout! transport) (:token @link))
                             (clear!))
-                :layout (let [[old next] (swap-vals! state
-                                            (fn [s]
-                                              (let [next (layout/step (:layout s) (subvec event 1))]
-                                                (cond-> (assoc s :layout next)
-                                                  (= :close x) (update-in [:enquiries :drafts] dissoc y)))))]
+                :layout (let [[old next] (swap-vals! state session/change-layout
+                                                    layout/step (subvec event 1))]
                           (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                             (.pushState js/history nil "" (layout/href (:layout next)))))
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
@@ -163,7 +154,7 @@
                 :refresh (refresh!)
                 :send (send! x y)))
             (popstate [_] (when @link
-                            (swap! state #(update % :layout
+                            (swap! state #(session/change-layout %
                                            (fn [l] (layout/reconcile (from-location l)
                                                                      (get-in % [:enquiries :rooms])))))))]
       (add-watch state ::project

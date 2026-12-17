@@ -1,0 +1,30 @@
+(ns is.simm.desktop.session-test
+  (:require [clojure.test :refer [deftest is]]
+            [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.session :as session]))
+
+(deftest draft-lifetime-follows-the-pane
+  (let [pane (layout/pane :memory "studio")
+        copy (assoc pane 2 1)
+        cmd {:op :propose :command "first" :text "same"}
+        draft {:text "same" :basis 7}
+        state {:layout (reduce layout/step (layout/initial)
+                               [[:open pane] [:duplicate pane] [:pin pane]])
+               :enquiries {:drafts {pane draft copy {:text "other"} :parent "campaign"}
+                           :waiting cmd :origin pane}}
+        step #(session/change-layout %1 layout/step %2)
+        closed (-> state (step [:pin pane]) (step [:close pane]))
+        reopened (-> closed (step [:open pane]) (assoc-in [:enquiries :drafts pane] draft))
+        ack #(session/finish-command (:enquiries %) cmd {} false)]
+    (is (= state (step state [:close pane])))
+    (is (= (:enquiries state) (:enquiries (step state [:swap]))))
+    (is (= {copy {:text "other"} :parent "campaign"} (:drafts (ack state))))
+    (is (= "newer" (get-in (ack (assoc-in state [:enquiries :drafts pane :text] "newer"))
+                             [:drafts pane :text])))
+    (let [later (assoc (:enquiries reopened) :waiting (assoc cmd :command "second") :origin pane)]
+      (is (= later (session/finish-command later cmd {} false))))
+    (is (= cmd (get-in closed [:enquiries :waiting])))
+    (is (= draft (get-in (ack reopened) [:drafts pane])))
+    (let [withdrawn (session/change-layout state layout/reconcile ["team"])]
+      (is (= {:parent "campaign"} (get-in withdrawn [:enquiries :drafts])))
+      (is (nil? (get-in withdrawn [:enquiries :origin]))))))
