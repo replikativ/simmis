@@ -113,3 +113,21 @@
         q {:origin pane :waiting cmd :submitted-draft 1
            :drafts {pane {:text "same" :draft-id 2}}}]
     (is (= (:drafts q) (:drafts (session/finish-command q cmd {} false))))))
+
+(deftest autosave-never-replays-a-pending-command
+  (let [p (layout/pane :memory "team")
+        editor {:draft {:path "p.md" :id 1 :text "B" :saved "A" :basis "v1" :auto? true}}
+        q {:directory [{:id "team" :memories [{:native? true :id "team" :generation 1}]}]
+           :actions ["simmis_save-file"] :editors {p editor}
+           :browsers {(layout/route p) {:request {:room "team" :memory "team" :generation 1}
+                                        :data {:head "v1" :document {:path "p.md"}}}}}
+        save #(session/autosave-command {:enquiries % :layout (layout/step (layout/initial) [:open p])
+                                         :status :online} p 1 "B")
+        cmd (save q)
+        pending (assoc q :waiting cmd :origin p :submitted-editor editor)
+        edited (assoc-in pending [:editors p :draft :text] "A")
+        result (session/finish-command edited cmd {:receipt {:revision "v2"}} false)]
+    (is (= :save-file (:op cmd)))
+    (is (nil? (save (assoc q :waiting {:op :post}))))
+    (is (nil? (save (assoc-in q [:editors p :draft :id] 2))))
+    (is (= ["A" "B" "v2"] ((juxt :text :saved :basis) (get-in result [:editors p :draft]))))))

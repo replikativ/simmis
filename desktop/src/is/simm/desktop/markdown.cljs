@@ -20,12 +20,24 @@
                         "del" (el/element :del {} (children))
                         "codespan" (el/code {} text)
                         "code" (el/pre {} (el/code {} text))
+                        "table"
+                        (when (< depth 24)
+                          (let [row (fn [tag cells]
+                                      (el/element :tr {}
+                                        (mapv (fn [cell] (el/element tag {} (nodes (.-tokens cell) (inc depth)))) cells)))]
+                            (el/div {:class "property-table"}
+                              (el/element :table {}
+                                (el/element :thead {} (row :th (.-header token)))
+                                (el/element :tbody {} (mapv #(row :td %) (.-rows token)))))))
                         "hr" (el/element :hr {})
                         "br" (el/element :br {})
                         "list" (if (< depth 24)
                                  (el/element (if (.-ordered token) :ol :ul) {}
                                              (nodes (.-items token) (inc depth))) text)
-                        "list_item" (el/element :li {} (children))
+                        "list_item" (el/element :li {}
+                                      (when (.-task token)
+                                        (el/input {:type "checkbox" :disabled true :checked (boolean (.-checked token))}))
+                                      (children))
                         "text" (children)
                         (.-raw token))))
                   tokens))]

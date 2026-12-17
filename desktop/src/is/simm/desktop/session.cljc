@@ -27,6 +27,7 @@
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     (nil? command) cmd
+    (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (#{:benchmark :benchmark-receipt} op)
     {:op :benchmark-receipt :command command :room "studio"}
     (or (file-writes op) (= :file-receipt op))
@@ -39,14 +40,20 @@
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
-  [{:keys [origin drafts] :as q} cmd {:keys [error recorded]} unknown?]
+  [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt]} unknown?]
   (if (not= cmd (:waiting q))
     q
     (cond-> (assoc q :issue error :working? false)
       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) (= :experiment (:op cmd))) (update :drafts dissoc :parent)
+      ;; Only an acknowledgement of this editing session advances its basis.
+      (and (nil? error) origin (= :save-file (:op cmd)) (:revision receipt)
+           (get-in q [:submitted-editor :draft :id])
+           (= (get-in q [:submitted-editor :draft :id]) (get-in q [:editors origin :draft :id])))
+      (update-in [:editors origin :draft] assoc :basis (:revision receipt) :saved (:text cmd))
       (and (nil? error) origin (file-writes (:op cmd))
+           (not (get-in q [:submitted-editor :draft :id]))
            (or (not (contains? q :submitted-editor))
                (= (:submitted-editor q) (get-in q [:editors origin])))
            (or (get-in q [:editors origin :form-draft])
@@ -65,6 +72,19 @@
     (when (and (= :memory (panes/kind pane)) (or memory native))
       (cond-> {:memory (or memory (:id native)) :generation (or generation (:generation native))}
         (not= room "owned") (assoc :room room)))))
+
+(defn autosave-command [{:keys [layout enquiries status]} pane id text]
+  (let [{:keys [directory waiting actions]} enquiries
+        draft (get-in enquiries [:editors pane :draft])
+        request (file-request directory pane)
+        result (get-in enquiries [:browsers (panes/route pane)])]
+    (when (and (= :online status) (nil? waiting) (some #{"simmis_save-file"} actions)
+               (some #{pane} (panes/showing layout)) request
+               (= request (select-keys (:request result) (keys request)))
+               (:auto? draft) id (= id (:id draft)) (= text (:text draft)) (not= text (:saved draft))
+               (= (:path draft) (get-in result [:data :document :path]))
+               (= (:basis draft) (get-in result [:data :head])))
+      (merge request (select-keys draft [:basis :path :text]) {:op :save-file}))))
 
 (defn- window-for [q pane]
   (merge (get-in q [:windows pane]) (select-keys (panes/resource pane) [:thread])))

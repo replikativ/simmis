@@ -6,6 +6,7 @@
             [is.simm.desktop.conversation-test]
             [is.simm.desktop.directory-test]
             [is.simm.desktop.files-test]
+            [is.simm.desktop.notebook-test]
             [is.simm.desktop.forms-test]
             [is.simm.desktop.intake-test]
             [is.simm.desktop.observation-test]

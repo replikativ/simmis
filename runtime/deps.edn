@@ -1,8 +1,9 @@
 {:paths ["src" "resident"]
  :deps {is.simm/starter {:local/root "../starter"}
+        com.vladsch.flexmark/flexmark {:mvn/version "0.64.8"}
         org.replikativ/dvergr {:mvn/version "0.2.397" :exclusions [org.replikativ/katzen]}
         org.replikativ/katzen {:git/url "https://github.com/replikativ/katzen.git"
-                              :git/sha "db593cc9c7f09d2ce4c26f038c4844a2b52c9c98"}}
+                              :git/sha "f1614fc7d911534ae941e84638dfa900112512e7"}}
  :aliases {:local-katzen {:override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}
            :local-dvergr {:override-deps {org.replikativ/dvergr {:local/root "../../dvergr"}}}
            :raster-test {:extra-paths ["optional"]

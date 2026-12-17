@@ -20,6 +20,34 @@ function mcp(calls, reviewer = false) {
   return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
 }
 
+async function notebook(p,restored) {
+  const path='Experiments/Calculation.md';
+  const ref={room:'studio',memory:'studio',generation:2};
+  const head=mcp([['files',ref]],true)[0].head;
+  const text='# Test\n\nText **bold**\n\n```clojure\n(def x 40) (+ x 2)\n```';
+  if (restored) {
+    const [workspace]=mcp([['workspace',{room:'studio'}]],true);
+    assert.deepEqual(workspace.executions.map(x=>x.value),['41','42']);
+    assert.equal(mcp([['files',{...ref,path}]],true)[0].document.text,text+'\nMore text');
+    return;
+  }
+  const ack=mcp([['save-file',{...ref,basis:head,path,text,command:require('crypto').randomUUID()}]],true)[0];assert.ok(ack.receipt,JSON.stringify(ack));
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
+  await p.locator('.editable-prose').first().click();
+  const src=p.locator('.source-editor[data-language="inline"] .cm-content');
+  await src.waitFor();await src.press('Control+End');await src.press('Enter');await p.keyboard.insertText('More text');
+  await p.getByRole('checkbox',{name:'Autosave'}).check();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  const result=mcp([['files',{...ref,path}]],true)[0];assert.equal(result.document.text,text+'\nMore text');
+  await p.getByRole('button',{name:'Done',exact:true}).click();
+  await p.getByRole('button',{name:/Run cell/}).click();await p.getByText('⇒ 42',{exact:true}).first().waitFor();
+  await p.getByText('Personal REPL',{exact:true}).click();
+  const scratch=p.locator('.cm-content[aria-label="Scratch Clojure"]');await scratch.click();await p.keyboard.insertText('(inc x)');await scratch.press('Control+Enter');
+  await p.locator('summary').filter({hasText:'(inc x)'}).first().click();
+  await p.getByText('⇒ 41',{exact:true}).first().waitFor();
+  console.log("Inline editing, autosave, Markdown cell and private REPL passed");
+}
+
 async function collaboration(page, restored) {
   const uuid = require('node:crypto').randomUUID;
   const call = (name,args={}) => mcp([[name,args]],true)[0];
@@ -58,7 +86,7 @@ async function collaboration(page, restored) {
   await ready('Notes.md');
   await click('New file');
   await page.getByLabel('File path').fill('Procedures/Welcome.md');
-  await page.getByLabel('Markdown source').fill('Review [[Notes]]');
+  await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes]]');
   await click('Save file');
   await page.getByText('Review [[Notes]]',{exact:true}).waitFor();
   await click('Browse '+title);
@@ -83,6 +111,7 @@ async function collaboration(page, restored) {
   assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
   await click('Return to latest');
   await click('All files');
+  await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
   await click('New form template');
   await click('Save file');
   await page.getByLabel('Client').fill('Priya Example');
@@ -91,6 +120,7 @@ async function collaboration(page, restored) {
   await ready('Save record');
   assert.equal(await page.getByLabel('Client').inputValue(),'Priya Example');
   await click('All files');
+  await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
   await page.getByText('New type',{exact:true}).click();
   await page.getByLabel('Type name').fill('Project');
   await page.getByLabel('Type key').fill('project');
@@ -103,6 +133,7 @@ async function collaboration(page, restored) {
   await page.getByLabel('Related note',{exact:true}).waitFor();
   await click('All files');
   await page.locator('.file-tree').getByRole('button',{name:'Notes.md',exact:true}).click();
+  await page.getByText('Assign properties',{exact:true}).click();
   await page.getByLabel('Page type').selectOption('Types/project.md');
   await page.getByLabel('Name',{exact:true}).fill('Initial contact');
   await page.getByLabel('Related note',{exact:true}).fill('Procedures/Welcome.md');
@@ -116,6 +147,7 @@ async function collaboration(page, restored) {
   await page.locator('.property-table').getByRole('button',{name:'Notes.md'}).waitFor();
   console.log('Created a type, extended its schema, typed a Markdown page and queried its relation through MCP');
   await click('All files');
+  await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
   await click('Set up CRM');
   await page.getByText('Customize Person',{exact:true}).click();
   await page.getByLabel('Property or role key').fill('preferred-language');
@@ -589,6 +621,7 @@ async function team(context, page, button, restored) {
     await team(context, page, button, process.argv.includes('--restore'));
     await sharedMemory(page, process.argv.includes('--restore'));
     await collaboration(page, process.argv.includes('--restore'));
+    await notebook(page, process.argv.includes('--restore'));
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

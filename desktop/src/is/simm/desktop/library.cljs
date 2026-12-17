@@ -3,9 +3,11 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.layout :as layout]
             [is.simm.desktop.session :as session]
+            [is.simm.desktop.source-editor :as source]
             [is.simm.desktop.forms :as forms]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.markdown :as markdown]
+            [is.simm.desktop.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- file-tree [entries open! selected disabled?]
@@ -63,18 +65,15 @@
       (el/strong {} "Revision")
       (el/code {} (:revision document)))))
 
-(defn- line-ending [text]
-  (let [endings (set (re-seq #"\r\n|\r|\n" text))]
-    (if (> (count endings) 1) :mixed (or (first endings) "\n"))))
-
-(defn view [{:keys [pane directory files editor waiting actions]} dispatch!]
+(defn view [{:keys [pane directory files editor waiting actions] :as state} dispatch!]
   (let [{:keys [path draft]} editor
         {:keys [revision document history error]} files
-        ending (when (:text document) (line-ending (:text document)))
         paths (set (map :path (:files files)))
         selected (:revision editor)
         readonly? (or selected (and (layout/document pane) (not= "owned" (layout/room pane)))
                       (not (some #{"simmis_save-file"} actions)))
+        executable? (and (not readonly?) (not (layout/document pane))
+                         (some #{"simmis_evaluate"} actions) (not (:form document)))
         select! #(dispatch! [:editor pane %])
         addressed? (layout/resource pane)
         visit! #(dispatch! [:follow pane %])
@@ -86,7 +85,11 @@
                                        {:op :save-file}) pane]))
         write! #(dispatch! [:act (merge (session/file-request directory pane) %) pane])
         stale? (and draft (not= revision (:basis draft)))
-        locked? (boolean (or draft waiting (:form-draft editor)))
+        locked? (boolean (or draft waiting (:form-draft editor) (:entity editor)))
+        md? (= "markdown" (source/language path))
+        begin! (fn [inline?]
+                 (edit! {:id (random-uuid) :path path :text (:text document) :saved (:text document)
+                         :basis revision :inline? inline?}))
         ready? (and revision (or (not path) (= path (:path document)))
                     (or (not selected) (= selected revision)))]
     (el/div {:class "file-browser"}
@@ -98,19 +101,20 @@
         (when (and (not addressed?) ready?)
           (if (paths collections/schema-path)
             (el/button {:disabled locked? :on-click #(open! collections/schema-path)} "Contacts & matters")
-            (when-not readonly?
-              (el/button {:disabled locked? :on-click #(write! {:op :install-crm :basis revision
-                                                               :path collections/schema-path})} "Set up CRM"))))
-        (when (and (not addressed?) ready? (not readonly?) (not (paths "Types/matter.md")))
-          (el/button {:disabled locked? :on-click #(edit! (assoc (forms/example) :new? true :basis revision))}
-                     "New form template"))
+            nil))
+        (when (and ready? (not readonly?) (not addressed?) (not locked?))
+          (el/details {:class "property-designer"}
+            (el/summary {} "Schemas")
+            (when-not (paths collections/schema-path)
+              (el/button {:on-click #(write! {:op :install-crm :basis revision :path collections/schema-path})} "Set up CRM"))
+            (when-not (paths "Types/matter.md")
+              (el/button {:on-click #(edit! (assoc (forms/example) :new? true :basis revision))} "New form template"))
+            (forms/new-type paths revision save!)))
         (when (and (not addressed?) ready? (not readonly?))
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
         (when (or selected error)
           (el/button {:disabled locked? :on-click #(if addressed? (visit! {:path path}) (select! {}))} "Return to latest")))
-      (when (and ready? (not readonly?) (not addressed?) (not locked?))
-        (forms/new-type paths revision save!))
       (when (and error (some editor [:as-type :property :after-path]))
         (el/button {:on-click #(select! {})} "Reset property view"))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
@@ -130,19 +134,41 @@
           (cond
             draft
             (el/div {:class "file-editor"}
-              (el/element :input {:value (:path draft) :aria-label "File path" :placeholder "Procedures/Welcome.md"
-                                  :maxlength 512 :disabled (boolean (or waiting (not (:new? draft))))
-                                  :on-input #(edit! (assoc draft :path (.. % -target -value)))})
-              (el/element :textarea {:value (:text draft) :aria-label "Markdown source" :rows 12 :maxlength 32768
-                                     :disabled (boolean waiting)
-                                     :on-input #(edit! (assoc draft :text (str/replace (.. % -target -value) "\n" (or (:ending draft) "\n"))))})
-              (when stale? (el/p {:role "alert"} "Memory changed. Copy your draft before reloading."))
-              (when (and (:new? draft) (paths (:path draft))) (el/p {} "A file already exists at this path."))
-              (el/div {:class "file-toolbar"}
-                (el/button {:disabled (boolean (or stale? waiting readonly? (str/blank? (:path draft))
-                                                   (and (:new? draft) (paths (:path draft)))))
-                            :on-click #(save! draft)} "Save file")
-                (el/button {:disabled (boolean waiting) :on-click #(select! (dissoc editor :draft))} "Discard draft")))
+              (when (:new? draft)
+                (el/input {:value (:path draft) :aria-label "File path" :placeholder "Procedures/Welcome.md"
+                           :maxlength 512 :disabled (boolean waiting)
+                           :on-input #(edit! (assoc draft :path (.. % -target -value)))}))
+              (let [{:keys [id inline? auto? text new? saved]} draft
+                    markdown? (= "markdown" (source/language (:path draft)))
+                    dirty? (not= saved text)
+                    invalid? (or stale? waiting readonly? (str/blank? (:path draft))
+                                 (and new? (paths (:path draft))))]
+                (el/div {:class "document-editor"}
+                  (el/div {:class "file-toolbar"}
+                    (when markdown?
+                      (el/button {:on-click #(edit! (update draft :inline? not))}
+                        (if inline? "Markdown" "Inline")))
+                    (when-not new?
+                      (el/label {:class "autosave"}
+                        (el/input {:type "checkbox" :checked (boolean auto?)
+                                   :on-change #(edit! (assoc draft :auto? (.. % -target -checked)))})
+                        "Autosave"))
+                    (el/button {:disabled (boolean (or invalid? (not dirty?))) :on-click #(save! draft)}
+                      (if (and (not dirty?) (not new?)) "Saved" "Save file"))
+                    (el/button {:disabled (boolean waiting) :on-click #(select! (dissoc editor :draft))}
+                      (if dirty? "Discard draft" "Done")))
+                  (when stale?
+                    (el/p {:role "alert"} "Memory changed. Your draft is preserved."
+                      (when (and (not new?) (= saved (:text document)))
+                        (el/button {:on-click #(edit! (assoc draft :basis revision))} "Continue on latest"))))
+                  (when (and new? (paths (:path draft))) (el/p {:role "alert"} "A file already exists at this path."))
+                  (source/view {:id [(layout/route pane) id] :path (:path draft) :inline? (and markdown? inline?)
+                                :value text :selection (:selection draft)
+                                :links (or (:completions files) (mapv :path (:files files)))
+                                :read-only? (and new? waiting)
+                                :label "Markdown source" :auto-focus? (not new?)
+                                :on-change (fn [v selection]
+                                             (edit! (assoc draft :selection selection :text v)))}))))
             (:domain document)
             (el/div {:class "file-editor"}
               (collections/view document editor select! open! write! readonly? waiting)
@@ -154,19 +180,17 @@
             document
             (el/div {:class "file-editor"}
               (el/div {:class "file-toolbar"}
-                (el/strong {} path)
+                (when-not addressed? (el/strong {} path))
                 (when-not (= "owned" (layout/room pane))
                   (el/button {:disabled locked?
                               :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
                                                      (reference directory pane path revision)])}
                              "Discuss revision"))
                 (when-not readonly?
-                  (if (= :mixed ending)
-                    (el/span {} "Mixed line endings · edit exact source through MCP")
-                    (el/button {:disabled locked? :on-click #(edit! {:path path :text (:text document) :ending ending :basis revision})} "Edit file"))))
+                  (el/button {:disabled locked? :on-click #(begin! (and md? (not (:form document))))} "Edit file")))
               (when (and (not readonly?) (seq (:types document)))
-                (el/div {:class "file-toolbar"}
-                  (el/strong {} "Properties")
+                (el/details {:class "property-designer"}
+                  (el/summary {} "Assign properties")
                   (el/element :select {:aria-label "Page type" :disabled locked?
                                        :on-input (fn [e] (let [v (.. e -target -value)]
                                                             (select! (if (seq v) (assoc editor :as-type v)
@@ -178,14 +202,28 @@
               (forms/table document editor select! open! locked?)
               (forms/view document readonly? (boolean waiting) save! (:form-draft editor)
                           #(select! (assoc editor :form-draft %)) open! (layout/route pane))
-              (el/div {:class "file-toolbar"}
-                (el/button {:on-click #(select! (update editor :source? not))}
-                  (if (:source? editor) "Close source" "View source")))
+              (when md?
+                (el/div {:class "file-toolbar"}
+                  (el/button {:on-click #(select! (update editor :source? not))}
+                    (if (:source? editor) "Close source" "View source"))))
               (if (:source? editor)
-                (el/pre {} (:text document))
+                (source/view {:id (layout/route pane) :path path :value (:text document)
+                              :label "Markdown preview" :read-only? true})
                 (if-let [body (get-in document [:form :body])]
                   (markdown/view body)
-                  (when-not (:form document) (markdown/view (:text document)))))
+                  (when-not (:form document)
+                    (if md?
+                      (if (and executable? (seq (:units document)) (not locked?))
+                      (notebook/page state dispatch! document begin!)
+                      (el/div {:class (when-not readonly? "editable-prose")
+                               :on-click (fn [_]
+                                           (when (and (not readonly?) (not locked?) (.-isCollapsed (js/getSelection)))
+                                             (begin! true)))}
+                        (markdown/view (:text document))))
+                      (source/view {:id (layout/route pane) :path path :value (:text document)
+                                    :label "Source preview" :read-only? true})))))
+              (when executable?
+                (notebook/controls state dispatch! document))
               (when (seq (:links document))
                 (el/div {:class "file-toolbar"}
                   (el/strong {} "Wiki links")

@@ -1,0 +1,75 @@
+(ns is.simm.desktop.notebook
+  "Private, explicit evaluation of an admitted source revision or scratch text."
+  (:require [clojure.string :as str]
+            [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.markdown :as markdown]
+            [is.simm.desktop.session :as session]
+            [is.simm.desktop.source-editor :as source]
+            [org.replikativ.spindel.dom.elements :as el]))
+
+(defn output [{:keys [status value stdout stderr command message session-quarantined?
+                      value-truncated? stdout-truncated? stderr-truncated?]}]
+  (el/div {:class "execution-output" :title command}
+    (when (seq stdout) (el/pre {} stdout))
+    (when (seq stderr) (el/pre {} stderr))
+    (case status
+      :complete (el/pre {} (str "⇒ " value))
+      :failed (el/p {:role "alert"} (str message (when session-quarantined? " · Session reset")))
+      :running (el/p {:role "status"} "Evaluating…")
+      :interrupted (el/p {} "Interrupted · outcome unknown. Review before starting again.")
+      nil)
+    (when (or value-truncated? stdout-truncated? stderr-truncated?) (el/element :small {} "Output truncated"))))
+
+(defn- cell [{:keys [pane workspace directory waiting]} dispatch!
+             {:keys [path revision text]} {:keys [id offset code end]}]
+  (let [rows (:executions workspace)
+        latest (some #(when (and (= id (:unit %)) (= revision (:basis %))) %) rows)]
+    (el/div {:key id :class "saved-cell"}
+      (when end
+        (source/view {:id [(layout/route pane) id] :path "cell.clj" :value code
+                      :label "Saved Clojure cell" :read-only? true}))
+      (el/button {:disabled (boolean (or waiting (some #(= :running (:status %)) rows)))
+                  :on-click #(dispatch! [:act (merge (session/file-request directory pane)
+                                                    {:op :evaluate :path path :basis revision :unit id}) pane])}
+        (if end (str "Run cell · line " (count (str/split (subs text 0 offset) #"\r\n|[\r\n]" -1)))
+            "Run saved file"))
+      (when latest (output latest)))))
+
+(defn page [state dispatch! {:keys [text units] :as document} edit!]
+  ;; The server's parser owns the literal and offsets. Never bind a Run
+  ;; button to a client parser's guess at the nth code fence.
+  (let [prose (fn [part]
+                (when (seq part)
+                  (el/div {:class "editable-prose"
+                           :on-click (fn [_] (when (.-isCollapsed (js/getSelection)) (edit! true)))}
+                    (markdown/view part))))]
+    (el/div {:class "notebook-page"}
+      (mapv (fn [start unit]
+              (el/div {:key (:id unit)}
+                (prose (subs text start (:offset unit)))
+                (cell state dispatch! document unit)))
+            (cons 0 (map :end units)) units)
+      (prose (subs text (or (:end (last units)) 0))))))
+
+(defn controls [{:keys [pane workspace waiting editor] :as state} dispatch! document]
+  (let [rows (:executions workspace)
+        busy? (boolean (or waiting (some #(= :running (:status %)) rows)))
+        scratch (:scratch editor)
+        text (or (:text scratch) "")
+        run! #(when (and (not busy?) (not (str/blank? text)))
+                (dispatch! [:act {:op :repl :room (layout/room pane) :text text} pane]))]
+    (el/div {:class "notebook"}
+      (when-let [unit (first (:units document))]
+        (when-not (:end unit) (cell state dispatch! document unit)))
+      (el/details {}
+        (el/summary {} "Personal REPL")
+        (el/p {} "Private to you in this room · session resets on restart. Saved files and scratch input share definitions.")
+        (source/view {:id [(layout/route pane) :scratch] :path "scratch.clj" :value text
+                      :selection (:selection scratch) :label "Scratch Clojure" :on-evaluate run!
+                      :on-change (fn [v selection]
+                                   (dispatch! [:editor pane (assoc editor :scratch {:text v :selection selection})]))})
+        (el/button {:disabled (or busy? (str/blank? text)) :on-click run!} "Evaluate · Ctrl+Enter")
+        (mapv (fn [{:keys [command path basis code] :as row}]
+                (el/details {:key command}
+                  (el/summary {} (if path (str path " · " (subs basis 0 8)) (subs code 0 (min 60 (count code)))))
+                  (el/pre {} code) (output row))) rows)))))

@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
+            [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.evaluation :as evaluation]
             [dvergr.room.delivery :as delivery]
             [dvergr.resource :as r]
@@ -35,7 +36,7 @@
              (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
 
 (def directory-ops #{:create-room :create-memory :link-memory})
-(def file-ops #{:files :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
+(def file-ops #{:evaluate :files :save-file :file-receipt :save-entity :install-crm :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
 (def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
@@ -63,7 +64,12 @@
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
                      (assoc collection-command :as-type text-field :property text-field :equals text-field)
                      [:memory :generation :path :command :basis :as-type]]
-   :save-file ["Commit a Markdown file to an owned or native Memory at the observed revision." :admin
+   :evaluate ["Evaluate an exact saved Clojure unit in your private Room SCI session. Use the unit ID returned by files." :admin
+              (assoc collection-command :unit id-field) [:room :memory :generation :path :basis :unit :command]]
+   :repl ["Run scratch Clojure in your private Room SCI session. The result is private to the operator." :admin
+          {:text text-field :command id-field} [:room :text :command]]
+   :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
+   :save-file ["Commit a Markdown or text source file to an owned or native Memory at the observed revision." :admin
                (assoc file-fields :path text-field :text (assoc text-field :maxLength 32768 :minLength 0)
                       :command id-field :basis text-field) [:memory :generation :path :text :command :basis]]
    :file-receipt ["Check a file command after interruption." :admin
@@ -113,7 +119,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops (into file-ops #{:benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:execution :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -206,7 +212,9 @@
                                   (sort-by val people))
                    :agents [{:name speaker/label :handle "@guide" :policy :addressed
                              :active (:guide-enabled s) :operations []}]
-                   :recent (vec (take-last 12 (sort-by :position (remove #(directory-ops (:op %)) (vals (:receipts s)))))))
+                   :recent (->> (vals (:receipts s)) (remove #(directory-ops (:op %))) (sort-by :position)
+                                (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
+      (:admin? args) (assoc :executions (notebook/history host owner))
       (and source (:admin? args)) (assoc :source source)
       run (assoc :mail (assoc mail :case (mail-id owner))
                  :units (str (get (r/run-balance control run) intake/unit 0M))))))
@@ -266,6 +274,24 @@
     (require! (= generation (:generation basis)) :stale)
     (let [conn ((:file-conn host) memory)]
       (case op
+        :evaluate
+        (let [target (room-host host room)
+              authorize! (fn []
+                           (locking (:state host)
+                             (require! (and target (= memory (get-in catalog [:rooms room :native]))
+                                            (can? target actor :admin) (can? host actor :admin)) :denied)))]
+          (authorize!)
+          (notebook/submit!
+           target actor cmd
+           (fn []
+             (require! (not (collections/managed? path)) :invalid)
+             (require! (= (:basis cmd) (files/head conn)) :stale)
+             (let [doc (files/document conn {:path path :revision (:basis cmd)})
+                   unit (some #(when (= (:unit cmd) (:id %)) %) (:units doc))]
+               (require! unit :invalid)
+               (merge (select-keys cmd [:path :basis :memory :generation :unit])
+                      (select-keys unit [:code :offset]))))
+           authorize!))
         :files (if (collections/managed? path)
                  (collections/browse conn cmd)
                  (files/browse conn cmd))
@@ -289,7 +315,10 @@
                 id (mail-id owner)]
             (case op
               :rooms (describe host actor)
-              (:files :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
+              (:evaluate :files :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
+              :execution (notebook/lookup host actor (:command cmd))
+              :repl (notebook/submit! host actor cmd #(hash-map :code (:text cmd))
+                                      #(require! (can? host actor :admin) :denied))
               :program (merge (select-keys @state [:guide-enabled :guide-version :checklist])
                               {:name speaker/label :source speaker/source :operations []})
               :source (let [{:keys [root room-id]} host]
@@ -343,7 +372,7 @@
                        (some? (directory-version host)) (room-host host (:room args)))]
       (if (and (map? args) target (can? host actor :read)
                (or (not (contains? args :room)) (room-ops op)))
-        (let [result (execute! target actor op (if path-op? args (dissoc args :room)))]
+        (let [result (execute! target actor op (if (or path-op? (= :repl op)) args (dissoc args :room)))]
           ;; Recover a durable creation intent whose installation was interrupted.
           (let [intent (when (and (= op :recover) (:recorded result) (identical? target (:studio host)))
                          (get-in @(:state target) [:receipts (:command args)]))]
@@ -365,7 +394,7 @@
     (let [ticket (own/acquire! conn workflow (hasch/uuid [::workspace 1]) (own/active @conn workflow))
           state (atom initial)
           delivery (delivery/owner state)
-          desk {:ticket ticket :workflow workflow :conn conn :evaluation (atom {})}]
+          desk {:ticket ticket :workflow workflow :conn conn :notebook (atom {}) :evaluation (atom {})}]
       (try
         (reset! state (reduce fold (cond-> initial
                                      (= :desktop-studio (:id control))
@@ -378,6 +407,11 @@
             (serve (assoc desk :guide guide :control control :run run :owner owner :people people
                           :state state :delivery delivery
                           :dispatch! dispatch! :notify! notify!))
-            (finally (when-let [worker (:worker @(:evaluation desk))] @worker)
-                     (speaker/close! guide))))
+            (finally
+              (try
+                (when-let [worker (:worker @(:notebook desk))] @worker)
+                (finally
+                  (try
+                    (when-let [worker (:worker @(:evaluation desk))] @worker)
+                    (finally (speaker/close! guide))))))))
         (finally (delivery/close! delivery #(journal/release! desk)))))))

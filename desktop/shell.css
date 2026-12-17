@@ -355,3 +355,34 @@
 .collection-card .property-input strong {font-size:12px;opacity:.8;}
 .collection-card h2 { margin:0; }
 .collection .entity-form textarea { width:100%; box-sizing:border-box; background:transparent; color:inherit; padding:12px; border-radius:6px; border:1px solid var(--mono-border); }
+
+/* The source buffer also serves as the live Markdown surface. */
+.document-editor, .source-editor { display:block; min-width:0; }
+.source-editor { margin-top:12px; }
+.source-editor .cm-editor { color:inherit; background:transparent; min-height:12rem; }
+.source-editor .cm-editor.cm-focused { outline:0; }
+.source-editor .cm-scroller { overflow:auto; font:14px/1.65 monospace; }
+.source-editor .cm-gutters { color:var(--mono-text-secondary); background:transparent; border:0; }
+.source-editor .cm-cursor { border-left-color:currentColor; }
+.source-editor .cm-content { caret-color:currentColor; }
+.source-editor[data-language="inline"] .cm-scroller, .editable-prose { font:16px/1.75 system-ui,sans-serif; }
+.editable-prose { cursor:text; min-height:10rem; }
+.source-editor[data-language="inline"] .cm-line { padding:0; }
+.source-editor .md-h1 { font-size:1.7em; font-weight:650; }
+.source-editor .md-h2 { font-size:1.35em; font-weight:620; }
+.source-editor .md-h3,.source-editor .md-strong { font-weight:650; }
+.source-editor .md-em { font-style:italic; }
+.source-editor .md-strike { text-decoration:line-through; }
+.source-editor .md-marker { font-size:0; }
+.source-editor .md-inline { font: .9em monospace; background:var(--mono-bg-overlay); }
+.file-editor .autosave { display:flex; align-items:center; gap:5px; font-size:12px; }
+.file-editor .autosave input { width:auto; }
+.document-pane .file-editor { max-width: 850px; width:100%; margin-inline:auto; }
+.notebook { margin: 18px 0; padding:12px 0; border-top:1px solid var(--mono-border); }
+.notebook summary { padding:8px 0; cursor:pointer; color:var(--mono-text-secondary); }
+.notebook .cm-editor { min-height:4rem; }
+.execution-output { margin:6px 0; border-left:2px solid var(--mono-text-secondary); padding-left:12px; }
+.saved-cell { padding:6px 14px 10px; margin:12px 0; background:var(--mono-bg-overlay); border-radius:9px; }
+.saved-cell .cm-editor { min-height:0; }
+.notebook-page .editable-prose { min-height:1.5em; }
+.reading-view input[type=checkbox] { width:auto; margin-right:.5em; }

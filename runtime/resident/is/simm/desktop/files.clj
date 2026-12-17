@@ -8,6 +8,7 @@
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.properties :as properties])
   (:import [java.nio.charset StandardCharsets]))
 
@@ -127,7 +128,7 @@
 (defn- path! [path]
   ;; Require exact paths. Geschichte normalizes several aliases on input.
   (check (and (utf8? path) (<= (count path) 512)
-              (re-find #"(?i)\.(md|markdown)$" path)
+              (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup)$" path)
               (not (re-find #"[\\:\p{Cntrl}]" path))
               (every? #(and (not (str/blank? %)) (not (#{"." ".." ".git"} (str/lower-case %))))
                       (str/split path #"/" -1)))
@@ -149,6 +150,8 @@
     (cond-> {:wiki/content (str content)}
       (seq targets) (assoc :wiki/target targets))))
 
+(defn- markdown? [path] (boolean (re-find #"(?i)\.(md|markdown)$" path)))
+
 (defn backlinks [conn revision path]
   (let [snapshot (atom @conn)
         entries (repo/tree-at snapshot (parse-uuid revision))
@@ -157,7 +160,7 @@
         matches (set (d/q '[:find [?content ...] :in $ [?name ...]
                             :where [?e :wiki/target ?name] [?e :wiki/content ?content]]
                           @snapshot names))]
-    (into [] (comp (filter #(contains? matches (str (:content (val %))))) (map key) (take 100)) entries)))
+    (into [] (comp (filter #(contains? matches (str (:content (val %))))) (map key) (filter markdown?) (take 100)) entries)))
 
 (defn document [conn {:keys [path revision]}]
   (path! path)
@@ -165,9 +168,11 @@
         r (revision! snapshot revision)
         text (source snapshot path r)]
     (check text :missing)
-    (if-let [form (forms/project path text r (partial source snapshot))]
+    (if-let [form (when (markdown? path) (forms/project path text r (partial source snapshot)))]
       {:path path :revision r :text text :form form :links (if-let [body (:body form)] (links body) [])}
-      {:path path :revision r :text text :links (links text)})))
+      (let [units (notebook/units path text)]
+        (cond-> {:path path :revision r :text text :links (if (markdown? path) (links text) [])}
+          (seq units) (assoc :units (vec (take 24 units))))))))
 
 (defn- enrich [snapshot doc cmd]
   (let [{:keys [revision path form text]} doc
@@ -182,7 +187,7 @@
                 form)
         _ (when (and (or (:property cmd) (:equals cmd)) (not type?)) (check false :invalid))]
     (cond-> (assoc doc :incoming (properties/incoming @snapshot entries path))
-      (nil? form) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
+      (and (nil? form) (markdown? path)) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
       shape (assoc :form shape)
       type? (assoc :table (properties/table @snapshot entries shape cmd))
       (some #(= "ref" (:type %)) (:fields shape))
@@ -211,6 +216,7 @@
                                 targets (link-targets (:links doc))]
                             (cond-> (assoc (merge (history snapshot) tree)
                                            :document doc :backlinks (backlinks snapshot (:revision tree) path))
+                              focused (assoc :completions (mapv :path (take 100 (:files tree))))
                               focused (update :files #(filterv (comp targets :path) %))))
                      :else (merge (history snapshot) tree))]
         (assoc result :head current)))))
@@ -270,11 +276,12 @@
 
 (defn save! [conn actor {:keys [path text basis] :as cmd}]
   (path! path)
-  (check (not (re-find #"^(Entities|Collections)/" path)) :invalid)
+  (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
   (commit-source!
    conn actor cmd
    (fn [snapshot]
-     (let [form (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r)))]
+     (let [form (when (markdown? path)
+                  (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
        (fn [content]
-         (into [(link-row content (if form (or (:body form) "") text))]
+         (into [(link-row content (cond form (or (:body form) "") (markdown? path) text :else ""))]
                (properties/facts content form)))))))

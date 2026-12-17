@@ -62,6 +62,7 @@
 (defn init! []
   (let [world (sp/world)
         state (atom {})
+        timers (atom {})
         projection (sp/signal world {})
         visible (volatile! nil)
         link (atom nil)
@@ -74,6 +75,8 @@
                    (when-let [cmd (get-in @state [:enquiries :waiting])]
                      (save! js/sessionStorage (str "simmis.team." actor)
                             (session/interrupted cmd))))
+                 (doseq [timer (vals @timers)] (js/clearTimeout timer))
+                 (reset! timers {})
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
                  (reset! state {}))
@@ -221,6 +224,23 @@
                             (.replaceState js/history nil "" (layout/href (:layout @state)))))]
       (add-watch state ::project
                  (fn [_ _ old next]
+                   ;; React to eligibility changes as well as keystrokes. A
+                   ;; previous write can finish while this pane is still dirty.
+                   (doseq [pane (distinct (concat (keys @timers) (layout/showing (:layout next))))]
+                     (let [eligible (fn [s]
+                                      (let [{:keys [id text]} (get-in s [:enquiries :editors pane :draft])]
+                                        (when (and id (not (get-in s [:enquiries :issue])))
+                                          (session/autosave-command s pane id text))))
+                           cmd (eligible next)]
+                       (when (not= cmd (eligible old))
+                         (js/clearTimeout (get @timers pane))
+                         (swap! timers dissoc pane)
+                         (when cmd
+                           (swap! timers assoc pane
+                                  (js/setTimeout
+                                   (fn []
+                                     (swap! timers dissoc pane)
+                                     (when (= cmd (eligible @state)) (act! cmd pane))) 1700))))))
                    (when (and (= :online (:status next))
                               (or (and (nil? (get-in old [:enquiries :directory]))
                                        (seq (layout/showing (:layout next))))
@@ -254,6 +274,7 @@
                          (.removeEventListener js/window "pagehide" dispose!)
                          (.removeEventListener js/window "popstate" popstate)
                          ((:stop! transport))
+                         (doseq [timer (vals @timers)] (js/clearTimeout timer))
                          (remove-watch state ::project)
                          (render/unmount! mount)
                          (sp/release! root)

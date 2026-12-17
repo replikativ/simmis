@@ -95,7 +95,7 @@
      (files/with-store root "studio"
        (fn [c]
          (doseq [path ["/a.md" "." "../a.md" "a//b.md" "a/./b.md" ".git/info/a.md"
-                       "a\\b.md" "C:/a.md" "a.clj" "a\nb.md" (str (apply str (repeat 510 "a")) ".md")]]
+                       "a\\b.md" "C:/a.md" "a.exe" "a\nb.md" (str (apply str (repeat 510 "a")) ".md")]]
            (is (= :invalid (result #(files/save! c "owner" (edit "empty" path "")))))
            (is (= :invalid (result #(files/document c {:path path})))))
          (is (= :limit (result #(files/save! c "owner" (edit "empty" "large.md" (apply str (repeat 11000 "日")))))))
@@ -140,3 +140,15 @@
            (is (= [] (:files (files/browse c {:path "Docs/Welcome.md" :focused true}))))
            (is (= #{:revision :head :next :files} (set (keys (files/browse c {:folder "/"})))))
            (is (= [] (files/backlinks c removed "Home.md")))))))))
+
+(deftest code-files-do-not-participate-in-wiki-indexing
+  (rehearsal
+   (fn [root]
+     (files/with-store root "studio"
+       (fn [c]
+         (let [save #(files/save! c "owner" (edit (files/head c) % "[[Note]]"))]
+           (save "a.clj")
+           (save "a.md")
+           (save "a.txt")
+           (is (= ["a.md"] (files/backlinks c (files/head c) "Note.md")))
+           (is (= :invalid (result #(save "Schema/managed.edn"))))))))))
