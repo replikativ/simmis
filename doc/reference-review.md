@@ -104,3 +104,13 @@ These are acceptance obligations, not completed features.
 | [History tests](../test/is/simm/uis/chat_history_test.cljs), [render contract](../test/is/simm/uis/chat_render_contract_test.clj), [proposals](../test/is/simm/uis/chat_proposal_test.clj) | **Keep** passive viewing, scoped parent previews and stale-diff protection. **Change** full-history reconstruction to bounded authorized reads. Exercise C history with mixed visibility. |
 | [Report navigation](../test/is/simm/uis/memory_report_navigation_test.cljs), [editing](../test/is/simm/uis/web/desktop/memory_actions_test.cljs), [draft protection](../test/is/simm/uis/web/desktop/memory_edit_owners_test.cljc) | **Keep** request ownership across moves and dirty edits in multiple representations. **Change** room-local conflict checks to canonical document checks across authorized paths. Exercise D navigate and edit. |
 | T3 at `a5b1bffa`, `apps/web/src/hooks/useRightPanelSheetLayout.ts`, `packages/client-runtime/src/work-log/scrollAnchor.ts` and `docs/user/composer.md` | **Change** window-based fitting to pane-based fitting. Test anchor stability on prepend and expansion. **Later** optional previews, queueing and steering. |
+
+### First pane ownership check · 5fea75f
+
+[Session tests](../desktop/test/is/simm/desktop/session_test.clj) cover refused
+close, moves, roster removal, text changes, a reused pane slot and an old
+command reply. The release build and isolated desktop rehearsal passed before
+and after restart. The browser exercises duplicate drafts and moves. The late
+reply and partial roster loss are simulated in the pure tests. Shared document
+conflicts, pending payload removal on partial withdrawal and accessible context
+placement remain open.
