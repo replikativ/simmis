@@ -268,7 +268,14 @@ async function team(context, page, button, restored) {
     await page.getByText(privateNote,{exact:true}).waitFor();
   }
   const [studio] = mcp([['workspace',{room:'studio'}]],true);
-  assert.equal(studio.chat.length,1);
+  assert.equal(studio.chat.length,restored ? 4 : 1);
+  if (restored) {
+    const [,citation,question,answer] = studio.chat;
+    assert.match(citation.text,/^simmis:memory\//);
+    assert.equal(question.text,'@guide research callback delays');
+    assert.equal(answer.reply,question.id);
+    assert.equal(answer.author,'Guide · local');
+  }
   assert.equal(studio.chat[0].text,privateNote);
   const [roster, refused, teamView] = mcp([['rooms',{}],['workspace',{room:'studio'}],['workspace',{}]]);
   assert.deepEqual(roster.rooms,['team']);

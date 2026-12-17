@@ -97,6 +97,10 @@ jobs:
     steps:
       - checkout
       - run: *install-runtime-cli
+      - run:
+          name: Check room source, access paths, Guide replay and Memory commits
+          command: cd runtime && clojure -M:test -m is.simm.desktop.suite
+          no_output_timeout: 15m
       - browser-tools/install_chrome
       - node/install:
           node-version: '22'
