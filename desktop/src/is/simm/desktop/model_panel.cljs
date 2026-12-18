@@ -12,14 +12,19 @@
 
 (defn submit! [dispatch! [_ cmd :as event]]
   (when (or (:direct cmd) (nil? (:route cmd)) (= "rehearsal" (:route cmd))
-            (js/confirm (str "Send this message and role instructions to " (route-label (:route cmd)) " for one dispatch?"
+            (js/confirm (str "Send this message and role instructions to " (route-label (:route cmd)) " for one model call charged to the room budget?"
                              (when (:continue-from cmd) (str "\nInclude up to eight previous exchanges ending at Run " (:continue-from cmd)))
                              (when (:citation cmd) (str "\nInclude the contents of " (:citation cmd))))))
     (dispatch! event)))
 
-(defn- summary [{:keys [status handle model dispatches settled? silent? usage usage-incomplete?]}]
+(defn usd
+  "A microdollar amount as dollars for display."
+  [microdollars]
+  (str "$" (.toFixed (/ (or microdollars 0) 1000000) 4)))
+
+(defn- summary [{:keys [status handle model charged settled? silent? usage usage-incomplete?]}]
   (str handle " · " model " · " (name status)
-       (when (some? dispatches) (str " · " dispatches " dispatch"))
+       (when (some? charged) (str " · " (usd charged) " charged"))
        (when silent? " · chose silence")
        (when settled? " · wallet closed")
        (when-let [{:keys [input output cache-read]} (:tokens usage)]
@@ -28,7 +33,7 @@
        (when usage-incomplete? " · usage unknown")))
 
 (defn invitation [{:keys [workspace pane waiting]} dispatch! message ids]
-  (let [{:keys [routes remaining blocked? runs]} (:models workspace)
+  (let [{:keys [routes microdollars blocked? runs]} (:models workspace)
         choices (for [{:keys [handle id active]} (:agents workspace)
                       :when (and active (some #{id} ids)) route routes]
                   [handle id route])]
@@ -38,7 +43,7 @@
           (el/element :small {} "Live replies are off. Rehearsal uses a scripted response."))
         (mapv (fn [[handle id route]]
                 (el/button {:key (str id route) :class "thread-action"
-                           :disabled (boolean (or waiting blocked? (running? (first runs)) (zero? remaining)))
+                           :disabled (boolean (or waiting blocked? (running? (first runs)) (not (pos? microdollars))))
                            :on-click #(submit! dispatch! [:act {:op :ask-model :agent id :message message
                                                                :room (layout/room pane) :route route}])}
                  (if (= route "rehearsal") (str "Rehearse with " handle)
@@ -89,7 +94,7 @@
                     (str handle " · " (route-label route)))) choices))))))
 
 (defn controls [{:keys [workspace pane waiting] :as state} dispatch! draft]
-  (let [{:keys [routes remaining runs blocked?]} (:models workspace)
+  (let [{:keys [routes microdollars runs blocked?]} (:models workspace)
         latest (first runs)
         active? (running? latest)
         previous (filter #(and (= (:agent draft) (:agent %)) (:published? %)) runs)
@@ -129,7 +134,7 @@
                 (mapv (fn [uri]
                         (el/element :option {:key uri :value uri :selected (= uri (:citation draft))}
                           (str "Read · " (last (str/split uri #"/"))))) refs)))
-            (when (:route draft) (el/element :small {} (str remaining " dispatches available")))))
+            (when (:route draft) (el/element :small {} (str (usd microdollars) " room budget left")))))
         (when blocked? (el/p {:role "alert"} "Run interrupted. Restart Studio to reconcile before another request."))
         (when latest
           (el/div {:class "file-toolbar" :role "status"}
@@ -165,7 +170,7 @@
                                 (when (seq (:history entry)) (str " · " (str/join ", " (:history entry)))))))
                 (when usage
                   (el/p {} (str (if (:priced? usage)
-                                  (str (:microdollars usage) " µUSD at registry rates")
+                                  (str (:microdollars usage) " µUSD at provider rates")
                                   "Price unavailable")
                                 (when-let [n (:notional-microdollars usage)]
                                   (str " · " n " µUSD notional")))))))

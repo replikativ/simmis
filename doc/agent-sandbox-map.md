@@ -315,18 +315,15 @@ money is transferred, never copied.
   Loop detection, cancellation and context compaction stay separate as well.
 
 The [desktop allowance](../runtime/resident/is/simm/desktop/allowance.clj)
-still issues ten dispatches per room and one per Run, plus up to USD 1 in
-funded mode. It cannot be removed alone. In Dvergr 0.2.397 a Run receives a
-model-call scope, and with it reservation before egress, only when its
-allocation carries the dispatch unit. A Run funded only in microdollars is
-charged after each call, capped at its remaining balance, and so can exceed
-its budget by one call. Subscription list prices are reported but never
-charged. Both need a Dvergr change before the dispatch cap goes. Drawing
-on demand from a chain of wallets, and returning the remainder to each
-source, needs a second Dvergr change. Today `allocate-run!` grants once,
-from the parent Run or the room root, and refunds to that one source.
+now funds rooms in microdollars only, USD 10 by default, and gives each Run
+at most USD 1 of the room budget under Dvergr's money-governed, list-price
+policy ([dvergr#487](https://github.com/replikativ/dvergr/pull/487)). A Run
+reserves each call's cost bound before egress, and calls are not counted.
+Agent wallets and drawing on demand from a chain of wallets, returning the
+remainder to each source, need a second Dvergr change. Until then a Run's
+split is fixed when it starts.
 
-Before replacing the cap, test concurrent reservations, interrupted
+Before agents draw on demand, test concurrent reservations, interrupted
 settlement, exhaustion and top-up, room fallback, nested draw chains,
 retries, cancellation,
 a subscription Run and a priced Run exceeding ten calls. Before granting

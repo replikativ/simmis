@@ -90,7 +90,7 @@
                      (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text)))
         run-busy? (or (get-in workspace [:models :blocked?])
                       (models/running? (first (get-in workspace [:models :runs])))
-                      (not (pos? (get-in workspace [:models :remaining] 0))))
+                      (not (pos? (get-in workspace [:models :microdollars] 0))))
         disabled? (or (and direct? run-busy?) (and model? (or replying run-busy?
                                       (not (some #(and (:active %) (= (:id %) (:agent draft))) agents))
                                       (not (some #{(:route draft)} (get-in workspace [:models :routes])))))
@@ -177,9 +177,9 @@
             (el/element :small {:style {:color "var(--mono-text-secondary)"}}
               (cond
                 paused? "Guide is paused. Remove @guide to post to the room."
-                (and direct? run-busy?) "Room busy or out of dispatches"
+                (and direct? run-busy?) "Room busy or out of budget"
                 direct? (str (models/route-label (:route addressed)) " · "
-                             (get-in workspace [:models :remaining]) " dispatches left")
+                             (models/usd (get-in workspace [:models :microdollars])) " budget left")
                 (and addressed (:route addressed)) "Assigned model unavailable · Room post only"
                 (and addressed (not (:models workspace))) "No model is enabled in this room."
                 (and addressed (some #(not= "rehearsal" %) routes)) "Choose a direct reply model in Room context"
@@ -487,12 +487,10 @@
         options (fn [choices current]
                   (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))]
     (el/div {:class "memory-links"}
-      (when-let [remaining (get-in workspace [:models :remaining])]
+      (when-let [left (get-in workspace [:models :microdollars])]
         (el/details {:class "room-allowance"}
-          (el/summary {} (str "Room budget · " remaining (if (= 1 remaining) " call" " calls") " left"
-                              (when-let [usd (get-in workspace [:models :microdollars])]
-                                (str " · $" (.toFixed (/ usd 1000000) 4)))))
-          (el/p {} "All agents share this allowance. Each request can use one model call. Local rehearsal also uses a call.")
+          (el/summary {} (str "Room budget · " (models/usd left) " left"))
+          (el/p {} "All agents share this budget. Each request reserves its largest possible cost before it is sent and returns what it did not use. Subscription models are charged at their list price. Local rehearsal is free.")
           (el/p {} "Direct replies include up to eight prior exchanges. Older messages stay in chat.")))
       (mapv (fn [{:keys [handle id name active policy persona route instructions template proposals preferred]}]
               (el/div {:key id :class "assignment"}

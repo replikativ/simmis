@@ -693,7 +693,7 @@ async function studioRun(page, restored) {
   if (!restored) {
     const view = call('workspace',{});
     const agent = view.agents.find(a=>a.handle==='@mira').id;
-    assert.equal(view.models.remaining,10);
+    assert.equal(view.models.microdollars,10000000);
     assert.deepEqual(view.models.routes,['rehearsal']);
     assert.equal(view.agents.find(a=>a.id===agent).policy,'contextual');
     await page.getByRole('link',{name:'Research studio',exact:true}).click();
@@ -723,17 +723,17 @@ async function studioRun(page, restored) {
     await page.getByLabel('Team message').fill('Compare these fictional hypotheses '+citation);
     await page.getByLabel('File access',{exact:true}).selectOption(citation);
     await page.getByRole('button',{name:'Run model',exact:true}).click();
-    await page.getByText(/Local rehearsal. One dispatch was admitted. No prompt left/).first().waitFor();
+    await page.getByText(/Local rehearsal. Nothing was charged. No prompt left/).first().waitFor();
     await page.getByText(/completed.*wallet closed/).first().waitFor();
   }
   const {models} = call('workspace',{});
-  assert.equal(models.remaining,9);
+  assert.equal(models.microdollars,10000000);
   assert.equal(models.runs.length,1);
   const receipt=call('model-run',{run:models.runs[0].run}).run;
   assert.ok(receipt.source.path);
   assert.equal(receipt.status,'completed');
   assert.equal(receipt['settled?'],true);
-  assert.equal(receipt.dispatches,1);
+  assert.equal(receipt.charged,0);
   assert.equal(receipt['published?'],true);
   console.log('Studio Run, settled wallet and MCP history passed');
 }
@@ -771,7 +771,7 @@ async function assistants(page, restored) {
     await input.fill('@var review my meeting notes');
     await page.getByRole('button',{name:'Send to Vár'}).waitFor();
     await input.press('Enter');
-    await page.locator('.conversation-scroll').getByText(/Local rehearsal. One dispatch/).nth(1).waitFor();
+    await page.locator('.conversation-scroll').getByText(/Local rehearsal. Nothing was charged/).nth(1).waitFor();
     await page.getByText(/completed.*wallet closed/).first().waitFor();
     await input.fill('Please @typo check');
     await input.press('Enter');
@@ -787,7 +787,7 @@ async function assistants(page, restored) {
   const workspace = (r,admin) => mcp([['workspace',{room:r.id}]],admin)[0];
   assert.equal(workspace(mine,true).chat.length,6);
   assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').route,'rehearsal');
-  assert.equal(workspace(mine,true).models.remaining,8);
+  assert.equal(workspace(mine,true).models.microdollars,10000000);
   const theirs = workspace(peer,false);
   assert.equal(theirs.chat.length,0);
   assert.equal(theirs.agents.filter(a=>a.handle==='@var').length,1);

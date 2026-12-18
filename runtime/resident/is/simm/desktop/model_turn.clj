@@ -7,6 +7,7 @@
             [dvergr.discourse :as d]
             [dvergr.discourse.enrichment :as enrichment]
             [dvergr.model.chat :as model]
+            [dvergr.model.registry :as registry]
             [dvergr.resource :as r]
             [dvergr.resource.dispatch :as dispatch]
             [dvergr.resource.lifecycle :as lifecycle]
@@ -37,11 +38,9 @@
 
 (defn open! [control]
   (when (or *personal?* (= :desktop-studio (:id control)))
-    {:funded? (allowance/provision! control)
-     :preferences *preferences*
+    (allowance/provision! control)
+    {:preferences *preferences*
      :routes (into (cond-> ["rehearsal"] *live?* (conj "luna")) *extra-models*) :listeners (atom {}) :active (atom nil) :blocked? (atom false)}))
-
-(defn- remaining [control] (long (get (r/balance control) r/model-dispatches 0)))
 
 (defn fold [s {:keys [op run command result position] :as row}]
   (let [s (assoc s :position position)]
@@ -62,7 +61,7 @@
   (when-let [turn (get-in @state [:turns id])]
     (let [{:keys [run preview]} @(:active models)]
       (cond-> (select-keys turn [:run :command :agent :handle :route :model :status :started :ended
-                                 :allocation :usage :usage-incomplete? :dispatches :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :source :citation :proposal])
+                                 :allocation :usage :usage-incomplete? :charged :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :source :citation :proposal])
         (and (= run id) (not (enrichment/silent-reply? preview))) (assoc :preview preview)
         (:proposal turn) (assoc :review (:execution (notebook/lookup host (:actor turn) id)))
         (:published? turn) (assoc :message (:response turn))))))
@@ -70,8 +69,8 @@
 (defn view [{:keys [models state control] :as host}]
   (when models
     {:routes (:routes models)
-     :microdollars (when (:funded? models) (long (get (r/balance control) r/microdollars 0)))
-     :blocked? @(:blocked? models) :remaining (remaining control)
+     :microdollars (long (allowance/balance control))
+     :blocked? @(:blocked? models)
      :runs (mapv #(receipt host %) (take 12 (:run-order @state)))}))
 
 (defn- ensure-post! [room msg]
@@ -121,8 +120,10 @@
                 (cond-> {:model model :max-tokens context/output-limit :prompt-cache-key (str "simmis-" run)
                          :cancel? stopped? :on-text emit!}
                   proposals (assoc :tools [context/proposal-tool])
-                  (= route "luna") (assoc :provider :codex-subscription :effort "low")))
-    (let [chunks ["Local rehearsal. " "One dispatch was admitted. " "No prompt left this machine."]]
+                  (= route "luna") (assoc :provider :codex-subscription :effort "low")
+                  ;; One CLI call per model step: Dvergr keeps the loop and can bound its cost.
+                  (= :claude-code (:provider (registry/get-model model))) (assoc :execution-mode :text)))
+    (let [chunks ["Local rehearsal. " "Nothing was charged. " "No prompt left this machine."]]
       (dispatch/admit-model-dispatch!)
       (doseq [chunk chunks :while (not (stopped?))]
         (emit! chunk)
@@ -171,7 +172,7 @@
         outcome (volatile! {:status :failed :usage-incomplete? true})]
     (run/start! control endpoint trigger nil {:id id})
     (try
-      (r/allocate-run! control id nil (:allocation turn))
+      (r/allocate-run! control id nil (:allocation turn) allowance/policy)
       (let [scope (r/model-scope control id)]
         (check scope :denied)
         (let [exchange (fn []
@@ -181,16 +182,16 @@
                            (when-not (stopped?)
                              (let [payer (r/spend-wallet control id)
                                    call #(answer turn (exchange! (assoc turn :messages (context/messages host turn)) stopped? emit!))]
-                               (check (= (contains? (:allocation turn) r/microdollars) (some? payer)) :denied)
-                               (if payer
-                                 (r/call-with-spend-scope (r/spending payer [::exchange id]) call)
-                                 (call))))))]
+                               (check payer :denied)
+                               (r/call-with-spend-scope (r/spending payer [::exchange id]) call)))))]
           (try
             (when-let [result (participant/dispatch! control state models endpoint stopped? exchange)]
               (vreset! outcome result))
             (finally
               (dispatch/reconcile-dispatch-owner! owner control wallet)
-              (vswap! outcome assoc :dispatches (- 1 (long (get (r/run-balance control id) r/model-dispatches 0))))))))
+              (vswap! outcome assoc :charged
+                      (long (- (get (:allocation turn) r/microdollars 0M)
+                               (get (r/run-balance control id) r/microdollars 0M))))))))
       (finally
         ;; Serialize the last possible stop with the native terminal decision.
         (locking state
@@ -263,7 +264,7 @@
                [:agent :handle :assignment-version :model :context :history :trimmed? :source]))
 
 (defn command! [{:keys [state models control notify!] :as host} actor
-                {:keys [op command route run message] :as cmd}]
+                {:keys [op command run message] :as cmd}]
   (check models :denied)
   (let [request (assoc cmd :actor actor)
         active @(:active models)
@@ -277,11 +278,10 @@
         (do
           (check (and (nil? active) (nil? (:endpoint @(:notebook host)))) :busy)
           (check (not @(:blocked? models)) :busy)
-          (check (pos? (remaining control)) :limit)
           (let [plan (request-context host request)
                 id (random-uuid)
-                allocation (allowance/split control (and (:funded? models) (not= route "rehearsal")))
-                _ (check (every? pos? (vals allocation)) :limit)
+                allocation (allowance/split control)
+                _ (check allocation :limit)
                 row (assoc plan :run (str id) :allocation allocation :intent request
                            :trigger (or message (str (hasch/uuid [::request id])))
                            :response (str (hasch/uuid [::response id]))

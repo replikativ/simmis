@@ -186,8 +186,10 @@ Dvergr resolves providers from its model registry. Only adapters returning
 a completed response ID and end-turn status can publish. There is no
 automatic failover. The MCP or Clojure call itself authorizes egress. The provider sees
 the selected role instruction, message and explicitly selected context.
-It receives a fresh Run-scoped cache key. The native gateway manages its own authentication. No CLI or
-external coding harness is launched.
+It receives a fresh Run-scoped cache key. The native gateway manages its own authentication.
+A Claude Code model such as `claude-code-haiku@low` runs one CLI call in
+explicit text mode per model step, with its output capped. The CLI's own
+agent loop and tools are never used.
 
 ### Headless example
 
@@ -229,23 +231,28 @@ Run ID. To authorize the pinned read add `citation` with a complete
 Use `simmis_ask-model` with those fields, then `simmis_model-run` with
 `room` and `run`. To cancel send `simmis_stop-model` with the same room and
 Run UUID and a fresh command UUID. `simmis_workspace` returns enabled routes,
-remaining dispatches and up to twelve recent Runs under `models`. Each
+the room budget in microdollars and up to twelve recent Runs under `models`. Each
 published request and answer also points back to its Run.
 
 ### Accounting and failure contract
 
-1. The supervisor issues ten dispatches each to Studio and the reviewer’s
-   private assistants room, once per profile and room. It admits one model Run at a time. Room code and clients cannot
-   mint credits or pass a payer. The synthetic intake ledger stays separate.
+1. The supervisor gives Studio and the reviewer’s private assistants room
+   a budget in microdollars, USD 10 by default, once per profile and room.
+   It admits one model Run at a time. Room code and clients cannot mint
+   credits or pass a payer. The synthetic intake ledger stays separate.
 2. A durable intent pins the actor, assignment endpoint, persona, model,
    request, response and Run IDs. The worker publishes one request, starts a
-   native Dvergr Run on it and transfers one dispatch into the Run wallet.
+   native Dvergr Run on it and transfers at most USD 1 of the room budget
+   into the Run wallet. An empty room refuses the request with `:limit`.
 3. The Spindel task performs cancellable, stall-bounded host work outside
-   the room lock. A failed or cancelled admitted call can consume its
-   dispatch. A second provider attempt cannot draw from the room balance.
-   Dispatches bound request count. They provide no dollar or token ceiling.
-   Provider usage is reported only when final, with notional costs labeled
-   separately. Unknown usage never establishes a zero bill.
+   the room lock. The Run is money-governed with list-price charging
+   (`allowance/policy`). Before each provider call Dvergr reserves a bound of
+   its cost from the Run wallet, and refuses the call before egress when the
+   wallet cannot cover it. The answer settles at its reported usage. Calls
+   are not counted. A subscription call costs its list price. An ambiguous
+   outcome keeps its whole reservation. Unknown usage never establishes a
+   zero bill. Local rehearsal charges nothing. The receipt reports what the
+   Run was `:charged`, and the unused balance returns to the room.
 4. Stop records intent. A Run stays stopping while work joins. Only after
    physical join can the worker reconcile debits, finish the native Run
    and await wallet closure. A completed answer requires explicit final
@@ -396,15 +403,14 @@ Only the supervisor configures additional grants. For example,
 
 ```sh
 export SIMMIS_ROOM_GRANTS='{:studio [{:id :initial :microdollars 3000000}
-                                    {:id #uuid "639cb298-015a-4b23-a27b-c43b856b6f83" :dispatches 20}]}'
+                                    {:id #uuid "639cb298-015a-4b23-a27b-c43b856b6f83" :microdollars 2000000}]}'
 ```
 
 Use `:personal` for the reviewer's private room. Reopening with the same
-grant IDs is idempotent. Use a new UUID for each subsequent top-up.
-The initial monetary grant permanently switches that room to funded
-provider calls. Each gets at most 1,000,000 microdollars from the current
-balance. Dvergr owns provider reservation and settlement. Local rehearsal
-only needs a dispatch. The default demo uses dispatch limits alone.
+grant IDs is idempotent. Use a new UUID for each subsequent top-up. A room
+opened with configured grants never receives the USD 10 default, even when
+later opened without them. Dvergr owns provider reservation and
+settlement.
 
 ### Next boundary
 
