@@ -291,6 +291,53 @@ rules, because a reset discards unsaved atoms and definitions. The alpha did
 not fork interpreters at all, so experimental definitions leaked into the
 agent's only session immediately.
 
+### Runs and workspaces
+
+Agreed on 2026-12-18. Every execution by an agent is a Dvergr Run. Three
+levels share one fork-and-settle shape:
+
+```text
+room world ──fork──► workspace (held by an agent) ──fork──► Run world
+           ◄─adopt─  settles by review (proposal)   ◄──────  settles at Run end
+```
+
+| Concept | What it is | Settles into its parent by |
+|---|---|---|
+| Room | Shared history, root world, attached Memories, root wallet. | — |
+| Assignment | An actor's identity and policy in a room: template, rights ceiling, model, optional wallet. Not a process. | — |
+| Workspace | A fork of the room world held by the assignment, one of several. It holds the agent's interpreter (its REPL session) and branched Memories. A proposal reviews a cut of it. | Review, then adoption: a real merge. The room's interpreters reset afterwards. |
+| Run | One bounded execution by the assignment, for an initiator, caused by a trigger, in exactly one workspace. It owns the wallet's draw chain, deadline, operation table, receipts and checkpoint. | Success fast-forwards the workspace to the Run world, interpreter included. Failure and cancellation discard the Run world. Budget exhaustion waits and resumes from the checkpoint. |
+| Step | A model round, tool call or evaluation inside a Run. | — |
+
+- A Run is a transaction on its workspace. A failed Run leaves no partial
+  definitions or Memory writes behind. Successful Runs carry the REPL
+  session forward.
+- Interpreter heaps never merge. They move only by fast-forward, which
+  Dvergr provides as a compare-and-swap that refuses when the workspace has
+  moved (`sandbox.interpreters/replace!`; a store merge based on the
+  workspace head is a fast-forward). Spindel's own reactive state in the
+  Run world does not settle. One Run is active per workspace, so the
+  fast-forward holds. Concurrency comes from holding several workspaces.
+- An operation table is installed on the Run's own world and never
+  inherited. A fork or a later Run derives a fresh table from the same
+  policy (`room.capabilities/operations`). Nothing is installed on the room
+  world. `room/perform` resolves the world at call time and refuses where no
+  table is installed.
+- An actor's first Run opens a default workspace.
+- An operator's code in an agent's session is a Run of the assignment's
+  actor with the operator as initiator. Its authority is owner ∩ operator.
+  Inspecting a session stays read-only.
+- A person's scratch evaluations stay outside the Run model for now. Later
+  they become the person's own workspace.
+
+| Today | Becomes |
+|---|---|
+| Model turn: a hand-built Run with one exchange in the room world | An `:llm` hire in a workspace, with Dvergr's tool loop. Budget exhaustion is `:waiting`. |
+| Operator evaluation in an agent session: no Run, room world | A Run of the assignment in its workspace. |
+| Draft edit: a fork per draft, no Run | A Run in a workspace. |
+| Simulations: room forks, no Run | Dvergr experiments. |
+| Room programs: dedicated worlds with grant tables | Runs wherever they spend or have external effects. |
+
 ## Funding
 
 Budgets bound agents. Turns and tool calls are not counted, which matches
