@@ -482,38 +482,55 @@
 (defn- assignment-controls [{:keys [workspace pane waiting]} dispatch!]
   (let [base {:room (layout/room pane) :basis (:agent-version workspace)}
         manage? (:manage-agents? workspace)
-        policies [["contextual" "Suggest when relevant"] ["mention" "Local script · mention"]
-                  ["always" "Local script · every post"] ["manual" "Local script · /ask"]]
+        policies [["contextual" "Contextual"] ["mention" "Local · mention"]
+                  ["always" "Local · every post"] ["manual" "Local · /ask"]]
         options (fn [choices current]
                   (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))]
     (el/div {:class "memory-links"}
       (when-let [remaining (get-in workspace [:models :remaining])]
-        (el/element :small {} (str remaining " model dispatches left"
-                                   (when-let [usd (get-in workspace [:models :microdollars])]
-                                     (str " · $" (.toFixed (/ usd 1000000) 4) " available"))
-                                   " · Direct requests share up to 8 prior exchanges")))
+        (el/details {:class "room-allowance"}
+          (el/summary {} (str "Room budget · " remaining (if (= 1 remaining) " call" " calls") " left"
+                              (when-let [usd (get-in workspace [:models :microdollars])]
+                                (str " · $" (.toFixed (/ usd 1000000) 4)))))
+          (el/p {} "All agents share this allowance. Each request can use one model call. Local rehearsal also uses a call.")
+          (el/p {} "Direct replies include up to eight prior exchanges. Older messages stay in chat.")))
       (mapv (fn [{:keys [handle id name active policy persona route instructions template proposals preferred]}]
-              (el/div {:key handle :class "participant-row"}
-                (el/span {} (str name " · " handle " · " persona))
+              (el/div {:key id :class "assignment"}
+                (el/div {:class "assignment-name"} (el/strong {} name) (el/span {} (str handle " · " persona)))
                 (when (and manage? active (= policy "contextual") (:models workspace))
                   (let [routes (get-in workspace [:models :routes])
                         value (or route "off")]
+                    (el/element :label {:class "assignment-setting"}
+                      (el/span {} "Direct replies")
+                      (el/element :select
+                        {:key (str "model-" id "-" value)
+                         :aria-label (str "Direct reply model for " handle) :disabled (boolean waiting)
+                         :on-change (fn [e]
+                                      (let [choice (.. e -target -value)]
+                                        (set! (.. e -target -value) value)
+                                        (when (or (#{"off" "rehearsal"} choice)
+                                                  (js/confirm (str "Send new direct requests to " handle " through "
+                                                                   (models/route-label choice)
+                                                                   " without asking each time? Starts fresh and shares up to eight previous direct exchanges per request.")))
+                                          (dispatch! [:act (assoc base :op :set-agent :agent id
+                                                                 :policy policy :route choice)]))))}
+                        (options (into (cond-> [["off" "Suggest only"]]
+                                         (and route (not (some #{route} routes)))
+                                         (conj [route "Model unavailable"]))
+                                       (mapv #(vector % (str (models/route-label %) (when (= % preferred) " · preferred"))) routes)) value)))))
+                (if manage?
+                  (el/element :label {:class "assignment-setting"}
+                    (el/span {} "Participation")
                     (el/element :select
-                      {:key (str "model-" id "-" value)
-                       :aria-label (str "Direct reply model for " handle) :disabled (boolean waiting)
+                      {:key (str id "-" (:agent-version workspace))
+                       :aria-label (str "Response policy for " handle) :disabled (boolean waiting)
                        :on-change (fn [e]
                                     (let [choice (.. e -target -value)]
-                                      (set! (.. e -target -value) value)
-                                      (when (or (#{"off" "rehearsal"} choice)
-                                                (js/confirm (str "Send new direct requests to " handle " through "
-                                                                 (models/route-label choice)
-                                                                 " without asking each time? Starts fresh and shares up to eight previous direct exchanges per request.")))
-                                        (dispatch! [:act (assoc base :op :set-agent :agent id
-                                                               :policy policy :route choice)]))))}
-                      (options (into (cond-> [["off" "Suggest only"]]
-                                       (and route (not (some #{route} routes)))
-                                       (conj [route "Model unavailable"]))
-                                     (mapv #(vector % (str "Direct · " (models/route-label %) (when (= % preferred) " · template default"))) routes)) value))))
+                                      (set! (.. e -target -value) (if active policy "pause"))
+                                      (when (or (not= "remove" choice) (js/confirm (str "Remove " handle " from this room?")))
+                                        (dispatch! [:act (assoc base :op :set-agent :agent id :policy choice)]))))}
+                      (options (into policies [["pause" "Paused"] ["remove" "Remove…"]]) (if active policy "pause"))))
+                  (el/span {} (if active (get (into {} policies) policy) "Paused")))
                 (when (and manage? template active (:models workspace))
                   (el/details {:key (str id "-instructions-" (:agent-version workspace))}
                     (el/summary {} "Instructions")
@@ -532,18 +549,7 @@
                         (el/input {:type "checkbox" :name "proposals"
                                    :ref (fn [^js node] (when node (set! (.-defaultChecked node) (boolean proposals))))})
                         "Allow SCI proposals for review")
-                      (el/button {:type "submit" :disabled (boolean waiting)} "Save and start fresh"))))
-                (if manage?
-                  (el/element :select
-                    {:key (str id "-" (:agent-version workspace))
-                     :aria-label (str "Response policy for " handle) :disabled (boolean waiting)
-                     :on-change (fn [e]
-                                  (let [choice (.. e -target -value)]
-                                    (set! (.. e -target -value) (if active policy "pause"))
-                                    (when (or (not= "remove" choice) (js/confirm (str "Remove " handle " from this room?")))
-                                      (dispatch! [:act (assoc base :op :set-agent :agent id :policy choice)]))))}
-                    (options (into policies [["pause" "Paused"] ["remove" "Remove…"]]) (if active policy "pause")))
-                  (el/span {} (if active (get (into {} policies) policy) "Paused")))))
+                      (el/button {:type "submit" :disabled (boolean waiting)} "Save and start fresh"))))))
             (filterv :id (:agents workspace)))
       (when manage?
         (el/details {:class "room-source"}
@@ -562,7 +568,8 @@
               (options [["secretary" "Secretary"] ["reviewer" "Reviewer"] ["researcher" "Researcher"]] "secretary"))
             (el/element :select {:name "policy" :aria-label "Response policy"} (options policies "mention"))
             (el/button {:type "submit" :disabled (boolean waiting)} "Add agent"))))
-      (el/element :small {} "Mentions and /ask use local templates. They never call a provider."))))
+      (when-not (:models workspace)
+        (el/element :small {} "Local scripts run without a model.")))))
 
 (defn- context [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [{:keys [basis pending]} workspace

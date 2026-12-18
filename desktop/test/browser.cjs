@@ -643,6 +643,18 @@ async function sharedMemory(page, restored) {
   console.log('Private creation, MCP replay, explicit sharing, grant changes and three columns passed');
 }
 
+async function checkAssignmentPanel(page) {
+  const settings = page.locator('.assignment').filter({hasText: '@mira'}).first();
+  const sizes = await settings.evaluate(el => {
+    const dock = el.closest('.context-body');
+    return {overflow: dock.scrollWidth - dock.clientWidth,
+            controls: Array.from(el.querySelectorAll('select'), s => s.offsetHeight)};
+  });
+  assert.ok(sizes.overflow <= 1, 'Room controls fit the context dock');
+  assert.equal(sizes.controls.length, 2);
+  assert.ok(sizes.controls.every(h => h > 0 && h <= 44), 'Selectors stay on one line');
+}
+
 async function studioRun(page, restored) {
   const room = 'studio';
   const call = (name,args) => mcp([[name,{room,...args}]],true)[0];
@@ -657,6 +669,7 @@ async function studioRun(page, restored) {
     await page.getByRole('button',{name:'Mira',exact:true}).click();
     assert.equal(await page.getByText('Room message',{exact:true}).count(),0);
     await page.getByText('Instructions',{exact:true}).click();
+    await checkAssignmentPanel(page);
     await page.getByLabel('Room instructions for @mira').fill('Always include units.');
     await page.getByLabel('Allow SCI proposals for review').check();
     await page.getByRole('button',{name:'Save and start fresh'}).click();

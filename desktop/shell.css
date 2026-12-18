@@ -336,6 +336,20 @@
 .parent-preview:hover { color:var(--mono-text-primary); }
 .participant-row { display:flex; gap:8px; justify-content:space-between; }
 .participant-row span:last-child { font-size:12px; color:var(--mono-text-secondary); }
+/* Agent settings must fit the side dock as well as the wide bottom dock. */
+.assignment, .assignment form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+.assignment { max-width:32rem; border-top:1px solid var(--mono-border); padding-top:12px; }
+.assignment-name { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; }
+.assignment-name strong { color:var(--mono-text-primary); }
+.assignment-setting { display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); gap:8px; align-items:center; }
+.assignment :is(select, textarea) {
+  box-sizing:border-box; width:100%; min-width:0; padding:5px 6px; font:inherit;
+  background:var(--mono-bg-overlay); color:var(--mono-text-primary); border:1px solid var(--mono-border); border-radius:5px;
+}
+.assignment select { text-overflow:ellipsis; }
+.assignment textarea { resize:vertical; }
+.assignment summary, .room-allowance summary { cursor:pointer; }
+.assignment p, .room-allowance p { margin:6px 0; line-height:1.5; }
 .property-form, .property-input, .property-table { display:grid; gap:10px; min-width:0; }
 .property-form { padding:14px; border:1px solid var(--mono-border); border-radius:8px; }
 .property-input { grid-template-columns:minmax(100px, 28%) minmax(0,1fr); align-items:center; }
