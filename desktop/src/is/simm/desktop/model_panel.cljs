@@ -145,7 +145,7 @@
   (when-let [models (:models workspace)]
     (el/details {:class "room-source"}
       (el/summary {} "Model Runs")
-      (el/p {} "Room posts never spend dispatches. Select an agent and explicitly choose the conversation and file to share.")
+      (el/p {} "Direct requests use the selected assistant’s conversation. One-off requests can include a chosen file revision.")
       (mapv (fn [{:keys [run usage] :as entry}]
               (el/details {:key run}
                 (el/summary {} (summary entry))
@@ -153,10 +153,16 @@
                 (review state dispatch! entry)
                 (when-let [source (:source entry)]
                   (el/p {} (str "Read · " (:path source) " · " (:revision source))))
-                (when (seq (:history entry))
+                (when-let [{:keys [estimated-input capacity output-reserve prior-sources tools]} (:context entry)]
+                  (el/p {} (str "Context · ≈" estimated-input " of " capacity " input tokens · "
+                                output-reserve " reserved for output"
+                                (when (pos? prior-sources)
+                                  (str " · " prior-sources " earlier sources rechecked"))
+                                (when (seq tools) " · SCI proposals only"))))
+                (when (or (seq (:history entry)) (:trimmed? entry))
                   (el/p {} (str (count (:history entry)) " previous exchanges"
                                 (when (:trimmed? entry) " · older exchanges omitted")
-                                " · " (str/join ", " (:history entry)))))
+                                (when (seq (:history entry)) (str " · " (str/join ", " (:history entry)))))))
                 (when usage
                   (el/p {} (str (if (:priced? usage)
                                   (str (:microdollars usage) " µUSD at registry rates")

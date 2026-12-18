@@ -155,7 +155,13 @@ Select **New conversation** or continue a completed, published Run with
 the same assignment. Continuation follows its thread. The server records
 the last eight complete question/answer pairs by Run ID, dropping older
 pairs as a unit until at most 26,000 characters of history remain. Older omissions are visible in Run history. The formatted
-message content is capped at 40,000 UTF-16 units. There is no automatic
+message content is capped at 40,000 UTF-16 units. These disclosure bounds
+also apply on large models. Dvergr estimates the selected model's token
+capacity after reserving 2,048 output tokens and the enabled tool definition.
+Simmis drops whole oldest exchanges until the request fits both limits.
+The current request and quoted file must fit intact. The estimate is based
+on message text before provider formatting, so provider usage can differ.
+There is no automatic
 summary dispatch. A model may return `[SKIP]` and settle without posting.
 
 **Cite file** inserts a revision link. The default **Links only** sends
@@ -163,7 +169,10 @@ no contents. Choose **Read** to include a single native Memory file up to
 12,000 UTF-16 units. The host validates the grant, generation and Geschichte
 revision and records a content digest. It verifies the input again before
 dispatch. A continuation revalidates earlier cited sources and sends the
-prior text and answers, which may quote files. It omits prior raw attachments.
+prior text and answers, which may quote files. This includes checking sources
+that influenced a retained answer through an earlier exchange, even when the
+original exchange has aged out. Start a fresh conversation if a source is
+revoked. The request omits prior raw attachments.
 No ambient chat or implicit file access is included.
 
 The optional external route is enabled at server launch with
@@ -192,10 +201,24 @@ the same arguments if the acknowledgement gets lost.
       mira (first (filter #(and (:active %) (= "@mira" (:handle %))) (:agents view)))
       request (assoc studio :agent (:id mira) :command (str (random-uuid))
                      :route "rehearsal" :text "Compare two fictional cohorts.")
-      ack (call :ask-model request)
+      preview (call :model-context (dissoc request :command))
+      ack (if-let [digest (get-in preview [:context :digest])]
+            (call :ask-model (assoc request :context-digest digest))
+            preview)
       id (get-in ack [:receipt :run])]
   (if id (call :model-run (assoc studio :run id)) ack))
 ```
+
+Use `simmis_model-context` with the request fields except `command` for
+a read-only preview. It checks authorization and assembles the same input
+as dispatch. It returns the assignment, model, previous Run IDs, selected
+file proof and a `context` map with estimated input, capacity, output
+reserve, tools, prior source count and digest. It does not return the prompt
+or quoted text, reserve funds, send data to a provider or create a Run.
+Supply the optional `context-digest` on `simmis_ask-model` to refuse a
+changed selection before admission. The digest never grants authority.
+Dispatch checks the journaled plan again before calling the model. Inspect
+the estimate in **Room context → Model Runs** or via `simmis_model-run`.
 
 For an invitation replace `text` with `message` from your own chat row and
 choose an assignment ID in its `invitations`. A second command for that

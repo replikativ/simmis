@@ -2,6 +2,8 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [dvergr.discourse :as d]
+            [dvergr.chat.agent :as harness]
+            [is.simm.desktop.model-context :as context]
             [dvergr.resource.dispatch :as dispatch]
             [dvergr.room.store :as store]
             [is.simm.desktop.ledger :as ledger]
@@ -36,6 +38,27 @@
 (defn- native [host id]
   (let [control (:control host)]
     (store/-load-run (:store control) (:id control) (parse-uuid id))))
+
+(deftest context-preview-is-passive-and-can-bind-dispatch
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host call]
+        (let [before @(:state host)
+              args (dissoc request :command)
+              preview (call :model-context args)
+              pinned (assoc request :context-digest (get-in preview [:context :digest]))]
+          (is (string? (:context-digest pinned)))
+          (is (= preview (call :model-context args)))
+          (is (not-any? preview [:messages :text :prompt :evidence]))
+          (is (= :denied (:error (call :model-context (assoc args :agent (uuid))))))
+          (is (= :stale (:error (call :ask-model (assoc pinned :text "Changed")))))
+          (is (= before @(:state host)))
+          (is (= 10 (:remaining (turn/view host))))
+          (let [id (get-in (call :ask-model pinned) [:receipt :run])]
+            (join! host)
+            (is (= (:context preview) (:context (turn/receipt host id))))
+            (is (= 9 (:remaining (turn/view host)))))))))))
 
 (deftest governed-replay
   (fixture
@@ -181,24 +204,49 @@
               (is (= :denied (:error (call :ask-model (assoc req :command (uuid) :continue-from next)))))))))))))
 
 (deftest continuation-bounds-and-revocation
-  (let [req {:agent "agent" :actor "user" :continue-from "9"}
+  (let [req {:agent "agent" :actor "user" :continue-from "9" :model "local-rehearsal" :text "Next"}
         published {:actor "user" :agent "agent" :status :completed :published? true
                    :text "Question" :answer "Answer" :response "reply"}
-        prior (assoc published :history (mapv str (range 1 9)))
-        state {:turns {"9" prior}}
-        history (#'turn/past state req)]
-    (is (= (mapv str (range 2 10)) (:history history)))
-    (is (:trimmed? history))
-    (is (= "reply" (:parent history)))
+        ids (mapv str (range 1 10))
+        turns (into {} (map-indexed (fn [i id] [id (assoc published :history (subvec ids 0 i))]) ids))
+        proof {:revision "pin"}
+        file {:proof proof :text "private file"}
+        host {:state (atom {:turns (update turns "1" assoc :source proof :citation "file")})
+              :read-source (constantly file)}
+        row (context/prepare host req)]
+    (is (= (subvec ids 1) (:history row)))
+    (is (:trimmed? row))
+    (is (= "reply" (:parent row)))
+    (is (= 1 (get-in row [:context :prior-sources])))
+    (is (= (concat (mapcat identity (repeat 8 ["Question" "Answer"])) ["Next"])
+           (map :content (rest (context/messages host row)))))
     (doseq [change [{:agent "other"} {:actor "peer"} {:status :cancelled} {:published? false}]]
-      (is (thrown? Exception (#'turn/past (update-in state [:turns "9"] merge change) req))))
-    (let [proof {:revision "pin"}
-          row (assoc req :persona "researcher" :history ["9"] :text "Next")
-          host {:state (atom (assoc-in state [:turns "9" :source] proof))
-                :read-source (constantly {:proof proof :text "private file"})}]
-      (is (= ["Question" "Answer" "Next"] (map :content (rest (#'turn/inputs host row)))))
-      (is (thrown? Exception (#'turn/inputs (assoc host :read-source (constantly nil)) row)))
-      (is (thrown? Exception (#'turn/inputs host (assoc row :text (apply str (repeat 40001 "x")))))))))
+      (is (thrown? Exception (context/prepare (update host :state #(atom (update-in @% [:turns "9"] merge change))) req))))
+    (is (thrown? Exception (context/messages (assoc host :read-source (constantly nil)) row)))
+    (is (thrown? Exception (context/messages host (assoc row :text "Changed"))))
+    (is (thrown? Exception (context/prepare host (assoc req :text (apply str (repeat 40001 "x"))))))
+    ;; Even with a recorded manifest and no original exchange left in the window.
+    (swap! (:state host) assoc-in [:turns "10"] (merge row published))
+    (is (thrown? Exception (context/prepare (assoc host :read-source (constantly nil))
+                                            (assoc req :continue-from "10"))))))
+
+(deftest dvergr-context-reserves-output-and-only-authorized-tools
+  (let [req {:agent "a" :actor "u" :model "small" :text "New task"}
+        prior (assoc req :status :completed :published? true :text (apply str (repeat 3000 "Q")) :answer "A")
+        host {:state (atom {:turns {"1" prior}})}
+        plan (context/prepare host req)
+        budget (:context plan)
+        exact (+ (:estimated-input budget) context/output-limit)]
+    (is (= [] (:tools budget)))
+    (is (= ["propose_sci"] (get-in (context/prepare host (assoc req :proposals true)) [:context :tools])))
+    (with-redefs [harness/turn-window (constantly exact)]
+      (let [narrow (context/prepare host (assoc req :continue-from "1"))]
+        (is (:trimmed? narrow))
+        (is (= [] (:history narrow)))
+        (is (= ["system" "user"] (map :role (context/messages host narrow)))))
+      (is (thrown? Exception (context/prepare host (assoc req :proposals true)))))
+    (with-redefs [harness/turn-window (constantly (dec exact))]
+      (is (thrown? Exception (context/prepare host req))))))
 
 (deftest route-switch-keeps-context-and-accounting
   (binding [turn/*live?* true]

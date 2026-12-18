@@ -205,11 +205,48 @@ owner must still recover partial settlement across multiple systems.
    and the desktop. Include a rejected nested trial, a changed grant after
    review, a stale head, and recovery after settlement before activation.
 
+## Conversation and Memory contract
+
+A model request is a temporary projection of a room assignment and its
+authorized evidence. The model provider has no role in restoring a session.
+The durable Run journal records selected exchanges and source proofs.
+The [context projection](../runtime/resident/is/simm/desktop/model_context.clj)
+feeds a read-only message snapshot to Dvergr's turn capacity calculation.
+The same projection drives preview, admission and the final disclosure check.
+The [API example](room-agents.md#iicd--governed-runs-and-contextual-attention)
+shows how to pin it. A preview is advisory until the command presents its
+digest. The server always repeats permission checks.
+
+| Layer | Current owner and boundary |
+|---|---|
+| Identity | The room assignment selects a template and local guidance. |
+| Conversation | The actor and assignment select a chain of completed published Runs. Direct conversation also has a session ID. Ambient posts are excluded. |
+| Interpreter | Dvergr owns the live assignment heap. Its contents never enter a prompt implicitly. |
+| Private knowledge | A personal room can own a Memory. Durable agent-specific notes and explicit sharing across assignments are future work. |
+| Shared knowledge | A delegated local read and authorization to disclose a revision to a provider are separate operations. A mounted store alone confers neither. |
+| Room activity | A Run records its trigger, attention, history selection and settlement. No model receives a copy of the room database. |
+
+### Remaining integration gates
+
+1. Retain Dvergr's exact summary coverage when adding compaction. Authorize
+   and settle the summary as a separate call, preserve obligations and tool
+   groups, and propagate every covered source proof to derived context.
+2. Give an assignment a bounded discovery catalog of authorized Memories,
+   domain types and query capabilities. Avoid enumerating every wiki title.
+   Exposing even a catalog to a provider requires a disclosure decision.
+3. Route every autonomous shared mutation through a working fork. A named
+   operator's privileged REPL is not a suitable endpoint for an autonomous
+   tool loop. Remove parent write capabilities before enabling that loop.
+4. Keep the fork across turns, allow collaborators to join under delegated
+   rights, and submit an immutable revision for review. Retain rejected
+   evidence according to room policy. The single-note draft currently covers
+   one evaluation.
+
 ## Funding choices to refine
 
 The [desktop allowance](../runtime/resident/is/simm/desktop/allowance.clj)
 issues ten initial dispatches per enabled room. A Run gets one dispatch, plus
-up to USD 1 in funded mode. A top-up is possible. The [history window](../runtime/resident/is/simm/desktop/model_turn.clj#L117)
+up to USD 1 in funded mode. A top-up is possible. The [history window](../runtime/resident/is/simm/desktop/model_context.clj)
 is independent of spend. Dvergr 0.2.397 derives model scope from the original
 dispatch allocation and consumes an admission on each attempt. Removing the
 unit alone could disable that enforcement.

@@ -49,6 +49,9 @@
 (def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
                     :basis {:type "integer" :minimum 0}})
 
+(def model-fields {:agent id-field :route text-field :direct id-field
+                   :text text-field :message id-field :continue-from id-field :citation text-field})
+
 (def ^:private operations
   {:create-room ["Create a private room with its own Memory. Optional parent groups rooms without sharing access." :admin
                  create-fields [:command :title :basis]]
@@ -120,8 +123,9 @@
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
    :ask-model ["Authorize one model dispatch. Supply text OR message (your contextual invitation). Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Luna shares these inputs with Codex." :admin
-               {:command id-field :agent id-field :route text-field :direct id-field
-                :text text-field :message id-field :continue-from id-field :citation text-field} [:command :agent :route]]
+               (assoc model-fields :command id-field :context-digest id-field) [:command :agent :route]]
+   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. Pass context.digest as context-digest to pin the request." :admin
+                   model-fields [:agent :route]]
    :stop-model ["Request cancellation of the active Studio Run. Poll model-run until terminal." :admin
                 {:command id-field :run id-field} [:command :run]]
    :model-run ["Read a Studio Run and its settlement by id." :admin {:run id-field} [:run]]
@@ -154,7 +158,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops (into file-ops #{:ask-model :stop-model :model-run :add-agent :set-agent :execution :adopt-draft :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:model-context :ask-model :stop-model :model-run :add-agent :set-agent :execution :adopt-draft :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -434,6 +438,7 @@
                               (bootstrap/source root room-id (:revision cmd) (:path cmd)))
                           (:source host)))
               :document (document host actor cmd)
+              :model-context (turn/preview host actor cmd)
               :model-run (if-let [entry (turn/receipt host (:run cmd))] {:run entry} {:error :missing})
               (:ask-model :stop-model)
               (do (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
@@ -534,7 +539,7 @@
                (or (not (contains? args :room)) (room-ops op)))
         (let [context (cond-> target
                         (#{:workspace :execution} op) (assoc :file-conn (:file-conn host))
-                        (#{:ask-model :repl} op)
+                        (#{:model-context :ask-model :repl} op)
                         (assoc :read-source #(cited-file host actor (:room args) op %))
                         (#{:repl :adopt-draft} op)
                         (assoc :draft-config #(draft-config host target actor (:room args) %))
