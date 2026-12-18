@@ -1,0 +1,140 @@
+(ns is.simm.desktop.memory-mount
+  "Host-only Memory operations over a Dvergr world. The host owns the
+   connection and attachment fence. No ambient workspace selection, root
+   write fallback or new fork protocol."
+  (:require [datahike.api :as d]
+            [dvergr.substrate.geschichte :as workspace]
+            [dvergr.substrate.systems :as systems]
+            [geschichte.workspace :as gw]
+            [is.simm.desktop.adoption :as adoption]
+            [is.simm.desktop.files :as files]
+            [is.simm.memory :as memory]
+            [org.replikativ.spindel.core :as sp]
+            [org.replikativ.spindel.yggdrasil :as ygg]
+            [yggdrasil.adapters.geschichte :as gy]
+            [yggdrasil.protocols :as p]))
+
+(defn- check [v]
+  (when-not v (throw (ex-info "Memory access refused" {:reason :denied})))
+  v)
+
+(defn- recheck! [{:keys [current room target]} grant action]
+  (check (= [room target action] ((juxt :room :target :action) grant)))
+  (let [{:keys [catalog scope]} (current (:actor grant))]
+    (memory/recheck! catalog scope grant)))
+
+(defn- changed? [overlay]
+  (not= (or (p/base-ref overlay) "empty") (files/head (gy/connection overlay))))
+
+(defn- approval [{:keys [decision]} overlay]
+  (let [id (gy/workspace-id overlay)
+        {:keys [cut] :as approved} (decision id)]
+    (when (and (= id (:workspace cut))
+               (= (d/commit-id @(gy/connection overlay)) (:checkpoint cut)))
+      approved)))
+
+(defn- policy [{:keys [fence] :as mount}]
+  {:diff (fn [{:keys [parent overlay]}]
+           (when (changed? overlay)
+             (adoption/review (gy/connection parent) overlay)))
+   :conflicts
+   (fn [{:keys [parent overlay]}]
+     (let [conn (gy/connection parent)]
+       (when (and (changed? overlay)
+                  (not= (files/head conn) (or (p/base-ref overlay) "empty")))
+         ;; A lost acknowledgement may leave the world open after the
+         ;; parent advanced. Only an exact receipt permits that retry.
+         (locking fence
+           (let [{:keys [grant command cut]} (approval mount overlay)]
+             (when-not (files/adopted? conn (:actor grant) command cut)
+               [{:reason :stale}]))))))
+   :merge
+   (fn [{:keys [parent overlay]}]
+     (when (changed? overlay)
+       (locking fence
+         (let [{:keys [grant command cut]} (check (approval mount overlay))]
+           (recheck! mount grant :decide)
+           (adoption/adopt! (gy/connection parent) (:actor grant) command cut overlay)))))})
+
+(defn register!
+  "Register once in the root. Require an explicit separate code workspace
+   so Dvergr's legacy first-repository selection cannot pick this Memory.
+   current returns a fresh actor-bound catalog and scope under fence.
+   decision looks up an authorized approval by physical child workspace."
+  [world lookup {:keys [room target fence current decision]}]
+  (check (and room (vector? target) (= 2 (count target)) (= :main (second target))
+              (string? (first target)) fence current decision
+              (not (ygg/fork-of world))
+              (workspace/workspace-selected? world)
+              (workspace/current-system world)))
+  (let [sid (str "simmis-memory-" (first target))
+        handle (gy/create (check (lookup (first target))) {:system-name sid})
+        store (check (first (gy/workspace-id handle)))
+        mount {:root world :sid sid :room room :target target
+               :registration (random-uuid) :store store
+               :fence fence :current current :decision decision}]
+    (check (not-any? #(= store (first (gy/workspace-id %))) (vals (systems/held world))))
+    (systems/register! world handle :repo
+                       {:id sid :policy (policy mount)
+                        :meta (select-keys mount [:registration])})
+    mount))
+
+(defn- within? [owner world]
+  (some #(identical? owner %) (take-while some? (iterate systems/parent-world world))))
+
+(defn- branch [world {:keys [root sid registration store]}]
+  (check (and (within? root world)
+              (= registration (get-in (systems/metas root) [sid :registration])
+                 (get-in (systems/metas world) [sid :registration]))))
+  (when-not (identical? world root)
+    (let [fork (check (ygg/fork-of world))
+          locator (get (ygg/locators fork) sid)]
+      (check (= :open (:status (ygg/status fork))))
+      (check (= store (get-in locator [:base :checkpoint :source :store])))
+      locator)))
+
+(defn- selected [world {:keys [sid store]}]
+  (let [system (systems/system world sid)]
+    (check (= store (first (gy/workspace-id system))))
+    (check (gy/connection system))))
+
+(defn- read-file
+  "Resolve an unopened child's exact Datahike snapshot without branching.
+   The root connection is a checkpoint reader only in this case."
+  [{:keys [fence root] :as mount} world grant path]
+  (locking fence
+    (recheck! mount grant :read)
+    (let [locator (branch world mount)
+          snapshot (if (and locator (nil? (:workspace-id locator)))
+                     (atom (gw/resolve-checkpoint (selected root mount) (get-in locator [:base :checkpoint])))
+                     (atom @(selected world mount)))]
+      (select-keys (files/document snapshot {:path path}) [:path :revision :text]))))
+
+(defn- save!
+  "Use the caller's existing fork. Accept only ordinary file commands."
+  [{:keys [fence root] :as mount} world grant args]
+  (locking fence
+    (recheck! mount grant :propose)
+    (check (branch world mount))
+    (let [conn (selected world mount)]
+      (check (not (identical? conn (selected root mount))))
+      (files/save! conn (:actor grant)
+                   (merge (select-keys args [:command :path :text :basis])
+                          {:room (:room grant) :generation (:generation grant)
+                           :memory (first (:target grant))})))))
+
+(defn operations
+  "Bind a host assignment to its owner world. Resolve the active descendant
+   on each invocation, including calls through retained functions. Never use
+   an implicit root when called outside an execution world."
+  [mount owner {:keys [read propose]}]
+  (check (within? (:root mount) owner))
+  (check (or read propose))
+  (when (and read propose) (check (= (:actor read) (:actor propose))))
+  (let [selected-world (fn []
+                         (let [world (sp/current-world)]
+                           (check (within? owner world))
+                           world))]
+    (cond-> {}
+      read (assoc :read #(read-file mount (selected-world) read %))
+      propose (assoc :save! #(save! mount (selected-world) propose %)))))

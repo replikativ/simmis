@@ -170,22 +170,50 @@
           [(bindings name)
            (case codom (:String :Long) value [:simmis.row/id value])])))
 
-(defn- replacement [definition plan id prior row]
+(defn- replacement [definition plan id prior row fresh]
   (let [before (row-facts definition plan prior)
         after (row-facts definition plan row)
         lookup [:simmis.row/id id]
-        ref (if prior lookup -1)]
+        ref (fresh lookup lookup)]
     (into (if prior [] [[:db/add ref :simmis.row/id id]])
           (for [[op facts] [[:db/retract (set/difference before after)]
                             [:db/add (set/difference after before)]]
                 [attr value] facts]
-            [op ref attr (if (= value lookup) ref value)]))))
+            [op ref attr (fresh value value)]))))
 
 (defn- model-at [snapshot revision]
   (let [definition (read-definition snapshot revision)]
     (check definition :no-schema)
     (assoc (logical definition (records snapshot revision))
            :definition definition :basis revision)))
+
+(defn describe-record [definition plan id record]
+  (let [{:keys [roles values]} (get (decoded definition plan {id record}) id)]
+    (assoc (crm/describe plan roles) :values values)))
+
+(defn adoption-tx
+  "Validate the final managed graph as a whole, including inbound references.
+   Only emit changed rows. Resolve new references via transaction-local IDs,
+   never via physical entity IDs from the fork."
+  [parent basis child revision paths]
+  (let [install? (contains? paths path)
+        changed (filter #(.startsWith ^String % "Entities/") paths)]
+    (when (or install? (seq changed))
+      (let [{:keys [definition plan world]} (model-at child revision)
+            schema (when install? (:tx (prepare parent basis definition)))
+            installed? (d/entity @parent [:db/ident :simmis.row/id])
+            rows (for [p changed
+                       :let [id (some-> (re-matches #"Entities/([0-9a-f-]{36})\.md" p) second parse-uuid)
+                             _ (check (world id) :invalid-record)
+                             prior (when-not (= "empty" basis) (read-record parent basis id))
+                             entity (when installed? (d/entity @parent [:simmis.row/id id]))
+                             _ (check (= (some? prior) (some? entity)) :binding-missing)]]
+                   [id (when prior (describe-record definition plan id prior))])
+            fresh (into {} (map-indexed (fn [i [id]] [[:simmis.row/id id] (- (inc i))])
+                                        (remove second rows)))]
+        (into (if schema [schema] [])
+              (mapcat (fn [[id prior]] (replacement definition plan id prior (world id) fresh)))
+              rows)))))
 
 (defn reconstruct
   "Host-only reference implementation. Use just the selected Geschichte tree.
@@ -199,10 +227,6 @@
         tx (for [[id row] world [a v] (row-facts definition plan row)]
              [:db/add [:simmis.row/id id] a v])]
     (assoc model :db (if (seq tx) (d/db-with seeded (vec tx)) seeded))))
-
-(defn describe-record [definition plan id record]
-  (let [{:keys [roles values]} (get (decoded definition plan {id record}) id)]
-    (assoc (crm/describe plan roles) :values values)))
 
 (defn- write-record! [conn actor route command basis id record]
   (files/commit-source!
@@ -231,7 +255,7 @@
                :when (and (contains? (:types prior) codom) (not (contains? (:types row) codom)))]
          (check (not-any? #(not= (:e %) (:db/id entity))
                           (d/datoms db :avet ((:bindings plan) name) (:db/id entity))) :invalid-value))
-       (fn [_] (replacement definition plan id prior row))))))
+       (fn [_] (replacement definition plan id prior row (if prior {} {[:simmis.row/id id] -1})))))))
 
 (defn operations
   "Bind one Memory. with-access runs the thunk under the host's current

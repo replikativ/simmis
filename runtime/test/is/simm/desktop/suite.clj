@@ -6,6 +6,7 @@
             [dvergr.system.db :as system-db]
             [is.simm.desktop.evaluation-test]
             [is.simm.desktop.agents-test]
+            [is.simm.desktop.adoption-test]
             [is.simm.desktop.model-turn-test]
             [is.simm.desktop.collections-test]
             [is.simm.desktop.bootstrap-test]

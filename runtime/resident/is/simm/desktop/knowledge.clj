@@ -337,3 +337,34 @@
                    (sort-by :kg/from) (mapv summary))
      :references (->> rows (filter #(and (:kg/source %) (inside? %))) (sort-by :kg/from)
                       (mapv #(assoc (summary %) :resolved (target-page db %))))}))
+
+(defn adopt-annotations
+  "Only carry typed assertions made by the trusted block editor. Raw source
+   declarations alone are insufficient. changes retracts invalidated groups."
+  [before after paths]
+  (for [path paths
+        group (by after :kg/file path)
+        :when (= :group (:kg/kind group))
+        :let [id (:kg/id group)
+              old (resolve-id before id)]
+        :when (not= (:kg/declarations old) (:kg/declarations group))
+        fact (by after :annotation/block id)]
+    (select-keys fact [:annotation/block :annotation/field :annotation/text
+                       :annotation/integer :annotation/ref])))
+
+(defn projection-id
+  "Compare the reviewed graph with the publisher's graph independently of
+   local entity and transaction numbers. Only touch the changed paths."
+  [db paths]
+  (let [facts (fn [eid]
+                (into #{} (map (juxt :a :v)) (d/datoms db :eavt eid)))]
+    (hasch/uuid
+     (into #{} (for [path paths
+                     row (by db :kg/file path)]
+                 [(facts (:db/id row))
+                  (when (= :group (:kg/kind row))
+                    (into #{} (map #(facts (:e %))) (d/datoms db :avet :annotation/block (:kg/id row))))])))))
+
+(defn verify-projection-tx [db paths expected]
+  (check (= expected (projection-id db paths)) :projection-mismatch)
+  [])

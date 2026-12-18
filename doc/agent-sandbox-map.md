@@ -116,6 +116,74 @@ performs a merge. Revalidate the cut, parent, grants, outstanding work and
 activation choices under the merge fence. Record native settlement and
 activation separately. A changed basis needs a fresh review.
 
+### Memory publication and world bindings
+
+The [host mount](../runtime/resident/is/simm/desktop/memory_mount.clj) and
+[publication policy](../runtime/resident/is/simm/desktop/adoption.clj)
+are exercised by the [world and recovery tests](../runtime/test/is/simm/desktop/adoption_test.clj).
+The running desktop still exposes only the one-file assignment input. These
+host functions do not confer any new SCI, MCP or provider privileges.
+
+A Memory uses the existing Dvergr world and Spindel settlement protocol.
+Register it once in the root, after selecting a separate code workspace.
+The host supplies the same lookup as `files/with-stores`, holds the store
+lease for the lifetime of the world and its children, and keeps the policy
+installed until settlement. Detachment changes the catalog and invalidates
+grants. It must leave the physical store and policy available for cleanup.
+Only the trusted Simmis writers may mutate a Memory. Do not expose a generic
+repository handle, arbitrary Datahike transactions or raw file tools for it.
+
+The following is a host example. `current` supplies a fresh catalog and
+principal-bound scope under the same lock used for grant changes. The host
+computes the effective rights, including delegation and assignment limits.
+It advances the grant revision on withdrawal and regrant. `decision` looks
+up an authenticated approval by child workspace, returning nil or a map
+with the exact reviewed `:cut`, a stable `:command` UUID string and the
+reviewer's retained `:decide` grant. The host authorizes every changed path,
+including separate schema installation authority where applicable.
+
+```clojure
+(let [target ["studio" :main]
+      mounted (mount/register! world lookup
+                               {:room "desk" :target target :fence fence
+                                :current current :decision decision})
+      ops (mount/operations mounted world
+                            {:read (memory/admit catalog scope "desk" target :read)
+                             :propose (memory/admit catalog scope "desk" target :propose)})]
+  ;; The owner forks after registration and supplies the child and command.
+  (fn [child command]
+    (sp/with-world (:world child)
+      (let [{:keys [path revision text]} ((:read ops) "Method.md")]
+        ((:save! ops) {:command command :basis revision :path path
+                       :text (str text "\nCheck sample size.\n")})))
+    (get (ygg/diff child) (:sid mounted))))
+```
+
+Read resolves the active world on every call. An unopened branch reads its
+exact Datahike checkpoint through Geschichte without allocating a writer.
+Saving requires an existing child world. A function owned by that child
+cannot select its parent or siblings. Keep these operations host-side until
+the interpreter binding also checks assignment identity at use.
+
+The returned cut records parent and child workspace identities, base and
+source revisions, checkpoint, path changes and a digest of the changed
+graph. The room archive must retain any child evidence needed after release.
+The receipt alone does not pin history. Settlement uses the registered
+`:merge` policy even on a forced merge. A successful adoption produces one
+new parent Geschichte revision. Its ref, graph cut, typed facts and parent
+receipt publish in one Datahike transaction. The parent rebuilds graph rows,
+compares their digest with the reviewed projection inside that transaction
+and keeps child command receipts private. Retry the same command on a lost
+acknowledgement. A changed parent or child requires fresh review.
+
+The generic Geschichte fast-forward alone omits the application facts.
+Never run it as a second settlement step. Classic forms referring to a
+schema revision available only in the child are refused. Review compares
+tree metadata and reads changed content. Managed schema or row changes
+also validate the complete proposed CRM graph. Large-store latency and
+allocation remain to be measured. Atomicity covers one Memory. The room
+owner must still recover partial settlement across multiple systems.
+
 ### Desktop integration order
 
 1. Keep the Clojure operations authoritative. MCP tools and Spindel controls

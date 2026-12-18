@@ -27,11 +27,16 @@
    {:db/ident :file-save/digest :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
    {:db/ident :file-save/revision :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
 
+(def ^:private adoption-attribute
+  {:db/ident :file-save/adoption :db/valueType :db.type/string :db/cardinality :db.cardinality/one})
+
 (defn install! [conn]
   (repo/init! conn {:name "Memory"})
   (check (= repo/default-branch (repo/current-ref conn)) :unavailable)
   (when-not (d/entity @conn [:db/ident :file-save/id])
     (d/transact conn schema))
+  (when-not (d/entity @conn [:db/ident :file-save/adoption])
+    (d/transact conn [adoption-attribute]))
   (when-not (d/entity @conn [:db/ident :kg/name])
     (check (nil? (repo/head-commit conn)) :unavailable)
     (d/transact conn kg/schema))
@@ -131,7 +136,7 @@
                       (str/split path #"/" -1)))
          :invalid))
 
-(defn- source [snapshot path revision]
+(defn source [snapshot path revision]
   (when (and (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
     (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
       (String. ^bytes raw StandardCharsets/UTF_8))))
@@ -272,7 +277,7 @@
 (defn- publish [db plan row additions]
   (into (conj (repo/prepared-commit-tx db plan) row) additions))
 
-(defn- prepare! [conn actor path writes]
+(defn- prepare! [conn actor message writes]
   ;; An interrupted preparation can leave private stages or untracked content.
   ;; Restore exactly the unpublished paths, including on an unborn branch.
   (let [{:keys [staged unstaged untracked]} (repo/status conn)
@@ -284,16 +289,16 @@
            :conflict))
   (doseq [[p bytes] writes] (if bytes (repo/write! conn p bytes) (repo/remove! conn p)))
   (repo/stage! conn (vec (keys writes)))
-  (repo/prepare-commit conn {:author actor :message (str "Save " path)}))
+  (repo/prepare-commit conn {:author actor :message message}))
 
-(defn publish-files!
+(defn- publish-batch!
   "Under the caller’s policy fence, plan from one admitted cut. Prepare all
    paths together. Never recompute a successful command against a later head."
-  [conn actor {:keys [command basis path] :as cmd} plan!]
+  [conn actor {:keys [command basis path] :as cmd} cut plan!]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [id (parse-uuid command)
-        digest (hasch/uuid (if (= :edit-block (:op cmd))
+        digest (hasch/uuid (if (or cut (= :edit-block (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path (:text cmd)]))]
     (locking conn
@@ -306,28 +311,57 @@
                         [sources additions] (plan! snapshot)
                         writes (into {} (for [[p text] sources]
                                           (do (path! p)
-                                              (if (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path))
+                                              (if (or (and cut (nil? text))
+                                                      (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
                                                 (do (check (nil? text) :invalid) [p nil])
                                                 (do (check (utf8? text) :invalid)
                                                     (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
                                                       (check (<= (alength bytes) 32768) :limit)
                                                       [p bytes]))))))
-                        plan (prepare! conn actor path writes)
+                        message (if cut (str "Adopt Memory revision " (:revision cut)) (str "Save " path))
+                        plan (prepare! conn actor message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
-                        row {:file-save/id id :file-save/actor actor
-                             :file-save/digest digest :file-save/revision target}
+                        row (cond-> {:file-save/id id :file-save/actor actor
+                                     :file-save/digest digest :file-save/revision target}
+                              cut (assoc :file-save/adoption (binding [*print-length* nil *print-level* nil]
+                                                                  (pr-str cut))))
                         index (repo/index-tree conn)
                         docs (into {} (for [[p text] sources
                                            :let [content (get-in index [p :content])]]
                                        (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
-                        facts (into (vec (additions (second (docs path))))
+                        facts (into (vec (additions docs))
                                     (kg/changes @snapshot docs))]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
                     (d/transact conn [[:db.fn/call publish plan row
                                        (cond-> facts
+                                         cut (conj [:db.fn/call kg/verify-projection-tx
+                                                    (vec (keys (:changes cut))) (:graph cut)])
                                          (not= target (:head plan)) (conj {:kg/cut (str target)}))]])
                     target)))]
-        {:receipt {:command command :path path :revision (str revision)}}))))
+        {:receipt (cond-> {:command command :revision (str revision)}
+                    cut (assoc :adoption cut)
+                    path (assoc :path path))}))))
+
+(defn publish-files! [conn actor {:keys [path] :as cmd} plan!]
+  (publish-batch! conn actor cmd nil
+                  (fn [snapshot]
+                    (let [[sources additions] (plan! snapshot)]
+                      [sources (fn [docs] (additions (second (docs path))))]))))
+
+(defn- adoption-command [command cut]
+  {:command command :basis (:basis cut) :adoption cut})
+
+(defn adopted? [conn reviewer command cut]
+  (and (receipt conn reviewer command)
+       (= (hasch/uuid [reviewer (adoption-command command cut)])
+          (:file-save/digest (d/entity @conn [:file-save/id (parse-uuid command)])))))
+
+(defn publish-adoption!
+  "Host only. The reviewed cut identifies the whole change, including deletions.
+   Recovery with the same command never needs to reopen the child."
+  [conn actor command cut plan!]
+  (publish-batch! conn actor (adoption-command command cut)
+                  cut plan!))
 
 (defn commit-source! [conn actor {:keys [path text] :as cmd} admit]
   (check (utf8? text) :invalid)
