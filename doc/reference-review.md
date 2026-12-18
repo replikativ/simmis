@@ -598,3 +598,5 @@ in [Room agents](room-agents.md). Ambient provider participation, attachment
 discovery, permission-checked Memory tools, delegated organization funding
 and full multi-store fork review remain open. The provider has no direct
 access to the SCI heap or to Muschel.
+
+See the [sandbox and funding comparison](agent-sandbox-map.md) for the alpha behavior, current limits and proposed boundaries.
