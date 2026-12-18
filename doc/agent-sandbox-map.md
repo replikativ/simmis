@@ -334,6 +334,19 @@ room world ──fork──► workspace (held by an agent) ──fork──► 
 - A person's scratch evaluations stay outside the Run model for now. Later
   they become the person's own workspace.
 
+Dvergr provides this as `dvergr.agent.workspace` (Dvergr #498), with
+these limits:
+
+- Workspaces do not survive a restart. The registry lives in process
+  memory, like the interpreters it holds. A daemon restart ends every
+  workspace, and boot cleans up its fork, including Memory edits that were
+  never adopted.
+- A workspace has no REPL session until its first completed Run. That
+  Run's session becomes the workspace's.
+- Funded Runs work in a workspace. The Run is recorded and paid for in the
+  room. Only its world forks the workspace.
+- A Run waiting for review holds its workspace until it is settled.
+
 | Today | Becomes |
 |---|---|
 | Model turn: a hand-built Run with one exchange in the room world | An `:llm` hire in a workspace, with Dvergr's tool loop. Budget exhaustion is `:waiting`. |
