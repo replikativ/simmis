@@ -361,7 +361,7 @@
               (is (= "2" (:value (evaluate agent "@counter"))))
               (finally (d/discard child))))
           (is (= :denied (:error (call :repl {:room "team" :agent (uuid) :command (uuid) :text "0"}))))
-          (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 2 :policy "pause"})))
+          (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis (:agent-version (call :workspace {})) :policy "pause"})))
           (is (= :denied (:error (call :repl {:room "team" :agent agent :command (uuid) :text "0"}))))
           (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 3 :policy "manual"})))
           (is (= :failed (:status (evaluate agent "@counter"))))))))))
@@ -446,21 +446,25 @@
                     (save! "Procedures/Intake.md")
                     (let [{:keys [memories]} (call :agent-memories {:agent agent})]
                       (is (= [{:id "team" :rights #{:read :propose} :default? true :native? true
-                               :operations [:files :knowledge :propose] :files 1 :pages 1
+                               :operations [:files :knowledge] :files 1 :pages 1
                                :folders [{:path "Procedures" :files 1}]}]
                              (mapv #(select-keys % [:id :rights :default? :native? :operations :files :pages :folders])
                                    memories))))
                     (is (= :denied (:error (call :agent-memories {:agent (uuid)}))))
                     (let [pinned (assoc req :context-digest
                                         (get-in (call :model-context (dissoc req :command)) [:context :digest]))]
-                      (testing "the catalog is part of the pinned context"
+                      (testing "an edit after the preview changes what the model reads, not the pin"
                         (save! "Procedures/Review.md")
-                        (is (= :stale (:error (call :ask-model pinned)))))
-                      (call :ask-model (dissoc pinned :context-digest))
-                      (join! host)
-                      (is (re-find #"(?m)^- Memory \(memory team, default, read and propose\): 2 files, 2 pages, 0 Clojure sources; folders Procedures \(2\)$" @seen))
-                      (is (not (re-find #"Intake" @seen))))
+                        (let [run (get-in (call :ask-model pinned) [:receipt :run])]
+                          (join! host)
+                          (is (= "Memories attached to this room:\n- memory team (default, read): 2 files, 2 pages, 0 Clojure sources"
+                                 (second (re-find #"(?s)\n\n(Memories attached.*)$" @seen))))
+                          (is (= :completed (:status (turn/receipt host run))))
+                          (is (string? (:presented (turn/receipt host run))))))
+                      (testing "a changed assignment makes the pin stale"
+                        (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 1 :policy "manual" :instructions "Be brief."})))
+                        (is (= :stale (:error (call :ask-model (assoc pinned :command (uuid))))))))
                     (testing "a paused assignment finds nothing"
-                      (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 1 :policy "pause"})))
+                      (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis (:agent-version (call :workspace {})) :policy "pause"})))
                       (is (= :denied (:error (call :agent-memories {:agent agent})))))))))))
          (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))))

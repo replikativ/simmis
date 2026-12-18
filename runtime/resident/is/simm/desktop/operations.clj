@@ -106,7 +106,7 @@
                [:command :enabled :basis]]
    :source ["Inspect the installed room starter or read a pinned file. Source is inert." :admin
             {:path text-field :revision text-field} []]
-   :link-memory ["Attach read-only, detach or select a private room's default Memory." :admin
+   :link-memory ["Attach read-only, detach or select a private room's default Memory. The room's agents may read an attached Memory and send what they read, including its title and folder names, to their model provider." :admin
                  {:command id-field :destination text-field :memory text-field
                   :mode {:type "string" :enum ["attach" "detach" "default"]}
                   :basis {:type "integer" :minimum 0}} [:command :destination :memory :mode :basis]]
@@ -125,7 +125,7 @@
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
    :ask-model ["Authorize one model dispatch. Supply text OR message (your contextual invitation). Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Luna shares these inputs with Codex." :admin
                (assoc model-fields :command id-field :context-digest id-field) [:command :agent :route]]
-   :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives the same catalog." :admin
+   :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives only ids, offered rights and counts." :admin
                     {:agent id-field} [:agent]]
    :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. Pass context.digest as context-digest to pin the request." :admin
                    model-fields [:agent :route]]

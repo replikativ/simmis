@@ -66,7 +66,7 @@
     (try (f root)
          (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
-(deftest the-catalog-summarizes-without-listing-pages
+(deftest the-catalog-summarizes-and-the-model-sees-only-ids-rights-and-counts
   (with-root
     (fn [root]
       (files/with-stores root
@@ -94,7 +94,7 @@
                   text (discovery/prompt result)]
               (is (= ["studio" "team"] (mapv :id (:memories result))))
               (is (= {:title "Studio notes" :default? true :native? true :rights #{:read :propose}
-                      :operations [:files :knowledge :propose] :files 6 :pages 4 :sources 1
+                      :operations [:files :knowledge] :files 6 :pages 4 :sources 1
                       :folders [{:path "Procedures" :files 2} {:path "Entities" :files 1}
                                 {:path "Schema" :files 1} {:path "Tools" :files 1}]}
                      (select-keys studio [:title :default? :native? :rights :operations :files :pages :sources :folders])))
@@ -102,6 +102,18 @@
               (is (= 1 (:count (some #(when (= "customer" (:role %)) %) (:types studio)))))
               (is (= {:id "team" :title "Memory" :rights #{:read} :operations [:files :knowledge]}
                      (select-keys team [:id :title :rights :operations])))
-              (is (str/includes? text "Studio notes (memory studio, default, read and propose)"))
-              (is (str/includes? text "record types"))
-              (is (not-any? #(str/includes? text %) ["Intake" "Review" "Confidential" "Alice"])))))))))
+              (testing "the model reads ids, offered rights and counts: no names, and no proposing before forks"
+                (is (= (str "Memories attached to this room:\n"
+                            "- memory studio (default, read): 6 files, 4 pages, 1 Clojure sources\n"
+                            "- memory team (read)")
+                       text)))
+              (testing "an edit changes the presented catalog but not its authority basis"
+                (save! "Procedures/Escalation.md" "# Escalation")
+                (let [after (discovery/catalog catalog scope "studio"
+                                               #(when (= % "studio") (discovery/summary (lookup %))))]
+                  (is (not= text (discovery/prompt after)))
+                  (is (= (discovery/authority result) (discovery/authority after)))
+                  (is (not= (discovery/authority result)
+                            (discovery/authority
+                             (discovery/catalog catalog (discovery/scope "studio" assignment 2 {owner (get (scopes catalog) owner)})
+                                                "studio" (constantly nil))))))))))))))

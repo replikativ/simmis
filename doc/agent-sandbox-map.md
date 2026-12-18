@@ -233,12 +233,14 @@ digest. The server always repeats permission checks.
    and settle the summary as a separate call, preserve obligations and tool
    groups, and propagate every covered source proof to derived context.
 2. Done: an assignment receives a bounded [discovery catalog](../runtime/resident/is/simm/desktop/discovery.clj)
-   of attached Memories, with rights, counts, folders, record types,
-   collections and operations, and no page titles (see
+   of attached Memories (see
    [the desktop contract](room-agents.md#iicd--governed-runs-and-contextual-attention)).
    Its scope intersects the owner's and requester's grants with
    `#{:read :propose}` and changes revision with the assignment version.
-   The listed operations are not callable by the agent yet.
+   The model sees ids, offered rights and counts until it can read; the
+   operator sees names, folders, record types and collections. A pinned
+   request depends on the catalog's authority basis, not its counts, and
+   each Run records a separate digest of what was presented.
 3. Route every agent mutation of shared state through a fork the agent holds.
    A named operator's privileged REPL is not a suitable endpoint for an
    autonomous tool loop. Remove parent write capabilities before enabling it.
@@ -323,10 +325,10 @@ now funds rooms in microdollars only, USD 10 by default, and gives each Run
 at most USD 1 of the room budget under Dvergr's money-governed, list-price
 policy ([dvergr#487](https://github.com/replikativ/dvergr/pull/487), released
 in Dvergr 0.2.405). A Run reserves each call's cost bound before egress, and
-calls are not counted. Agent wallets (Dvergr pools) and drawing on demand from
-a chain of wallets, returning the remainder to each source, are under review in
-[dvergr#492](https://github.com/replikativ/dvergr/pull/492). Until that is
-released a Run's split is fixed when it starts.
+calls are not counted. Dvergr 0.2.411, which Simmis uses, adds agent wallets
+(pools) and drawing on demand from a chain of wallets, returning the remainder
+to each source ([dvergr#492](https://github.com/replikativ/dvergr/pull/492)).
+Simmis does not use them yet, so a Run's split is still fixed when it starts.
 
 Before agents draw on demand, test concurrent reservations, interrupted
 settlement, exhaustion and top-up, room fallback, nested draw chains,

@@ -2,7 +2,12 @@
   "What an agent assignment can find in the Memories attached to its room.
    An assignment never sees more than its owner: its rights are the owner's
    rights on each attached Memory, limited to reading and proposing. The
-   catalog is bounded data, never a listing of every page."
+   catalog is bounded data, never a listing of every page.
+
+   Two views of it serve different purposes. `authority` is what a pinned
+   request must still match: rights, generations and grant revisions. The
+   presented `prompt` is what the model reads; it is recorded with the Run
+   for provenance and never checked for staleness."
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [datahike.api :as d]
@@ -15,9 +20,9 @@
   #{:read :propose})
 
 (def operations
-  "Read operations an agent will call on a Memory it can read, and the
-   proposal operation for one it can propose to. Writes go through a fork."
-  {:read [:files :knowledge] :propose [:propose]})
+  "Operations an agent can call, by the right they need. A right without
+   operations is held but never offered: proposing arrives with forks."
+  {:read [:files :knowledge]})
 
 (def limits {:memories 16 :folders 12 :types 16 :collections 12})
 
@@ -96,6 +101,7 @@
                     (cond-> {:id id
                              :title (get-in directory [:memories id :title])
                              :generation generation
+                             :grant (select-keys path [:epoch :revision])
                              :rights (into (sorted-set) allowed)
                              :operations (vec (mapcat operations (filter allowed [:read :propose])))}
                       default? (assoc :default? true)
@@ -103,22 +109,26 @@
                       true (merge (summarize id)))))))
      :truncated? (> (count paths) (:memories limits))}))
 
-(defn- line [{:keys [id title rights default? pages sources files folders types collections]}]
-  (str "- " title " (memory " id
-       (when default? ", default") ", " (str/join " and " (map name (filter rights [:read :propose]))) ")"
-       (when files (str ": " files " files, " pages " pages, " sources " Clojure sources"))
-       (when (seq folders)
-         (str "; folders " (str/join ", " (map #(str (:path %) " (" (:files %) ")") folders))))
-       (when (seq types)
-         (str "; record types " (str/join ", " (map #(str (:role %) " (" (:count %) ")") types))))
-       (when (seq collections)
-         (str "; collections " (str/join ", " collections)))))
+(defn authority
+  "The part of a catalog a pinned request depends on. Counts, folders and
+   head revisions change with every edit and are left out."
+  [{:keys [room memories truncated?]}]
+  {:room room :truncated? truncated?
+   :memories (mapv #(select-keys % [:id :generation :grant :rights :default?]) memories)})
+
+(defn- line [{:keys [id rights default? pages sources files]}]
+  ;; Titles, folder and type names can be sensitive on their own. Until the
+  ;; agent can read a Memory, it learns only its id, rights and size.
+  (str "- memory " id
+       " (" (str/join ", " (concat (when default? ["default"])
+                                   (map name (filter #(and (rights %) (operations %)) [:read :propose]))))
+       ")"
+       (when files (str ": " files " files, " pages " pages, " sources " Clojure sources"))))
 
 (defn prompt
-  "A short description of the catalog for a model's system prompt."
+  "What the model reads about the catalog: ids, offered rights and counts."
   [{:keys [memories truncated?]}]
   (when (seq memories)
-    (str "Memories attached to this room that you may read:\n"
+    (str "Memories attached to this room:\n"
          (str/join "\n" (map line memories))
-         (when truncated? "\nMore Memories are attached than listed.")
-         "\nYou cannot open them in this exchange. Ask for a file to be quoted if you need it.")))
+         (when truncated? "\nMore Memories are attached than listed."))))

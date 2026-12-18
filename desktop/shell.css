@@ -143,6 +143,7 @@
   align-items: stretch;
   gap: 12px;
 }
+.memory-disclosure { margin: 0; color: var(--mono-text-secondary); font-size: .9em; }
 .context-body { overflow: auto; padding: 6px 16px 18px; overflow-wrap: anywhere; }
 .directory input, .directory button, .pane-context button {
   font: inherit; color: inherit; background: transparent;

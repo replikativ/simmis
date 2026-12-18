@@ -61,7 +61,7 @@
   (when-let [turn (get-in @state [:turns id])]
     (let [{:keys [run preview]} @(:active models)]
       (cond-> (select-keys turn [:run :command :agent :handle :route :model :status :started :ended
-                                 :allocation :usage :usage-incomplete? :charged :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :source :citation :proposal])
+                                 :allocation :usage :usage-incomplete? :charged :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :source :citation :proposal])
         (and (= run id) (not (enrichment/silent-reply? preview))) (assoc :preview preview)
         (:proposal turn) (assoc :review (:execution (notebook/lookup host (:actor turn) id)))
         (:published? turn) (assoc :message (:response turn))))))
@@ -181,7 +181,9 @@
                            (check (nil? (r/current-payer)) :denied)
                            (when-not (stopped?)
                              (let [payer (r/spend-wallet control id)
-                                   call #(answer turn (exchange! (assoc turn :messages (context/messages host turn)) stopped? emit!))]
+                                   call #(let [messages (context/messages host turn)]
+                                           (assoc (answer turn (exchange! (assoc turn :messages messages) stopped? emit!))
+                                                  :presented (context/presented messages)))]
                                (check payer :denied)
                                (r/call-with-spend-scope (r/spending payer [::exchange id]) call)))))]
           (try

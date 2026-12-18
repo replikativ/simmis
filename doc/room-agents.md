@@ -176,17 +176,24 @@ revoked. The request omits prior raw attachments.
 No ambient chat or implicit file access is included.
 
 The system prompt also lists the Memories attached to the room that the
-assignment may read ([discovery](../runtime/resident/is/simm/desktop/discovery.clj)).
-An assignment holds at most `:read` and `:propose`, and only what both its
-owner and the requester hold under the link's ceiling. A paused or removed
-assignment finds nothing. Each entry gives the title, rights, file, page and
-Clojure source counts, up to twelve top-level folders, record types with
-counts and collection names. It never lists page titles or file contents,
-and lists at most sixteen Memories. The model cannot open them in this
-exchange. `simmis_agent-memories` with `agent` returns the same catalog as
-data, including each Memory's head revision and the operations its rights
-will allow. The catalog is part of the context digest, so an edit to an
-attached Memory after a preview refuses the pinned request.
+assignment may read ([discovery](../runtime/resident/is/simm/desktop/discovery.clj)),
+by id, offered rights and file, page and Clojure source counts only. Titles,
+folder, record type and collection names can be sensitive on their own and
+are not sent until the agent can read the Memory. Rights without callable
+operations, such as proposing before forks exist, are not offered. An
+assignment holds at most `:read` and `:propose`, and only what both its owner
+and the requester hold under the link's ceiling. A paused or removed
+assignment finds nothing. At most sixteen Memories are listed.
+`simmis_agent-memories` with `agent` returns the catalog as data for the
+operator, including titles, up to twelve top-level folders, record types
+and collections, the head revision and the callable operations.
+
+The context digest covers the authority basis: the request, the history,
+cited proofs and the catalog's rights, generations and grant revisions. An
+edit to an attached Memory after a preview leaves the pin valid, while a
+changed grant or assignment refuses it. A Run records `presented`, a content
+id of exactly what the model was sent, for provenance. It is never checked
+for staleness.
 
 The optional external route is enabled at server launch with
 `SIMMIS_STUDIO_LUNA=1 ./scripts/intake-desktop.sh --built`. Use an authorized
@@ -199,7 +206,9 @@ Dvergr resolves providers from its model registry. Only adapters returning
 a completed response ID and end-turn status can publish. There is no
 automatic failover. The MCP or Clojure call itself authorizes egress. The provider sees
 the selected role instruction, message, explicitly selected context and the
-attached-Memory catalog.
+attached-Memory ids, rights and counts. Attaching a Memory to a room permits
+its agents to send what they read, including titles and folder names, to
+their provider. The attach control says so.
 It receives a fresh Run-scoped cache key. The native gateway manages its own authentication.
 A Claude Code model such as `claude-code-haiku@low` runs one CLI call in
 explicit text mode per model step, with its output capped. The CLI's own

@@ -139,6 +139,9 @@
                 (when (and editable? read-only?) (change "detach" source (str "Detach " title)))))
             memories)
       (when editable?
+        (el/p {:class "memory-disclosure"}
+          "Agents in this room can read attached memories and send what they read, including titles and folder names, to their model provider."))
+      (when editable?
         (mapv (fn [{source :native :keys [title]}]
                 (when-not (some #(= source (:id %)) memories)
                   (change "attach" source (str "Attach from " title " · read only"))))
