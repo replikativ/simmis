@@ -704,6 +704,15 @@ async function assistants(page, restored) {
     await input.press('Enter');
     await page.getByRole('button',{name:'Rehearse with @var'}).click();
     await page.getByText(/completed.*wallet closed/).first().waitFor();
+    await page.getByRole('button',{name:'Vár',exact:true}).click();
+    await page.getByLabel('Direct reply model for @var').selectOption('rehearsal');
+    await page.waitForFunction(()=>document.querySelector('[aria-label="Direct reply model for @var"]')?.value==='rehearsal');
+    await page.getByRole('button',{name:'Room context',exact:true}).click();
+    await input.fill('@var review my meeting notes');
+    await page.getByRole('button',{name:'Send to Vár'}).waitFor();
+    await input.press('Enter');
+    await page.locator('.conversation-scroll').getByText(/Local rehearsal. One dispatch/).nth(1).waitFor();
+    await page.getByText(/completed.*wallet closed/).first().waitFor();
     await input.fill('Please @typo check');
     await input.press('Enter');
     await page.getByText(/Action refused · unknown-mention/).first().waitFor();
@@ -716,7 +725,9 @@ async function assistants(page, restored) {
   await page.locator('.conversation-scroll').getByText('Ada',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Vár',exact:true}).waitFor();
   const workspace = (r,admin) => mcp([['workspace',{room:r.id}]],admin)[0];
-  assert.equal(workspace(mine,true).chat.length,4);
+  assert.equal(workspace(mine,true).chat.length,6);
+  assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').route,'rehearsal');
+  assert.equal(workspace(mine,true).models.remaining,8);
   const theirs = workspace(peer,false);
   assert.equal(theirs.chat.length,0);
   assert.equal(theirs.agents.filter(a=>a.handle==='@var').length,1);

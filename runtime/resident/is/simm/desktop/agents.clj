@@ -56,7 +56,7 @@
 
 (defn- endpoint [id] (keyword (str "agent-" id)))
 
-(defn change [s {:keys [op actor command position agent policy handle name persona identity program]}]
+(defn change [s {:keys [op actor command position agent policy route handle name persona identity program]}]
   (let [id (if (= op :add-agent) command agent)]
     (-> s
         (assoc :agent-version position)
@@ -64,6 +64,9 @@
                    (fn [prior]
                      (if prior
                        (cond-> (assoc prior :active (boolean (some #{policy} policies)))
+                         (or route (not= policy "contextual"))
+                         (assoc :route (when (and (= policy "contextual") (not= route "off")) route)
+                                :session command)
                          (= policy "remove") (assoc :removed true)
                          (some #{policy} policies) (assoc :policy policy))
                        {:id id :actor (endpoint id) :identity identity :owner actor :program program

@@ -574,3 +574,24 @@ General shared-room model activation, agent-initiated write proposals,
 separate summary grants, organization budgets and provider preferences
 remain open. The only file operation a Run can use is a pinned read
 approved by the caller. No tool registry is exposed to the provider.
+
+## Direct replies and the previous room harness
+
+The [old send path](../src/is/simm/agents/room_agents.clj#L3210) resolved
+assignments before delivery. The [join](../src/is/simm/agents/room_agents.clj#L2715)
+assembled the persona, skills, SCI, source Memory or KB bindings, authorized
+tools and room budget. [Model changes](../src/is/simm/agents/room_agents.clj#L212)
+could switch live participants while preserving their contexts. The
+[old budget](../src/is/simm/model/rooms.clj#L186) defaulted to ten dollars.
+
+The resident profile now saves the route on an assignment and starts a
+bounded direct exchange from the composer. It intentionally starts a new
+chain when routes change. The supervisor still grants **dispatches**. The
+[starter bundle](../starter/is/simm/documents/starter_bundle.clj#L13) seeds
+a Geschichte repository. This grants no execution or Memory access to a
+model. Notebook evaluation is a separate user-owned operation.
+
+Before enabling ambient participation, recover a Dvergr listener with
+explicit context admission, room-scoped read tools that resolve grants
+at use, approval for writes and room funding from a managing wallet.
+Keep the model choice independent of those permissions.

@@ -84,8 +84,8 @@
         stale? (and memory? (not= basis (:basis draft)))
         model? (and (not memory?) (:route draft))
         addressed (when-not memory? (session/direct-assistant workspace draft replying))
-        live? (some #{"luna"} (get-in workspace [:models :routes]))
-        direct? (and addressed live?)
+        routes (get-in workspace [:models :routes])
+        direct? (and (:session addressed) (:route addressed) (some #{(:route addressed)} routes))
         paused? (and (not model?) (not memory?) (false? (:guide-enabled workspace))
                      (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text)))
         run-busy? (or (get-in workspace [:models :blocked?])
@@ -100,7 +100,7 @@
                      model? (assoc :op :ask-model :agent (:agent draft) :route (:route draft))
                      model? (merge (select-keys draft [:continue-from :citation]))) pane]
         send (if direct?
-               [:act {:op :ask-model :agent (:id addressed) :route "luna"
+               [:act {:op :ask-model :agent (:id addressed) :route (:route addressed) :direct (:session addressed)
                       :text text :room (layout/room pane)} pane]
                post)
         edit! #(dispatch! [:draft pane (assoc (cond-> (dissoc draft :dismissed?)
@@ -177,16 +177,19 @@
             (el/element :small {:style {:color "var(--mono-text-secondary)"}}
               (cond
                 paused? "Guide is paused. Remove @guide to post to the room."
-                (and direct? run-busy?) "Luna is busy or out of dispatches."
-                direct? "Enter to confirm · Only this message is shared"
+                (and direct? run-busy?) "Room busy or out of dispatches"
+                direct? (str (models/route-label (:route addressed)) " · "
+                             (get-in workspace [:models :remaining]) " dispatches left")
+                (and addressed (:route addressed)) "Assigned model unavailable · Room post only"
                 (and addressed (not (:models workspace))) "No model is enabled in this room."
+                (and addressed (some #(not= "rehearsal" %) routes)) "Choose a direct reply model in Room context"
                 (or addressed (= "rehearsal" (:route draft))) "Rehearsal only · No live AI reply"
                 :else "Enter to send · Shift+Enter for a new line")))
           (when direct?
             (button dispatch! "Post only" post waiting))
           (el/button {:class "btn btn-primary" :disabled (boolean disabled?)
                       :on-click #(models/submit! dispatch! send)}
-            (cond memory? "Propose revision" direct? (str "Ask " (:name addressed) " via Luna ↗")
+            (cond memory? "Propose revision" direct? (str "Send to " (:name addressed))
                   model? "Run model" :else "Post message")))))))
 
 (defn- review [{:keys [waiting] :as state} dispatch! id stale?]
@@ -484,9 +487,30 @@
         options (fn [choices current]
                   (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))]
     (el/div {:class "memory-links"}
-      (mapv (fn [{:keys [handle id name active policy persona]}]
+      (when-let [remaining (get-in workspace [:models :remaining])]
+        (el/element :small {} (str remaining " model dispatches left in this room · Direct requests share up to 8 prior exchanges")))
+      (mapv (fn [{:keys [handle id name active policy persona route]}]
               (el/div {:key handle :class "participant-row"}
                 (el/span {} (str name " · " handle " · " persona))
+                (when (and manage? active (= policy "contextual") (:models workspace))
+                  (let [routes (get-in workspace [:models :routes])
+                        value (or route "off")]
+                    (el/element :select
+                      {:key (str "model-" id "-" value)
+                       :aria-label (str "Direct reply model for " handle) :disabled (boolean waiting)
+                       :on-change (fn [e]
+                                    (let [choice (.. e -target -value)]
+                                      (set! (.. e -target -value) value)
+                                      (when (or (#{"off" "rehearsal"} choice)
+                                                (js/confirm (str "Send new direct requests to " handle " through "
+                                                                 (models/route-label choice)
+                                                                 " without asking each time? Starts fresh and shares up to eight previous direct exchanges per request.")))
+                                        (dispatch! [:act (assoc base :op :set-agent :agent id
+                                                               :policy policy :route choice)]))))}
+                      (options (into (cond-> [["off" "Suggest only"]]
+                                       (and route (not (some #{route} routes)))
+                                       (conj [route "Model unavailable"]))
+                                     (mapv #(vector % (str "Direct · " (models/route-label %))) routes)) value))))
                 (if manage?
                   (el/element :select
                     {:key (str id "-" (:agent-version workspace))

@@ -224,6 +224,7 @@
 (defn- with-team [path accounts streams serve]
   (let [owner (:actor (first accounts))
         people (into {} (map (juxt :actor :name) accounts))
+        model-ids (turn/configured-models)
         personal (into {} (map (fn [actor] [actor (agents/personal actor)])) (keys people))
         workflow (intake/workflow-id (parse-uuid owner))
         notify! #(run! channel/invalidate! (vals streams))
@@ -238,7 +239,8 @@
                 (ledger/with-studio path
                   (fn [studio]
                     (let [with-desk #(ops/with-workspace %1 nil owner (select-keys people [owner]) nil private! %2)]
-                      (binding [turn/*live?* (= "1" (System/getenv "SIMMIS_STUDIO_LUNA"))]
+                      (binding [turn/*extra-models* model-ids
+                                turn/*live?* (= "1" (System/getenv "SIMMIS_STUDIO_LUNA"))]
                         (with-desk studio
                           (fn [desk]
                             (when (zero? (:agent-version @(:state desk)))
@@ -249,7 +251,8 @@
                                 (doseq [[actor id] personal]
                                   ((:install-for! registry) id "My assistants"
                                    (fn [control ready!]
-                                     (binding [turn/*personal?* (= actor owner)
+                                     (binding [turn/*extra-models* (if (= actor owner) model-ids [])
+                                               turn/*personal?* (= actor owner)
                                                turn/*live?* (and (= actor owner) (= "1" (System/getenv "SIMMIS_STUDIO_LUNA")))]
                                      (ops/with-workspace control nil actor (select-keys people [actor]) nil
                                        #(channel/invalidate! (get streams actor))

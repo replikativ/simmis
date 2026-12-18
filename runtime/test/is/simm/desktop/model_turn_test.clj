@@ -224,3 +224,43 @@
                     (is (= (:id question) (:thread follow-up) (:thread reply)))
                     (is (= (:id answer) (:reply follow-up)))
                     (is (= (:id follow-up) (:reply reply))))))))))))))
+
+(deftest saved-model-conversation
+  (binding [turn/*extra-models* ["another-provider-model"]]
+    (fixture
+     (fn [open request]
+       (let [session (uuid)
+             seen (atom [])
+             send (assoc request :direct session :text "@ada first")
+             configure (fn [call route command]
+                         (call :set-agent {:command command :basis (:agent-version (call :workspace {}))
+                                           :agent (:agent request) :policy "contextual" :route route}))]
+         (with-redefs [turn/exchange!
+                       (fn [{:keys [model messages]} _ _]
+                         (dispatch/admit-model-dispatch!)
+                         (swap! seen conj [model (mapv :content (rest messages))])
+                         {:id "ok" :stop-reason :end-turn :content "answer"})]
+           (open
+            (fn [host call]
+              (is (= :denied (:error (configure call "missing" (uuid)))))
+              (is (:receipt (configure call "rehearsal" session)))
+              (is (= session (:session (last (:agents (call :workspace {}))))))
+              (is (:receipt (call :ask-model send)))
+              (join! host)
+              (is (:receipt (call :post {:command (uuid) :text "ambient"})))))
+           (open
+            (fn [host call]
+              (let [follow (assoc send :command (uuid) :text "@ada next")
+                    switch (uuid)]
+                (is (:receipt (call :ask-model follow)))
+                (join! host)
+                (is (:receipt (call :ask-model follow)))
+                (is (:receipt (configure call "another-provider-model" switch)))
+                (is (= :denied (:error (call :ask-model (assoc follow :command (uuid))))))
+                (is (:receipt (call :ask-model (assoc send :route "another-provider-model"
+                                                       :command (uuid) :direct switch))))
+                (join! host)
+                (is (= [["local-rehearsal" ["@ada first"]]
+                        ["local-rehearsal" ["@ada first" "answer" "@ada next"]]
+                        ["another-provider-model" ["@ada first"]]] @seen))
+                (is (= 7 (:remaining (turn/view host)))))))))))))

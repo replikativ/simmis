@@ -6,9 +6,12 @@
 
 (defn running? [run] (#{:running :stopping} (:status run)))
 
+(defn route-label [route]
+  (case route "luna" "Luna" "rehearsal" "Local rehearsal" route))
+
 (defn submit! [dispatch! [_ cmd :as event]]
-  (when (or (not= "luna" (:route cmd))
-            (js/confirm (str "Send this message and role instructions to Codex Luna for one dispatch?"
+  (when (or (:direct cmd) (nil? (:route cmd)) (= "rehearsal" (:route cmd))
+            (js/confirm (str "Send this message and role instructions to " (route-label (:route cmd)) " for one dispatch?"
                              (when (:continue-from cmd) (str "\nInclude up to eight previous exchanges ending at Run " (:continue-from cmd)))
                              (when (:citation cmd) (str "\nInclude the contents of " (:citation cmd))))))
     (dispatch! event)))
@@ -30,15 +33,15 @@
                   [handle id route])]
     (when (and (seq routes) (seq ids))
       (el/div {:class "file-toolbar"}
-        (when-not (some #{"luna"} routes)
+        (when-not (some #(not= "rehearsal" %) routes)
           (el/element :small {} "Live replies are off. Rehearsal uses a scripted response."))
         (mapv (fn [[handle id route]]
                 (el/button {:key (str id route) :class "thread-action"
                            :disabled (boolean (or waiting blocked? (running? (first runs)) (zero? remaining)))
                            :on-click #(submit! dispatch! [:act {:op :ask-model :agent id :message message
                                                                :room (layout/room pane) :route route}])}
-                 (str (if (= route "luna") "Ask " "Rehearse with ") handle
-                      (when (= route "luna") " via Luna ↗"))))
+                 (if (= route "rehearsal") (str "Rehearse with " handle)
+                   (str "Ask " handle " via " (route-label route) " ↗"))))
               choices)))))
 
 (defn stream [workspace message]
@@ -56,7 +59,7 @@
         refs (distinct (re-seq #"simmis:memory/[^\s]+" (or (:text draft) "")))
         agents (filter #(and (:id %) (:active %)) (:agents workspace))
         select! (fn [e]
-                  (let [[agent route] (str/split (.. e -target -value) #":")]
+                  (let [[agent route] (str/split (.. e -target -value) #":" 2)]
                     (dispatch! [:draft pane (cond-> (dissoc draft :agent :route :continue-from :citation)
                                              route (assoc :agent agent :route route))])))]
     (when (or latest (:route draft) (seq agents))
@@ -71,7 +74,7 @@
               (vec (for [{:keys [id handle]} agents route routes]
                      (el/element :option {:key (str id route) :value (str id ":" route)
                                           :selected (= [id route] [(:agent draft) (:route draft)])}
-                       (str handle " · " (if (= route "luna") "Luna · external" "Local rehearsal"))))))
+                       (str handle " · " (route-label route) (when (not= route "rehearsal") " · external"))))))
             (when (and (:route draft) (or (seq previous) (:continue-from draft)))
               (el/element :select
                 {:aria-label "Conversation history"

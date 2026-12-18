@@ -3,13 +3,20 @@
 In **My assistants**, post “Can you summarize this meeting?” Vár offers
 a rehearsal. A casual “Thanks!” stays quiet. In **Research studio**, try
 “Compare these two hypotheses” or address `@mira`. Select the agent name
-in the header to see or change its policy in Room context. No inference
-occurs until a human explicitly selects a route. The default demo offers only a local rehearsal, which
-returns a scripted message. When Luna is enabled, start a new top-level
-message with a single handle and a request, e.g. `@mira compare A and B`.
-Press Enter to review the external call. Cancel keeps the draft. **Post only**
-sends an ordinary room message. Thread replies and group mentions remain
-ordinary posts. Existing posts are never automatically forwarded.
+in the header to see or change its policy in Room context. Choose a direct
+reply model once for a contextual assistant. With that setting, type
+`@var summarize this meeting` or `@mira compare A and B` at the start of a
+new room message and press Enter. The browser starts a background Run.
+**Post only** keeps the message in the room. Thread replies, group mentions
+and ordinary posts never select a live route automatically. Unaddressed
+questions can still offer an invitation. The default demo has only a
+scripted local rehearsal.
+
+Each direct conversation follows the last published answer for that actor,
+room, assignment and model selection. Changing the model starts fresh.
+**Suggest only** clears the selection and stops automatic dispatch.
+An explicit one-off request can still include selected history or a file.
+The browser asks for confirmation before an external one-off request.
 
 In **Room context → Add an agent**, add Ada with handle `ada`, persona
 Reviewer and the local mention policy. Send “Please @ada check this plan.”
@@ -84,7 +91,13 @@ and `simmis_set-agent` with the same argument maps over MCP. Keep the command
 UUID until acknowledged. For a change supply `agent` from the assignment's
 `id`, a new command UUID, room, fresh `agent-version` as `basis`, and one of
 `contextual`, `mention`, `manual`, `always`, `pause` or `remove` as `policy`.
-Setting a response policy resumes a paused agent.
+Setting a response policy resumes a paused agent. To save a direct model,
+use `set-agent` with `policy "contextual"` and `route` from the workspace’s
+`models.routes`. Use `"off"` to clear. A switch while that agent is running
+returns `busy`. On MCP or Clojure use `ask-model` with `agent`, `route`,
+`direct` (the assignment’s current `session` UUID), `text`, room and command.
+Ordinary `post` never authorizes egress. Direct requests reject stale
+selections and cannot add files or arbitrary continuation IDs.
 
 ## Datahike
 
@@ -156,8 +169,12 @@ The optional external route is enabled at server launch with
 `SIMMIS_STUDIO_LUNA=1 ./scripts/intake-desktop.sh --built`. Use an authorized
 Dvergr native Codex subscription on the server and fictional data only.
 Prefer signed-in sessions. Enabling development auto-login alongside Luna
-lets any local client use the reviewer’s grant. Browser confirmation applies
-to new requests in the composer and invitations. The MCP or Clojure call itself authorizes egress. The provider sees
+lets any local client use the reviewer’s grant. Direct mentions use the saved selection.
+Set `SIMMIS_MODELS` to a comma-separated allowlist of exact Dvergr model IDs
+to offer additional routes. The host must have the providers configured.
+Dvergr resolves providers from its model registry. Only adapters returning
+a completed response ID and end-turn status can publish. There is no
+automatic failover. The MCP or Clojure call itself authorizes egress. The provider sees
 the selected role instruction, message and explicitly selected context.
 It receives a fresh Run-scoped cache key. The native gateway manages its own authentication. No CLI or
 external coding harness is launched.

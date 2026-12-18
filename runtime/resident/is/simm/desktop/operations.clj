@@ -116,7 +116,7 @@
              {:command id-field} [:command]]
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
    :ask-model ["Authorize one model dispatch. Supply text OR message (your contextual invitation). Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Luna shares these inputs with Codex." :admin
-               {:command id-field :agent id-field :route {:type "string" :enum (vec (keys turn/routes))}
+               {:command id-field :agent id-field :route text-field :direct id-field
                 :text text-field :message id-field :continue-from id-field :citation text-field} [:command :agent :route]]
    :stop-model ["Request cancellation of the active Studio Run. Poll model-run until terminal." :admin
                 {:command id-field :run id-field} [:command :run]]
@@ -126,9 +126,9 @@
                 :name (assoc text-field :maxLength 48) :handle (assoc text-field :maxLength 31)
                 :persona {:type "string" :enum agents/personas} :policy {:type "string" :enum agents/policies}}
                [:command :basis :name :handle :persona :policy]]
-   :set-agent ["Set a room assignment's policy, pause or remove it. Agent is the assignment id from workspace." :manage-agents
+   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, or off to clear it. Changing route starts a fresh conversation." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0} :agent id-field
-                :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
+                :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
                [:command :basis :agent :policy]]
    :post ["Post or reply. Mention @handle or use /ask @handle for a manual agent. Start with @guide for local help." :contribute {:command id-field :text text-field :reply id-field} [:command :text]]
    :propose ["Propose a complete replacement for the current checklist." :contribute
@@ -205,7 +205,11 @@
           {:receipt prior})
       (do
         (case op
-          (:add-agent :set-agent) nil ; validated by prepare before append
+          :add-agent nil
+          :set-agent (when-let [route (:route cmd)]
+                       (require! (and (= "contextual" (:policy cmd))
+                                      (or (= route "off")
+                                          (some #{route} (get-in host [:models :routes])))) :denied))
           (:create-room :create-memory :link-memory) nil ; directory/change validates before append
           :propose (require! (= basis (:basis s)) :stale)
           :experiment (require! (and (evidence cmd)
