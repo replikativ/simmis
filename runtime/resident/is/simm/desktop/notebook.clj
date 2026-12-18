@@ -99,15 +99,19 @@
                   {:namespaces {'simmis.report {'table (partial emit! :table)
                                                 'bars (partial emit! :bars)}}}))
 
-(defn- evaluate [room actor {:keys [code endpoint]} authorize!]
+(defn- evaluate [{:keys [control read-source]} actor {:keys [code endpoint input citation]} authorize!]
   (try
     (let [slot (atom nil)
           r (binding [*print-level* 8 *print-length* 100]
               (.set active-report slot)
-              ((if endpoint participant/evaluate! sandbox/eval-document!) room (or endpoint actor) code
-                                      {:authorize! authorize! :timeout-ms 3000
-                                       :configure! configure-report!
-                                       :output-limit 4000 :realize? true}))]
+              (let [opts {:authorize! authorize! :timeout-ms 3000 :output-limit 4000 :realize? true}]
+                (if endpoint
+                  (participant/evaluate! control endpoint code
+                                         (cond-> opts
+                                           input (assoc :input! #(let [file (read-source citation)]
+                                                                   (check (= input (:proof file)) :stale)
+                                                                   (assoc input :text (:text file))))))
+                  (sandbox/eval-document! control actor code (assoc opts :configure! configure-report!)))))]
       (cond-> (assoc (select-keys r [:value :stdout :stderr :session-quarantined?
                                      :value-truncated? :stdout-truncated? :stderr-truncated?])
                      :status (if (:success r) :complete :failed))
@@ -116,7 +120,7 @@
     (catch Exception _ {:status :failed :message "Document session unavailable."})
     (finally (.remove active-report))))
 
-(defn submit! [{:keys [control conn ticket notebook notify!] :as desk} actor
+(defn submit! [{:keys [conn ticket notebook notify!] :as desk} actor
                {:keys [command] :as request} resolve! authorize!]
   (locking notebook
     (let [id (parse-uuid command)
@@ -136,7 +140,7 @@
                          (try
                            (let [result (if (= :rejected (:decision source))
                                           {:status :rejected}
-                                          (evaluate control actor source authorize!))]
+                                          (evaluate desk actor source authorize!))]
                              (own/transact! conn ticket
                                             [{:db/id [:notebook/id id] :notebook/result (pr-str result)}]))
                            ;; Durable admission with no result is interrupted.

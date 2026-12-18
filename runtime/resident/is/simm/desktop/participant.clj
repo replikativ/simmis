@@ -1,7 +1,8 @@
 (ns is.simm.desktop.participant
   "Live Dvergr inboxes. Only a single, pre-authorized envelope can claim
    the current host continuation. Replay never recreates that authority."
-  (:require [dvergr.discourse :as d]
+  (:require [sci.core :as sci]
+            [dvergr.discourse :as d]
             [dvergr.agent.room-context :as rc]
             [dvergr.chat.context :as context]
             [dvergr.runtime.preparation :as prep]
@@ -73,9 +74,15 @@
           (swap! active dissoc :task)
           @result)))))
 
+;; Like notebook reports, only the current inline evaluation can access
+;; its input. A retained function or a child task holds no host reader.
+(defonce ^:private ^ThreadLocal current-input (ThreadLocal.))
+
+(defn- input [] (.get current-input))
+
 (defn evaluate!
   "Explicit operator entry into this participant's live working context."
-  [room endpoint code {:keys [authorize! timeout-ms output-limit realize?]}]
+  [room endpoint code {:keys [authorize! input! timeout-ms output-limit realize?]}]
   (prep/with-host-operation!
     room {:exclusive-key [::evaluation endpoint]}
     (fn [lease]
@@ -86,6 +93,8 @@
             ok? (volatile! false)]
         (try
           (prep/with-host-current! lease (constantly nil))
+          (sci/merge-opts interpreter {:namespaces {'simmis.memory {'input input}}})
+          (when input! (.set current-input (input!)))
           (let [result (sandbox/eval-code interpreter code
                                           :execution-context (:ctx room)
                                           :timeout-ms timeout-ms :output-limit output-limit
@@ -95,4 +104,5 @@
             (vreset! ok? (:success result))
             (cond-> result (not @ok?) (assoc :session-quarantined? true)))
           (finally
+            (.remove current-input)
             (when-not @ok? (rc/drop-ctx! room endpoint))))))))

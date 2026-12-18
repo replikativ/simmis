@@ -279,6 +279,47 @@ To review a proposal, set command to the Run UUID, text to the exact
 Read `execution` by command. Conflicting decisions fail. An interrupted
 evaluation is never replayed automatically.
 
+### One pinned input in an assignment
+
+The host can delegate a single file to a named SCI evaluation in Studio
+or the reviewer's personal room. This is an explicit disclosure to a
+persistent interpreter. Use trusted code. Code may retain values in its
+heap or output even after read access ends.
+
+For example, in a seeded Studio with Mira and the outreach notebook,
+
+```clojure
+(require '[is.simm.desktop.operations :as ops])
+
+(let [call (partial ops/invoke! host actor)
+      studio (some #(when (= "studio" (:id %)) %) (:directory (call :rooms {})))
+      {:keys [id generation]} (some #(when (:native? %) %) (:memories studio))
+      view (call :workspace {:room "studio"})
+      mira (some #(when (= "@mira" (:handle %)) (:id %)) (:agents view))
+      path "Reports/Outreach.md"
+      revision (:head (call :files {:room "studio" :memory id :generation generation}))
+      uri (str "simmis:memory/" id "/" generation "/" revision "/"
+               (java.net.URLEncoder/encode path "UTF-8"))
+      command (str (random-uuid))]
+  (call :repl {:room "studio" :agent mira :command command :citation uri
+               :text "(select-keys (simmis.memory/input) [:path :revision])"}))
+```
+
+MCP uses the same argument maps with `simmis_rooms`, `simmis_workspace`,
+`simmis_files`, `simmis_repl` and `simmis_execution`. Poll the last operation
+with room and command. The receipt retains the input proof and evaluation
+output. The input function returns the proof plus `:text` during that
+evaluation, or nil without a citation. It accepts no path, query or other
+target. The host checks the mount and pinned revision again before entry.
+Changing the attachment generation invalidates the citation.
+
+This local read accepts attached Memories, including read-only mounts, up
+to 12,000 UTF-16 units per input. The citation cannot be attached to a
+decision about model-proposed code. Model disclosure still requires the
+separate native-file path. No additional provider calls are made by the
+input operation. The general assignment grant model and fork integration
+are described in the [programming contract](agent-sandbox-map.md).
+
 ### Optional room funding
 
 Only the supervisor configures additional grants. For example,

@@ -93,3 +93,46 @@
   (is (thrown? Exception (nb/report :table ["Name"] (vec (repeat 51 ["ok"])))))
   (is (thrown? Exception (nb/report :table ["Name"] [["ok"] [(fn [])]])))
   (is (thrown? Exception (nb/report :table ["Name" "Name"] [["a" "b"]]))))
+
+(deftest named-session-input-is-one-pinned-delegation
+  (let [dir (.toFile (java.nio.file.Files/createTempDirectory "delegation" (make-array java.nio.file.attribute.FileAttribute 0)))
+        id #(str (random-uuid))
+        actor (id) agent (id)]
+    (try
+      (ledger/with-studio dir
+        (fn [control]
+          (ops/with-workspace control nil actor {actor "Owner"} nil (constantly nil)
+            (fn [desk]
+              (files/with-store dir "team"
+                (fn [conn]
+                  (let [host (assoc desk :studio desk :file-conn #(when (= "team" %) conn))
+                        call (partial ops/invoke! host actor)
+                        link! #(call :link-memory {:command (id) :destination "studio" :memory "team"
+                                                  :basis %1 :mode %2})
+                        submit #(do (is (:receipt (call :repl %)))
+                                    (deref (:worker @(:notebook desk)) 12000 :timeout)
+                                    (:execution (nb/lookup desk actor (:command %))))
+                        file {:room "team" :memory "team" :generation 1 :path "Note.md"}]
+                    (is (:receipt (call :save-file (assoc file :command (id) :basis "empty" :text "Pinned"))))
+                    (is (:receipt (call :add-agent {:room "studio" :command agent :basis 0 :handle "ada"
+                                                    :name "Ada" :persona "reviewer" :policy "contextual"})))
+                    (is (:receipt (link! 0 "attach")))
+                    (let [rev (files/head conn)
+                          citation (str "simmis:memory/team/3/" rev "/Note.md")
+                          cmd {:room "studio" :command (id) :agent agent :citation citation
+                               :text "(def later simmis.memory/input) (= \"Pinned\" (:text (later)))"}]
+                      (is (:receipt (call :save-file (assoc file :command (id) :basis rev :text "New"))))
+                      (is (= :invalid (:error (call :repl (dissoc cmd :agent)))))
+                      (is (= :denied (:error (call :ask-model (assoc cmd :route "rehearsal")))))
+                      (let [receipt (submit cmd)]
+                        (is (= "true" (:value receipt)) (pr-str receipt))
+                        (is (= rev (get-in receipt [:input :revision])))
+                        (is (not (contains? (:input receipt) :text))))
+                      (is (= "true" (:value (submit (-> cmd (dissoc :citation)
+                                                        (assoc :command (id) :text "(nil? (later))"))))))
+                      (is (:receipt (link! 1 "detach")))
+                      (is (= :denied (:error (call :repl (assoc cmd :command (id))))))
+                      (is (:receipt (link! 2 "attach")))
+                      (is (= :stale (:error (call :repl (assoc cmd :command (id))))))
+                      (is (:receipt (call :repl cmd)))))))))))
+      (finally (doseq [file (reverse (file-seq dir))] (io/delete-file file true))))))

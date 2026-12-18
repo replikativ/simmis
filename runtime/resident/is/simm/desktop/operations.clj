@@ -74,8 +74,8 @@
                      [:memory :generation :path :command :basis :as-type]]
    :evaluate ["Evaluate an exact saved Clojure unit in your private Room SCI session. Use the unit ID returned by files." :admin
               (assoc collection-command :unit id-field) [:room :memory :generation :path :basis :unit :command]]
-   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
-          {:text text-field :command id-field :agent id-field :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
+   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. With agent, optionally delegate one attached file by pinned simmis:memory citation for (simmis.memory/input). For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
+          {:text text-field :command id-field :agent id-field :citation text-field :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
    :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 32768 :minLength 0)}
@@ -366,6 +366,27 @@
           ((:notify! host))
           result)))))
 
+(defn- repl-source [{:keys [state models control read-source]} actor
+                    {:keys [agent text command citation decision]}]
+  (when citation (require! (and agent (nil? decision)) :invalid))
+  (when decision
+    (let [turn (get-in @state [:turns command])]
+      (require! (and (:published? turn) (= actor (:actor turn))
+                     (= agent (:agent turn)) (= (:proposal turn) text)) :denied)
+      (when (= :approved decision)
+        (require! (= (:assignment-version turn) (:agent-version @state)) :stale))))
+  (if agent
+    (let [a (get-in @state [:roster agent])]
+      (require! (and models (:active a)) :denied)
+      (require! (nil? @(:active models)) :busy)
+      (let [proof (when citation (:proof (read-source citation)))]
+        (when-not (= :rejected decision)
+          (participant/join! control (:listeners models) (:actor a)))
+        (cond-> {:code text :agent agent :handle (:handle a)
+                 :decision decision :endpoint (:actor a)}
+          proof (assoc :input proof :citation citation))))
+    {:code text}))
+
 (defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
   (locking state
     (try
@@ -381,25 +402,7 @@
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:evaluate :files :knowledge :edit-block :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
               :execution (notebook/lookup host actor (:command cmd))
-              :repl (notebook/submit! host actor cmd
-                                      (fn []
-                                        (when-let [decision (:decision cmd)]
-                                          (let [turn (get-in @state [:turns (:command cmd)])]
-                                            (require! (and (:published? turn) (= actor (:actor turn))
-                                                           (= (:agent cmd) (:agent turn))
-                                                           (= (:proposal turn) (:text cmd))) :denied)
-                                            (when (= :approved decision)
-                                              (require! (= (:assignment-version turn) (:agent-version @state)) :stale))))
-                                        (if-let [agent (:agent cmd)]
-                                          (let [a (get-in @state [:roster agent])
-                                                models (:models host)]
-                                            (require! (and models (:active a)) :denied)
-                                            (require! (nil? @(:active models)) :busy)
-                                            (when-not (= :rejected (:decision cmd))
-                                              (participant/join! (:control host) (:listeners models) (:actor a)))
-                                            {:code (:text cmd) :agent agent :handle (:handle a)
-                                             :decision (:decision cmd) :endpoint (:actor a)})
-                                          {:code (:text cmd)}))
+              :repl (notebook/submit! host actor cmd #(repl-source host actor cmd)
                                       #(require! (can? host actor :admin) :denied))
               :program (merge (select-keys @state [:guide-enabled :guide-version :checklist])
                               {:name speaker/label :source speaker/source :operations []})
@@ -457,14 +460,15 @@
   ;; a private store, even if its identifier is known.
   (some (fn [[actor room]] (or (= id room) (= id (agents/notes actor)))) personal))
 
-(defn- model-source [host actor room uri]
-  ;; The supervisor grants a single read of an immutable native file. No
-  ;; provider-selected paths and no ambient access to attached Memories.
+(defn- cited-file [host actor room destination uri]
+  ;; Local operator delegation may select an attached file. Provider
+  ;; disclosure still requires the room's own native Memory.
   (locking (:state host)
     (let [[_ memory gen revision encoded]
           (re-matches #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" uri)
           {:keys [catalog scope admin?]} (directory-view host actor)]
-      (require! (and admin? memory (= memory (get-in catalog [:rooms room :native]))
+      (require! (and admin? memory
+                     (or (= :repl destination) (= memory (get-in catalog [:rooms room :native])))
                      (can? (room-host host room) actor :admin)) :denied)
       (let [basis (memory/admit catalog scope room [memory :main] :read)
             path (java.net.URLDecoder/decode encoded "UTF-8")]
@@ -487,8 +491,8 @@
       (if (and (map? args) target (can? host actor :read)
                (not (and (#{:create-room :create-memory} op) (reserved-id? host (:command args))))
                (or (not (contains? args :room)) (room-ops op)))
-        (let [context (if (= op :ask-model)
-                        (assoc target :read-source #(model-source host actor (:room args) %)) target)
+        (let [context (if (#{:ask-model :repl} op)
+                        (assoc target :read-source #(cited-file host actor (:room args) op %)) target)
               result (execute! context actor op (if (or path-op? (= :repl op)) args (dissoc args :room)))]
           ;; Recover a durable creation intent whose installation was interrupted.
           (let [intent (when (and (= op :recover) (:recorded result) (identical? target (:studio host)))
