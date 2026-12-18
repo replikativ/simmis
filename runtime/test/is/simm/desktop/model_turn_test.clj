@@ -446,7 +446,7 @@
                     (save! "Procedures/Intake.md")
                     (let [{:keys [memories]} (call :agent-memories {:agent agent})]
                       (is (= [{:id "team" :rights #{:read :propose} :default? true :native? true
-                               :operations [:files :knowledge] :files 1 :pages 1
+                               :operations ["simmis_memory_files" "simmis_memory_knowledge"] :files 1 :pages 1
                                :folders [{:path "Procedures" :files 1}]}]
                              (mapv #(select-keys % [:id :rights :default? :native? :operations :files :pages :folders])
                                    memories))))

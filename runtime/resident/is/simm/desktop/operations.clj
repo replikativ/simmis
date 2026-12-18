@@ -13,12 +13,14 @@
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.evaluation :as evaluation]
+            [dvergr.agent.run :as run]
             [dvergr.room.delivery :as delivery]
             [dvergr.resource :as r]
             [dvergr.room.ownership :as own]
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
             [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.memory-tools :as memory-tools]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.speaker :as speaker]
@@ -508,21 +510,70 @@
           {:text text :proof {:path path :revision revision :generation (:generation basis)
                               :memory memory :digest (str (hasch/uuid text))}})))))
 
+(defn- agent-scope
+  "The directory and scope of agent in room for a Run actor starts: the
+   rights its owner and actor both hold, limited to read and propose.
+   Call under the host lock."
+  [host actor room agent]
+  (let [desk (room-host host room)
+        {:keys [roster agent-version]} (some-> desk :state deref)
+        {:keys [owner] :as assignment} (get roster agent)
+        views (into {} (map (fn [a] [a (directory-view host a)])) (distinct [owner actor]))]
+    (require! (and assignment (can? desk actor :admin)) :denied)
+    {:catalog (:catalog (views owner))
+     :scope (discovery/scope room assignment agent-version (update-vals views :scope))}))
+
 (defn- agent-catalog
-  "The attached Memories agent can find in room when actor starts its Run:
-   the rights its owner and actor both hold, limited to read and propose."
+  "The attached Memories agent can find in room when actor starts its Run."
   [host actor room agent]
   (locking (:state host)
-    (let [desk (room-host host room)
-          {:keys [roster agent-version]} (some-> desk :state deref)
-          {:keys [owner] :as assignment} (get roster agent)
-          views (into {} (map (fn [a] [a (directory-view host a)])) (distinct [owner actor]))]
-      (require! (and assignment (can? desk actor :admin)) :denied)
-      (discovery/catalog (:catalog (views owner))
-                         (discovery/scope room assignment agent-version
-                                          (update-vals views :scope))
-                         room
+    (let [{:keys [catalog scope]} (agent-scope host actor room agent)]
+      (discovery/catalog catalog scope room
                          (fn [memory] (some-> (:file-conn host) (apply [memory]) discovery/summary))))))
+
+(defn- room-of [host control-id]
+  ;; The Simmis room whose Dvergr control room this is, among those the host serves.
+  (let [created (some-> host :studio :state deref :catalog :created)]
+    (some #(when (= control-id (some-> (room-host host %) :control :id)) %)
+          (distinct (concat ["team" "studio"] (vals (:personal host)) created)))))
+
+(defn- memory-read [conn op {:keys [path folder search revision after_path identity] :as input}]
+  (case op
+    :files (if path
+             (do (require! (nil? (or folder search after_path)) :invalid)
+                 (select-keys (files/document conn {:path path :revision revision}) [:path :revision :text :links]))
+             (files/listing (files/tree conn revision) {:folder folder :search search :after-path after_path}))
+    :knowledge (do (require! (nil? (or folder search after_path)) :invalid)
+                   (files/knowledge conn (select-keys input [:path :identity :revision])))))
+
+(defn- memory-reader
+  "Authorize one Memory tool call from its Dvergr tool context: the live Run
+   must belong to an active assignment's actor in one of this host's rooms.
+   Its trigger's sender is the initiator. The assignment reads only what its
+   owner and the initiator both may, under the room's attachments."
+  [host]
+  (fn [{:keys [control-room actor run-id]}]
+    (when-let [room (some->> control-room :id (room-of host))]
+      (locking (:state host)
+        (let [desk (room-host host room)
+              control (:control desk)
+              row (when (uuid? run-id) (run/run control run-id))
+              trigger (some->> (:run/trigger row) (speaker/lookup-message control))
+              initiator (some-> (:from trigger) name)
+              agent (some (fn [[id a]] (when (= actor (:actor a)) id)) (:roster @(:state desk)))]
+          (require! (and agent initiator (= actor (:run/actor row)) (= :running (:run/status row))) :denied)
+          (let [{:keys [catalog scope]} (agent-scope host initiator room agent)]
+            (fn [op {:keys [memory] :as input}]
+              (locking (:state host)
+                (memory/admit catalog scope room [memory :main] :read))
+              (memory-read ((:file-conn host) memory) op input))))))))
+
+(defn with-memory-tools
+  "Serve f while the agents of host's rooms can call the Memory read tools."
+  [host f]
+  (memory-tools/register!)
+  (let [token (memory-tools/bind! (memory-reader host))]
+    (try (f) (finally (memory-tools/unbind! token)))))
 
 (defn- draft-config [host desk actor room {:keys [agent input]}]
   ;; One execution delegates only the selected note. Bind both admission

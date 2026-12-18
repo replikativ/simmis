@@ -278,9 +278,10 @@
                                     ((:install! registry) id (get-in catalog [:rooms id :title]))))
                                 (files/with-stores path
                                   (fn [file-conn]
-                                    (serve (merge (rooms/sourced path "team" team) registry
-                                                  {:personal personal :studio (rooms/sourced path "studio" desk)
-                                                   :file-conn file-conn}))))))))))))))))))))
+                                    (let [host (merge (rooms/sourced path "team" team) registry
+                                                      {:personal personal :studio (rooms/sourced path "studio" desk)
+                                                       :file-conn file-conn})]
+                                      (ops/with-memory-tools host #(serve host)))))))))))))))))))))
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))

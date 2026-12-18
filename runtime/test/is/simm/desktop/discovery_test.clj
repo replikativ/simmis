@@ -94,13 +94,13 @@
                   text (discovery/prompt result)]
               (is (= ["studio" "team"] (mapv :id (:memories result))))
               (is (= {:title "Studio notes" :default? true :native? true :rights #{:read :propose}
-                      :operations [:files :knowledge] :files 6 :pages 4 :sources 1
+                      :operations ["simmis_memory_files" "simmis_memory_knowledge"] :files 6 :pages 4 :sources 1
                       :folders [{:path "Procedures" :files 2} {:path "Entities" :files 1}
                                 {:path "Schema" :files 1} {:path "Tools" :files 1}]}
                      (select-keys studio [:title :default? :native? :rights :operations :files :pages :sources :folders])))
               (is (= (files/head conn) (:revision studio)))
               (is (= 1 (:count (some #(when (= "customer" (:role %)) %) (:types studio)))))
-              (is (= {:id "team" :title "Memory" :rights #{:read} :operations [:files :knowledge]}
+              (is (= {:id "team" :title "Memory" :rights #{:read} :operations ["simmis_memory_files" "simmis_memory_knowledge"]}
                      (select-keys team [:id :title :rights :operations])))
               (testing "the model reads ids, offered rights and counts: no names, and no proposing before forks"
                 (is (= (str "Memories attached to this room:\n"

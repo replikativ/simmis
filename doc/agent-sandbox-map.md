@@ -240,7 +240,11 @@ digest. The server always repeats permission checks.
    The model sees ids, offered rights and counts until it can read; the
    operator sees names, folders, record types and collections. A pinned
    request depends on the catalog's authority basis, not its counts, and
-   each Run records a separate digest of what was presented.
+   each Run records a separate digest of what was presented. The read
+   operations are Dvergr read tools, authorized on every call from the live
+   Run's owner and initiator. Model turns and evaluations do not install
+   them yet: that needs every execution to be a Run
+   ([Runs and workspaces](#runs-and-workspaces)).
 3. Route every agent mutation of shared state through a fork the agent holds.
    A named operator's privileged REPL is not a suitable endpoint for an
    autonomous tool loop. Remove parent write capabilities before enabling it.

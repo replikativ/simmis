@@ -12,6 +12,7 @@
             [clojure.string :as str]
             [datahike.api :as d]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.memory-tools :as memory-tools]
             [is.simm.memory :as memory]
             [is.simm.schema.managed :as m]))
 
@@ -20,9 +21,9 @@
   #{:read :propose})
 
 (def operations
-  "Operations an agent can call, by the right they need. A right without
-   operations is held but never offered: proposing arrives with forks."
-  {:read [:files :knowledge]})
+  "The tools an agent can call, by the right they need. A right without
+   tools is held but never offered: proposing arrives with forks."
+  {:read [memory-tools/files-tool-name memory-tools/knowledge-tool-name]})
 
 (def limits {:memories 16 :folders 12 :types 16 :collections 12})
 

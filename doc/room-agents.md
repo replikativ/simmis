@@ -188,6 +188,19 @@ assignment finds nothing. At most sixteen Memories are listed.
 operator, including titles, up to twelve top-level folders, record types
 and collections, the head revision and the callable operations.
 
+An assignment reads an attached Memory through two Dvergr read tools,
+`simmis_memory_files` (list a folder, search paths, open a file) and
+`simmis_memory_knowledge` (a page's outline and references), defined in
+[memory tools](../runtime/resident/is/simm/desktop/memory_tools.clj). They
+answer only inside a live Run of the assignment's actor. Every call is
+authorized afresh: the Run must still be running, the assignment active, and
+the Memory readable by both the assignment's owner and the sender of the Run's
+trigger. A Run reaches them through its operation table
+(`room.capabilities/operations` with `{:tool :simmis-memory-files}`, called as
+`room/perform`), and a model's tool loop will reach the same definitions. The
+server binds them to its rooms with `operations/with-memory-tools`. Results
+are EDN text.
+
 The context digest covers the authority basis: the request, the history,
 cited proofs and the catalog's rights, generations and grant revisions. An
 edit to an attached Memory after a preview leaves the pin valid, while a
