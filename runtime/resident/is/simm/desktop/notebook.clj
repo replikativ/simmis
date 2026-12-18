@@ -6,6 +6,7 @@
             [datahike.api :as d]
             [dvergr.room.ownership :as own]
             [dvergr.sandbox :as sandbox]
+            [is.simm.desktop.participant :as participant]
             [hasch.core :as hasch]
             [is.simm.documents.markdown :as md]
             [sci.core :as sci]))
@@ -98,12 +99,12 @@
                   {:namespaces {'simmis.report {'table (partial emit! :table)
                                                 'bars (partial emit! :bars)}}}))
 
-(defn- evaluate [room actor code authorize!]
+(defn- evaluate [room actor {:keys [code endpoint]} authorize!]
   (try
     (let [slot (atom nil)
           r (binding [*print-level* 8 *print-length* 100]
               (.set active-report slot)
-              (sandbox/eval-document! room actor code
+              ((if endpoint participant/evaluate! sandbox/eval-document!) room (or endpoint actor) code
                                       {:authorize! authorize! :timeout-ms 3000
                                        :configure! configure-report!
                                        :output-limit 4000 :realize? true}))]
@@ -130,17 +131,19 @@
                          (conj (if (installed? @conn) [] schema)
                                {:notebook/id id :notebook/request digest :notebook/actor actor
                                 :notebook/source (pr-str (assoc source :created (System/currentTimeMillis)))}))
-          (swap! notebook assoc :command command)
+          (swap! notebook assoc :command command :endpoint (:endpoint source))
           (let [worker (future
                          (try
-                           (let [result (evaluate control actor code authorize!)]
+                           (let [result (if (= :rejected (:decision source))
+                                          {:status :rejected}
+                                          (evaluate control actor source authorize!))]
                              (own/transact! conn ticket
                                             [{:db/id [:notebook/id id] :notebook/result (pr-str result)}]))
                            ;; Durable admission with no result is interrupted.
                            ;; A retry can inspect it, never re-enter the session.
                            (catch Exception _ nil)
                            (finally
-                             (swap! notebook dissoc :command)
+                             (swap! notebook dissoc :command :endpoint)
                              (notify!))))]
             (swap! notebook assoc :worker worker))
           (notify!)))

@@ -135,7 +135,8 @@ access. Browser and MCP clients receive filtered projections.
 
 ## II.C–D · Governed Runs and contextual attention
 
-In **Research studio**, use the composer to change **Room message** to **@mira · Local rehearsal**, enter a question and
+In **Research studio**, open **Room context → One-off request**, choose
+**@mira · Local rehearsal**, enter a question and
 select **Run model**. Watch the preview, then inspect **Room context → Model
 Runs**. To test cancellation use **Stop Run** during a second rehearsal.
 Rehearsal streams fixed text through the same admission, cancellation and
@@ -153,7 +154,7 @@ Local scripts use separate explicit policies.
 Select **New conversation** or continue a completed, published Run with
 the same assignment. Continuation follows its thread. The server records
 the last eight complete question/answer pairs by Run ID, dropping older
-pairs as a unit. Older omissions are visible in Run history. The formatted
+pairs as a unit until at most 26,000 characters of history remain. Older omissions are visible in Run history. The formatted
 message content is capped at 40,000 UTF-16 units. There is no automatic
 summary dispatch. A model may return `[SKIP]` and settle without posting.
 
@@ -163,7 +164,7 @@ no contents. Choose **Read** to include a single native Memory file up to
 revision and records a content digest. It verifies the input again before
 dispatch. A continuation revalidates earlier cited sources and sends the
 prior text and answers, which may quote files. It omits prior raw attachments.
-No ambient history or model-selected tools are enabled.
+No ambient chat or implicit file access is included.
 
 The optional external route is enabled at server launch with
 `SIMMIS_STUDIO_LUNA=1 ./scripts/intake-desktop.sh --built`. Use an authorized
@@ -225,7 +226,8 @@ published request and answer also points back to its Run.
 4. Stop records intent. A Run stays stopping while work joins. Only after
    physical join can the worker reconcile debits, finish the native Run
    and await wallet closure. A completed answer requires explicit final
-   provider evidence, no tool requests and 1–16,000 characters. This is a
+   provider evidence and either 1–16,000 characters of text or a single
+   validated, enabled SCI proposal. This is a
    publication limit. An incomplete response cannot become a chat answer.
 5. The journal records the settled answer before publishing it. Boot may
    complete local publication with the same message ID. An interrupted
@@ -233,6 +235,65 @@ published request and answer also points back to its Run.
    Unconfirmed settlement blocks new model requests in that process.
    Reopen the profile to run Dvergr's orphan and ledger reconciliation.
    Historical interruptions retain unknown usage.
+
+### Assignment state and review
+
+A template supplies a role prompt. A supervisor can suggest models with
+`SIMMIS_AGENT_MODELS='{"researcher" "luna" "secretary" "rehearsal"}'`.
+The available preference appears first for one-off requests. A preference
+never enables spending. The room owner selects the direct model separately.
+**Instructions** appends local guidance. Saving starts a fresh direct
+conversation and retains the live assignment interpreter. Empty guidance
+restores the template prompt.
+
+An admitted Run wakes a Dvergr participant on its private endpoint. Only
+the pending host ticket can claim the wakeup. The child of a managed
+`:ctx` fork gets the participant factory and its existing working heap.
+The wakeup ticket, dispatch grant and ongoing call stay with the parent.
+Closing, pausing or removing the participant releases its interpreter.
+A process restart restores the assignment and journal, with a fresh heap.
+The Studio fork test exercises the Dvergr room store and heap. Attached
+Simmis Memories have separate grants and storage lifetimes.
+
+**Personal REPL → Interpreter** defaults to the operator's own document
+session. Select a handle to run trusted code in that assignment's Dvergr
+working context. The agent interpreter is allocated lazily. An evaluation
+error retires it. The private report helpers belong to the document session.
+The two interpreters have different capabilities. Treat assignment code
+as privileged, including possible room DB, network and filesystem effects.
+Retiring a heap cannot undo external effects.
+
+Enable **Allow SCI proposals for review** in **Instructions** to advertise
+`propose_sci` for that assignment. Only a single proposal up to 4,000
+characters can be returned. Inspect it under the triggering message or in
+**Model Runs**. Approving uses the exact code and assignment with a check
+on the roster version. Rejecting records the decision without evaluation.
+The operator sees the execution receipt. No result goes back to the model
+automatically. A later question needs an explicit description of the result.
+
+For Clojure or MCP, use `set-agent` with `instructions` and `proposals`
+alongside the current policy, basis, command and assignment. For scratch
+evaluation use `repl` with room, agent, a fresh command UUID and text.
+To review a proposal, set command to the Run UUID, text to the exact
+`proposal` from `model-run` and decision to `approved` or `rejected`.
+Read `execution` by command. Conflicting decisions fail. An interrupted
+evaluation is never replayed automatically.
+
+### Optional room funding
+
+Only the supervisor configures additional grants. For example,
+
+```sh
+export SIMMIS_ROOM_GRANTS='{:studio [{:id :initial :microdollars 3000000}
+                                    {:id #uuid "639cb298-015a-4b23-a27b-c43b856b6f83" :dispatches 20}]}'
+```
+
+Use `:personal` for the reviewer's private room. Reopening with the same
+grant IDs is idempotent. Use a new UUID for each subsequent top-up.
+The initial monetary grant permanently switches that room to funded
+provider calls. Each gets at most 1,000,000 microdollars from the current
+balance. Dvergr owns provider reservation and settlement. Local rehearsal
+only needs a dispatch. The default demo uses dispatch limits alone.
 
 ### Next boundary
 

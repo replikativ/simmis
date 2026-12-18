@@ -5,6 +5,7 @@
             [jsonista.core :as json]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.participant :as participant]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
@@ -73,8 +74,8 @@
                      [:memory :generation :path :command :basis :as-type]]
    :evaluate ["Evaluate an exact saved Clojure unit in your private Room SCI session. Use the unit ID returned by files." :admin
               (assoc collection-command :unit id-field) [:room :memory :generation :path :basis :unit :command]]
-   :repl ["Run scratch Clojure in your private Room SCI session. The result is private to the operator." :admin
-          {:text text-field :command id-field} [:room :text :command]]
+   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
+          {:text text-field :command id-field :agent id-field :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
    :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 32768 :minLength 0)}
@@ -126,8 +127,9 @@
                 :name (assoc text-field :maxLength 48) :handle (assoc text-field :maxLength 31)
                 :persona {:type "string" :enum agents/personas} :policy {:type "string" :enum agents/policies}}
                [:command :basis :name :handle :persona :policy]]
-   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, or off to clear it. Changing route starts a fresh conversation." :manage-agents
+   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, or off to clear it. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0} :agent id-field
+                :proposals {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
                 :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
                [:command :basis :agent :policy]]
    :post ["Post or reply. Mention @handle or use /ask @handle for a manual agent. Start with @guide for local help." :contribute {:command id-field :text text-field :reply id-field} [:command :text]]
@@ -249,7 +251,11 @@
                    :members (agents/members owner people (:enabled s))
                    :agent-version (:agent-version s) :manage-agents? (= owner (:actor args))
                    :agents (into [{:name speaker/label :handle "@guide" :policy :addressed
-                             :active (:guide-enabled s) :operations []}] (agents/visible s))
+                             :active (:guide-enabled s) :operations []}] (map #(if (:admin? args)
+                                                     (assoc % :template (agents/template-prompts (:persona %))
+                                                              :preferred (get-in host [:models :preferences (:persona %)]))
+                                                     (dissoc % :instructions))
+                                                   (agents/visible s)))
                    :recent (->> (vals (:receipts s)) (remove #(directory-ops (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
       (and (:admin? args) (:models host)) (assoc :models (turn/view host))
@@ -375,7 +381,25 @@
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:evaluate :files :knowledge :edit-block :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
               :execution (notebook/lookup host actor (:command cmd))
-              :repl (notebook/submit! host actor cmd #(hash-map :code (:text cmd))
+              :repl (notebook/submit! host actor cmd
+                                      (fn []
+                                        (when-let [decision (:decision cmd)]
+                                          (let [turn (get-in @state [:turns (:command cmd)])]
+                                            (require! (and (:published? turn) (= actor (:actor turn))
+                                                           (= (:agent cmd) (:agent turn))
+                                                           (= (:proposal turn) (:text cmd))) :denied)
+                                            (when (= :approved decision)
+                                              (require! (= (:assignment-version turn) (:agent-version @state)) :stale))))
+                                        (if-let [agent (:agent cmd)]
+                                          (let [a (get-in @state [:roster agent])
+                                                models (:models host)]
+                                            (require! (and models (:active a)) :denied)
+                                            (require! (nil? @(:active models)) :busy)
+                                            (when-not (= :rejected (:decision cmd))
+                                              (participant/join! (:control host) (:listeners models) (:actor a)))
+                                            {:code (:text cmd) :agent agent :handle (:handle a)
+                                             :decision (:decision cmd) :endpoint (:actor a)})
+                                          {:code (:text cmd)}))
                                       #(require! (can? host actor :admin) :denied))
               :program (merge (select-keys @state [:guide-enabled :guide-version :checklist])
                               {:name speaker/label :source speaker/source :operations []})
@@ -413,9 +437,12 @@
               (do (when (= op :create-room) (bootstrap/prepare!))
                   (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (let [active (:run @(:active (:models host)))]
-                      (require! (not= (:agent cmd) (get-in @state [:turns active :agent])) :busy)))
+                      (require! (not= (:agent cmd) (get-in @state [:turns active :agent])) :busy)
+                      (require! (nil? (:endpoint @(:notebook host))) :busy)))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
-                  (record! host actor cmd))
+                  (let [result (record! host actor cmd)]
+                    (when (= op :set-agent) (turn/retire! host (:agent cmd)))
+                    result))
               :import (let [view (dispatch! owner {:op :list})]
                         (if (or (:error view) (some #(= id (:case %)) (:cases view))) view
                             (dispatch! owner {:op :assess :event id :fields (:fields mail)})))
@@ -500,12 +527,12 @@
                           :dispatch! dispatch! :notify! notify!)]
           (try
             (turn/recover! host)
-            (try (serve host) (finally (turn/close! host)))
+            (serve host)
             (finally
               (try
                 (when-let [worker (:worker @(:notebook desk))] @worker)
                 (finally
                   (try
                     (when-let [worker (:worker @(:evaluation desk))] @worker)
-                    (finally (speaker/close! guide))))))))
+                    (finally (try (turn/close! host) (finally (speaker/close! guide))))))))))
         (finally (delivery/close! delivery #(journal/release! desk)))))))

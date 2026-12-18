@@ -357,7 +357,7 @@
                           (timeline/reference text dispatch!))
                         (library/citation info text dispatch!)
                         (models/invitation state dispatch! id invitations)
-                        (models/stream workspace id)
+                        (models/stream state dispatch! id)
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
                           (el/button {:class "thread-action"
@@ -488,8 +488,11 @@
                   (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))]
     (el/div {:class "memory-links"}
       (when-let [remaining (get-in workspace [:models :remaining])]
-        (el/element :small {} (str remaining " model dispatches left in this room · Direct requests share up to 8 prior exchanges")))
-      (mapv (fn [{:keys [handle id name active policy persona route]}]
+        (el/element :small {} (str remaining " model dispatches left"
+                                   (when-let [usd (get-in workspace [:models :microdollars])]
+                                     (str " · $" (.toFixed (/ usd 1000000) 4) " available"))
+                                   " · Direct requests share up to 8 prior exchanges")))
+      (mapv (fn [{:keys [handle id name active policy persona route instructions template proposals preferred]}]
               (el/div {:key handle :class "participant-row"}
                 (el/span {} (str name " · " handle " · " persona))
                 (when (and manage? active (= policy "contextual") (:models workspace))
@@ -510,7 +513,26 @@
                       (options (into (cond-> [["off" "Suggest only"]]
                                        (and route (not (some #{route} routes)))
                                        (conj [route "Model unavailable"]))
-                                     (mapv #(vector % (str "Direct · " (models/route-label %))) routes)) value))))
+                                     (mapv #(vector % (str "Direct · " (models/route-label %) (when (= % preferred) " · template default"))) routes)) value))))
+                (when (and manage? template active (:models workspace))
+                  (el/details {:key (str id "-instructions-" (:agent-version workspace))}
+                    (el/summary {} "Instructions")
+                    (el/p {} template)
+                    (el/form {:on-submit (fn [e]
+                                           (.preventDefault e)
+                                           (let [data (js/FormData. (.-currentTarget e))]
+                                             (dispatch! [:act (assoc base :op :set-agent :agent id :policy policy
+                                                                    :proposals (.has data "proposals")
+                                                                    :instructions (.get data "instructions"))])))}
+                      (el/element :textarea {:name "instructions" :maxlength 1500 :rows 3
+                                    :aria-label (str "Room instructions for " handle)
+                                    :placeholder "Additional instructions in this room"
+                                    :ref (fn [^js node] (when node (set! (.-defaultValue node) (or instructions ""))))})
+                      (el/element :label {}
+                        (el/input {:type "checkbox" :name "proposals"
+                                   :ref (fn [^js node] (when node (set! (.-defaultChecked node) (boolean proposals))))})
+                        "Allow SCI proposals for review")
+                      (el/button {:type "submit" :disabled (boolean waiting)} "Save and start fresh"))))
                 (if manage?
                   (el/element :select
                     {:key (str id "-" (:agent-version workspace))
@@ -588,9 +610,11 @@
                           (el/span {} (str "Address " handle " intake or " handle " research. Use / for commands.")))))
                     (remove :id (:agents workspace)))
               (assignment-controls state dispatch!)
-              (models/history workspace)
+              (models/one-off state dispatch!)
+              (models/history state dispatch!)
+              (when (and (:models workspace) (allowed? state :repl)) (notebook/controls state dispatch!))
               (checklist state dispatch!)
-              (when (seq (:executions workspace))
+              (when (and (not (:models workspace)) (seq (:executions workspace)))
                 (el/details {:class "room-source"}
                   (el/summary {} "Your recent evaluations")
                   (mapv (fn [{:keys [command path code status] :as receipt}]

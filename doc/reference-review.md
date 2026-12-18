@@ -573,7 +573,7 @@ whole-exchange trimming, source rechecks and silent settlement.
 General shared-room model activation, agent-initiated write proposals,
 separate summary grants, organization budgets and provider preferences
 remain open. The only file operation a Run can use is a pinned read
-approved by the caller. No tool registry is exposed to the provider.
+approved by the caller. The optional SCI tool proposes code for operator review.
 
 ## Direct replies and the previous room harness
 
@@ -591,7 +591,10 @@ chain when routes change. The supervisor still grants **dispatches**. The
 a Geschichte repository. This grants no execution or Memory access to a
 model. Notebook evaluation is a separate user-owned operation.
 
-Before enabling ambient participation, recover a Dvergr listener with
-explicit context admission, room-scoped read tools that resolve grants
-at use, approval for writes and room funding from a managing wallet.
-Keep the model choice independent of those permissions.
+The resident [listener](../runtime/resident/is/simm/desktop/participant.clj)
+now uses a private host wakeup and an assignment-specific Dvergr SCI
+context. Optional monetary funding and explicit SCI review are described
+in [Room agents](room-agents.md). Ambient provider participation, attachment
+discovery, permission-checked Memory tools, delegated organization funding
+and full multi-store fork review remain open. The provider has no direct
+access to the SCI heap or to Muschel.

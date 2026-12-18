@@ -653,7 +653,22 @@ async function studioRun(page, restored) {
     assert.deepEqual(view.models.routes,['rehearsal']);
     assert.equal(view.agents.find(a=>a.id===agent).policy,'contextual');
     await page.getByRole('link',{name:'Research studio',exact:true}).click();
-    await page.getByLabel('Send as',{exact:true}).selectOption(agent+':rehearsal');
+    assert.equal(await page.getByLabel('Send as',{exact:true}).count(),0);
+    await page.getByRole('button',{name:'Mira',exact:true}).click();
+    assert.equal(await page.getByText('Room message',{exact:true}).count(),0);
+    await page.getByText('Instructions',{exact:true}).click();
+    await page.getByLabel('Room instructions for @mira').fill('Always include units.');
+    await page.getByLabel('Allow SCI proposals for review').check();
+    await page.getByRole('button',{name:'Save and start fresh'}).click();
+    await page.getByLabel('Room instructions for @mira').waitFor({state:'hidden'});
+    const changed=call('workspace',{}).agents.find(a=>a.id===agent);
+    assert.equal(changed.instructions,'Always include units.');
+    assert.equal(changed.proposals,true);
+    await page.getByText('Personal REPL',{exact:true}).click();
+    await page.getByLabel('Interpreter',{exact:true}).selectOption(agent);
+    await page.getByText(/Changes @mira/).waitFor();
+    await page.getByText('One-off request',{exact:true}).click();
+    await page.getByRole('button',{name:'@mira · Local rehearsal',exact:true}).click();
     const detached = view.chat.find(x=>x.text.startsWith('simmis:memory/')).text.trim();
     assert.equal(call('ask-model',{agent,route:'rehearsal',text:'Check',citation:detached,
       command:require('node:crypto').randomUUID()}).error,'denied');

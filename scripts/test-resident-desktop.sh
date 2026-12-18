@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_MODELS
+unset SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_MODELS SIMMIS_ROOM_GRANTS SIMMIS_AGENT_MODELS
 # A stale forwarded X display can stall animation frames even in headless Chromium.
 unset DISPLAY
 export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"

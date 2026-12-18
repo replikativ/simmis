@@ -2,6 +2,7 @@
   "One explicit model request. Ordinary chat never opts into provider egress."
   (:require [clojure.string :as str]
             [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn running? [run] (#{:running :stopping} (:status run)))
@@ -44,37 +45,63 @@
                    (str "Ask " handle " via " (route-label route) " ↗"))))
               choices)))))
 
-(defn stream [workspace message]
-  (let [{:keys [trigger preview handle source] :as latest} (first (get-in workspace [:models :runs]))]
-    (when (and (= message trigger) (running? latest))
+(defn- review [{:keys [pane waiting]} dispatch! {:keys [proposal handle agent run published? review]}]
+  (when (and proposal published?)
+    (el/div {:class "room-source"}
+      (el/strong {} (str handle " · SCI proposal"))
+      (el/pre {} proposal)
+      (if-let [row review]
+        (if (= :rejected (:status row)) (el/span {} "Rejected") (notebook/output row))
+        (el/div {:class "file-toolbar"}
+          (el/element :small {} "Review before running. Changes the agent’s interpreter. Output stays private.")
+          (mapv (fn [[decision label]]
+                  (el/button {:key decision :disabled (boolean waiting)
+                              :on-click #(dispatch! [:act {:op :repl :command run :room (layout/room pane)
+                                                           :agent agent :decision decision :text proposal} pane])}
+                    label))
+                [[:approved "Approve and run"] [:rejected "Reject"]]))))))
+
+(defn stream [{:keys [workspace] :as state} dispatch! message]
+  (let [{:keys [preview handle source] :as latest}
+        (some #(when (= message (:trigger %)) %) (get-in workspace [:models :runs]))]
+    (if-not (running? latest)
+      (review state dispatch! latest)
       (el/div {:class "room-source" :aria-live "polite"}
         (el/element :small {} (str handle (when source (str " · Read " (:path source) " at " (:revision source)))))
         (el/div {:style {:white-space "pre-wrap"}} (or (not-empty preview) "Working…"))))))
 
-(defn controls [{:keys [workspace pane waiting]} dispatch! draft]
+(defn one-off [{:keys [workspace pane drafts]} dispatch!]
+  (let [draft (get drafts pane)
+        choices (for [{:keys [id active handle preferred]} (:agents workspace)
+                      :when (and id active) route (sort-by #(not= preferred %) (get-in workspace [:models :routes]))]
+                  [id handle route])]
+    (when (and (seq choices) (not (:reply draft)) (not (layout/thread pane)))
+      (el/details {:class "room-source"}
+        (el/summary {} "One-off request")
+        (el/element :small {} "Choose a model for this draft only. Attach a revision or select prior exchanges in the composer.")
+        (el/div {:class "file-toolbar"}
+          (mapv (fn [[id handle route]]
+                  (el/button {:key (str id route)
+                              :on-click (fn []
+                                          (dispatch! [:draft pane (assoc (dissoc draft :citation :continue-from)
+                                                                        :agent id :route route)])
+                                          (dispatch! [:layout :context pane]))}
+                    (str handle " · " (route-label route)))) choices))))))
+
+(defn controls [{:keys [workspace pane waiting] :as state} dispatch! draft]
   (let [{:keys [routes remaining runs blocked?]} (:models workspace)
         latest (first runs)
         active? (running? latest)
         previous (filter #(and (= (:agent draft) (:agent %)) (:published? %)) runs)
         refs (distinct (re-seq #"simmis:memory/[^\s]+" (or (:text draft) "")))
-        agents (filter #(and (:id %) (:active %)) (:agents workspace))
-        select! (fn [e]
-                  (let [[agent route] (str/split (.. e -target -value) #":" 2)]
-                    (dispatch! [:draft pane (cond-> (dissoc draft :agent :route :continue-from :citation)
-                                             route (assoc :agent agent :route route))])))]
-    (when (or latest (:route draft) (seq agents))
+        selected (some #(when (= (:agent draft) (:id %)) %) (:agents workspace))]
+    (when (or latest (:route draft) blocked?)
       (el/div {:class "memory-links"}
-        (when (or (:route draft) (seq agents))
+        (when (:route draft)
           (el/div {:class "file-toolbar"}
-            (el/element :select {:aria-label "Send as" :on-change select!}
-              (el/element :option {:value "" :selected (nil? (:route draft))} "Room message")
-              (when (and (:route draft)
-                         (not (and (some #(= (:agent draft) (:id %)) agents) (some #{(:route draft)} routes))))
-                (el/element :option {:value "unavailable" :disabled true :selected true} "Choose a new route"))
-              (vec (for [{:keys [id handle]} agents route routes]
-                     (el/element :option {:key (str id route) :value (str id ":" route)
-                                          :selected (= [id route] [(:agent draft) (:route draft)])}
-                       (str handle " · " (route-label route) (when (not= route "rehearsal") " · external"))))))
+            (el/button {:class "thread-action" :aria-label "Cancel one-off request"
+                        :on-click #(dispatch! [:draft pane (dissoc draft :agent :route :continue-from :citation)])}
+              (str (or (:handle selected) "Unavailable") " · " (route-label (:route draft)) " ×"))
             (when (and (:route draft) (or (seq previous) (:continue-from draft)))
               (el/element :select
                 {:aria-label "Conversation history"
@@ -112,10 +139,10 @@
                           :on-click #(dispatch! [:act {:op :stop-model :room (layout/room pane) :run (:run latest)}])}
                 "Stop Run"))))
         (when (and active? (not-any? #(= (:trigger latest) (:id %)) (:chat workspace)))
-          (stream workspace (:trigger latest)))))))
+          (stream state dispatch! (:trigger latest)))))))
 
-(defn history [{:keys [models]}]
-  (when models
+(defn history [{:keys [workspace] :as state} dispatch!]
+  (when-let [models (:models workspace)]
     (el/details {:class "room-source"}
       (el/summary {} "Model Runs")
       (el/p {} "Room posts never spend dispatches. Select an agent and explicitly choose the conversation and file to share.")
@@ -123,6 +150,7 @@
               (el/details {:key run}
                 (el/summary {} (summary entry))
                 (el/p {} (str "Run " run))
+                (review state dispatch! entry)
                 (when-let [source (:source entry)]
                   (el/p {} (str "Read · " (:path source) " · " (:revision source))))
                 (when (seq (:history entry))

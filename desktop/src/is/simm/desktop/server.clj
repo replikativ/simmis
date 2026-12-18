@@ -11,6 +11,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
             [jsonista.core :as json])
@@ -225,6 +226,13 @@
   (let [owner (:actor (first accounts))
         people (into {} (map (juxt :actor :name) accounts))
         model-ids (turn/configured-models)
+        preferences (some-> (System/getenv "SIMMIS_AGENT_MODELS") edn/read-string)
+        _ (when-not (or (nil? preferences)
+                        (and (map? preferences)
+                             (every? (set agents/personas) (keys preferences))
+                             (every? string? (vals preferences))))
+            (throw (ex-info "Expected persona to model map" {})))
+        grants (some-> (System/getenv "SIMMIS_ROOM_GRANTS") edn/read-string)
         personal (into {} (map (fn [actor] [actor (agents/personal actor)])) (keys people))
         workflow (intake/workflow-id (parse-uuid owner))
         notify! #(run! channel/invalidate! (vals streams))
@@ -239,7 +247,9 @@
                 (ledger/with-studio path
                   (fn [studio]
                     (let [with-desk #(ops/with-workspace %1 nil owner (select-keys people [owner]) nil private! %2)]
-                      (binding [turn/*extra-models* model-ids
+                      (binding [turn/*preferences* preferences
+                                allowance/*grants* (:studio grants)
+                                turn/*extra-models* model-ids
                                 turn/*live?* (= "1" (System/getenv "SIMMIS_STUDIO_LUNA"))]
                         (with-desk studio
                           (fn [desk]
@@ -251,7 +261,9 @@
                                 (doseq [[actor id] personal]
                                   ((:install-for! registry) id "My assistants"
                                    (fn [control ready!]
-                                     (binding [turn/*extra-models* (if (= actor owner) model-ids [])
+                                     (binding [turn/*preferences* preferences
+                                               allowance/*grants* (:personal grants)
+                                               turn/*extra-models* (if (= actor owner) model-ids [])
                                                turn/*personal?* (= actor owner)
                                                turn/*live?* (and (= actor owner) (= "1" (System/getenv "SIMMIS_STUDIO_LUNA")))]
                                      (ops/with-workspace control nil actor (select-keys people [actor]) nil

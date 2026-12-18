@@ -13,7 +13,14 @@
 (def source (slurp (io/resource "is/simm/desktop/assistant.sci")))
 (def program (continuation/source-id source))
 (def policies ["contextual" "mention" "always" "manual"])
+(def template-prompts
+  {"secretary" "Organize the request into a concise follow-up. Never claim to have scheduled or sent anything."
+   "researcher" "Help design a concise research plan. Distinguish assumptions from evidence."
+   "reviewer" "Review the request critically. Flag missing evidence and suggest a next step."})
+
 (def personas ["secretary" "researcher" "reviewer"])
+(defn prompt [{:keys [persona instructions]}]
+  (str (template-prompts persona) (when (seq instructions) (str "\n" instructions))))
 (defn personal [actor] (str (hasch/uuid [::personal actor])))
 (defn notes [actor] (str (hasch/uuid [::notes actor])))
 (defn default-agent [actor]
@@ -56,7 +63,7 @@
 
 (defn- endpoint [id] (keyword (str "agent-" id)))
 
-(defn change [s {:keys [op actor command position agent policy route handle name persona identity program]}]
+(defn change [s {:keys [op actor command position agent policy route instructions proposals handle name persona identity program]}]
   (let [id (if (= op :add-agent) command agent)]
     (-> s
         (assoc :agent-version position)
@@ -64,6 +71,8 @@
                    (fn [prior]
                      (if prior
                        (cond-> (assoc prior :active (boolean (some #{policy} policies)))
+                         (some? proposals) (assoc :proposals proposals :session command)
+                         (some? instructions) (assoc :instructions instructions :session command)
                          (or route (not= policy "contextual"))
                          (assoc :route (when (and (= policy "contextual") (not= route "off")) route)
                                 :session command)

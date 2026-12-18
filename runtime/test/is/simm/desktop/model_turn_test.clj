@@ -5,6 +5,9 @@
             [dvergr.resource.dispatch :as dispatch]
             [dvergr.room.store :as store]
             [is.simm.desktop.ledger :as ledger]
+            [is.simm.desktop.allowance :as allowance]
+            [is.simm.desktop.participant :as participant]
+            [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
             [is.simm.rooms.journal :as journal]))
@@ -264,3 +267,92 @@
                         ["local-rehearsal" ["@ada first" "answer" "@ada next"]]
                         ["another-provider-model" ["@ada first"]]] @seen))
                 (is (= 7 (:remaining (turn/view host)))))))))))))
+
+(deftest assignment-interpreters
+  (fixture
+   (fn [open {:keys [agent]}]
+     (open
+      (fn [host call]
+        (let [other (uuid)
+              evaluate (fn [id code]
+                         (let [cmd {:room "team" :text code :command (uuid) :agent id}]
+                           (is (:receipt (call :repl cmd)))
+                           (deref (:worker @(:notebook host)) 10000 :timeout)
+                           (is (:receipt (call :repl cmd)))
+                           (:execution (call :execution {:command (:command cmd)}))))]
+          (is (:receipt (call :add-agent {:command other :basis 1 :name "Bea" :handle "bea"
+                                          :persona "reviewer" :policy "manual"})))
+          (is (= :complete (:status (evaluate agent "(def counter (atom 1))"))))
+          (is (= :complete (:status (evaluate other "(def counter (atom 12))"))))
+          (is (= "2" (:value (evaluate agent "(swap! counter inc)"))))
+          (is (= "2" (:value (evaluate agent "@counter"))))
+          (is (= "12" (:value (evaluate other "@counter"))))
+          (let [child (d/fork-room (:control host) {:isolation :ctx})
+                endpoint (get-in @(:state host) [:roster agent :actor])]
+            (try
+              (is (= "3" (:value (participant/evaluate! child endpoint "(swap! counter inc)"
+                                                         {:timeout-ms 3000 :authorize! (constantly nil)
+                                                          :output-limit 4000 :realize? true}))))
+              (is (= "2" (:value (evaluate agent "@counter"))))
+              (finally (d/discard child))))
+          (is (= :denied (:error (call :repl {:room "team" :agent (uuid) :command (uuid) :text "0"}))))
+          (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 2 :policy "pause"})))
+          (is (= :denied (:error (call :repl {:room "team" :agent agent :command (uuid) :text "0"}))))
+          (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 3 :policy "manual"})))
+          (is (= :failed (:status (evaluate agent "@counter"))))))))))
+
+(deftest funded-assignment
+  (fixture
+   (fn [open {:keys [agent] :as req}]
+     (let [grant [{:id :initial :microdollars 5000 :dispatches 2}]
+           seen (atom nil)]
+       (binding [allowance/*grants* grant turn/*live?* true]
+         (open
+          (fn [host call]
+            (let [session (uuid)]
+              (is (:receipt (call :set-agent {:command session :basis 1 :agent agent :policy "contextual"
+                                              :instructions "Always give units." :route "luna"})))
+              (with-redefs [turn/exchange! (fn [turn _ _]
+                                             (reset! seen [(some? (resource/current-payer)) (-> turn :messages first :content)])
+                                             (dispatch/admit-model-dispatch!)
+                                             (resource/charge-spend! 1500M)
+                                             {:id "done" :stop-reason :end-turn :content "3 miles"})]
+                (is (:receipt (call :ask-model (assoc req :direct session :route "luna"))))
+                (join! host))
+              (is (true? (first @seen)))
+              (is (re-find #"Always give units" (or (second @seen) "")))
+              (is (= :completed (-> host turn/view :runs first :status)))
+              (is (= 11 (:remaining (turn/view host)))))))
+         (open (fn [host _] (is (= 11 (:remaining (turn/view host)))))))
+       (open (fn [host _] (is (= 3500 (:microdollars (turn/view host))))))))))
+
+(deftest reviewed-sci
+  (binding [turn/*live?* true]
+    (fixture
+     (fn [open {:keys [agent] :as req}]
+       (open
+        (fn [host call]
+          (let [code "(+ 3 4)"
+                propose (fn []
+                          (let [run (get-in (call :ask-model (assoc req :command (uuid) :route "luna")) [:receipt :run])]
+                            (join! host)
+                            (is (= code (get-in (call :model-run {:run run}) [:run :proposal])))
+                            (is (false? (:recorded (call :execution {:command run}))))
+                            {:room "team" :command run :text code :agent agent :decision "approved"}))]
+            (is (:receipt (call :set-agent {:agent agent :command (uuid) :basis 1 :policy "contextual" :proposals true})))
+            (with-redefs [turn/exchange! (fn [_ _ _]
+                                           (dispatch/admit-model-dispatch!)
+                                           {:id "proposal" :stop-reason :tool-use
+                                            :tool-calls [{:name "propose_sci" :input {:code code}}]})]
+              (let [cmd (propose)]
+                (is (= :denied (:error (call :repl (assoc cmd :text "(+ 2 3)")))))
+                (is (:receipt (call :repl cmd)))
+                (deref (:worker @(:notebook host)) 10000 :timeout)
+                (is (= "7" (get-in (call :execution {:command (:command cmd)}) [:execution :value])))
+                (is (:receipt (call :repl cmd)))
+                (is (= :conflict (:error (call :repl (assoc cmd :decision "rejected"))))))
+              (let [cmd (propose)]
+                (is (:receipt (call :repl (assoc cmd :decision "rejected"))))
+                (deref (:worker @(:notebook host)) 10000 :timeout)
+                (is (= :rejected (get-in (call :execution {:command (:command cmd)}) [:execution :status])))
+                (is (= :conflict (:error (call :repl cmd)))))))))))))
