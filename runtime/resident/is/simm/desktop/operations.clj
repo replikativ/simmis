@@ -18,6 +18,7 @@
             [dvergr.room.ownership :as own]
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.speaker :as speaker]
@@ -124,6 +125,8 @@
    :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
    :ask-model ["Authorize one model dispatch. Supply text OR message (your contextual invitation). Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Luna shares these inputs with Codex." :admin
                (assoc model-fields :command id-field :context-digest id-field) [:command :agent :route]]
+   :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives the same catalog." :admin
+                    {:agent id-field} [:agent]]
    :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. Pass context.digest as context-digest to pin the request." :admin
                    model-fields [:agent :route]]
    :stop-model ["Request cancellation of the active Studio Run. Poll model-run until terminal." :admin
@@ -158,7 +161,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops (into file-ops #{:model-context :ask-model :stop-model :model-run :add-agent :set-agent :execution :adopt-draft :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:agent-memories :model-context :ask-model :stop-model :model-run :add-agent :set-agent :execution :adopt-draft :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -438,6 +441,7 @@
                               (bootstrap/source root room-id (:revision cmd) (:path cmd)))
                           (:source host)))
               :document (document host actor cmd)
+              :agent-memories ((:discover host) (:agent cmd))
               :model-context (turn/preview host actor cmd)
               :model-run (if-let [entry (turn/receipt host (:run cmd))] {:run entry} {:error :missing})
               (:ask-model :stop-model)
@@ -504,6 +508,22 @@
           {:text text :proof {:path path :revision revision :generation (:generation basis)
                               :memory memory :digest (str (hasch/uuid text))}})))))
 
+(defn- agent-catalog
+  "The attached Memories agent can find in room when actor starts its Run:
+   the rights its owner and actor both hold, limited to read and propose."
+  [host actor room agent]
+  (locking (:state host)
+    (let [desk (room-host host room)
+          {:keys [roster agent-version]} (some-> desk :state deref)
+          {:keys [owner] :as assignment} (get roster agent)
+          views (into {} (map (fn [a] [a (directory-view host a)])) (distinct [owner actor]))]
+      (require! (and assignment (can? desk actor :admin)) :denied)
+      (discovery/catalog (:catalog (views owner))
+                         (discovery/scope room assignment agent-version
+                                          (update-vals views :scope))
+                         room
+                         (fn [memory] (some-> (:file-conn host) (apply [memory]) discovery/summary))))))
+
 (defn- draft-config [host desk actor room {:keys [agent input]}]
   ;; One execution delegates only the selected note. Bind both admission
   ;; and later use to the same assignment version and attachment.
@@ -541,6 +561,8 @@
                         (#{:workspace :execution} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model :repl} op)
                         (assoc :read-source #(cited-file host actor (:room args) op %))
+                        (#{:agent-memories :model-context :ask-model} op)
+                        (assoc :discover #(agent-catalog host actor (get args :room "team") %))
                         (#{:repl :adopt-draft} op)
                         (assoc :draft-config #(draft-config host target actor (:room args) %))
                         (and (= :repl op) (:draft args))

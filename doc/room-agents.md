@@ -175,6 +175,19 @@ original exchange has aged out. Start a fresh conversation if a source is
 revoked. The request omits prior raw attachments.
 No ambient chat or implicit file access is included.
 
+The system prompt also lists the Memories attached to the room that the
+assignment may read ([discovery](../runtime/resident/is/simm/desktop/discovery.clj)).
+An assignment holds at most `:read` and `:propose`, and only what both its
+owner and the requester hold under the link's ceiling. A paused or removed
+assignment finds nothing. Each entry gives the title, rights, file, page and
+Clojure source counts, up to twelve top-level folders, record types with
+counts and collection names. It never lists page titles or file contents,
+and lists at most sixteen Memories. The model cannot open them in this
+exchange. `simmis_agent-memories` with `agent` returns the same catalog as
+data, including each Memory's head revision and the operations its rights
+will allow. The catalog is part of the context digest, so an edit to an
+attached Memory after a preview refuses the pinned request.
+
 The optional external route is enabled at server launch with
 `SIMMIS_STUDIO_LUNA=1 ./scripts/intake-desktop.sh --built`. Use an authorized
 Dvergr native Codex subscription on the server and fictional data only.
@@ -185,7 +198,8 @@ to offer additional routes. The host must have the providers configured.
 Dvergr resolves providers from its model registry. Only adapters returning
 a completed response ID and end-turn status can publish. There is no
 automatic failover. The MCP or Clojure call itself authorizes egress. The provider sees
-the selected role instruction, message and explicitly selected context.
+the selected role instruction, message, explicitly selected context and the
+attached-Memory catalog.
 It receives a fresh Run-scoped cache key. The native gateway manages its own authentication.
 A Claude Code model such as `claude-code-haiku@low` runs one CLI call in
 explicit text mode per model step, with its output capped. The CLI's own

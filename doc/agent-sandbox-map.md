@@ -232,9 +232,13 @@ digest. The server always repeats permission checks.
 1. Retain Dvergr's exact summary coverage when adding compaction. Authorize
    and settle the summary as a separate call, preserve obligations and tool
    groups, and propagate every covered source proof to derived context.
-2. Give an assignment a bounded discovery catalog of attached Memories,
-   their rights, domain types and query capabilities. Avoid enumerating
-   every wiki title.
+2. Done: an assignment receives a bounded [discovery catalog](../runtime/resident/is/simm/desktop/discovery.clj)
+   of attached Memories, with rights, counts, folders, record types,
+   collections and operations, and no page titles (see
+   [the desktop contract](room-agents.md#iicd--governed-runs-and-contextual-attention)).
+   Its scope intersects the owner's and requester's grants with
+   `#{:read :propose}` and changes revision with the assignment version.
+   The listed operations are not callable by the agent yet.
 3. Route every agent mutation of shared state through a fork the agent holds.
    A named operator's privileged REPL is not a suitable endpoint for an
    autonomous tool loop. Remove parent write capabilities before enabling it.

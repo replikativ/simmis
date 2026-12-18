@@ -1,6 +1,7 @@
 (ns is.simm.desktop.model-turn-test
   (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.files :as files]
             [dvergr.discourse :as d]
             [dvergr.chat.agent :as harness]
             [is.simm.desktop.model-context :as context]
@@ -421,3 +422,45 @@
                 (deref (:worker @(:notebook host)) 10000 :timeout)
                 (is (= :rejected (get-in (call :execution {:command (:command cmd)}) [:execution :status])))
                 (is (= :conflict (:error (call :repl cmd)))))))))))))
+
+(deftest an-assignment-finds-the-attached-memories-in-its-model-context
+  (fixture
+   (fn [open {:keys [agent] :as req}]
+     (let [seen (atom nil)
+           root (.toFile (java.nio.file.Files/createTempDirectory "simmis-memory-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+       (try
+         (with-redefs [turn/exchange! (fn [{:keys [messages]} _ _]
+                                       (dispatch/admit-model-dispatch!)
+                                       (reset! seen (:content (first messages)))
+                                       {:content "[SKIP]"})]
+           (open
+            (fn [host _]
+              (files/with-stores root
+                (fn [lookup]
+                  (let [host (assoc host :file-conn lookup)
+                        call (partial ops/invoke! host (:owner host))
+                        save! (fn [path]
+                                (let [conn (lookup "team")]
+                                  (is (:receipt (files/save! conn "owner" {:memory "team" :generation 1 :command (uuid)
+                                                                           :basis (files/head conn) :path path :text "# Draft"})))))]
+                    (save! "Procedures/Intake.md")
+                    (let [{:keys [memories]} (call :agent-memories {:agent agent})]
+                      (is (= [{:id "team" :rights #{:read :propose} :default? true :native? true
+                               :operations [:files :knowledge :propose] :files 1 :pages 1
+                               :folders [{:path "Procedures" :files 1}]}]
+                             (mapv #(select-keys % [:id :rights :default? :native? :operations :files :pages :folders])
+                                   memories))))
+                    (is (= :denied (:error (call :agent-memories {:agent (uuid)}))))
+                    (let [pinned (assoc req :context-digest
+                                        (get-in (call :model-context (dissoc req :command)) [:context :digest]))]
+                      (testing "the catalog is part of the pinned context"
+                        (save! "Procedures/Review.md")
+                        (is (= :stale (:error (call :ask-model pinned)))))
+                      (call :ask-model (dissoc pinned :context-digest))
+                      (join! host)
+                      (is (re-find #"(?m)^- Memory \(memory team, default, read and propose\): 2 files, 2 pages, 0 Clojure sources; folders Procedures \(2\)$" @seen))
+                      (is (not (re-find #"Intake" @seen))))
+                    (testing "a paused assignment finds nothing"
+                      (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 1 :policy "pause"})))
+                      (is (= :denied (:error (call :agent-memories {:agent agent})))))))))))
+         (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))))
