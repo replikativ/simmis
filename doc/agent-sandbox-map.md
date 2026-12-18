@@ -297,10 +297,20 @@ money is transferred, never copied.
   rest. Ambiguous spend stays reserved.
 - Subscription calls debit their list price (`:list-price-of`), so a
   Claude Code or Codex Run draws from the same budget as an API Run.
-- An agent or fork may receive an envelope transferred from the room or its
-  parent. Child Runs subdivide it. A limit never creates a second balance.
-- Exhaustion pauses the Run at a call boundary with a room notice. A top-up
-  resumes it. External effects are not replayed on resume.
+- An assignment may hold its own wallet, a child of the room wallet funded
+  by transfer. Its Runs draw from it first. With the room fallback enabled,
+  they then draw from the room. Without it, an empty agent wallet pauses
+  the Run. An assignment without a wallet draws from the room directly.
+- A Run takes no fixed envelope. Before each reservation it tops up its own
+  wallet by the missing amount, from the first source in its chain that can
+  cover it. Every draw is a conserved transfer, so concurrent Runs cannot
+  overdraw. On completion the remainder returns in reverse order of the
+  draws, room share first, so fallback never moves room money into an
+  agent wallet. Forks and child Runs draw the same way and may only narrow
+  their chain.
+- When no source in the chain covers the next bound, the Run pauses at
+  that call boundary with a room notice. A top-up of any source in its
+  chain resumes it. External effects are not replayed on resume.
 - Optional wall-clock deadlines and idle timeouts are independent of money.
   Loop detection, cancellation and context compaction stay separate as well.
 
@@ -311,10 +321,14 @@ model-call scope, and with it reservation before egress, only when its
 allocation carries the dispatch unit. A Run funded only in microdollars is
 charged after each call, capped at its remaining balance, and so can exceed
 its budget by one call. Subscription list prices are reported but never
-charged. Both need a Dvergr change before the dispatch cap goes.
+charged. Both need a Dvergr change before the dispatch cap goes. Drawing
+on demand from a chain of wallets, and returning the remainder to each
+source, needs a second Dvergr change. Today `allocate-run!` grants once,
+from the parent Run or the room root, and refunds to that one source.
 
 Before replacing the cap, test concurrent reservations, interrupted
-settlement, exhaustion and top-up, nested envelopes, retries, cancellation,
+settlement, exhaustion and top-up, room fallback, nested draw chains,
+retries, cancellation,
 a subscription Run and a priced Run exceeding ten calls. Before granting
 autonomous Memory access, test detach and reattach, cross-room denial,
 provider switching, fork isolation and stale fork approval through all
