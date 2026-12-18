@@ -30,6 +30,8 @@
                   [handle id route])]
     (when (and (seq routes) (seq ids))
       (el/div {:class "file-toolbar"}
+        (when-not (some #{"luna"} routes)
+          (el/element :small {} "Live replies are off. Rehearsal uses a scripted response."))
         (mapv (fn [[handle id route]]
                 (el/button {:key (str id route) :class "thread-action"
                            :disabled (boolean (or waiting blocked? (running? (first runs)) (zero? remaining)))

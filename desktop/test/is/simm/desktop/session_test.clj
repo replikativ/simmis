@@ -164,3 +164,16 @@
     (is (nil? (files (assoc-in state [:enquiries :editors pane :revision] "older"))))
     (is (= {:op :file-receipt :memory "m" :generation 1 :command "cmd"}
            (session/interrupted (assoc base :op :edit-block :command "cmd" :text "private"))))))
+
+(deftest direct-assistant-is-explicit
+  (let [agent {:active true :handle "@var" :policy "contextual"}
+        workspace {:agents [agent]}
+        pick #(session/direct-assistant workspace {:text %} nil)]
+    (doseq [text ["@var summarize the meeting" "@VAR, hello" "/ask @var hi" "@var a\nb"]]
+      (is (= agent (pick text))))
+    (doseq [text ["hey" "ask @var" "@var " "@var hi @mira" "@var @mira hi" "@various hey" "@guide hi"]]
+      (is (nil? (pick text))))
+    (is (nil? (session/direct-assistant workspace {:text "@var hi"} "thread")))
+    (is (nil? (session/direct-assistant workspace {:text "@var hi" :route "rehearsal"} nil)))
+    (doseq [change [{:active false} {:policy "manual"} {:policy "mention"}]]
+      (is (nil? (session/direct-assistant {:agents [(merge agent change)]} {:text "@var hi"} nil))))))

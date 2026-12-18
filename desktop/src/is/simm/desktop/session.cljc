@@ -205,3 +205,16 @@
                         (< i (count (:cuts layout)))
                         (conj (reuse {:key (str "divider-" i) :index i :cuts (:cuts layout)})))))
             (map-indexed vector (panes/showing layout))))))
+
+(defn direct-assistant
+  "Only a single leading address with a body is a direct question. Never
+   turn a group mention, a thread reply or a selected route into a new Run."
+  [workspace draft replying]
+  (when-not (or replying (:route draft))
+    (let [text (or (:text draft) "")
+          [_ handle body] (re-matches #"^\s*(?:/ask\s+)?(@[A-Za-z][A-Za-z0-9-]*)[,:]?\s+([\s\S]+)" text)]
+      (when (and handle (not (str/blank? body))
+                 (not (re-find #"(?:^|\s)@[A-Za-z]" body)))
+        (some #(when (and (:active %) (= "contextual" (:policy %))
+                          (= (:handle %) (str/lower-case handle))) %)
+              (:agents workspace))))))

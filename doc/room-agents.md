@@ -4,8 +4,12 @@ In **My assistants**, post “Can you summarize this meeting?” Vár offers
 a rehearsal. A casual “Thanks!” stays quiet. In **Research studio**, try
 “Compare these two hypotheses” or address `@mira`. Select the agent name
 in the header to see or change its policy in Room context. No inference
-occurs until a human explicitly selects a route. The auto-login demo offers
-a local rehearsal only.
+occurs until a human explicitly selects a route. The default demo offers only a local rehearsal, which
+returns a scripted message. When Luna is enabled, start a new top-level
+message with a single handle and a request, e.g. `@mira compare A and B`.
+Press Enter to review the external call. Cancel keeps the draft. **Post only**
+sends an ordinary room message. Thread replies and group mentions remain
+ordinary posts. Existing posts are never automatically forwarded.
 
 In **Room context → Add an agent**, add Ada with handle `ada`, persona
 Reviewer and the local mention policy. Send “Please @ada check this plan.”
@@ -151,8 +155,9 @@ No ambient history or model-selected tools are enabled.
 The optional external route is enabled at server launch with
 `SIMMIS_STUDIO_LUNA=1 ./scripts/intake-desktop.sh --built`. Use an authorized
 Dvergr native Codex subscription on the server and fictional data only.
-Keep automatic login off when granting external access. The UI prompts before
-sending. The MCP or Clojure call itself authorizes egress. The provider sees
+Prefer signed-in sessions. Enabling development auto-login alongside Luna
+lets any local client use the reviewer’s grant. Browser confirmation applies
+to new requests in the composer and invitations. The MCP or Clojure call itself authorizes egress. The provider sees
 the selected role instruction, message and explicitly selected context.
 It receives a fresh Run-scoped cache key. The native gateway manages its own authentication. No CLI or
 external coding harness is launched.

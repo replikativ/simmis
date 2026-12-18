@@ -83,17 +83,26 @@
         parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
         stale? (and memory? (not= basis (:basis draft)))
         model? (and (not memory?) (:route draft))
+        addressed (when-not memory? (session/direct-assistant workspace draft replying))
+        live? (some #{"luna"} (get-in workspace [:models :routes]))
+        direct? (and addressed live?)
         paused? (and (not model?) (not memory?) (false? (:guide-enabled workspace))
                      (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text)))
-        disabled? (or (and model? (or replying (get-in workspace [:models :blocked?]) (models/running? (first (get-in workspace [:models :runs])))
+        run-busy? (or (get-in workspace [:models :blocked?])
+                      (models/running? (first (get-in workspace [:models :runs])))
+                      (not (pos? (get-in workspace [:models :remaining] 0))))
+        disabled? (or (and direct? run-busy?) (and model? (or replying run-busy?
                                       (not (some #(and (:active %) (= (:id %) (:agent draft))) agents))
-                                      (not (some #{(:route draft)} (get-in workspace [:models :routes])))
-                                      (not (pos? (get-in workspace [:models :remaining] 0)))))
+                                      (not (some #{(:route draft)} (get-in workspace [:models :routes])))))
                       waiting paused? (str/blank? text) (and memory? (= page text)))
-        send [:act (cond-> (assoc (select-keys draft [:text :basis]) :op op :room (layout/room pane))
+        post [:act (cond-> (assoc (select-keys draft [:text :basis]) :op op :room (layout/room pane))
                      replying (assoc :reply replying)
                      model? (assoc :op :ask-model :agent (:agent draft) :route (:route draft))
                      model? (merge (select-keys draft [:continue-from :citation]))) pane]
+        send (if direct?
+               [:act {:op :ask-model :agent (:id addressed) :route "luna"
+                      :text text :room (layout/room pane)} pane]
+               post)
         edit! #(dispatch! [:draft pane (assoc (cond-> (dissoc draft :dismissed?)
                                 (and (:citation draft) (not (str/includes? % (:citation draft)))) (dissoc :citation)) :text %)])
         token (when-not (or model? memory? (:dismissed? draft))
@@ -166,10 +175,19 @@
                         :on-click (fn [e] (focus-composer! e) (edit! "/"))} "/"))
           (when-not memory?
             (el/element :small {:style {:color "var(--mono-text-secondary)"}}
-              (if paused? "Guide is paused. Remove @guide to post to the room." "Enter to send · Shift+Enter for a new line")))
+              (cond
+                paused? "Guide is paused. Remove @guide to post to the room."
+                (and direct? run-busy?) "Luna is busy or out of dispatches."
+                direct? "Enter to confirm · Only this message is shared"
+                (and addressed (not (:models workspace))) "No model is enabled in this room."
+                (or addressed (= "rehearsal" (:route draft))) "Rehearsal only · No live AI reply"
+                :else "Enter to send · Shift+Enter for a new line")))
+          (when direct?
+            (button dispatch! "Post only" post waiting))
           (el/button {:class "btn btn-primary" :disabled (boolean disabled?)
                       :on-click #(models/submit! dispatch! send)}
-            (cond memory? "Propose revision" model? "Run model" :else "Post message")))))))
+            (cond memory? "Propose revision" direct? (str "Ask " (:name addressed) " via Luna ↗")
+                  model? "Run model" :else "Post message")))))))
 
 (defn- review [{:keys [waiting] :as state} dispatch! id stale?]
   (when (allowed? state :resolve)
