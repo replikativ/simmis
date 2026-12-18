@@ -123,6 +123,7 @@
                                :text "(def later simmis.memory/input) (= \"Pinned\" (:text (later)))"}]
                       (is (:receipt (call :save-file (assoc file :command (id) :basis rev :text "New"))))
                       (is (= :invalid (:error (call :repl (dissoc cmd :agent)))))
+                      (is (= :denied (:error (call :repl (assoc cmd :draft true :command (id))))))
                       (is (= :denied (:error (call :ask-model (assoc cmd :route "rehearsal")))))
                       (let [receipt (submit cmd)]
                         (is (= "true" (:value receipt)) (pr-str receipt))
@@ -136,3 +137,63 @@
                       (is (= :stale (:error (call :repl (assoc cmd :command (id))))))
                       (is (:receipt (call :repl cmd)))))))))))
       (finally (doseq [file (reverse (file-seq dir))] (io/delete-file file true))))))
+
+(deftest assignment-draft
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory "draft" (make-array java.nio.file.attribute.FileAttribute 0)))
+        id #(str (random-uuid))
+        actor (id) agent (id) command (id) alternate (id)
+        target {:room "studio" :command command}
+        open (fn [exercise]
+               (files/with-stores root
+                 (fn [lookup]
+                   (ledger/with-studio root
+                     (fn [room]
+                       (ops/with-workspace room nil actor {actor "Owner"} nil (constantly nil)
+                         (fn [desk]
+                           (let [host (assoc desk :studio desk :file-conn lookup)
+                                 call (partial ops/invoke! host actor)
+                                 run (fn [args]
+                                       (is (:receipt (call :repl args)))
+                                       (deref (:worker @(:notebook desk)) 30000 :timeout)
+                                       (:execution (call :execution (select-keys args [:room :command]))))]
+                             (exercise call run (lookup "studio"))))))))))]
+    (try
+      (open
+       (fn [call run conn]
+         (is (:receipt (call :add-agent {:room "studio" :command agent :basis 0 :handle "mira"
+                                         :name "Mira" :persona "researcher" :policy "contextual"})))
+         (files/save! conn actor {:command (id) :path "Note.md" :basis "empty" :text "Original"})
+         (let [base (files/head conn)
+               req (assoc target :agent agent :draft true
+                          :citation (str "simmis:memory/studio/2/" base "/Note.md")
+                          :text "(swap! counter inc) (simmis.memory/save! (str (:text (simmis.memory/read)) \" revised\")) (:text (simmis.memory/read))")
+               plain #(run {:command (id) :room "studio" :agent agent :text %})]
+           (is (= :complete (:status (plain "(def counter (atom 1))"))))
+           (is (= :invalid (:error (call :repl (dissoc req :citation)))))
+           (let [result (run req)]
+             (is (= :complete (:status result)) (pr-str result))
+             (is (= "\"Original revised\"" (:value result)))
+             (is (= "Original revised" (get-in result [:draft :text])))
+             (is (nil? (:grants result)))
+             (is (false? (:adopted result)))
+             (is (= result (run req))))
+           (is (= {:recorded false} (call :execution (assoc target :adoption true))))
+           (let [failed (run (assoc req :command (id) :text "(simmis.memory/save! \"aborted\") (throw (ex-info \"failed\" {}))"))]
+             (is (= :failed (:status failed)))
+             (is (nil? (:draft failed))))
+           (is (:draft (run (assoc req :command alternate :text "(simmis.memory/save! \"other\")"))))
+           (is (= "1" (:value (plain "@counter"))))
+           (is (= "nil" (:value (plain "(simmis.memory/read)"))))
+           (is (= base (files/head conn)))
+           (is (= :denied (:error (call :adopt-draft (assoc target :command (id)))))))))
+      (open
+       (fn [call _ conn]
+         (let [receipt (call :adopt-draft target)]
+           (is (:receipt receipt) (pr-str receipt))
+           (is (= "Original revised" (:text (files/document conn {:path "Note.md"}))))
+           (is (= receipt (call :adopt-draft target)))
+           (is (= {:recorded true} (call :execution (assoc target :adoption true))))
+           (is (= :stale (:error (call :adopt-draft (assoc target :command alternate)))))
+           (is (:receipt (call :set-agent {:room "studio" :command (id) :agent agent :basis 1 :policy "pause"})))
+           (is (= :denied (:error (call :adopt-draft target)))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

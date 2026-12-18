@@ -320,6 +320,53 @@ separate native-file path. No additional provider calls are made by the
 input operation. The general assignment grant model and fork integration
 are described in the [programming contract](agent-sandbox-map.md).
 
+### Draft one note with a named assignment
+
+In a room's own Memory, open a saved Markdown note. Under **Document
+context → Personal REPL**, select the assignment, check **Draft this note
+in a fork**, and evaluate the following expression.
+
+```clojure
+(let [note (simmis.memory/read)]
+  (simmis.memory/save! (str (:text note) "\n\nCheck the source date.\n")))
+```
+
+Expand the execution in the REPL to compare the original and proposed
+text. **Adopt note** publishes the reviewed bytes. Leaving the draft
+unadopted keeps the parent unchanged. The execution remains private to its
+author and can still be retrieved by command ID after a restart.
+
+Using the same `call`, assignment ID and pinned citation as above, the
+equivalent host calls are
+
+```clojure
+(def request {:room "studio" :command (str (random-uuid))})
+(call :repl (assoc request :agent mira :citation uri :draft true
+                   :text "(simmis.memory/save! (str (:text (simmis.memory/read)) \"\\nVerified.\"))"))
+;; Poll until complete and review [:execution :draft] before adoption.
+(call :execution request)
+;; Separate operator decision. Retry with the same request on lost acknowledgement.
+(call :adopt-draft request)
+(call :execution (assoc request :adoption true))
+```
+
+MCP uses `simmis_repl`, `simmis_execution` and `simmis_adopt-draft`.
+Adoption accepts only the room and original command. The server retrieves
+the reviewed cut from the private receipt. It checks the current operator,
+assignment, attachment generation and base revision. A changed roster
+invalidates outstanding grants conservatively.
+
+Each evaluation forks the room including the named interpreter. The
+operator delegates one current ordinary Markdown note of up to 12,000
+UTF-16 units. The original stays available through `simmis.memory/input`.
+`read` sees staged edits. Only a successful evaluation with changed text
+publishes a private child revision. The host captures its cut and both
+texts, releases the live fork, and records the result. An interruption
+before that receipt is recorded cannot be resumed automatically. Adoption
+reruns no code and transfers no interpreter state. Forms, structured
+records, historical documents and read-only attachments cannot be drafted.
+There is no model call or standing permission to browse Memory.
+
 ### Optional room funding
 
 Only the supervisor configures additional grants. For example,

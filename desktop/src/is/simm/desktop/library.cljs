@@ -25,10 +25,6 @@
     (el/div {:class "file-tree"}
       (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries)))))
 
-(defn reference [directory pane path revision]
-  (let [{:keys [memory generation]} (session/file-request directory pane)]
-    (str "simmis:memory/" memory "/" generation "/" revision "/" (js/encodeURIComponent path))))
-
 (defn citation [room text dispatch!]
   ;; Resolve each reference only through an admitted attachment.
   (into []
@@ -150,7 +146,7 @@
               (when-not (= "owned" (layout/room pane))
                 (el/button {:disabled locked?
                             :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
-                                                   (reference directory pane path revision)])}
+                                                   (session/reference directory pane path revision)])}
                   "Discuss revision")))))
         (when (and (not addressed?) ready?)
           (if (paths collections/schema-path)

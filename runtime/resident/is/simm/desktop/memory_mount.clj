@@ -3,6 +3,7 @@
    connection and attachment fence. No ambient workspace selection, root
    write fallback or new fork protocol."
   (:require [datahike.api :as d]
+            [dvergr.discourse :as discourse]
             [dvergr.substrate.geschichte :as workspace]
             [dvergr.substrate.systems :as systems]
             [geschichte.workspace :as gw]
@@ -56,17 +57,11 @@
            (recheck! mount grant :decide)
            (adoption/adopt! (gy/connection parent) (:actor grant) command cut overlay)))))})
 
-(defn register!
-  "Register once in the root. Require an explicit separate code workspace
-   so Dvergr's legacy first-repository selection cannot pick this Memory.
-   current returns a fresh actor-bound catalog and scope under fence.
-   decision looks up an authorized approval by physical child workspace."
-  [world lookup {:keys [room target fence current decision]}]
+(defn- register-system!
+  [type world lookup {:keys [room target fence current decision]}]
   (check (and room (vector? target) (= 2 (count target)) (= :main (second target))
               (string? (first target)) fence current decision
-              (not (ygg/fork-of world))
-              (workspace/workspace-selected? world)
-              (workspace/current-system world)))
+              (not (ygg/fork-of world))))
   (let [sid (str "simmis-memory-" (first target))
         handle (gy/create (check (lookup (first target))) {:system-name sid})
         store (check (first (gy/workspace-id handle)))
@@ -74,10 +69,35 @@
                :registration (random-uuid) :store store
                :fence fence :current current :decision decision}]
     (check (not-any? #(= store (first (gy/workspace-id %))) (vals (systems/held world))))
-    (systems/register! world handle :repo
+    (systems/register! world handle type
                        {:id sid :policy (policy mount)
                         :meta (select-keys mount [:registration])})
     mount))
+
+(defn register!
+  "Register once in the root. Require an explicit separate code workspace
+   so Dvergr's legacy first-repository selection cannot pick this Memory.
+   current returns a fresh actor-bound catalog and scope under fence.
+   decision looks up an authorized approval by physical child workspace."
+  [world lookup config]
+  (check (and (workspace/workspace-selected? world) (workspace/current-system world)))
+  (register-system! :repo world lookup config))
+
+(defn with-draft
+  "For an operator-scoped evaluation, expose no shell workspace. Supply
+   the exact physical checkpoint explicitly since this system is not a
+   general-purpose :repo. The caller archives the result before returning."
+  [room lookup config f]
+  (let [world (:ctx room)
+        {:keys [sid] :as mount} (register-system! ::draft world lookup
+                                                (assoc config :decision (constantly nil)))]
+    (try
+      (let [checkpoint (systems/geschichte-origin (systems/system world sid))
+            child (discourse/fork-room room {:isolation :ctx
+                                             :fork-opts {:bases {sid {:checkpoint checkpoint}}}})]
+        (try (f mount child)
+             (finally (discourse/discard child))))
+      (finally (systems/unregister! world sid)))))
 
 (defn- within? [owner world]
   (some #(identical? owner %) (take-while some? (iterate systems/parent-world world))))

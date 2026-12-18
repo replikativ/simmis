@@ -10,6 +10,7 @@
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.block-editor :as block-editor]
+            [is.simm.desktop.draft :as draft]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.evaluation :as evaluation]
             [dvergr.room.delivery :as delivery]
@@ -74,9 +75,11 @@
                      [:memory :generation :path :command :basis :as-type]]
    :evaluate ["Evaluate an exact saved Clojure unit in your private Room SCI session. Use the unit ID returned by files." :admin
               (assoc collection-command :unit id-field) [:room :memory :generation :path :basis :unit :command]]
-   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. With agent, optionally delegate one attached file by pinned simmis:memory citation for (simmis.memory/input). For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
-          {:text text-field :command id-field :agent id-field :citation text-field :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
-   :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
+   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. With agent, optionally delegate one attached file by pinned simmis:memory citation for (simmis.memory/input). Add draft=true to fork this assignment and stage an edit to that current Markdown note with (simmis.memory/save! text). Inspect execution before adoption. For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
+          {:text text-field :command id-field :agent id-field :citation text-field :draft {:type "boolean"} :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
+   :adopt-draft ["Publish your reviewed assignment draft. Supply the original execution command. Refuses stale content or authority." :admin
+                 {:command id-field} [:room :command]]
+   :execution ["Read your own execution receipt without starting work. With adoption=true, check only for a published draft." :admin {:command id-field :adoption {:type "boolean"}} [:command]]
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 32768 :minLength 0)}
                       [:path :text]]
@@ -151,7 +154,7 @@
             {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
             [:command :enabled :basis]]})
 
-(def room-ops (into file-ops #{:ask-model :stop-model :model-run :add-agent :set-agent :execution :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:ask-model :stop-model :model-run :add-agent :set-agent :execution :adopt-draft :repl :benchmark :scorecard :benchmark-receipt :program :install-checklist :set-guide :source :document :workspace :post :propose :resolve :receipt :recover}))
 
 (def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
@@ -260,8 +263,10 @@
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
       (and (:admin? args) (:models host)) (assoc :models (turn/view host))
       (and (:admin? args) (:execution args))
-      (assoc :selected-execution (:execution (notebook/lookup host (:actor args) (:execution args))))
-      (:admin? args) (assoc :executions (notebook/history host (:actor args)))
+      (assoc :selected-execution (draft/projection (:file-conn host) (:actor args)
+                                                   (:execution (notebook/lookup host (:actor args) (:execution args)))))
+      (:admin? args) (assoc :executions (mapv (partial draft/projection (:file-conn host) (:actor args))
+                                                (notebook/history host (:actor args))))
       (and source (:admin? args)) (assoc :source source)
       run (assoc :mail (assoc mail :case (mail-id owner))
                  :units (str (get (r/run-balance control run) intake/unit 0M))))))
@@ -366,8 +371,9 @@
           ((:notify! host))
           result)))))
 
-(defn- repl-source [{:keys [state models control read-source]} actor
-                    {:keys [agent text command citation decision]}]
+(defn- repl-source [{:keys [state models control read-source draft-config]} actor
+                    {:keys [agent text command citation decision draft room]}]
+  (when draft (require! (and agent citation (nil? decision)) :invalid))
   (when citation (require! (and agent (nil? decision)) :invalid))
   (when decision
     (let [turn (get-in @state [:turns command])]
@@ -384,7 +390,8 @@
           (participant/join! control (:listeners models) (:actor a)))
         (cond-> {:code text :agent agent :handle (:handle a)
                  :decision decision :endpoint (:actor a)}
-          proof (assoc :input proof :citation citation))))
+          proof (assoc :input proof :citation citation)
+          draft (assoc :room room :grants (draft/grants (draft-config {:agent agent :input proof}) agent)))))
     {:code text}))
 
 (defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
@@ -401,7 +408,21 @@
               :rooms (describe host actor)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:evaluate :files :knowledge :edit-block :save-file :file-receipt :install-crm :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
-              :execution (notebook/lookup host actor (:command cmd))
+              :execution (let [result (notebook/lookup host actor (:command cmd))
+                               row (draft/projection (:file-conn host) actor (:execution result))]
+                           (if (:adoption cmd)
+                             {:recorded (boolean (:adopted row))}
+                             (cond-> result row (assoc :execution row))))
+              :adopt-draft
+              (let [{:keys [agent input grants draft] :as execution}
+                    (:execution (notebook/lookup host actor (:command cmd)))
+                    _ (require! (and (= :complete (:status execution)) draft grants
+                                     (= (:room cmd) (:room execution))) :denied)
+                    config ((:draft-config host) execution)]
+                (require! (= grants (draft/grants config agent)) :stale)
+                (let [ack (draft/adopt! ((:lookup config) (:memory input)) actor execution)]
+                  ((:notify! host))
+                  ack))
               :repl (notebook/submit! host actor cmd #(repl-source host actor cmd)
                                       #(require! (can? host actor :admin) :denied))
               :program (merge (select-keys @state [:guide-enabled :guide-version :checklist])
@@ -478,6 +499,26 @@
           {:text text :proof {:path path :revision revision :generation (:generation basis)
                               :memory memory :digest (str (hasch/uuid text))}})))))
 
+(defn- draft-config [host desk actor room {:keys [agent input]}]
+  ;; One execution delegates only the selected note. Bind both admission
+  ;; and later use to the same assignment version and attachment.
+  (let [target [(:memory input) :main]
+        current (fn [principal]
+                  (locking (:state host)
+                    (let [{:keys [catalog scope admin?]} (directory-view host actor)
+                          {:keys [roster agent-version]} @(:state desk)
+                          assignment (roster agent)]
+                      (require! (and admin? (= agent principal) (:active assignment)
+                                     (= actor (:owner assignment)) (can? desk actor :admin)) :denied)
+                      (let [basis (memory/admit catalog scope room target :decide)]
+                        (require! (= (:generation input) (:generation basis)) :stale)
+                        {:catalog catalog
+                         :scope {:organization (:organization basis) :actor principal
+                                 :grants {[room target] {:rights #{:read :propose}
+                                                        :epoch (:epoch basis)
+                                                        :revision [actor (:revision basis) agent-version]}}}}))))]
+    {:lookup (:file-conn host) :fence (:state host) :room room :target target :current current}))
+
 (defn invoke! [host actor op args]
   ;; The team monitor orders all admissions with membership changes. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
@@ -491,9 +532,19 @@
       (if (and (map? args) target (can? host actor :read)
                (not (and (#{:create-room :create-memory} op) (reserved-id? host (:command args))))
                (or (not (contains? args :room)) (room-ops op)))
-        (let [context (if (#{:ask-model :repl} op)
-                        (assoc target :read-source #(cited-file host actor (:room args) op %)) target)
-              result (execute! context actor op (if (or path-op? (= :repl op)) args (dissoc args :room)))]
+        (let [context (cond-> target
+                        (#{:workspace :execution} op) (assoc :file-conn (:file-conn host))
+                        (#{:ask-model :repl} op)
+                        (assoc :read-source #(cited-file host actor (:room args) op %))
+                        (#{:repl :adopt-draft} op)
+                        (assoc :draft-config #(draft-config host target actor (:room args) %))
+                        (and (= :repl op) (:draft args))
+                        (assoc :evaluate-draft!
+                               (fn [source opts]
+                                 (draft/evaluate! (:control target)
+                                                  (draft-config host target actor (:room args) source)
+                                                  source opts))))
+              result (execute! context actor op (if (or path-op? (#{:repl :adopt-draft} op)) args (dissoc args :room)))]
           ;; Recover a durable creation intent whose installation was interrupted.
           (let [intent (when (and (= op :recover) (:recorded result) (identical? target (:studio host)))
                          (get-in @(:state target) [:receipts (:command args)]))]

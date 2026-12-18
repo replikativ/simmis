@@ -28,6 +28,7 @@
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     (nil? command) cmd
+    (or (= op :adopt-draft) (:adoption cmd)) {:op :execution :command command :room room :adoption true}
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (#{:benchmark :benchmark-receipt} op)
     {:op :benchmark-receipt :command command :room "studio"}
@@ -73,6 +74,12 @@
     (when (and (= :memory (panes/kind pane)) (or memory native))
       (cond-> {:memory (or memory (:id native)) :generation (or generation (:generation native))}
         (not= room "owned") (assoc :room room)))))
+
+(defn reference [directory pane path revision]
+  (let [{:keys [memory generation]} (file-request directory pane)]
+    (str "simmis:memory/" memory "/" generation "/" revision "/"
+         #?(:cljs (js/encodeURIComponent path)
+            :clj (java.net.URLEncoder/encode path "UTF-8")))))
 
 (defn autosave-command [{:keys [layout enquiries status]} pane id text]
   (let [{:keys [directory waiting actions]} enquiries

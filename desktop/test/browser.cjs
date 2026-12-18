@@ -20,6 +20,38 @@ function mcp(calls, reviewer = false) {
   return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
 }
 
+async function assignmentDraft(page) {
+  const room='studio', ref={room,memory:'studio',generation:2};
+  const name='Draft-'+require('node:crypto').randomUUID()+'.md';
+  const call=(op,args)=>mcp([[op,{room,...args}]],true)[0];
+  const agent=call('workspace',{}).agents.find(a=>a.handle==='@mira').id;
+  const basis=call('files',ref).head;
+  const created=call('save-file',{...ref,path:name,basis,text:'Before review',command:require('node:crypto').randomUUID()});
+  assert.ok(created.receipt);
+  await page.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(name));
+  await page.getByText('Before review',{exact:true}).first().waitFor();
+  const context=page.getByRole('button',{name:'Document context'});
+  if(await context.getAttribute('aria-expanded')!=='true') await context.click();
+  await page.getByText('Personal REPL',{exact:true}).click();
+  await page.getByLabel('Interpreter',{exact:true}).selectOption(agent);
+  await page.getByLabel('Draft this note in a fork').check();
+  const scratch=page.locator('.cm-content[aria-label="Scratch Clojure"]');
+  await scratch.click();
+  await page.keyboard.insertText('(simmis.memory/save! "After review")');
+  await page.getByRole('button',{name:/Evaluate in fork/}).click();
+  await page.locator('summary').filter({hasText:'simmis.memory/save!'}).first().click();
+  const adopt=page.getByRole('button',{name:'Adopt note'});
+  await adopt.waitFor();
+  assert.equal(call('files',{...ref,path:name}).document.text,'Before review');
+  const run=call('workspace',{}).executions.find(e=>e.input?.path===name);
+  assert.equal(call('execution',{command:run.command}).execution.draft.text,'After review');
+  await adopt.click();
+  await page.getByText('Adopted',{exact:true}).waitFor();
+  assert.equal(call('files',{...ref,path:name}).document.text,'After review');
+  assert.equal(call('execution',{command:run.command}).execution.adopted,true);
+  console.log('Mira note fork, explicit adoption and MCP receipt passed');
+}
+
 async function transcript(p) {
   const uuid=()=>require('node:crypto').randomUUID();
   const post=text=>['post',{room:'studio',command:uuid(),text}];
@@ -1047,6 +1079,7 @@ async function team(context, page, button, restored) {
     }
     await studioRun(page,process.argv.includes('--restore'));
     await assistants(page,process.argv.includes('--restore'));
+    if (process.argv.includes('--restore')) await assignmentDraft(page);
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.intake-editor').count(), 0);

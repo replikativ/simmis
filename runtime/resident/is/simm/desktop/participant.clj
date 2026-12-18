@@ -78,11 +78,22 @@
 ;; its input. A retained function or a child task holds no host reader.
 (defonce ^:private ^ThreadLocal current-input (ThreadLocal.))
 
-(defn- input [] (.get current-input))
+(defn- input [] (:input (.get current-input)))
+
+(defn- read-note []
+  (when-let [{:keys [draft input]} (.get current-input)]
+    (when draft (assoc input :text @draft))))
+
+(defn- save-note! [text]
+  (let [draft (:draft (.get current-input))]
+    (when-not (and draft (string? text) (<= (count text) 12000))
+      (throw (ex-info "No active note draft or text exceeds limit" {})))
+    (reset! draft text)
+    :staged))
 
 (defn evaluate!
   "Explicit operator entry into this participant's live working context."
-  [room endpoint code {:keys [authorize! input! timeout-ms output-limit realize?]}]
+  [room endpoint code {:keys [authorize! input! draft timeout-ms output-limit realize?]}]
   (prep/with-host-operation!
     room {:exclusive-key [::evaluation endpoint]}
     (fn [lease]
@@ -93,8 +104,8 @@
             ok? (volatile! false)]
         (try
           (prep/with-host-current! lease (constantly nil))
-          (sci/merge-opts interpreter {:namespaces {'simmis.memory {'input input}}})
-          (when input! (.set current-input (input!)))
+          (sci/merge-opts interpreter {:namespaces {'simmis.memory {'input input 'read read-note 'save! save-note!}}})
+          (when input! (.set current-input {:input (input!) :draft draft}))
           (let [result (sandbox/eval-code interpreter code
                                           :execution-context (:ctx room)
                                           :timeout-ms timeout-ms :output-limit output-limit

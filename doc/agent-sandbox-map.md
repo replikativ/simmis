@@ -121,8 +121,11 @@ activation separately. A changed basis needs a fresh review.
 The [host mount](../runtime/resident/is/simm/desktop/memory_mount.clj) and
 [publication policy](../runtime/resident/is/simm/desktop/adoption.clj)
 are exercised by the [world and recovery tests](../runtime/test/is/simm/desktop/adoption_test.clj).
-The running desktop still exposes only the one-file assignment input. These
-host functions do not confer any new SCI, MCP or provider privileges.
+The [desktop draft operation](room-agents.md#draft-one-note-with-a-named-assignment)
+binds these functions to one note and one evaluation. It supplies an explicit
+checkpoint to a temporary Memory system outside the shell workspace. The
+operator reviews the archived child cut after the live room is released.
+Standing assignment rights and provider disclosure remain separate.
 
 A Memory uses the existing Dvergr world and Spindel settlement protocol.
 Register it once in the root, after selecting a separate code workspace.

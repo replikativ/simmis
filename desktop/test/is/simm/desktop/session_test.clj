@@ -177,3 +177,11 @@
     (is (nil? (session/direct-assistant workspace {:text "@var hi" :route "rehearsal"} nil)))
     (doseq [change [{:active false} {:policy "manual"} {:policy "mention"}]]
       (is (nil? (session/direct-assistant {:agents [(merge agent change)]} {:text "@var hi"} nil))))))
+
+(deftest interrupted-adoption-checks-publication-not-just-execution
+  (let [command {:op :adopt-draft :room "studio" :command "note"}
+        check {:op :execution :room "studio" :command "note" :adoption true}]
+    (is (= check (session/interrupted command)))
+    (is (= check (session/interrupted check)))
+    (is (= (dissoc check :adoption)
+           (session/interrupted (assoc command :op :repl :draft true :text "private"))))))

@@ -64,7 +64,7 @@
                                 :on-click (fn [e]
                                             (if folder?
                                               (select! (assoc base :folder path))
-                                              (let [ref (library/reference directory
+                                              (let [ref (session/reference directory
                                                           (layout/attachment room {:id (:memory base) :generation (:generation base)})
                                                           path (:revision files))]
                                                 (focus-composer! e)

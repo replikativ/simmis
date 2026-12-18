@@ -99,20 +99,21 @@
                   {:namespaces {'simmis.report {'table (partial emit! :table)
                                                 'bars (partial emit! :bars)}}}))
 
-(defn- evaluate [{:keys [control read-source]} actor {:keys [code endpoint input citation]} authorize!]
+(defn- evaluate [{:keys [control read-source evaluate-draft!]} actor {:keys [code endpoint input citation grants] :as source} authorize!]
   (try
     (let [slot (atom nil)
           r (binding [*print-level* 8 *print-length* 100]
               (.set active-report slot)
               (let [opts {:authorize! authorize! :timeout-ms 3000 :output-limit 4000 :realize? true}]
-                (if endpoint
-                  (participant/evaluate! control endpoint code
+                (cond
+                  grants (evaluate-draft! source opts)
+                  endpoint (participant/evaluate! control endpoint code
                                          (cond-> opts
                                            input (assoc :input! #(let [file (read-source citation)]
                                                                    (check (= input (:proof file)) :stale)
                                                                    (assoc input :text (:text file))))))
-                  (sandbox/eval-document! control actor code (assoc opts :configure! configure-report!)))))]
-      (cond-> (assoc (select-keys r [:value :stdout :stderr :session-quarantined?
+                  :else (sandbox/eval-document! control actor code (assoc opts :configure! configure-report!)))))]
+      (cond-> (assoc (select-keys r [:draft :value :stdout :stderr :session-quarantined?
                                      :value-truncated? :stdout-truncated? :stderr-truncated?])
                      :status (if (:success r) :complete :failed))
         (and (:success r) @slot) (assoc :report @slot)
@@ -140,7 +141,7 @@
                          (try
                            (let [result (if (= :rejected (:decision source))
                                           {:status :rejected}
-                                          (evaluate desk actor source authorize!))]
+                                          (evaluate desk actor (assoc source :command command) authorize!))]
                              (own/transact! conn ticket
                                             [{:db/id [:notebook/id id] :notebook/result (pr-str result)}]))
                            ;; Durable admission with no result is interrupted.
