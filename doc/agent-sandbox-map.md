@@ -42,7 +42,8 @@ never an owner's connection or an unfiltered registry.
 3. Expose tree, file, wiki, schema and bounded Datalog reads as views of that
    basis. Resolve inherited paths in the current world. With partial access,
    query an authorized projection. A full snapshot can reveal unrelated data.
-   Permission to read locally does not authorize sending data to a provider.
+   An attached Memory's read right also covers sending what is read to the
+   agent's provider (see [Decisions](#decisions-for-autonomous-agents)).
 4. Route SCI and optional Muschel changes into the same fork. Show the
    read basis, proposed changes, requested external effects and costs together.
    Separate proposing, applying, changing schema and exporting. On acceptance
@@ -223,7 +224,7 @@ digest. The server always repeats permission checks.
 | Conversation | The actor and assignment select a chain of completed published Runs. Direct conversation also has a session ID. Ambient posts are excluded. |
 | Interpreter | Dvergr owns the live assignment heap. Its contents never enter a prompt implicitly. |
 | Private knowledge | A personal room can own a Memory. Durable agent-specific notes and explicit sharing across assignments are future work. |
-| Shared knowledge | A delegated local read and authorization to disclose a revision to a provider are separate operations. A mounted store alone confers neither. |
+| Shared knowledge | Today an operator pins each file for one Run. Under the [agreed rule](#decisions-for-autonomous-agents) an attached Memory's read right also permits disclosure to the agent's provider. |
 | Room activity | A Run records its trigger, attention, history selection and settlement. No model receives a copy of the room database. |
 
 ### Remaining integration gates
@@ -231,41 +232,90 @@ digest. The server always repeats permission checks.
 1. Retain Dvergr's exact summary coverage when adding compaction. Authorize
    and settle the summary as a separate call, preserve obligations and tool
    groups, and propagate every covered source proof to derived context.
-2. Give an assignment a bounded discovery catalog of authorized Memories,
-   domain types and query capabilities. Avoid enumerating every wiki title.
-   Exposing even a catalog to a provider requires a disclosure decision.
-3. Route every autonomous shared mutation through a working fork. A named
-   operator's privileged REPL is not a suitable endpoint for an autonomous
-   tool loop. Remove parent write capabilities before enabling that loop.
-4. Keep the fork across turns, allow collaborators to join under delegated
-   rights, and submit an immutable revision for review. Retain rejected
-   evidence according to room policy. The single-note draft currently covers
-   one evaluation.
+2. Give an assignment a bounded discovery catalog of attached Memories,
+   their rights, domain types and query capabilities. Avoid enumerating
+   every wiki title.
+3. Route every agent mutation of shared state through a fork the agent holds.
+   A named operator's privileged REPL is not a suitable endpoint for an
+   autonomous tool loop. Remove parent write capabilities before enabling it.
 
-## Funding choices to refine
+## Decisions for autonomous agents
+
+Agreed on 2026-12-17. Each item replaces an open choice above.
+
+**Memory disclosure.** Attaching a Memory to a room permits its agents to
+read it and to send what they read to their selected provider. Rights are
+granted per Memory: `:read`, and `:propose` for edits through a fork. Finer
+rules belong in the Memory's own relation-based configuration later. The
+per-citation operator pin remains for rooms that have not attached a Memory.
+
+**Agents always propose.** An agent never writes shared Memory, schemas,
+room programs or source directly. It edits inside a room fork and submits a
+revision of that fork for review. Speaking in the room, spending from a
+delegated budget and separately authorized external effects are not forked.
+Rejection refunds neither spend nor external effects.
+
+**An agent holds several forks.** The alpha allowed one active overlay per
+agent and room, so an agent was stuck in one proposal until it filed. Here a
+fork is a value. An agent may open, list, continue, join, submit and abandon
+forks independently. A campaign is a fork with several members. Each Run
+binds to one fork when it starts and keeps that binding to the end. The
+alpha resolved its overlay on every write, so joining a campaign mid-turn
+redirected writes already in progress. Submitting freezes an immutable cut.
+The fork stays open for revisions. A moved parent requires fresh review.
+
+```clojure
+;; Illustrative agent vocabulary, not yet implemented.
+(def f (fork/open! {:title "Acme assessment"}))
+(fork/list)
+(proposal/submit! f {:summary "Reconciled contacts and added findings."})
+(fork/abandon! f)
+```
+
+**Interpreter lifecycle.** Forking is well defined. The fork receives a
+copy-on-write copy of every interpreter in the room, and neither side sees
+the other's later changes. Interpreter state is never merged. A definition
+that should outlive the fork belongs in source, which the proposal carries.
+Adoption resets the parent interpreters at their next idle boundary and
+reloads the room's configured entry namespaces from the adopted revision,
+as one restarts a JVM REPL after pulling new code. An agent may also reset
+its own interpreter at any time. Open sibling forks keep their interpreters
+and report that their base moved. The agent's instructions must state these
+rules, because a reset discards unsaved atoms and definitions. The alpha did
+not fork interpreters at all, so experimental definitions leaked into the
+agent's only session immediately.
+
+## Funding
+
+Budgets bound agents. Turns and tool calls are not counted, which matches
+the alpha's deliberate removal of turn caps. Its room budget was copied into
+each agent's conversation, so three agents could spend three budgets. Here
+money is transferred, never copied.
+
+- The room wallet in microdollars is the single balance. Each model call
+  reserves its bound before egress, settles actual cost and returns the
+  rest. Ambiguous spend stays reserved.
+- Subscription calls debit their list price (`:list-price-of`), so a
+  Claude Code or Codex Run draws from the same budget as an API Run.
+- An agent or fork may receive an envelope transferred from the room or its
+  parent. Child Runs subdivide it. A limit never creates a second balance.
+- Exhaustion pauses the Run at a call boundary with a room notice. A top-up
+  resumes it. External effects are not replayed on resume.
+- Optional wall-clock deadlines and idle timeouts are independent of money.
+  Loop detection, cancellation and context compaction stay separate as well.
 
 The [desktop allowance](../runtime/resident/is/simm/desktop/allowance.clj)
-issues ten initial dispatches per enabled room. A Run gets one dispatch, plus
-up to USD 1 in funded mode. A top-up is possible. The [history window](../runtime/resident/is/simm/desktop/model_context.clj)
-is independent of spend. Dvergr 0.2.397 derives model scope from the original
-dispatch allocation and consumes an admission on each attempt. Removing the
-unit alone could disable that enforcement.
+still issues ten dispatches per room and one per Run, plus up to USD 1 in
+funded mode. It cannot be removed alone. In Dvergr 0.2.397 a Run receives a
+model-call scope, and with it reservation before egress, only when its
+allocation carries the dispatch unit. A Run funded only in microdollars is
+charged after each call, capped at its remaining balance, and so can exceed
+its budget by one call. Subscription list prices are reported but never
+charged. Both need a Dvergr change before the dispatch cap goes.
 
-- Shared room pool by default. Reserve for each call, account for retries,
-  settle actuals and return unused funds. Keep ambiguous spend reserved.
-- Optional assignment envelope for delegation or fairness. Transfer from the
-  room or parent into that envelope. Subdivide for child Runs. A limit cannot
-  create a second balance. Decide whether unused funds return on completion
-  or stay assigned until revoked.
-- For subscriptions, choose an explicit quota unit or notional rate. For
-  unpriced calls without such a policy, pause. Keep provider bills, estimates
-  and local resource limits distinct.
-- Keep cancellation, loop detection and time limits independent of money.
-  Pause for a top-up or review at a durable checkpoint. Avoid replaying
-  external effects on resume. Keep context trimming and compaction separate.
-
-Before replacing the demo cap, test concurrent reservations, interrupted
-settlement, exhaustion and top-up, nested grants, retries, cancellation,
-and a priced Run exceeding ten calls. Before granting autonomous Memory
-access, test detach and reattach, cross-room denial, provider switching,
-fork isolation and stale fork approval through all three entry points.
+Before replacing the cap, test concurrent reservations, interrupted
+settlement, exhaustion and top-up, nested envelopes, retries, cancellation,
+a subscription Run and a priced Run exceeding ten calls. Before granting
+autonomous Memory access, test detach and reattach, cross-room denial,
+provider switching, fork isolation and stale fork approval through all
+three entry points.
