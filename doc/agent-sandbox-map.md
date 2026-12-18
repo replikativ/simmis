@@ -317,11 +317,12 @@ money is transferred, never copied.
 The [desktop allowance](../runtime/resident/is/simm/desktop/allowance.clj)
 now funds rooms in microdollars only, USD 10 by default, and gives each Run
 at most USD 1 of the room budget under Dvergr's money-governed, list-price
-policy ([dvergr#487](https://github.com/replikativ/dvergr/pull/487)). A Run
-reserves each call's cost bound before egress, and calls are not counted.
-Agent wallets and drawing on demand from a chain of wallets, returning the
-remainder to each source, need a second Dvergr change. Until then a Run's
-split is fixed when it starts.
+policy ([dvergr#487](https://github.com/replikativ/dvergr/pull/487), released
+in Dvergr 0.2.405). A Run reserves each call's cost bound before egress, and
+calls are not counted. Agent wallets (Dvergr pools) and drawing on demand from
+a chain of wallets, returning the remainder to each source, are under review in
+[dvergr#492](https://github.com/replikativ/dvergr/pull/492). Until that is
+released a Run's split is fixed when it starts.
 
 Before agents draw on demand, test concurrent reservations, interrupted
 settlement, exhaustion and top-up, room fallback, nested draw chains,
