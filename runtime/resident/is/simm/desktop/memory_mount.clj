@@ -6,6 +6,7 @@
             [dvergr.discourse :as discourse]
             [dvergr.substrate.geschichte :as workspace]
             [dvergr.substrate.systems :as systems]
+            [geschichte.repo :as repo]
             [geschichte.workspace :as gw]
             [is.simm.desktop.adoption :as adoption]
             [is.simm.desktop.files :as files]
@@ -34,28 +35,63 @@
                (= (d/commit-id @(gy/connection overlay)) (:checkpoint cut)))
       approved)))
 
+(defn- into-root?
+  "Does a merge land in the Memory itself? Merges between forks (a Run into
+   its workspace) move the branch; only adoption into the root is reviewed."
+  [{:keys [root sid]} parent]
+  (and (some? parent) (identical? parent (get (systems/held root) sid))))
+
+(defn- uncommitted? [overlay]
+  (not (:clean? (repo/status (gy/connection overlay)))))
+
+(defn- commit-worktree!
+  "Commit what a stopped fork wrote through its filesystem. A merge carries
+   commits only, so without this an agent's file edits would vanish when its
+   Run settles into its workspace."
+  [overlay]
+  (when (uncommitted? overlay)
+    (let [conn (gy/connection overlay)]
+      (repo/stage-all! conn)
+      (repo/commit! conn {:message "Files written in a Run" :author "simmis"}))))
+
 (defn- policy [{:keys [fence] :as mount}]
-  {:diff (fn [{:keys [parent overlay]}]
-           (when (changed? overlay)
-             (adoption/review (gy/connection parent) overlay)))
+  {:diff (fn [{:keys [parent child overlay]}]
+           (if (into-root? mount parent)
+             (when (changed? overlay)
+               (adoption/review (gy/connection parent) overlay))
+             (p/diff child (str (p/base-ref overlay)) (str (p/snapshot-id child)))))
    :conflicts
-   (fn [{:keys [parent overlay]}]
-     (let [conn (gy/connection parent)]
-       (when (and (changed? overlay)
-                  (not= (files/head conn) (or (p/base-ref overlay) "empty")))
-         ;; A lost acknowledgement may leave the world open after the
-         ;; parent advanced. Only an exact receipt permits that retry.
-         (locking fence
-           (let [{:keys [grant command cut]} (approval mount overlay)]
-             (when-not (files/adopted? conn (:actor grant) command cut)
-               [{:reason :stale}]))))))
+   (fn [{:keys [parent child overlay]}]
+     (cond
+       (nil? parent) []
+       (not (into-root? mount parent))
+       (vec (p/conflicts parent (str (p/snapshot-id parent)) (str (p/snapshot-id child))))
+       :else
+       (let [conn (gy/connection parent)]
+         (when (and (changed? overlay)
+                    (not= (files/head conn) (or (p/base-ref overlay) "empty")))
+           ;; A lost acknowledgement may leave the world open after the
+           ;; parent advanced. Only an exact receipt permits that retry.
+           (locking fence
+             (let [{:keys [grant command cut]} (approval mount overlay)]
+               (when-not (files/adopted? conn (:actor grant) command cut)
+                 [{:reason :stale}])))))))
    :merge
    (fn [{:keys [parent overlay]}]
-     (when (changed? overlay)
-       (locking fence
-         (let [{:keys [grant command cut]} (check (approval mount overlay))]
-           (recheck! mount grant :decide)
-           (adoption/adopt! (gy/connection parent) (:actor grant) command cut overlay)))))})
+     (if-not (into-root? mount parent)
+       ;; Committed or not, a fork's files move with it: dropping uncommitted
+       ;; edits here would lose an agent's work without a trace.
+       (do (commit-worktree! overlay)
+           (p/merge-down! overlay))
+       (do
+         ;; Adoption publishes a reviewed commit. Uncommitted edits were never
+         ;; reviewed, so refuse rather than settle without them.
+         (check (not (uncommitted? overlay)))
+         (when (changed? overlay)
+           (locking fence
+             (let [{:keys [grant command cut]} (check (approval mount overlay))]
+               (recheck! mount grant :decide)
+               (adoption/adopt! (gy/connection parent) (:actor grant) command cut overlay)))))))})
 
 (defn- register-system!
   [type world lookup {:keys [room target fence current decision]}]

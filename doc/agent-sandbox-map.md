@@ -137,6 +137,14 @@ grants. It must leave the physical store and policy available for cleanup.
 Only the trusted Simmis writers may mutate a Memory. Do not expose a generic
 repository handle, arbitrary Datahike transactions or raw file tools for it.
 
+The policy distinguishes two kinds of merge. A merge between forks, such as a
+Run settling into its workspace, moves the fork's branch without review.
+Files written through the fork's filesystem are uncommitted, and a merge
+carries commits only, so the policy first commits them; otherwise a Run's
+edits would vanish when it settled. Only a merge into the Memory itself is
+an adoption: it needs an approval for the exact reviewed cut, and it refuses
+uncommitted edits instead of settling without them.
+
 The following is a host example. `current` supplies a fresh catalog and
 principal-bound scope under the same lock used for grant changes. The host
 computes the effective rights, including delegation and assignment limits.

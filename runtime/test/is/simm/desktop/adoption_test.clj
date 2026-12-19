@@ -15,6 +15,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.knowledge :as kg]
             [jsonista.core :as json]
+            [muschel.fs]
             [yggdrasil.adapters.geschichte :as gy]
             [yggdrasil.protocols :as p]))
 
@@ -219,6 +220,59 @@
                  (swap! catalog memory/detach "desk" target)
                  (swap! catalog memory/attach "desk" target memory/actions)
                  (is (= :stale (reason #(read! w))))))
+             (finally
+               (sp/release-world! w)
+               (is (sp/await-complete w 10000 false))))))))))
+
+(deftest fork-merges-carry-files-and-adoption-stays-reviewed
+  ;; A Run is a fork of its workspace, itself a fork of the room. What a Run
+  ;; writes through its filesystem is uncommitted; it must reach the
+  ;; workspace when the Run settles, and still reach the Memory only by
+  ;; reviewed adoption.
+  (rehearsal
+   (fn [root]
+     (files/with-stores root
+       (fn [lookup]
+         (let [w (ctx/world)
+               parent (lookup "team")
+               target ["team" :main]
+               catalog (atom (memory/attach (memory/catalog :org) "desk" target memory/actions))
+               scope (fn [actor] {:organization :org :actor actor
+                                  :grants {["desk" target] {:rights #{:read :propose :decide} :epoch 1 :revision 1}}})
+               approved (atom nil)
+               config {:room "desk" :target target :fence catalog
+                       :current #(hash-map :catalog @catalog :scope (scope %))
+                       :decision (fn [_] @approved)}
+               text (fn [world sid path]
+                      (some-> (systems/system world sid) (->> (workspace/workspace-for-system! world))
+                              workspace/filesystem (muschel.fs/read-file path)))
+               write! (fn [world sid path s]
+                        (-> (workspace/workspace-for-system! world (systems/system world sid))
+                            workspace/filesystem (muschel.fs/write-string! path s false)))]
+           (try
+             (sp/with-world w
+               (save parent "A.md" "base")
+               (systems/register! w (gy/create (lookup "studio") {:system-name "code"}) :repo)
+               (workspace/select-workspace! w "code")
+               (let [{:keys [sid]} (mount/register! w lookup config)
+                     held (systems/fork! w {})
+                     run (systems/fork! (:world held) {})]
+                 (try
+                   (write! (:world run) sid "/A.md" "written in a Run")
+                   (is (= :merged (:status (ygg/merge! run {}))) "a Run settles into its workspace unreviewed")
+                   (is (= "written in a Run" (text (:world held) sid "/A.md")) "its uncommitted edit arrived")
+                   (is (= "base" (:text (files/document parent {:path "A.md"}))) "the Memory is unchanged")
+                   (let [later (systems/fork! (:world held) {})]
+                     (is (= "written in a Run" (text (:world later) sid "/A.md")) "the next Run starts from it")
+                     (ygg/discard! later {}))
+                   (is (thrown? Exception (ygg/merge! held {})) "adoption needs an approval")
+                   (write! (:world held) sid "/A.md" "never reviewed")
+                   (is (thrown? Exception (ygg/merge! held {}))
+                       "uncommitted edits are refused at adoption, not dropped")
+                   (is (= "base" (:text (files/document parent {:path "A.md"}))))
+                   (finally
+                     (doseq [f [run held] :when (= :open (:status (ygg/status f)))]
+                       (ygg/discard! f {}))))))
              (finally
                (sp/release-world! w)
                (is (sp/await-complete w 10000 false))))))))))
