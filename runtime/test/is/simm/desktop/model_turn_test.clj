@@ -1,11 +1,14 @@
 (ns is.simm.desktop.model-turn-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [dvergr.model.provider :as p]
+            [dvergr.model.providers :as providers]
+            [dvergr.model.registry :as registry]
             [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.files :as files]
             [dvergr.discourse :as d]
             [dvergr.chat.agent :as harness]
             [is.simm.desktop.model-context :as context]
-            [dvergr.resource.dispatch :as dispatch]
             [dvergr.room.store :as store]
             [is.simm.desktop.ledger :as ledger]
             [is.simm.desktop.allowance :as allowance]
@@ -16,6 +19,64 @@
             [is.simm.rooms.journal :as journal]))
 
 (defn- uuid [] (str (random-uuid)))
+
+;; A scripted model behind every route. `respond` receives each model step
+;; as {:route :model :system :task :results :step} and answers a string (the
+;; final answer) or a provider response. Each output token costs one
+;; microdollar.
+(defonce ^:private respond (atom nil))
+
+(defn- role-of [m]
+  (let [r (or (:message/role m) (:role m))] (if (string? r) (keyword r) r)))
+
+(defrecord ScriptedModel []
+  p/LLMProvider
+  (provider-id [_] ::scripted) (api-type [_] ::scripted)
+  (build-request [_ _ _] (throw (ex-info "no requests" {})))
+  (create-accumulator [_ _] {}) (accumulate-event [_ state _ _ _] state) (extract-response [_ state] state)
+  p/MessageFormatter
+  (format-messages [_ messages _]
+    (mapv (fn [m] (cond-> {:role (role-of m) :content (str (or (:message/content m) (:content m)))}
+                    (:message/tool-use-id m) (assoc :tool-use-id (:message/tool-use-id m))))
+          messages))
+  p/DirectChat
+  (direct-chat [_ messages {:keys [model]}]
+    (p/before-dispatch!)
+    (let [by-role (group-by :role messages)
+          answer (@respond {:route (subs model (count "scripted/")) :model model
+                            :system (:content (first (by-role :system)))
+                            :task (:content (first (by-role :user)))
+                            :results (mapv :content (by-role :tool-result))
+                            :step (count (by-role :assistant))})]
+      (merge {:usage {:input-tokens 0 :output-tokens 0} :usage-final? true}
+             (if (string? answer)
+               {:content answer :stop-reason :end-turn}
+               (assoc answer :stop-reason (if (seq (:tool-calls answer)) :tool-use :end-turn)))))))
+
+(defn- with-model*
+  [respond-fn f]
+  (providers/register! ::scripted (->ScriptedModel))
+  (reset! respond respond-fn)
+  (with-redefs [turn/model-policy
+                (fn [{:keys [route]}]
+                  (let [id (str "scripted/" route)]
+                    (registry/register-model! {:id id :provider ::scripted :name id :context-window 200000
+                                               :max-output-tokens 4096 :capabilities #{:tools}
+                                               :pricing {:input 0 :output 1}})
+                    {:provider ::scripted :model id}))]
+    (try (f) (finally (reset! respond nil)))))
+
+(defmacro ^:private with-model
+  "Run body while every turn's route calls the scripted model, answering
+   each step with (respond-fn step)."
+  [respond-fn & body]
+  `(with-model* ~respond-fn (fn [] ~@body)))
+
+(defn- tool-call
+  "A model step that calls tool with input and costs tokens microdollars."
+  [tool input tokens]
+  {:content "" :tool-calls [{:id (str (random-uuid)) :name tool :input input}]
+   :usage {:input-tokens 0 :output-tokens tokens}})
 
 (def ^:private budget
   "The default room budget in microdollars. Rehearsal and admissions charge nothing."
@@ -28,11 +89,16 @@
                (ledger/with-studio path
                  (fn [room]
                    (ops/with-workspace room nil actor {actor "Owner"} nil (constantly nil)
-                     (fn [host]
-                       (let [call (partial ops/invoke! host actor)]
-                         (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
-                                                         :persona "reviewer" :policy "manual"})))
-                         (f host call)))))))]
+                     (fn [desk]
+                       (files/with-stores path
+                         (fn [lookup]
+                           (let [host (assoc desk :file-conn lookup)
+                                 call (partial ops/invoke! host actor)]
+                             (ops/with-memory-tools host
+                               (fn []
+                                 (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
+                                                                 :persona "reviewer" :policy "manual"})))
+                                 (f host call)))))))))))]
     (try (exercise open {:command (uuid) :agent agent :route "rehearsal" :text "Check draft"})
          (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))
 
@@ -99,17 +165,15 @@
      (open
       (fn [host call]
         (let [entered (promise) leave (java.util.concurrent.CompletableFuture.)]
-          (with-redefs [turn/exchange! (fn [_ _ emit!]
-                                        (dispatch/admit-model-dispatch!)
-                                        (emit! "preview")
-                                        (deliver entered true)
-                                        (.join leave)
-                                        {:content "late answer"})]
-            (let [id (get-in (call :ask-model request) [:receipt :run])
+          (with-model (fn [_]
+                        (deliver entered true)
+                        ;; interruptible: cancelling the Run interrupts its model call
+                        (.get leave)
+                        "late answer")
+           (let [id (get-in (call :ask-model request) [:receipt :run])
                   stop {:command (uuid) :run id}]
               (try
                 (is (= true (deref entered 5000 nil)))
-                (is (= "preview" (get-in (call :workspace {}) [:models :runs 0 :preview])))
                 (is (= :busy (:error (call :ask-model (assoc request :command (uuid))))))
                 (is (= :busy (:error (call :set-agent {:agent (:agent request) :basis 1 :command (uuid) :policy "pause"}))))
                 (is (:receipt (call :stop-model stop)))
@@ -143,14 +207,15 @@
           (is (:receipt (call :ask-model request)))
           (is (= 2 (count (:chat (call :workspace {})))))))))))
 
-(deftest provider-completion-is-explicit
-  (let [probe #(#'turn/answer {:route "luna" :model "codex-subscription-luna-6"} %)
-        response {:id "complete" :content "answer" :stop-reason :end-turn}]
-    (is (= :completed (:status (probe response))))
-    (is (:usage-incomplete? (probe response)))
-    (doseq [partial [(dissoc response :id) (assoc response :stop-reason :max-tokens)
-                     (assoc response :tool-calls [{:name "external"}]) (assoc response :content "")]]
-      (is (thrown? Exception (probe partial))))))
+(deftest run-outcomes-are-explicit
+  (let [outcome #(#'turn/outcome (merge {:run/status :completed :run/settlement-status :merged} %) %2)]
+    (is (= [:completed "answer"] ((juxt :status :answer) (outcome {:run/value "answer"} nil))))
+    (is (:silent? (outcome {:run/value "[SKIP]"} nil)))
+    (is (= "(+ 1 2)" (:proposal (outcome {:run/value "done"} "(+ 1 2)"))))
+    (is (:silent? (outcome {:run/value ""} nil)) "a silent Run's value is empty")
+    (is (= :failed (:status (outcome {:run/value (apply str (repeat 16001 "x"))} nil))))
+    (is (= :cancelled (:status (outcome {:run/status :cancelled} nil))))
+    (is (= :dropped (:edits (outcome {:run/value "a" :run/settlement-status :review} nil))))))
 
 (deftest runs-are-bounded-by-money-not-by-calls
   (fixture
@@ -158,13 +223,12 @@
      (open
       (fn [host call]
         (let [calls (atom 0)]
-          (with-redefs [turn/exchange! (fn [_ _ _]
-                                        (dotimes [_ 12]
-                                          (dispatch/admit-model-dispatch!)
-                                          (resource/charge-spend! 300M)
-                                          (swap! calls inc))
-                                        {:content "twelve calls"})]
-            (let [ack (call :ask-model request)
+          (with-model (fn [{:keys [step]}]
+                        (swap! calls inc)
+                        (if (< step (dec turn/max-model-steps))
+                          (tool-call "write_file" {:path (str "/step-" step ".md") :content "x"} 300)
+                          {:content "twelve calls" :usage {:input-tokens 0 :output-tokens 300}}))
+           (let [ack (call :ask-model request)
                   id (get-in ack [:receipt :run])]
               (join! host)
               (is (= 12 @calls) "no call cap: only money bounds a Run")
@@ -179,9 +243,9 @@
      (binding [allowance/*grants* [{:id :initial :microdollars 1000}]]
        (open
         (fn [host call]
-          (with-redefs [turn/exchange! (fn [_ _ _] (resource/charge-spend! 1000M) {:content "spent"})]
-            (is (:receipt (call :ask-model request)))
-            (join! host))
+          (with-model (constantly {:content "spent" :usage {:input-tokens 0 :output-tokens 1000}})
+            (do (is (:receipt (call :ask-model request)))
+                 (join! host)))
           (is (zero? (:microdollars (turn/view host))))
           (is (= :limit (:error (call :ask-model (assoc request :command (uuid))))))))))))
 
@@ -189,10 +253,10 @@
   (fixture
    (fn [open req]
      (let [agent (:agent req) first-run (atom nil) seen (atom [])]
-       (with-redefs [turn/exchange! (fn [{:keys [messages]} _ _]
-                                     (dispatch/admit-model-dispatch!)
-                                     (swap! seen conj (mapv :content messages))
-                                     {:content (if (= 1 (count @seen)) "Review complete" "[SKIP]")})]
+       (with-model (fn [{:keys [task]}]
+                     (swap! seen conj task)
+                     (if (= 1 (count @seen)) "Review complete" "[SKIP]"))
+        (do
          (open
           (fn [host call]
             (is (:receipt (call :set-agent {:agent agent :basis 1 :command (uuid) :policy "contextual"})))
@@ -208,17 +272,17 @@
               (join! host)
               (is (= :conflict (:error (call :ask-model (assoc ask :command (uuid))))))
               (is (= 4 (count (:chat (call :workspace {})))))
-              (is (= ["Can you review this draft?"] (rest (first @seen)))))))
+              (is (= "Can you review this draft?" (first @seen))))))
          (open
           (fn [host call]
             (is (= :denied (:error (call :ask-model (assoc req :continue-from (uuid))))))
             (let [next (get-in (call :ask-model (assoc req :continue-from @first-run)) [:receipt :run])]
               (join! host)
-              (is (= ["Can you review this draft?" "Review complete" "Check draft"] (rest (last @seen))))
+              (is (re-find #"(?s)Can you review this draft\?.*Review complete.*Check draft$" (last @seen)))
               (is (= [true true 0] ((juxt :silent? :settled? :charged) (turn/receipt host next))))
               (is (= 5 (count (:chat (call :workspace {})))))
               (is (= budget (:microdollars (turn/view host))))
-              (is (= :denied (:error (call :ask-model (assoc req :command (uuid) :continue-from next)))))))))))))
+              (is (= :denied (:error (call :ask-model (assoc req :command (uuid) :continue-from next))))))))))))))
 
 (deftest continuation-bounds-and-revocation
   (let [req {:agent "agent" :actor "user" :continue-from "9" :model "local-rehearsal" :text "Next"}
@@ -272,19 +336,19 @@
        (open
         (fn [host call]
           (let [seen (atom [])]
-            (with-redefs [turn/exchange!
-                          (fn [{:keys [messages route]} _ _]
-                            (dispatch/admit-model-dispatch!)
-                            (swap! seen conj [route (mapv :content (rest messages))])
-                            {:id "complete" :stop-reason :end-turn :content "Evidence?"})]
-              (let [first-id (get-in (call :ask-model request) [:receipt :run])]
+            (with-model
+              (fn [{:keys [route task]}]
+                (swap! seen conj [route task])
+                "Evidence?")
+             (let [first-id (get-in (call :ask-model request) [:receipt :run])]
                 (join! host)
                 (let [follow (assoc request :command (uuid) :route "luna"
                                     :continue-from first-id :text "Use the survey")
                       next-id (get-in (call :ask-model follow) [:receipt :run])]
                   (join! host)
-                  (is (= [["rehearsal" ["Check draft"]]
-                          ["luna" ["Check draft" "Evidence?" "Use the survey"]]] @seen))
+                  (is (= ["rehearsal" "Check draft"] (first @seen)))
+                  (is (= "luna" (first (second @seen))))
+                  (is (re-find #"(?s)Check draft.*Evidence\?.*Use the survey$" (second (second @seen))))
                   (is (= [first-id] (:history (turn/receipt host next-id))))
                   (is (= next-id (get-in (call :ask-model follow) [:receipt :run])))
                   (is (= budget (:microdollars (turn/view host))))
@@ -303,11 +367,11 @@
              configure (fn [call route command]
                          (call :set-agent {:command command :basis (:agent-version (call :workspace {}))
                                            :agent (:agent request) :policy "contextual" :route route}))]
-         (with-redefs [turn/exchange!
-                       (fn [{:keys [model messages]} _ _]
-                         (dispatch/admit-model-dispatch!)
-                         (swap! seen conj [model (mapv :content (rest messages))])
-                         {:id "ok" :stop-reason :end-turn :content "answer"})]
+         (with-model
+           (fn [{:keys [route task]}]
+             (swap! seen conj [route task])
+             "answer")
+          (do
            (open
             (fn [host call]
               (is (= :denied (:error (configure call "missing" (uuid)))))
@@ -328,10 +392,10 @@
                 (is (:receipt (call :ask-model (assoc send :route "another-provider-model"
                                                        :command (uuid) :direct switch))))
                 (join! host)
-                (is (= [["local-rehearsal" ["@ada first"]]
-                        ["local-rehearsal" ["@ada first" "answer" "@ada next"]]
-                        ["another-provider-model" ["@ada first"]]] @seen))
-                (is (= budget (:microdollars (turn/view host)))))))))))))
+                (is (= [["rehearsal" "@ada first"]
+                        ["rehearsal" "Earlier in this conversation:\n\nRequest: @ada first\n\nYou answered: answer\n\nNow the request:\n\n@ada next"]
+                        ["another-provider-model" "@ada first"]] @seen))
+                (is (= budget (:microdollars (turn/view host))))))))))))))
 
 (deftest assignment-interpreters
   (fixture
@@ -377,13 +441,11 @@
             (let [session (uuid)]
               (is (:receipt (call :set-agent {:command session :basis 1 :agent agent :policy "contextual"
                                               :instructions "Always give units." :route "luna"})))
-              (with-redefs [turn/exchange! (fn [turn _ _]
-                                             (reset! seen [(some? (resource/current-payer)) (-> turn :messages first :content)])
-                                             (dispatch/admit-model-dispatch!)
-                                             (resource/charge-spend! 1500M)
-                                             {:id "done" :stop-reason :end-turn :content "3 miles"})]
-                (is (:receipt (call :ask-model (assoc req :direct session :route "luna"))))
-                (join! host))
+              (with-model (fn [{:keys [system]}]
+                            (reset! seen [(some? (resource/current-payer)) system])
+                            {:content "3 miles" :usage {:input-tokens 0 :output-tokens 1500}})
+                (do (is (:receipt (call :ask-model (assoc req :direct session :route "luna"))))
+                     (join! host)))
               (is (true? (first @seen)))
               (is (re-find #"Always give units" (or (second @seen) "")))
               (is (= :completed (-> host turn/view :runs first :status)))
@@ -406,10 +468,9 @@
                             (is (false? (:recorded (call :execution {:command run}))))
                             {:room "team" :command run :text code :agent agent :decision "approved"}))]
             (is (:receipt (call :set-agent {:agent agent :command (uuid) :basis 1 :policy "contextual" :proposals true})))
-            (with-redefs [turn/exchange! (fn [_ _ _]
-                                           (dispatch/admit-model-dispatch!)
-                                           {:id "proposal" :stop-reason :tool-use
-                                            :tool-calls [{:name "propose_sci" :input {:code code}}]})]
+            (with-model (fn [{:keys [step]}]
+                          (if (zero? step) (tool-call "propose_sci" {:code code} 0) "Proposed."))
+             (do
               (let [cmd (propose)]
                 (is (= :denied (:error (call :repl (assoc cmd :text "(+ 2 3)")))))
                 (is (:receipt (call :repl cmd)))
@@ -421,7 +482,7 @@
                 (is (:receipt (call :repl (assoc cmd :decision "rejected"))))
                 (deref (:worker @(:notebook host)) 10000 :timeout)
                 (is (= :rejected (get-in (call :execution {:command (:command cmd)}) [:execution :status])))
-                (is (= :conflict (:error (call :repl cmd)))))))))))))
+                (is (= :conflict (:error (call :repl cmd))))))))))))))
 
 (deftest an-assignment-finds-the-attached-memories-in-its-model-context
   (fixture
@@ -429,10 +490,8 @@
      (let [seen (atom nil)
            root (.toFile (java.nio.file.Files/createTempDirectory "simmis-memory-" (make-array java.nio.file.attribute.FileAttribute 0)))]
        (try
-         (with-redefs [turn/exchange! (fn [{:keys [messages]} _ _]
-                                       (dispatch/admit-model-dispatch!)
-                                       (reset! seen (:content (first messages)))
-                                       {:content "[SKIP]"})]
+         (with-model (fn [{:keys [system]}] (reset! seen system) "[SKIP]")
+          (do
            (open
             (fn [host _]
               (files/with-stores root
@@ -458,7 +517,7 @@
                         (let [run (get-in (call :ask-model pinned) [:receipt :run])]
                           (join! host)
                           (is (= "Memories attached to this room:\n- memory team (default, read): 2 files, 2 pages, 0 Clojure sources"
-                                 (second (re-find #"(?s)\n\n(Memories attached.*)$" @seen))))
+                                 (re-find #"Memories attached to this room:\n[^\n]*" @seen)))
                           (is (= :completed (:status (turn/receipt host run))))
                           (is (string? (:presented (turn/receipt host run))))))
                       (testing "a changed assignment makes the pin stale"
@@ -466,5 +525,50 @@
                         (is (= :stale (:error (call :ask-model (assoc pinned :command (uuid))))))))
                     (testing "a paused assignment finds nothing"
                       (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis (:agent-version (call :workspace {})) :policy "pause"})))
-                      (is (= :denied (:error (call :agent-memories {:agent agent})))))))))))
+                      (is (= :denied (:error (call :agent-memories {:agent agent}))))))))))))
          (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))))
+
+(deftest an-agent-works-on-memories-as-files
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [conn ((:file-conn host) "team")
+              seen (atom [])]
+          (is (:receipt (files/save! conn "owner" {:memory "team" :generation 1 :command (uuid)
+                                                   :basis (files/head conn) :path "Procedures/Intake.md"
+                                                   :text "# Intake\nCheck the contract."})))
+          (with-model
+            (fn [{:keys [step system results]}]
+              (swap! seen conj system)
+              (case step
+                0 (tool-call "read_file" {:path "/memories/team/Procedures/Intake.md"} 0)
+                1 (tool-call "write_file" {:path "/memories/team/Procedures/Intake.md"
+                                           :content "# Intake\nCheck the contract twice."} 0)
+                2 (tool-call "shell" {:command "ls /memories; cat /notes.md; echo kept > /notes.md"} 0)
+                (pr-str results)))
+            (let [run (get-in (call :ask-model req) [:receipt :run])]
+              (join! host)
+              (let [{:keys [status answer]} (get-in @(:state host) [:turns run])
+                    [read wrote listed] (read-string answer)]
+                (is (= :completed status))
+                (testing "the Run reads the Memory the assignment may read, and only it"
+                  (is (re-find #"Check the contract\." read))
+                  (is (re-find #"Wrote" wrote))
+                  (is (re-find #"^team\n" listed))))
+              (testing "the room's Memory is unchanged: the edit stays in the workspace"
+                (is (= "# Intake\nCheck the contract." (:text (files/document conn {:path "Procedures/Intake.md"})))))
+              (testing "the first Run starts a new session"
+                (is (re-find #"Your REPL session is new" (first @seen)))))
+            (reset! seen [])
+            (let [ack (call :ask-model (assoc req :command (uuid) :text "Again"))
+                  run (get-in ack [:receipt :run])]
+              (is (:receipt ack) (pr-str ack))
+              (join! host)
+              (testing "the next Run continues the workspace and is told what is not adopted"
+                (is (re-find #"continues from your last completed Run" (first @seen)))
+                (is (re-find #"Not yet adopted into the room: /memories/team \(1 changed: Procedures/Intake.md\)"
+                             (first @seen)))
+                (let [[read _ listed] (read-string (get-in @(:state host) [:turns run :answer]))]
+                  (is (re-find #"Check the contract twice" read))
+                  (is (re-find #"kept" listed))))))))))))

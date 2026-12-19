@@ -20,7 +20,9 @@
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
             [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-tools :as memory-tools]
+            [dvergr.agent.workspace :as ws]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.speaker :as speaker]
@@ -546,6 +548,29 @@
     :knowledge (do (require! (nil? (or folder search after_path)) :invalid)
                    (files/knowledge conn (select-keys input [:path :identity :revision])))))
 
+(defn- run-principals
+  "Who a live Run of host's rooms acts for: the room, the assignment (its
+   actor is the Run's actor) and the initiator (its trigger's sender). Nil
+   when the Run is not live or not an assignment's. Call under the host lock."
+  [host control-id run-id]
+  (when-let [room (room-of host control-id)]
+    (let [desk (room-host host room)
+          control (:control desk)
+          row (when (uuid? run-id) (run/run control run-id))
+          trigger (some->> (:run/trigger row) (speaker/lookup-message control))
+          initiator (some-> (:from trigger) name)
+          actor (:run/actor row)
+          agent (some (fn [[id a]] (when (= actor (:actor a)) id)) (:roster @(:state desk)))]
+      (when (and agent initiator (= :running (:run/status row)))
+        {:room room :agent agent :initiator initiator :actor actor}))))
+
+(defn- run-scope
+  "The catalog and scope a live Run reads Memories under, or :denied."
+  [host control-id run-id]
+  (let [{:keys [room agent initiator] :as p} (run-principals host control-id run-id)]
+    (require! p :denied)
+    (assoc (agent-scope host initiator room agent) :room room)))
+
 (defn- memory-reader
   "Authorize one Memory tool call from its Dvergr tool context: the live Run
    must belong to an active assignment's actor in one of this host's rooms.
@@ -553,27 +578,62 @@
    owner and the initiator both may, under the room's attachments."
   [host]
   (fn [{:keys [control-room actor run-id]}]
-    (when-let [room (some->> control-room :id (room-of host))]
+    (when-let [control-id (some-> control-room :id)]
+      (when (room-of host control-id)
+        (locking (:state host)
+          (require! (= actor (:actor (run-principals host control-id run-id))) :denied)
+          (run-scope host control-id run-id)
+          (fn [op {:keys [memory] :as input}]
+            (locking (:state host)
+              (let [{:keys [catalog scope room]} (run-scope host control-id run-id)]
+                (memory/admit catalog scope room [memory :main] :read)))
+            (memory-read ((:file-conn host) memory) op input)))))))
+
+(defn- memory-access
+  "What a Run of host's rooms mounts at /memories (`memory-fs/provider`):
+   the Memories its assignment may read for its initiator, each operation
+   checked again against the live Run."
+  [host]
+  (fn [{:keys [run-id room-id]}]
+    (when (room-of host room-id)
       (locking (:state host)
-        (let [desk (room-host host room)
-              control (:control desk)
-              row (when (uuid? run-id) (run/run control run-id))
-              trigger (some->> (:run/trigger row) (speaker/lookup-message control))
-              initiator (some-> (:from trigger) name)
-              agent (some (fn [[id a]] (when (= actor (:actor a)) id)) (:roster @(:state desk)))]
-          (require! (and agent initiator (= actor (:run/actor row)) (= :running (:run/status row))) :denied)
-          (let [{:keys [catalog scope]} (agent-scope host initiator room agent)]
-            (fn [op {:keys [memory] :as input}]
-              (locking (:state host)
-                (memory/admit catalog scope room [memory :main] :read))
-              (memory-read ((:file-conn host) memory) op input))))))))
+        (when (run-principals host room-id run-id)
+          (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
+            {:memories (into {} (map (fn [{[id] :target :keys [rights]}] [id rights]))
+                             (memory/paths catalog scope {:room room}))
+             :allowed? (fn [id action]
+                         (locking (:state host)
+                           (try
+                             (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
+                               (memory/admit catalog scope room [id :main] action)
+                               true)
+                             (catch clojure.lang.ExceptionInfo _ false))))}))))))
 
 (defn with-memory-tools
-  "Serve f while the agents of host's rooms can call the Memory read tools."
+  "Serve f while the agents of host's rooms can read Memories: through the
+   Memory read tools, and as files under /memories in their Runs."
   [host f]
   (memory-tools/register!)
   (let [token (memory-tools/bind! (memory-reader host))]
-    (try (f) (finally (memory-tools/unbind! token)))))
+    (try (memory-fs/serve (memory-access host) f)
+         (finally (memory-tools/unbind! token)))))
+
+(defn- agent-workspace
+  "The default workspace of the assignment `endpoint` in room, with the
+   room's Memories registered first so that it can mount them. Adoption from
+   it is refused until proposals are reviewed."
+  [host room endpoint]
+  (let [desk (room-host host room)
+        control (:control desk)
+        memories (locking (:state host)
+                   (let [{:keys [catalog scope]} (directory-view host (:owner desk))]
+                     (mapv (comp first :target) (memory/paths catalog scope {:room room}))))]
+    (memory-fs/attach! control (:file-conn host) memories
+                       (fn [id]
+                         {:room room :target [id :main] :fence (:state host)
+                          :current (fn [_] (throw (ex-info "Adoption from a workspace is not open" {:reason :denied})))
+                          :decision (constantly nil)}))
+    (ws/default! control endpoint)))
 
 (defn- draft-config [host desk actor room {:keys [agent input]}]
   ;; One execution delegates only the selected note. Bind both admission
@@ -614,6 +674,9 @@
                         (assoc :read-source #(cited-file host actor (:room args) op %))
                         (#{:agent-memories :model-context :ask-model} op)
                         (assoc :discover #(agent-catalog host actor (get args :room "team") %))
+                        (= :ask-model op)
+                        (assoc :workspace! #(agent-workspace host (get args :room "team") %)
+                               :file-conn (:file-conn host))
                         (#{:repl :adopt-draft} op)
                         (assoc :draft-config #(draft-config host target actor (:room args) %))
                         (and (= :repl op) (:draft args))

@@ -119,21 +119,34 @@
   (check (and (workspace/workspace-selected? world) (workspace/current-system world)))
   (register-system! :repo world lookup config))
 
+(defn- registered
+  "The Memory `sid` as registered in `world` for agent workspaces
+   (`register!`), seen through `config`'s room, target and principals; nil
+   when it is not registered."
+  [world sid config]
+  (when-let [handle (get (systems/held world) sid)]
+    (assoc (select-keys config [:room :target :fence :current :decision])
+           :root world :sid sid :store (first (gy/workspace-id handle))
+           :registration (get-in (systems/metas world) [sid :registration]))))
+
 (defn with-draft
-  "For an operator-scoped evaluation, expose no shell workspace. Supply
+  "For an operator-scoped evaluation, expose no shell workspace. A Memory
+   registered for agent workspaces is used as registered, else it is
+   registered for the evaluation only. Supply
    the exact physical checkpoint explicitly since this system is not a
    general-purpose :repo. The caller archives the result before returning."
   [room lookup config f]
   (let [world (:ctx room)
-        {:keys [sid] :as mount} (register-system! ::draft world lookup
-                                                (assoc config :decision (constantly nil)))]
+        config (assoc config :decision (constantly nil))
+        registered (registered world (str "simmis-memory-" (first (:target config))) config)
+        {:keys [sid] :as mount} (or registered (register-system! ::draft world lookup config))]
     (try
       (let [checkpoint (systems/geschichte-origin (systems/system world sid))
             child (discourse/fork-room room {:isolation :ctx
                                              :fork-opts {:bases {sid {:checkpoint checkpoint}}}})]
         (try (f mount child)
              (finally (discourse/discard child))))
-      (finally (systems/unregister! world sid)))))
+      (finally (when-not registered (systems/unregister! world sid))))))
 
 (defn- within? [owner world]
   (some #(identical? owner %) (take-while some? (iterate systems/parent-world world))))
