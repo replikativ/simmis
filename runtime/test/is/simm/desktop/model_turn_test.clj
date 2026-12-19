@@ -16,7 +16,8 @@
             [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
-            [is.simm.rooms.journal :as journal]))
+            [is.simm.rooms.journal :as journal]
+            [is.simm.memory :as memory]))
 
 (defn- uuid [] (str (random-uuid)))
 
@@ -572,3 +573,45 @@
                 (let [[read _ listed] (read-string (get-in @(:state host) [:turns run :answer]))]
                   (is (re-find #"Check the contract twice" read))
                   (is (re-find #"kept" listed))))))))))))
+
+(deftest a-withdrawn-right-stops-the-next-file-operation
+  ;; An assignment cannot change while its Run is active, so the withdrawal
+  ;; is made where every operation looks: the room's admission.
+  (let [withdrawn (atom #{})
+        admit memory/admit]
+    (with-redefs [memory/admit (fn [catalog scope room target action]
+                                 (when (@withdrawn action)
+                                   (throw (ex-info "Memory access refused" {:reason :denied})))
+                                 (admit catalog scope room target action))]
+      (fixture
+       (fn [open req]
+         (open
+          (fn [host call]
+            (let [conn ((:file-conn host) "team")
+                  path "/memories/team/Procedures/Intake.md"]
+              (is (:receipt (files/save! conn "owner" {:memory "team" :generation 1 :command (uuid)
+                                                       :basis (files/head conn) :path "Procedures/Intake.md"
+                                                       :text "# Intake\nCheck the contract."})))
+              (with-model
+                (fn [{:keys [step results]}]
+                  (case step
+                    0 (tool-call "read_file" {:path path} 0)
+                    1 (do (reset! withdrawn #{:propose})
+                          (tool-call "write_file" {:path path :content "changed"} 0))
+                    2 (tool-call "shell" {:command (str "cat " path)} 0)
+                    3 (do (reset! withdrawn #{:read :propose})
+                          (tool-call "shell" {:command (str "cat " path " || echo refused")} 0))
+                    4 (tool-call "clojure_eval" {:code (str "(try (slurp \"" path "\") (catch Exception e (ex-message e)))")} 0)
+                    (pr-str results)))
+                (let [run (get-in (call :ask-model req) [:receipt :run])]
+                  (join! host)
+                  (let [[read wrote shell refused evaluated]
+                        (read-string (get-in @(:state host) [:turns run :answer]))]
+                    (is (re-find #"Check the contract\." read) "the Run reads the Memory while it may")
+                    (testing "without the propose right the next write is refused, a read is not"
+                      (is (re-find #"Memory team is read-only for this Run" wrote))
+                      (is (re-find #"Check the contract\." shell)))
+                    (testing "without the read right the next read is refused: shell and SCI"
+                      (is (not (re-find #"Check the contract" refused)))
+                      (is (re-find #"refused" refused))
+                      (is (re-find #"Memory team is not readable by this Run" evaluated))))))))))))))

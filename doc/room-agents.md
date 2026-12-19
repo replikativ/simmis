@@ -212,8 +212,8 @@ stay in its workspace. Each attached Memory that both the assignment's owner
 and the Run's initiator may read is mounted at `/memories/<id>`
 ([memory files](../runtime/resident/is/simm/desktop/memory_fs.clj)). A
 Memory without the propose right is read-only. Every file operation is
-checked again against the live Run, as the read tools are, so a revoked grant
-or a paused assignment stops the next operation. A completed Run moves the
+checked again against the live Run, as the read tools are, so a right
+withdrawn during a Run stops its next operation. A completed Run moves the
 workspace forward, its REPL session and files included; a failed or stopped
 Run changes nothing there. What an agent writes to a Memory stays in its
 workspace. The Memory changes only through adoption, which stays closed for

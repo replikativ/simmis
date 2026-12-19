@@ -23,7 +23,6 @@
             [geschichte.workspace :as gw]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-mount :as memory-mount]
-            [muschel.fs :as fs]
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.yggdrasil :as ygg]
             [yggdrasil.adapters.geschichte :as gy]))
@@ -35,41 +34,7 @@
                          " is not readable by this Run"))
                   {:reason :denied :memory id :action action})))
 
-(defn guarded
-  "A filesystem that delegates to `inner` after `allowed?` (a function of
-   `:read` or `:propose`) admits the operation. Path arithmetic is not
-   checked; every read of content or metadata and every write is."
-  [id inner allowed?]
-  (let [check! (fn [action] (when-not (allowed? action) (refuse id action)))
-        read! #(check! :read)
-        write! #(check! :propose)]
-    (reify fs/FS
-      (-resolve [_ path] (fs/-resolve inner path))
-      (-cwd [_] (fs/-cwd inner))
-      (-cd! [_ path] (fs/-cd! inner path))
-      (-exists? [_ path] (read!) (fs/-exists? inner path))
-      (-stat [_ path] (read!) (fs/-stat inner path))
-      (-list-dir [_ path] (read!) (fs/-list-dir inner path))
-      (-read-file [_ path] (read!) (fs/-read-file inner path))
-      (-read-bytes [_ path] (read!) (fs/-read-bytes inner path))
-      (-open-source [_ path] (read!) (fs/-open-source inner path))
-      (-open-sink [_ path append?] (write!) (fs/-open-sink inner path append?))
-      (-mkdir [_ path] (write!) (fs/-mkdir inner path))
-      (-delete [_ path] (write!) (fs/-delete inner path))
-      (-rename [_ from to] (write!) (fs/-rename inner from to))
-      (-touch [_ path] (write!) (fs/-touch inner path))
-      (-chmod [_ path mode] (write!) (fs/-chmod inner path mode))
-      (-symlink [_ target link] (write!) (fs/-symlink inner target link))
-      (-chown [_ path owner group] (write!) (fs/-chown inner path owner group))
-      (-sandbox-relativize [_ p] (fs/-sandbox-relativize inner p))
-      (-physical-path [_ p] (fs/-physical-path inner p)))))
-
 (defn system-id [memory] (str "simmis-memory-" memory))
-
-(defn- memory-filesystem [world memory]
-  (sp/with-world world
-    (geschichte/filesystem
-     (geschichte/workspace-for-system! world (systems/system world (system-id memory))))))
 
 (def guide
   "The scratch workspace's AGENTS.md, which Dvergr puts in an agent's
@@ -119,21 +84,31 @@
     (when (and (= :run kind) run-id) {:run-id run-id :room-id room-id})))
 
 (defn provider
-  "A mount provider. `access` is a function of a Run (`run-of`) answering
-   nil when the Run is not the host's, else `{:memories {id rights}
-   :allowed? (fn [id action])}`: the Memories to mount now, and the check
-   each operation makes."
-  [access]
+  "A mount provider. `access` holds `:memories`, a function of a Run
+   (`run-of`) answering the ids of the Memories to mount, or nil when the
+   Run is not the host's. Each is mounted as the repository the Run's world
+   holds, so the Run branches a Memory when it first touches it."
+  [{:keys [memories]}]
   (fn [{:keys [world]}]
     (when-let [run (run-of world)]
-      (if-let [{:keys [memories allowed?]} (access run)]
-        (into {}
-              (keep (fn [[id _]]
-                      (when (systems/has? world (system-id id))
-                        [(str "/memories/" id)
-                         (guarded id (memory-filesystem world id) #(allowed? id %))])))
-              memories)
-        {}))))
+      (into {}
+            (keep (fn [id]
+                    (when (systems/has? world (system-id id))
+                      [(str "/memories/" id) (mounts/repository (system-id id))])))
+            (memories run)))))
+
+(defn admit
+  "The check every operation under a mounted Memory makes. `access` holds
+   `:allowed?`, a function of a Run, a Memory id and `:read` or `:propose`.
+   A read needs the read right, any write the propose right, of the Run
+   whose world asks, now."
+  [{:keys [allowed?]}]
+  (fn [{:keys [world system action]}]
+    (let [[_ id] (re-matches #"simmis-memory-(.+)" (str system))
+          action (if (= :write action) :propose :read)
+          run (run-of world)]
+      (or (and id run (allowed? run id action))
+          (refuse id action)))))
 
 (defn- paths-at [snapshot revision]
   (if (= "empty" revision) {} (repo/tree-at snapshot (parse-uuid revision))))
@@ -186,8 +161,9 @@
               "."))))
 
 (defn serve
-  "Mount the Memories of the host's Runs (`provider`) while f runs."
+  "Mount the Memories of the host's Runs (`provider`), every operation
+   checked (`admit`), while f runs."
   [access f]
   (let [id (keyword "is.simm.desktop.memory-fs" (str "host-" (random-uuid)))]
-    (mounts/register! id (provider access))
+    (mounts/register! id (provider access) {:admit (admit access)})
     (try (f) (finally (mounts/unregister! id)))))

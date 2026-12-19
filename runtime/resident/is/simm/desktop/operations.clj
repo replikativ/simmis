@@ -591,23 +591,26 @@
 
 (defn- memory-access
   "What a Run of host's rooms mounts at /memories (`memory-fs/provider`):
-   the Memories its assignment may read for its initiator, each operation
-   checked again against the live Run."
+   the Memories its assignment may read for its initiator, and the check
+   each operation makes against the live Run (`memory-fs/admit`)."
   [host]
-  (fn [{:keys [run-id room-id]}]
-    (when (room-of host room-id)
-      (locking (:state host)
-        (when (run-principals host room-id run-id)
-          (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
-            {:memories (into {} (map (fn [{[id] :target :keys [rights]}] [id rights]))
-                             (memory/paths catalog scope {:room room}))
-             :allowed? (fn [id action]
-                         (locking (:state host)
-                           (try
-                             (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
-                               (memory/admit catalog scope room [id :main] action)
-                               true)
-                             (catch clojure.lang.ExceptionInfo _ false))))}))))))
+  {:memories
+   (fn [{:keys [run-id room-id]}]
+     (when (room-of host room-id)
+       (locking (:state host)
+         (when (run-principals host room-id run-id)
+           (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
+             (mapv (comp first :target) (memory/paths catalog scope {:room room})))))))
+   :allowed?
+   (fn [{:keys [run-id room-id]} id action]
+     (boolean
+      (when (room-of host room-id)
+        (locking (:state host)
+          (try
+            (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
+              (memory/admit catalog scope room [id :main] action)
+              true)
+            (catch clojure.lang.ExceptionInfo _ false))))))})
 
 (defn with-memory-tools
   "Serve f while the agents of host's rooms can read Memories: through the

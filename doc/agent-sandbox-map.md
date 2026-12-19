@@ -381,9 +381,13 @@ room's allowance. Its tools are `read_file`, `write_file`, `edit_file`,
   ([memory files](../runtime/resident/is/simm/desktop/memory_fs.clj)). The
   room's world registers each Memory of the room before its first workspace
   opens (`memory-fs/attach!`), so a workspace can branch it. The provider
-  finds the Run from the world's wallet, then authorizes as the Memory read
-  tools do; every file operation checks again, and a write needs the
-  propose right.
+  finds the Run from the world's wallet and names each Memory as a
+  repository mount (`mounts/repository`), which the Run branches when it
+  first touches it. Dvergr asks Simmis before every operation under the
+  mount (the provider's `:admit`), in the file tools, SCI and the shell
+  alike: a read needs the read right and a write the propose right, of the
+  live Run, at that moment. A right withdrawn during a Run stops its next
+  operation.
 
 Edits to a Memory reach the workspace when the Run completes and stay
 there: adoption from a workspace is refused until proposals are reviewed.
@@ -396,7 +400,7 @@ Two Dvergr behaviours shape this. A repository with no commit cannot settle
 a Run that opened it (`Workspace ref has no publishable commit`), hence the
 seeded scratch repository. And a plain merge carries commits only, so
 Simmis's Memory policy commits a Run's worktree before merging it into the
-workspace. A hired Run is not money-governed yet: `program/hire-in!` takes
+workspace; a repository mount requires exactly that of its host. A hired Run is not money-governed yet: `program/hire-in!` takes
 no allocation policy, so calls are charged after the fact and subscriptions
 at zero, where the earlier hand-built Run reserved before egress and
 charged list price.
