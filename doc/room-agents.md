@@ -137,10 +137,12 @@ access. Browser and MCP clients receive filtered projections.
 
 In **Research studio**, open **Room context → One-off request**, choose
 **@mira · Local rehearsal**, enter a question and
-select **Run model**. Watch the preview, then inspect **Room context → Model
-Runs**. To test cancellation use **Stop Run** during a second rehearsal.
-Rehearsal streams fixed text through the same admission, cancellation and
-settlement machinery. It performs no inference and spends no provider money.
+select **Run model**, then inspect **Room context → Model Runs**. To test
+cancellation use **Stop Run** during a second rehearsal. Rehearsal is a
+local model ([rehearsal](../runtime/resident/is/simm/desktop/rehearsal.clj))
+answering fixed text inside the same agent Run as every other route. It
+performs no inference and spends no provider money. A Run shows no preview
+while it works: its answer appears when it completes.
 
 The supervisor may supply a pure `:decide-attention` function of event and
 assignment on the workspace host. The default uses explicit addressees,
@@ -197,9 +199,32 @@ authorized afresh: the Run must still be running, the assignment active, and
 the Memory readable by both the assignment's owner and the sender of the Run's
 trigger. A Run reaches them through its operation table
 (`room.capabilities/operations` with `{:tool :simmis-memory-files}`, called as
-`room/perform`), and a model's tool loop will reach the same definitions. The
-server binds them to its rooms with `operations/with-memory-tools`. Results
+`room/perform`). A model reaches Memories as files instead (below). The
+server binds both to its rooms with `operations/with-memory-tools`. Results
 are EDN text.
+
+Every model turn is a Dvergr `:llm` Run of the assignment in its default
+workspace, a fork of the room's world that the assignment holds
+([model turn](../runtime/resident/is/simm/desktop/model_turn.clj)). The
+agent works with `read_file`, `write_file`, `edit_file`, `glob`, `grep`,
+`shell` and `clojure_eval` over one filesystem. Its own files live at `/` and
+stay in its workspace. Each attached Memory that both the assignment's owner
+and the Run's initiator may read is mounted at `/memories/<id>`
+([memory files](../runtime/resident/is/simm/desktop/memory_fs.clj)). A
+Memory without the propose right is read-only. Every file operation is
+checked again against the live Run, as the read tools are, so a right
+withdrawn during a Run stops its next operation. A completed Run moves the
+workspace forward, its REPL session and files included; a failed or stopped
+Run changes nothing there. What an agent writes to a Memory stays in its
+workspace. The Memory changes only through adoption, which stays closed for
+workspaces until proposals are reviewed. Each Run's system prompt ends
+with one line saying whether the REPL session is new or continues, and which
+Memory paths the workspace changed that nobody adopted.
+
+A workspace mounts the Memories registered in the room's world when it
+opened. A Memory created later appears in workspaces opened after it.
+Workspaces live in the server process: closing the room or restarting the
+server ends them, and with them any edits that were never adopted.
 
 The context digest covers the authority basis: the request, the history,
 cited proofs and the catalog's rights, generations and grant revisions. An
@@ -215,17 +240,14 @@ Prefer signed-in sessions. Enabling development auto-login alongside Luna
 lets any local client use the reviewer’s grant. Direct mentions use the saved selection.
 Set `SIMMIS_MODELS` to a comma-separated allowlist of exact Dvergr model IDs
 to offer additional routes. The host must have the providers configured.
-Dvergr resolves providers from its model registry. Only adapters returning
-a completed response ID and end-turn status can publish. There is no
-automatic failover. The MCP or Clojure call itself authorizes egress. The provider sees
+Dvergr resolves providers from its model registry. Only a completed Run
+publishes, with its last answer. There is no automatic failover. The MCP or Clojure call itself authorizes egress. The provider sees
 the selected role instruction, message, explicitly selected context and the
 attached-Memory ids, rights and counts. Attaching a Memory to a room permits
 its agents to send what they read, including titles and folder names, to
 their provider. The attach control says so.
-It receives a fresh Run-scoped cache key. The native gateway manages its own authentication.
-A Claude Code model such as `claude-code-haiku@low` runs one CLI call in
-explicit text mode per model step, with its output capped. The CLI's own
-agent loop and tools are never used.
+The native gateway manages its own authentication. A model's tool calls run
+in the agent's workspace, so a provider sees what the agent reads there.
 
 ### Headless example
 
@@ -277,24 +299,24 @@ published request and answer also points back to its Run.
    It admits one model Run at a time. Room code and clients cannot mint
    credits or pass a payer. The synthetic intake ledger stays separate.
 2. A durable intent pins the actor, assignment endpoint, persona, model,
-   request, response and Run IDs. The worker publishes one request, starts a
-   native Dvergr Run on it and transfers at most USD 1 of the room budget
-   into the Run wallet. An empty room refuses the request with `:limit`.
-3. The Spindel task performs cancellable, stall-bounded host work outside
-   the room lock. The Run is money-governed with list-price charging
-   (`allowance/policy`). Before each provider call Dvergr reserves a bound of
-   its cost from the Run wallet, and refuses the call before egress when the
-   wallet cannot cover it. The answer settles at its reported usage. Calls
-   are not counted. A subscription call costs its list price. An ambiguous
-   outcome keeps its whole reservation. Unknown usage never establishes a
-   zero bill. Local rehearsal charges nothing. The receipt reports what the
-   Run was `:charged`, and the unused balance returns to the room.
-4. Stop records intent. A Run stays stopping while work joins. Only after
-   physical join can the worker reconcile debits, finish the native Run
-   and await wallet closure. A completed answer requires explicit final
-   provider evidence and either 1–16,000 characters of text or a single
-   validated, enabled SCI proposal. This is a
-   publication limit. An incomplete response cannot become a chat answer.
+   request, response and Run IDs. The worker publishes one request and
+   hires the assignment into its workspace as a Dvergr `:llm` Run under the
+   journaled Run ID, with at most USD 1 of the room budget split into the
+   Run wallet. An empty room refuses the request with `:limit`.
+3. Dvergr runs the model and tool loop, at most twelve model steps. Each
+   step is charged to the Run wallet at its reported usage, and the Run's
+   budget is its allocation. Calls are not counted. Local rehearsal charges
+   nothing. The receipt reports what the Run was `:charged`, and the unused
+   balance returns to the room when the wallet closes. A hired Run is not
+   yet money-governed: Dvergr does not reserve a call's cost before egress,
+   and a subscription call is not charged at its list price. A Run that
+   runs out of budget is stopped rather than left waiting, because a waiting
+   Run would hold the workspace.
+4. Stop cancels the Run. It stays stopping until the Run has ended. A
+   completed Run publishes its last answer, 1–16,000 characters, or a single
+   SCI proposal; an empty answer or `[SKIP]` settles without posting. If the
+   Run's stores cannot merge into the workspace, the Run is discarded with
+   its edits, and the receipt says `:edits :dropped`.
 5. The journal records the settled answer before publishing it. Boot may
    complete local publication with the same message ID. An interrupted
    pending Run is marked interrupted without calling the provider again.
@@ -312,26 +334,24 @@ never enables spending. The room owner selects the direct model separately.
 conversation and retains the live assignment interpreter. Empty guidance
 restores the template prompt.
 
-An admitted Run wakes a Dvergr participant on its private endpoint. Only
-the pending host ticket can claim the wakeup. The child of a managed
-`:ctx` fork gets the participant factory and its existing working heap.
-The wakeup ticket, dispatch grant and ongoing call stay with the parent.
-Closing, pausing or removing the participant releases its interpreter.
-A process restart restores the assignment and journal, with a fresh heap.
-The Studio fork test exercises the Dvergr room store and heap. Attached
-Simmis Memories have separate grants and storage lifetimes.
+A model turn runs in the assignment's default workspace, which keeps the
+REPL session of its last completed Run. Closing the room's desk discards its
+workspaces. A process restart restores the assignment and journal, with a
+fresh workspace. Attached Simmis Memories have separate grants and storage
+lifetimes.
 
 **Personal REPL → Interpreter** defaults to the operator's own document
 session. Select a handle to run trusted code in that assignment's Dvergr
-working context. The agent interpreter is allocated lazily. An evaluation
+working context. This is not yet the session of the agent's workspace: what
+the operator defines there, the agent's Runs do not see, and the reverse. The agent interpreter is allocated lazily. An evaluation
 error retires it. The private report helpers belong to the document session.
 The two interpreters have different capabilities. Treat assignment code
 as privileged, including possible room DB, network and filesystem effects.
 Retiring a heap cannot undo external effects.
 
-Enable **Allow SCI proposals for review** in **Instructions** to advertise
-`propose_sci` for that assignment. Only a single proposal up to 4,000
-characters can be returned. Inspect it under the triggering message or in
+Enable **Allow SCI proposals for review** in **Instructions** to offer the
+`propose_sci` tool to that assignment. A Run records at most one proposal of
+up to 4,000 characters and goes on; its answer then says what was proposed. Inspect it under the triggering message or in
 **Model Runs**. Approving uses the exact code and assignment with a check
 on the roster version. Rejecting records the decision without evaluation.
 The operator sees the execution receipt. No result goes back to the model

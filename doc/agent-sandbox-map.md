@@ -357,11 +357,53 @@ these limits:
 
 | Today | Becomes |
 |---|---|
-| Model turn: a hand-built Run with one exchange in the room world | An `:llm` hire in a workspace, with Dvergr's tool loop. Budget exhaustion is `:waiting`. |
-| Operator evaluation in an agent session: no Run, room world | A Run of the assignment in its workspace. |
+| Model turn: an `:llm` hire in the assignment's default workspace, with Dvergr's tool loop (done, below). A Run out of budget is cancelled. | Budget exhaustion is `:waiting`, parked for review. |
+| Operator evaluation in an agent session: no Run, the assignment's participant session in the room world, separate from its workspace session | A Run of the assignment in its workspace. Moves with drafts, which read the same session. |
 | Draft edit: a fork per draft, no Run | A Run in a workspace. |
 | Simulations: room forks, no Run | Dvergr experiments. |
 | Room programs: dedicated worlds with grant tables | Runs wherever they spend or have external effects. |
+
+### Agents work in their workspace
+
+A model turn is an `:llm` Run of the assignment
+([model turn](../runtime/resident/is/simm/desktop/model_turn.clj)), hired
+into its default workspace under the journaled Run ID and funded from the
+room's allowance. Its tools are `read_file`, `write_file`, `edit_file`,
+`glob`, `grep`, `shell` and `clojure_eval`, all over one filesystem
+(Dvergr's mount providers, `dvergr.sandbox.mounts`):
+
+- `/` is the workspace's own scratch repository. Simmis registers and
+  selects it in the room's world before the first workspace opens, seeded
+  with an `AGENTS.md` that tells the agent what the tree holds; Dvergr puts
+  that file in the system prompt.
+- `/memories/<id>` is the Run's branch of each attached Memory its owner and
+  initiator may both read
+  ([memory files](../runtime/resident/is/simm/desktop/memory_fs.clj)). The
+  room's world registers each Memory of the room before its first workspace
+  opens (`memory-fs/attach!`), so a workspace can branch it. The provider
+  finds the Run from the world's wallet and names each Memory as a
+  repository mount (`mounts/repository`), which the Run branches when it
+  first touches it. Dvergr asks Simmis before every operation under the
+  mount (the provider's `:admit`), in the file tools, SCI and the shell
+  alike: a read needs the read right and a write the propose right, of the
+  live Run, at that moment. A right withdrawn during a Run stops its next
+  operation.
+
+Edits to a Memory reach the workspace when the Run completes and stay
+there: adoption from a workspace is refused until proposals are reviewed.
+The Run's system prompt ends with a status line: a new or continued REPL
+session, and per Memory the changed paths nobody adopted, or that the
+Memory moved on since the workspace opened. Closing a room's desk discards
+its workspaces; pausing or removing an assignment discards its own.
+
+Two Dvergr behaviours shape this. A repository with no commit cannot settle
+a Run that opened it (`Workspace ref has no publishable commit`), hence the
+seeded scratch repository. And a plain merge carries commits only, so
+Simmis's Memory policy commits a Run's worktree before merging it into the
+workspace; a repository mount requires exactly that of its host. A hired Run is not money-governed yet: `program/hire-in!` takes
+no allocation policy, so calls are charged after the fact and subscriptions
+at zero, where the earlier hand-built Run reserved before egress and
+charged list price.
 
 ## Funding
 

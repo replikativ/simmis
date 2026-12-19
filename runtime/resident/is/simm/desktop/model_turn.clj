@@ -2,16 +2,20 @@
   "Explicit, bounded room hires. The supervisor owns the routes and grant.
    Journal the intent before egress and the answer before public delivery."
   (:require [clojure.string :as str]
+            [dvergr.agent.program :as program]
+            [dvergr.agent.workspace :as ws]
+            [dvergr.agent.roster :as roster]
             [dvergr.agent.run :as run]
-            [dvergr.agent.spend :as spend]
             [dvergr.discourse :as d]
             [dvergr.discourse.enrichment :as enrichment]
-            [dvergr.model.chat :as model]
             [dvergr.model.registry :as registry]
             [dvergr.resource :as r]
-            [dvergr.resource.dispatch :as dispatch]
-            [dvergr.resource.lifecycle :as lifecycle]
+            [dvergr.room.registry :as rreg]
+            [dvergr.rooms.forks :as forks]
+            [dvergr.tools :as tools]
+            [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.model-context :as context]
+            [is.simm.desktop.rehearsal :as rehearsal]
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.notebook :as notebook]
@@ -36,8 +40,11 @@
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
+(declare install!)
+
 (defn open! [control]
   (when (or *personal?* (= :desktop-studio (:id control)))
+    (install!)
     (allowance/provision! control)
     {:preferences *preferences*
      :routes (into (cond-> ["rehearsal"] *live?* (conj "luna")) *extra-models*) :listeners (atom {}) :active (atom nil) :blocked? (atom false)}))
@@ -114,95 +121,127 @@
       :completed (publish! host turn)
       nil)))
 
-(defn exchange! [{:keys [route model messages run proposals]} stopped? emit!]
-  (if (not= route "rehearsal")
-    (model/chat messages
-                (cond-> {:model model :max-tokens context/output-limit :prompt-cache-key (str "simmis-" run)
-                         :cancel? stopped? :on-text emit!}
-                  proposals (assoc :tools [context/proposal-tool])
-                  (= route "luna") (assoc :provider :codex-subscription :effort "low")
-                  ;; One CLI call per model step: Dvergr keeps the loop and can bound its cost.
-                  (= :claude-code (:provider (registry/get-model model))) (assoc :execution-mode :text)))
-    (let [chunks ["Local rehearsal. " "Nothing was charged. " "No prompt left this machine."]]
-      (dispatch/admit-model-dispatch!)
-      (doseq [chunk chunks :while (not (stopped?))]
-        (emit! chunk)
-        (Thread/sleep 500))
-      {:content (apply str chunks)})))
+(def tools
+  "What an agent works with in its workspace: files (its own and the room's
+   Memories under /memories), a shell over the same files, and its REPL."
+  #{:read-file :write-file :edit-file :glob :grep :shell :clojure-eval})
 
-(defn- answer [turn {:keys [id stop-reason tool-calls content model usage priced usage-final? usage-incomplete?]}]
-  ;; The native Responses adapter sets id only on response.completed.
-  ;; Bare EOF can otherwise have text and the default :end-turn reason.
-  (when (not= "rehearsal" (:route turn))
-    (check (and (string? id) (seq id)) :incomplete))
-  (let [{:keys [name input]} (first tool-calls)
-        code (:code input)
-        proposal? (and (:proposals turn) (= :tool-use stop-reason) (= 1 (count tool-calls))
-                       (= name (:name context/proposal-tool)) (= #{:code} (set (keys input)))
-                       (string? code) (not (str/blank? code)) (<= (count code) 4000))]
-    (check (or proposal? (and (empty? tool-calls)
-                              (or (= "rehearsal" (:route turn)) (= :end-turn stop-reason)))) :incomplete)
-    (check (or proposal? (and (string? content) (not (str/blank? content)) (<= (count content) 16000))) :invalid)
-    (cond-> (cond
-              proposal? {:status :completed :proposal code
-                         :answer "I proposed a Clojure expression for review. It has not run."}
-              (enrichment/silent-reply? content) {:status :completed :silent? true}
-              :else {:status :completed :answer content})
-    (not= "rehearsal" (:route turn))
-    (assoc :model (or model (:model turn))
-           :usage-incomplete? (boolean (or usage-incomplete? (not usage-final?) (empty? usage))))
-    (and usage-final? (seq usage) (not usage-incomplete?))
-    (assoc :usage (select-keys (spend/of-usage (or model (:model turn)) usage priced)
-                               [:tokens :priced? :microdollars :notional-microdollars])))))
+(def max-model-steps 12)
 
-(defn- perform! [{:keys [control models notify! state] :as host} {:keys [endpoint] :as turn} stop?]
-  (let [id (parse-uuid (:run turn))
-        wallet (r/run-wallet-id id)
-        owner (dispatch/make-dispatch-owner)
-        stopped? #(or @stop? (run/cancel-requested? id))
-        last-update (atom 0)
-        emit! (fn [chunk]
-                (when (and (string? chunk) (not (stopped?)))
-                  (swap! (:active models) update :preview
-                         #(let [s (str % chunk)] (subs s 0 (min (count s) 16000))))
-                  (let [now (System/currentTimeMillis)]
-                    (when (>= (- now @last-update) 125)
-                      (reset! last-update now) (notify!)))))
-        trigger (request! control turn)
-        outcome (volatile! {:status :failed :usage-incomplete? true})]
-    (run/start! control endpoint trigger nil {:id id})
-    (try
-      (r/allocate-run! control id nil (:allocation turn) allowance/policy)
-      (let [scope (r/model-scope control id)]
-        (check scope :denied)
-        (let [exchange (fn []
-                         (binding [r/*model-scope* (assoc scope :dispatch-owner owner :cancel? stopped?)
-                                   r/*spend-wallet* nil]
-                           (check (nil? (r/current-payer)) :denied)
-                           (when-not (stopped?)
-                             (let [payer (r/spend-wallet control id)
-                                   call #(let [messages (context/messages host turn)]
-                                           (assoc (answer turn (exchange! (assoc turn :messages messages) stopped? emit!))
-                                                  :presented (context/presented messages)))]
-                               (check payer :denied)
-                               (r/call-with-spend-scope (r/spending payer [::exchange id]) call)))))]
-          (try
-            (when-let [result (participant/dispatch! control state models endpoint stopped? exchange)]
-              (vreset! outcome result))
-            (finally
-              (dispatch/reconcile-dispatch-owner! owner control wallet)
-              (vswap! outcome assoc :charged
-                      (long (- (get (:allocation turn) r/microdollars 0M)
-                               (get (r/run-balance control id) r/microdollars 0M))))))))
-      (finally
-        ;; Serialize the last possible stop with the native terminal decision.
-        (locking state
-          (swap! (:active models) assoc :finishing? true)
-          (when (stopped?) (vswap! outcome #(assoc (dissoc % :answer :proposal) :status :cancelled))))
-        (try (check (run/finish-durably! id (:status @outcome)) :pending)
-             (finally (lifecycle/close-wallet! control wallet)))))
-    (check (= :sealed (:state (lifecycle/await-closed! control wallet 30000))) :unavailable)
-    (assoc @outcome :settled? true)))
+(defonce ^:private proposals (atom {}))
+
+(def proposal-tool
+  "`model-context/proposal-tool` as a Dvergr tool: the Run records one
+   expression for review and goes on; nothing runs."
+  (assoc context/proposal-tool
+         :effect :reads
+         :authorize (fn [_ _] {:decision :authorized :sources #{::proposal}})
+         :execute (fn [{:strs [code] :as input} {:keys [run-id]}]
+                    (let [code (or code (:code input))]
+                      (if (and (string? code) (not (str/blank? code)) (<= (count code) 4000)
+                               (contains? @proposals run-id)
+                               (nil? (get @proposals run-id)))
+                        (do (swap! proposals assoc run-id code)
+                            {:type :success :content "Proposed for review. It has not run."})
+                        {:type :error :error "One proposal of at most 4000 characters per Run."})))))
+
+(defn install! []
+  (rehearsal/install!)
+  (tools/register! proposal-tool))
+
+(defn model-policy
+  "Which provider and model a turn's route calls."
+  [{:keys [route model]}]
+  (case route
+    "rehearsal" {:provider ::rehearsal/provider :model rehearsal/model}
+    ;; the Codex subscription at low reasoning effort, as one candidate id
+    "luna" {:provider :codex-subscription :model (registry/resolve-candidate model "low")}
+    {:provider (:provider (registry/get-model model)) :model model}))
+
+(defn- agent-def
+  "The assignment as a Dvergr AgentDef for this one Run: the projected
+   system message and workspace status as its prompt, its tools, its model
+   and the room allocation as its budget."
+  [{:keys [endpoint proposals allocation] :as turn} prompt]
+  (roster/make-agent
+   (roster/make-roster)
+   {:id endpoint :prompt prompt
+    :tools (cond-> tools proposals (conj :propose-sci))
+    :model-policy (model-policy turn)
+    :program {:kind :llm :max-model-steps max-model-steps :auto-compact? false
+              :budget-dollars (/ (double (get allocation r/microdollars 0M)) 1e6)}}))
+
+(defn- task-text
+  "The conversation so far and the request, as the Run's task."
+  [pairs {:keys [content]}]
+  (str (when (seq pairs)
+         (str "Earlier in this conversation:\n\n"
+              (str/join "\n\n" (map (fn [{:keys [role content]}] (str (if (= "user" role) "Request: " "You answered: ") content)) pairs))
+              "\n\nNow the request:\n\n"))
+       content))
+
+(defn- usage [{:keys [run/metrics]}]
+  (let [{:keys [used by-type unreported-types]} (:usage metrics)]
+    {:model (:model metrics)
+     :usage-incomplete? (boolean (seq unreported-types))
+     ;; the Run's chat budget counts microdollars
+     :usage (cond-> {:tokens (or by-type {})}
+              used (assoc :microdollars (long used)))
+     :charged (long (or used 0))}))
+
+(defn- outcome [result proposal]
+  (let [value (:run/value result)]
+    (merge
+     (usage result)
+     (case (:run/status result)
+       :completed
+       (cond
+         proposal {:status :completed :proposal proposal
+                   :answer "I proposed a Clojure expression for review. It has not run."}
+         (enrichment/silent-reply? value) {:status :completed :silent? true}
+         (and (string? value) (not (str/blank? value)) (<= (count value) 16000))
+         {:status :completed :answer value}
+         :else {:status :failed :reason :invalid})
+       :cancelled {:status :cancelled}
+       {:status :failed :reason (or (:run/error result) (:run/status result))})
+     (when (= :review (:run/settlement-status result))
+       {:edits :dropped}))))
+
+(defn- release!
+  "Free the workspace of a Run that holds it: a Run waiting for budget is
+   cancelled, a Run whose merge into the workspace failed is discarded, with
+   its edits (the receipt says so)."
+  [control {:keys [run/id run/status run/settlement-status run/world]}]
+  (when (= :waiting status)
+    (run/cancel-run! id))
+  (when (= :review settlement-status)
+    (when-let [held (rreg/lookup world)]
+      (sp/with-world (:ctx control) (forks/discard! held)))))
+
+(defn- perform! [{:keys [control models workspace! file-conn] :as host} {:keys [endpoint] :as turn} stop?]
+  (let [id (parse-uuid (:run turn))]
+    (request! control turn)
+    (let [[system & conversation] (context/messages host turn)
+          presented (context/presented (into [system] conversation))
+          w (workspace! endpoint)
+          prompt (str (:content system) "\n\n" (memory-fs/status-line (memory-fs/status w file-conn)))]
+      (swap! proposals assoc id nil)
+      (try
+        (let [handle (sp/with-world (:ctx control)
+                       ;; Dvergr's preset Run id: the journal names the Run before it is admitted
+                       (program/hire-prepared-in!
+                        control control (agent-def turn prompt) endpoint
+                        {:task (task-text (butlast conversation) (last conversation))
+                         :from (keyword (:actor turn)) :workspace (:workspace/id w)
+                         :resources (:allocation turn)}
+                        nil nil {:id id}))]
+          (when @stop? (run/cancel-run! id))
+          (let [result (sp/with-world (:ctx control) @handle)]
+            (release! control result)
+            (assoc (outcome result (get @proposals id))
+                   :presented presented :settled? true
+                   :workspace (str (:workspace/id w)))))
+        (finally (swap! proposals dissoc id))))))
 
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
@@ -216,16 +255,17 @@
                  (try (result! host run outcome)
                       (finally (reset! active nil) (notify!)))))))))
 
-(defn- cancel! [{:keys [stop? run task]}]
+(defn- cancel! [{:keys [stop? run]}]
   (reset! stop? true)
-  (try (run/cancel-run! (parse-uuid run))
-       (finally (when task (sp/cancel-task! task)))))
+  (run/cancel-run! (parse-uuid run)))
 
 (defn retire! [{:keys [models control state]} agent]
   (when models
     (when-let [a (get-in @state [:roster agent])]
       (when-not (:active a)
-        (participant/retire! control (:listeners models) (:actor a))))))
+        (participant/retire! control (:listeners models) (:actor a))
+        ;; a paused or removed assignment's session and unadopted files end
+        (run! ws/discard! (ws/workspaces control (:actor a)))))))
 
 (defn close! [{:keys [models state control]}]
   (when models
@@ -234,7 +274,9 @@
                           (when-not (:finishing? active) (cancel! active))
                           (:worker active)))]
       @worker)
-    (participant/close! control (:listeners models))))
+    (try (participant/close! control (:listeners models))
+         ;; Workspaces are process-local and end with their room's desk.
+         (finally (run! ws/discard! (ws/workspaces control))))))
 
 (defn- direct-context [state a {:keys [actor agent route text message citation continue-from direct]}]
   (check (and (= "contextual" (:policy a)) (= (:session a) direct) (= route (:route a))

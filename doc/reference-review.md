@@ -547,14 +547,14 @@ in the [resident contract](room-agents.md).
 Preserve the [alpha Run view](../src/is/simm/uis/web/desktop/run_detail.cljc)
 principle of joining durable execution evidence to chat. The
 [Studio boundary](room-agents.md#iicd--governed-runs-and-contextual-attention) resolves a named
-assignment, gives one native Run a separate wallet and projects a linked
-request and public answer. A live answer requires provider completion.
-A preview is transient. Replay can publish an acknowledged result without
-repeating a dispatch.
+assignment, hires it as one `:llm` Run in its workspace with a separate
+wallet and projects a linked request and public answer. Only a completed Run
+publishes. Replay can publish an acknowledged result without running the
+model again.
 
 The [contract tests](../runtime/test/is/simm/desktop/model_turn_test.clj)
 exercise duplicate requests, a failed second dispatch, interrupted publication,
-incomplete output, a late result after cancellation and reopening. In the
+run outcomes, a stop during a model call, Memories as files and reopening. In the
 [desktop test](../desktop/test/browser.cjs) the reviewer selects a pinned
 file and checks the same Run and remaining balance through MCP after restart.
 Paid routes are disabled in the browser fixture.

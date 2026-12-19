@@ -7,7 +7,9 @@
         com.vladsch.flexmark/flexmark-ext-gfm-strikethrough {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
-        org.replikativ/dvergr {:mvn/version "0.2.421"}
+        ;; Dvergr #504 (one filesystem per world, repository mounts, admit) until it is released
+        org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
+                               :git/sha "3f2bf9defa5a0f146af12e8159610d0c75d7da05"}
         org.replikativ/katzen {:mvn/version "0.1.12"}
         org.replikativ/foerster {:mvn/version "0.2.169"}
         org.replikativ/sci {:mvn/version "0.15.60-replikativ.4"}}

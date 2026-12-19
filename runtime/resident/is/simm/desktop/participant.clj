@@ -46,34 +46,6 @@
 (defn close! [room listeners]
   (doseq [endpoint (keys @listeners)] (retire! room listeners endpoint)))
 
-(defn dispatch!
-  "The public trigger may already exist (approving an invitation). Deliver
-   a private, payload-free wakeup for both kinds of trigger. The room's
-   cursor is not proof of completion. Join even if posting lost its ack."
-  [room state {:keys [active listeners]} endpoint stopped? invoke!]
-  (let [pending (join! room listeners endpoint)
-        wake (d/message :supervisor endpoint "Run" nil {:role :user})
-        started (promise)
-        result (atom nil)
-        ticket {:id (:id wake) :invoke! invoke! :started started :result result}]
-    (when-not (compare-and-set! pending nil ticket)
-      (throw (ex-info "Occupied inbox" {:reason :busy})))
-    (try
-      (d/post! room wake)
-      (deref started 5000 nil)
-      (catch Exception _ nil))
-    ;; If the listener won the race we must join its task before returning.
-    (when-not (compare-and-set! pending ticket nil)
-      (when-let [task @started]
-        (let [joined (promise)]
-          (host/after-join! task #(deliver joined true))
-          (locking state
-            (swap! active assoc :task task)
-            (when (stopped?) (sp/cancel-task! task)))
-          @joined
-          (swap! active dissoc :task)
-          @result)))))
-
 ;; Like notebook reports, only the current inline evaluation can access
 ;; its input. A retained function or a child task holds no host reader.
 (defonce ^:private ^ThreadLocal current-input (ThreadLocal.))
