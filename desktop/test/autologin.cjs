@@ -1,4 +1,4 @@
-// Only run via test-resident-desktop.sh with an isolated fictional profile.
+// Only run via test-desktop.sh with an isolated fictional profile.
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

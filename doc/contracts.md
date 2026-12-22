@@ -45,6 +45,11 @@ Set `SIMMIS_DIRECTORY_REPLICAS=1` on the desktop server. Without that flag
 the existing projection remains the default. The same fallback applies to
 large trees, unavailable workers, failed storage or an invalidated root.
 
+After building the desktop and directory worker, run
+`./scripts/test-desktop.sh --built --directory` from the repository root.
+It uses a disposable profile to check a cold read and a second read from
+IndexedDB. Both must verify access with the server.
+
 There are two different commits. The source Geschichte revision identifies
 the published file tree. A separate immutable Datahike commit indexes only
 its paths, parents and sizes. The server keeps up to eight such directories
