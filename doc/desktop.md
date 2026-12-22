@@ -106,8 +106,8 @@ watch build uses `desktop/target/watch/js`, separate from release assets.
 The launcher retains the profile lock. In the JVM terminal try
 
 ```clojure
-(require 'is.simm.desktop.ancestry :reload)
-(check! 'is.simm.desktop.ancestry-test)
+(require 'is.simm.desktop.review.ancestry :reload)
+(check! 'is.simm.desktop.review.ancestry-test)
 (require 'is.simm.desktop.operations :reload)
 ```
 

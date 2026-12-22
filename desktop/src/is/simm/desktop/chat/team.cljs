@@ -1,0 +1,239 @@
+(ns is.simm.desktop.chat.team
+  (:require [clojure.string :as str]
+            [is.simm.desktop.chat.activity :as activity-panel]
+            [is.simm.desktop.chat.composer :as composer]
+            [is.simm.desktop.chat.model-panel :as models]
+            [is.simm.desktop.chat.timeline :as timeline]
+            [is.simm.desktop.experiments.shop :as shop]
+            [is.simm.desktop.memory.library :as library]
+            [is.simm.desktop.memory.notebook :as notebook]
+            [is.simm.desktop.review.reviews :as reviews]
+            [is.simm.desktop.ui.controls :as ui]
+            [is.simm.desktop.ui.icons :as icons]
+            [is.simm.desktop.ui.markdown :as markdown]
+            [is.simm.desktop.ui.syntax :as syntax]
+            [is.simm.desktop.workspace.layout :as layout]
+            [is.simm.desktop.workspace.navigation :as navigation]
+            [is.simm.desktop.workspace.preview :as preview]
+            [org.replikativ.spindel.core :as sp :include-macros true]
+            [org.replikativ.spindel.dom.elements :as el]
+            [org.replikativ.spindel.incremental.interval :as iv]))
+
+(defn- timestamp [ms]
+  (when ms
+    (let [at (js/Date. ms)]
+      (el/element :time {:dateTime (.toISOString at) :title (.toLocaleString at)
+                         :style {:margin-left "8px" :font-size "12px" :color "var(--mono-text-secondary)"}}
+        (.toLocaleTimeString at js/undefined #js {:hour "2-digit" :minute "2-digit"})))))
+
+(defn- guide-activity [{:keys [pane context?] :as state} dispatch!
+                       {:keys [source-id current? model-calls tool-calls checklist]}]
+  (el/details {:class "room-source"}
+    (el/summary {} "Guide activity")
+    (el/p {} (str "Local SCI · " model-calls " model calls · " tool-calls " tool calls"))
+    (el/p {} (if checklist
+                (str "Checklist at the time of this turn · " (str/join ", " (:fields checklist)))
+                "Guide read the addressed message without a checklist."))
+    (when checklist (el/code {} (str "Checklist " (:command checklist))))
+    (el/code {} (str "Program " source-id))
+    (when (and current? (ui/allowed? state :program))
+      (el/button {:class "thread-action"
+                  :on-click (fn [_]
+                              (let [tab (layout/settings-tab pane)]
+                                (dispatch! [:layout :open tab])
+                                (dispatch! [:source tab {:op :program}])))}
+        "Inspect program"))))
+
+(defn- discussion-link [pane dispatch! thread {:keys [replies more? author time]}]
+  (el/button {:class "thread-summary" :data-peek (pr-str {:room (layout/room pane) :message thread}) :on-click #(reviews/open-thread! dispatch! pane thread)}
+    (icons/icon :thread)
+    (el/strong {} (str replies (when more? "+") (if (= 1 replies) " reply" " replies")))
+    (when author (el/span {} (str " · " author)))
+    (timestamp time)))
+
+(defn- room-tools [{:keys [workspace pane context?]} info proposals target dispatch!]
+  (let [members (filter :active (:members workspace))
+        agents (filter :active (:agents workspace))
+        roster (concat (map :name members) (map :handle agents))]
+    (el/div {:class "conversation-tools"}
+      (when (seq proposals) (reviews/menu proposals dispatch!))
+      (preview/control :calendar "Browse by date" "Find messages and activity on a particular day in this room."
+                       #(do (dispatch! [:editor :history {:room (layout/room pane) :source :calendar}])
+                            (dispatch! [:layout :open :history])))
+      (preview/control :participants "Participants"
+                       (str (when (seq roster) (str (str/join ", " (take 4 roster)) (when (> (count roster) 4) "…") ". "))
+                            (if context? "Hide room context." "Open room context to see people, agent activity and budget."))
+                       #(dispatch! [:layout :context pane]))
+      (when target
+        (preview/control :memory (str "Open " (:title target))
+                         "Browse files, wiki pages and revisions in the room’s default Memory."
+                         #(dispatch! [:layout :open (layout/attachment (:id info) target)])))
+      (when (:manage-agents? workspace)
+        (preview/control :settings "Room settings" "Manage access, attached Memories and how agents participate."
+                         #(dispatch! [:layout :open (layout/settings-tab pane)]))))))
+
+(defn- author-hint [workspace author kind handle]
+  (let [agent (when handle (some #(when (= handle (:handle %)) %) (:agents workspace)))
+        member (when-not kind (some #(when (and (:active %) (= author (:name %))) %) (:members workspace)))]
+    (preview/tip author
+      (cond
+        (= kind :automation) "Room automation · Published by a workflow"
+        (= handle "@guide") "Local guide · @guide · No model calls"
+        agent (str handle " · " (or (:persona agent) "Agent")
+                   (if (:active agent) (str "\nMention " handle " in a room message.") " · Paused"))
+        member (str (:handle member) " · " (str/capitalize (name (:role member))))
+        :else (or handle "Room participant")))))
+
+(defn- room-content [{:keys [workspace waiting pane window] :as state} dispatch!]
+  (let [{:keys [chat units]} workspace
+        id (layout/room (:pane state))
+        info (navigation/room-info (:directory state) id)
+        proposals (filterv #(= id (:room %)) (:workspace-reviews state))
+        wiki (activity-panel/wiki-plan workspace)
+        ;; Resolve explicit room links. An unqualified wiki name has no
+        ;; unique Memory scope in a room with several attachments.
+        chat-links {:rooms (set (map :id (:directory state)))
+                    :open! #(dispatch! [:follow (layout/pane :room (:room %)) (:resource %)])}
+        raw-chat chat
+        by-run (merge (into {} (map (juxt :run identity)) proposals)
+                      (into {} (map (juxt :review identity)) proposals))
+        show! #(dispatch! [:window pane %])
+        limit (or (:chat-limit workspace) 50)
+        earlier! #(show! (if (< limit 200)
+                           (cond-> (assoc window :limit (+ 50 limit))
+                             (not (or (:before window) (:anchor window)))
+                             (assoc :anchor (:id (last chat))))
+                           {:before (:older workspace) :limit limit}))
+        root (:root workspace)
+        card (:simulation-card workspace)
+        visible (into {} (map (juxt :id identity)) (cond-> chat root (conj root)))
+        chat (timeline/room-rows chat root (:anchor workspace))
+        rows (set (map :id chat))
+        ;; Attach the current card to the original answer, even after later
+        ;; Runs replace its submission. A recording has only a thread root.
+        card-row (fn [{:keys [introduced-by discussion-id response]}]
+                   (if root response (some rows [introduced-by discussion-id response])))
+        by-message (group-by card-row proposals)
+        summary-row (into {} (keep (fn [{:keys [discussion-id introduced-by]}]
+                                     (when (rows introduced-by) [discussion-id introduced-by]))) proposals)
+        summaries (into {} (keep (fn [{:keys [id discussion]}]
+                                    (when discussion [(get summary-row id id) [id discussion]]))) raw-chat)
+        target (some #(when (:default? %) %) (:memories info))]
+    [(el/div {:class "conversation-heading"}
+        (el/div {}
+          (el/h2 {} (if root "Thread" (:title info)))
+          (el/span {} (cond root (:title info)
+                            units (str "Shared · " units " assessment units remaining")
+                            :else "Private room"))
+          (models/active-run state dispatch!))
+        (if root
+          (el/div {:class "conversation-tools"}
+            (preview/control :back "Open room" (str "Return to the conversation in " (:title info) ".")
+                             #(dispatch! [:layout :open (layout/base pane)])))
+          (room-tools state info proposals target dispatch!)))
+      (when (:execution (layout/resource pane))
+        (if-let [receipt (:selected-execution workspace)]
+          (el/div {:class "room-source"}
+            (el/strong {} (str (or (:path receipt) "Scratch") " · " (name (:status receipt))))
+            (when-let [mount (some #(when (and (= (:memory receipt) (:id %))
+                                               (= (:generation receipt) (:generation %))) %) (:memories info))]
+              (el/button {:on-click #(dispatch! [:follow (layout/attachment id mount)
+                                                 {:path (:path receipt) :revision (:basis receipt)}])}
+                "Open evaluated revision"))
+            (syntax/block "clojure" (:code receipt))
+            (notebook/output receipt))
+          (when workspace (el/p {:role "alert"} "Execution unavailable."))))
+      (el/div {:class "conversation-scroll" :aria-label (if root "Thread replies" "Room messages") :role "log"
+               :ref timeline/follow! :data-loading (str (nil? workspace))
+               :data-cursor (or (:before window) (:anchor window) "live")}
+        (timeline/navigation chat (:newer workspace) #(when (or (:anchor window) (:before window)) (show! {})))
+        (when (or (:anchor window) (:before window))
+          (el/div {:class "file-toolbar"}
+            (when (:newer workspace)
+              (el/button {:class "thread-action" :on-click #(show! {:anchor (:newer workspace) :limit limit})} "Newer messages"))
+            (el/button {:class "thread-action" :on-click #(show! {})} (if root "Latest replies" "Latest in room"))))
+        (if (or root (seq chat))
+          (el/div {:class "conversation-log"}
+            (when (:older workspace)
+              (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
+            (mapv (fn [{:keys [author author-kind own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+                    (let [study (when (= id (:message card)) card)
+                          cards (by-message id)
+                          [discussion-id summary] (summaries id)]
+                    (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
+                      (el/span {:class "message-avatar" :tabindex 0 :aria-label author
+                                :data-peek (author-hint workspace author author-kind handle)}
+                        (some-> author first str/upper-case))
+                      (el/div {}
+                        (el/strong {} (if study "Juniper House · Analyst" author))
+                        (when assignment (el/element :small {:title assignment} (str " · Agent " handle)))
+                        (timestamp time)
+                        (when (seq audience)
+                          (el/element :small {:title (str/join ", " (map :actor audience))}
+                            (str " → " (str/join ", " (map #(or (:handle %) (:author %)) audience)))))
+                        (when (and reply (not= reply (:id root)))
+                          (let [parent (or parent (visible reply))]
+                            (el/button {:class "parent-preview" :aria-label "Go to parent message"
+                                        :data-peek (if (visible reply) (preview/tip (:author parent) (apply str (take 280 (:text parent))))
+                                                       (pr-str {:room (layout/room pane) :message reply}))
+                                        :on-click #(show! {:anchor reply})}
+                              (if parent (str "↳ " (:author parent) (when (:assignment parent) (str " " (:handle parent))) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
+                                  "↳ Show parent"))))
+                        (timeline/activity work)
+                        (when work-truncated? (el/span {} "Showing the first 32 actions only"))
+                        (cond
+                          study (shop/inline (layout/room pane) study dispatch!)
+                          schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
+                          (and (seq cards) (= :automation author-kind) (str/starts-with? text "Proposal · ")) nil
+                          (= :automation author-kind) (el/p {:class "schedule-post"} text)
+                          :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view text chat-links)))
+                        (mapv #(reviews/card dispatch! nil %) cards)
+                        (when (and summary (not root))
+                          (discussion-link pane dispatch! discussion-id summary))
+                        (when-let [review (by-run wiki-review)] (reviews/card dispatch! nil review))
+                        (when (and layout/examples? (= "studio" (layout/room pane)) (ui/allowed? state :scorecard))
+                          (timeline/reference text dispatch!))
+                        (library/citation state info id text dispatch!)
+                        (reviews/references by-run text dispatch!)
+                        (models/stream state dispatch! id)
+                        (when evidence (guide-activity state dispatch! evidence))
+                        (el/div {:class "message-actions"}
+                          (when (and own-post? (not wiki-review) (= :enabled (:state wiki)))
+                            (activity-panel/propose-note state dispatch! wiki id true))
+                          (el/button {:class "thread-action" :title "Copy link" :aria-label "Copy link"
+                                      :on-click #(js/prompt "Copy Markdown link"
+                                                           (str "[Message](simmis:message/" (layout/room pane) "/" id ")"))}
+                            (icons/icon :link))
+                          (el/button {:class "thread-action" :title "Reply" :aria-label "Reply"
+                                      :on-click (fn [e]
+                                                  (composer/focus-composer! e)
+                                                  (dispatch! [:reply pane id]))}
+                            (icons/icon :reply))
+                          (when (and thread (not root))
+                            (el/button {:class "thread-action" :title "View thread" :aria-label (if reply "View thread" "Open thread")
+                                        :on-click #(reviews/open-thread! dispatch! pane thread)}
+                              (icons/icon :thread))))))))
+                  chat))
+          (el/div {:class "conversation-empty"}
+            (el/strong {} (if units "Start a conversation" "Start a private discussion"))
+            (el/p {} (if target (str "Default memory · " (:title target))
+                         "Choose a default Memory in Room settings."))))
+        (when root
+          (el/div {:class "thread-root" :tabindex -1}
+            (el/strong {} (str (:author root) (when (:assignment root) (str " " (:handle root)))))
+            (el/p {} (if (and (:thread-review workspace) (= :automation (:author-kind root)))
+                       (first (get-in workspace [:thread-review :paths]))
+                       (:text root)))
+            (when-let [review (:thread-review workspace)]
+              (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (reviews/destination review)])}
+                "Open proposal"))
+            (library/citation state info (:id root) (:text root) dispatch!))))]))
+
+(defn view [{:keys [workspace pane composer] :as state} dispatch!]
+  (el/component
+    (el/div {:class "conversation"}
+      (room-content state dispatch!)
+      (if (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
+        (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
+        (let [drafts (iv/get-new (sp/track composer))]
+          (composer/view (assoc state :drafts drafts) dispatch! :post))))))

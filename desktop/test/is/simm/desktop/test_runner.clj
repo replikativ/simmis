@@ -1,14 +1,14 @@
 (ns is.simm.desktop.test-runner
   (:require [clojure.test :as t]
-            is.simm.desktop.ancestry-test
-            is.simm.desktop.channel-test
-            is.simm.desktop.excerpt-test
-            is.simm.desktop.enquiries-test
-            is.simm.desktop.session-test
-            is.simm.desktop.layout-test))
+            is.simm.desktop.review.ancestry-test
+            is.simm.desktop.sync.channel-test
+            is.simm.desktop.sync.excerpt-test
+            is.simm.desktop.examples.enquiries-test
+            is.simm.desktop.sync.session-test
+            is.simm.desktop.workspace.layout-test))
 
 (defn -main []
-  (let [result (t/run-tests 'is.simm.desktop.excerpt-test 'is.simm.desktop.ancestry-test 'is.simm.desktop.channel-test 'is.simm.desktop.enquiries-test
-                            'is.simm.desktop.layout-test 'is.simm.desktop.session-test)]
+  (let [result (t/run-tests 'is.simm.desktop.sync.excerpt-test 'is.simm.desktop.review.ancestry-test 'is.simm.desktop.sync.channel-test 'is.simm.desktop.examples.enquiries-test
+                            'is.simm.desktop.workspace.layout-test 'is.simm.desktop.sync.session-test)]
     (shutdown-agents)
     (System/exit (if (t/successful? result) 0 1))))
