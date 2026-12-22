@@ -19,6 +19,6 @@ The host pins Dvergr in [runtime/deps.edn](runtime/deps.edn). Keep the coding be
 
 The starter is packaged as data. To reproduce its contents from a fetched sandbox repository, run `clojure -M scripts/package_sandbox.clj /path/to/dvergr-sandbox`. For an update, review the source and its license, update the commit and digest in [starter_bundle.clj](starter/is/simm/documents/starter_bundle.clj), rebuild and verify the manifest and tests. Keep the sandbox checkout off the host classpath.
 
-## Before replacing the alpha
+## Comparing against the alpha
 
-Check for changes to main since the [reference revision](https://github.com/replikativ/simmis/tree/522c1faf18ca6185ee07525718a64a9bd31121f4). Preserve the then-current tip on an archive branch before merging. Follow the [navigation acceptance plan](doc/navigation.md) and record known gaps. Run `python3 scripts/review-reference.py` with full Git history to check the inventory of prior views.
+The [archived application](https://github.com/replikativ/simmis/tree/archive/alpha) has a separate history. Run `python3 scripts/review-reference.py` to check the inventory of prior views. In a shallow or single-branch clone, first run `git fetch origin refs/heads/archive/alpha:refs/remotes/origin/archive/alpha`. Follow the [navigation acceptance plan](doc/navigation.md) and record behavioral gaps in the [roadmap](doc/roadmap.md).

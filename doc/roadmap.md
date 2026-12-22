@@ -10,7 +10,7 @@ Advance in order. At each checkpoint record the scenario, commands, observed res
 - [x] Resolve Dvergr and its coding benchmarks from release 0.2.425. Rebuild the offline starter from sandbox commit `54a45e0` and check the manifest.
 - [ ] Pass the [release and browser checks](room-contracts.md) from a clean checkout, including host restart. Check the final revision in CI.
 - [ ] Complete the [S7 exercise](simmis-spec.md#s7-reference-scenario) on one case across the desktop and MCP. Keep proof of one publication, decision and charge, withdrawal during reload, rejection of delayed packets after regrant, and an isolated rejected experiment with retained ancestry.
-- [ ] Review ownership and remaining gaps against the alpha. Document intentional omissions, including media and external integrations. Before cutover recheck main, preserve its current tip on a remote archive branch and obtain release approval.
+- [ ] Review ownership and remaining gaps against the alpha. Document intentional omissions, including media and external integrations. Before cutover verify that [archive/alpha](https://github.com/replikativ/simmis/tree/archive/alpha) still matches the old main tip. Publish the verified release tree as a single root commit with a lease against that tip. Close the comparison PR with the root ID.
 
 ### First review findings
 
@@ -28,6 +28,11 @@ Start with [Juniper House](shop-experiment.md). Use a disposable profile, fictio
 ## 3. Collaboration, permissions and harness
 
 Exercise independent teams, invitations, private assistants, shared Memories, suspended calls, replicas and reconnects under [relationship changes](relationship-access.md). Include active Run trees, streaming, approvals, cancellation, recovery and per-user unread state. Review proposal conflicts and revisions, previews, keyboard navigation, scrolling and incremental rendering. Track uploads, screen sharing and Jitsi separately.
+
+Carry forward two requirements from the alpha review.
+
+* [Model transitions (#8)](https://github.com/replikativ/simmis/issues/8). Show configured, active and pending routes separately. Dvergr must finish the entire tool-using turn on the original provider, model and adapter. Test next-turn activation, restart, incompatible contexts, failed transitions and cost attribution. Today a busy room refuses model changes.
+* [Room loading (#10)](https://github.com/replikativ/simmis/issues/10). Test unavailable projections and incompatible schemas in supported profiles. Show a diagnosable error and retry instead of an indefinite loading state. The retired alpha store has no migration path.
 
 **Exit** — two users and an agent complete the same case. Withdraw one path during work, retain the other and verify the same authority, evidence and settlement across clients.
 
@@ -52,6 +57,8 @@ Generalize Juniper experiments to other workflows. Pin datasets, graders, seeds,
 ## 7. Business infrastructure and first integrations
 
 Add durable Kontor books with authorized, balanced, replayable postings and historical corrections. Separate appointments from scheduler wakeups. Cover time zones, recurrence and Google Calendar reconciliation. Distinguish actionable Inbox notifications from Feed discovery. Start with one identity provider and one read-only source such as Briefkasten mail or a scoped document mirror.
+
+Recover [wallet presentation (#192)](https://github.com/replikativ/simmis/pull/192) when exposing resource books. Preserve signed amounts down to one microdollar, show whole model-call counts and offer the full account path behind a short label. Distinguish an empty book from unavailable data. Keep business postings and agent funding separate.
 
 **Exit** — demonstrate duplicate delivery, correction, withdrawal, restore and an ambiguous outbound result without a second posting or send.
 
