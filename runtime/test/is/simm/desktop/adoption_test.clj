@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [datahike.api :as d]
+            [geschichte.repo :as repo]
             [dvergr.runtime.ctx :as ctx]
             [dvergr.substrate.geschichte :as workspace]
             [dvergr.substrate.systems :as systems]
@@ -265,6 +266,28 @@
                    (let [later (systems/fork! (:world held) {})]
                      (is (= "written in a Run" (text (:world later) sid "/A.md")) "the next Run starts from it")
                      (ygg/discard! later {}))
+                   ;; A clean parent at settlement does not prove that the Run
+                   ;; started clean. Include both untracked and staged files.
+                   (let [world (:world held)
+                         conn (gy/connection (systems/system world sid))
+                         head (files/head conn)]
+                     (doseq [staged? [false true]]
+                       (write! world sid "/Other.md" "not part of this Run")
+                       (when staged? (repo/stage! conn ["Other.md"]))
+                       (let [child (systems/fork! world {})]
+                         (try
+                           (is (= "not part of this Run" (text (:world child) sid "/Other.md")))
+                           (write! (:world child) sid "/A.md" "another edit")
+                           (repo/restore-paths! conn ["Other.md"] {:source :head :staged? true :worktree? true})
+                           (is (:clean? (repo/status conn)))
+                           (is (= [:dirty-memory-origin] (mapv :reason (ygg/conflicts child))))
+                           (is (thrown? Exception (ygg/merge! child {})))
+                           (is (= :open (:status (ygg/status child))))
+                           (is (= head (files/head conn)))
+                           (is (= "written in a Run" (text world sid "/A.md")))
+                           (finally
+                             (when (= :open (:status (ygg/status child)))
+                               (ygg/discard! child {})))))))
                    (is (thrown? Exception (ygg/merge! held {})) "adoption needs an approval")
                    (write! (:world held) sid "/A.md" "never reviewed")
                    (is (thrown? Exception (ygg/merge! held {}))

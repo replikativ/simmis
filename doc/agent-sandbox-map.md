@@ -344,6 +344,11 @@ room world ──fork──► workspace (held by an agent) ──fork──► 
 - A Run is a transaction on its workspace. A failed Run leaves no partial
   definitions or Memory writes behind. Successful Runs carry the REPL
   session forward.
+- Memory settlement checks the exact fork origin before staging files.
+  A Datahike checkpoint includes the index and worktree. If either had
+  unpublished changes, settlement reports `:dirty-memory-origin` even if
+  the parent is now clean. Resolve the parent work and start a fresh fork.
+  A reviewed stack can still build on committed parent revisions.
 - Interpreter heaps never merge. They move only by fast-forward, which
   Dvergr provides as a compare-and-swap that refuses when the workspace has
   moved (`sandbox.interpreters/replace!`; a store merge based on the

@@ -44,6 +44,14 @@
 (defn- uncommitted? [overlay]
   (not (:clean? (repo/status (gy/connection overlay)))))
 
+(defn- clean-origin?
+  "A logical Git snapshot starts clean. A Datahike checkpoint also copies
+   the index and worktree, even if the parent has since cleaned them."
+  [{:keys [base overlay]}]
+  (if-let [origin (:checkpoint base)]
+    (:clean? (repo/status (atom (gw/resolve-checkpoint (gy/connection overlay) origin))))
+    (some? (:snapshot base))))
+
 (defn- commit-worktree!
   "Commit what a stopped fork wrote through its filesystem. A merge carries
    commits only, so without this an agent's file edits would vanish when its
@@ -61,8 +69,9 @@
                (adoption/review (gy/connection parent) overlay))
              (p/diff child (str (p/base-ref overlay)) (str (p/snapshot-id child)))))
    :conflicts
-   (fn [{:keys [parent child overlay]}]
+   (fn [{:keys [parent child overlay] :as ctx}]
      (cond
+       (not (clean-origin? ctx)) [{:reason :dirty-memory-origin}]
        (nil? parent) []
        (not (into-root? mount parent))
        (vec (p/conflicts parent (str (p/snapshot-id parent)) (str (p/snapshot-id child))))
@@ -77,7 +86,9 @@
                (when-not (files/adopted? conn (:actor grant) command cut)
                  [{:reason :stale}])))))))
    :merge
-   (fn [{:keys [parent overlay]}]
+   (fn [{:keys [parent overlay] :as ctx}]
+     ;; Forced settlement can bypass conflict detection.
+     (check (clean-origin? ctx))
      (if-not (into-root? mount parent)
        ;; Committed or not, a fork's files move with it: dropping uncommitted
        ;; edits here would lose an agent's work without a trace.
