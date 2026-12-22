@@ -11,7 +11,7 @@
            [java.security MessageDigest]))
 
 (def upstream "https://github.com/replikativ/dvergr-sandbox")
-(def commit "036f94241adea2d6268dfff32b4e307a49178bb6")
+(def commit "54a45e0b7e22f5ce99ae4546f46bb8bee1ffaa12")
 (def resource "is/simm/starter/dvergr-sandbox.edn")
 (def packaged-digest "746ff22240b4b9503ca5e8404f1f0c9322ef0a5671ac0035c043f17aa34e4679")
 (def max-files 128)

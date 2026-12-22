@@ -537,7 +537,7 @@ its revision and its permissions unchanged. Use `simmis_rooms` to find
 current tree. The project appears first in the agent's authorized catalog.
 
 A new room starts from the [packaged template](../starter/is/simm/documents/starter_bundle.clj)
-at `replikativ/dvergr-sandbox` commit `036f942`, unless the host sets another
+at `replikativ/dvergr-sandbox` commit `54a45e0`, unless the host sets another
 pin. The host records the pin in the room creation intent. A retry can
 finish an interrupted installation only from that pin. The initial
 Geschichte commit, Datahike knowledge projection and installation receipt
