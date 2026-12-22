@@ -12,7 +12,7 @@
         scenario (first (:states study))
         plan (first (:plans scenario))
         args {:command (str (random-uuid)) :study-id (:sha256 study)
-              :scenario (:name scenario) :budget (:budget plan)}]
+              :scenario (:name scenario) :budget (long (:budget plan))}]
     (is (some? study))
     (is (= core (dissoc installed :study :experiment)))
     (is (contains? core :experiment-history))
