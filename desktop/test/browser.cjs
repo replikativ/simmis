@@ -1374,6 +1374,9 @@ async function team(context, page, button, restored) {
     const tabs = page.locator('.tab-bar .tab.active');
     await tabs.first().locator('.tab-title').dragTo(tabs.last());
     await page.locator('section.column').nth(1).waitFor({state:'detached'});
+    // The drop selected the copy. Keep the original visible on the left
+    // when splitting the copy out of a stack containing other tabs.
+    await page.locator('.tab-bar').getByRole('button',{name:'Research studio · Memory',exact:true}).click();
     await tabAction(page, 'Research studio · Memory · 2', 'Split right');
     await drafts.nth(1).waitFor();
     assert.equal(await drafts.last().inputValue(),'Second draft');
