@@ -1502,8 +1502,21 @@ async function team(context, page, button, restored) {
     await peer.getByLabel('Checklist revision').fill(checklist);
     await peer.getByText('Propose revision', {exact:true}).click();
     await nav(page, 'Team room · Memory');
+    // The colleague can see the commit even when the reviewer loses its reply.
+    await page.route('**/command', async route => {
+      assert.match(route.request().postData(), /:resolve/);
+      const committed = await route.fetch();
+      assert.equal(committed.status(), 200);
+      await route.abort();
+    }, {times:1});
     await button('Approve proposal').click();
     await peer.locator('.team-note').filter({hasText:checklist}).first().waitFor();
+    const beforeRetry = mcp([['workspace', {}]])[0];
+    assert.equal(beforeRetry.page, checklist);
+    const retryApproval = button('Retry resolve');
+    await retryApproval.click();
+    await retryApproval.waitFor({state:'detached'});
+    assert.equal(mcp([['workspace', {}]])[0].basis, beforeRetry.basis);
     assert.equal(await peer.getByText('Approve proposal', {exact:true}).count(), 0);
     await peer.getByRole('button',{name:'Pin Team room · Memory',exact:true}).click();
     await nav(page, 'Team room');
@@ -1581,6 +1594,25 @@ async function team(context, page, button, restored) {
       page.once('dialog', dialog=>dialog.accept());
       await button(label+' · Team colleague').click();
     };
+    // Hold an already decoded response. Switching subscriptions aborts the
+    // network request, but a late completion must also be ignored after regrant.
+    await nav(peer, 'My assistants');
+    await peer.getByLabel('Team message').waitFor();
+    await peer.evaluate(checklist => {
+      const read = Response.prototype.text;
+      Response.prototype.text = async function() {
+        const body = await read.call(this);
+        if (this.url.endsWith('/observe') && body.includes(checklist)) {
+          Response.prototype.text = read;
+          await new Promise(resolve => { window.releaseOldListing = resolve; });
+        }
+        return body;
+      };
+    }, checklist);
+    await nav(peer, 'Team room · Memory');
+    await peer.waitForFunction(() => typeof window.releaseOldListing === 'function');
+    await nav(peer, 'My assistants');
+    await peer.getByLabel('Team message').waitFor();
     await change('Remove direct access');
     await peer.getByRole('link',{name:'Team room',exact:true}).waitFor({state:'detached'});
     await nav(peer,'My assistants');
@@ -1589,6 +1621,13 @@ async function team(context, page, button, restored) {
     await peer.getByLabel('Team message').fill('Private draft retained');
     await change('Grant direct access');
     await peer.getByRole('link',{name:'Team room',exact:true}).waitFor();
+    await peer.evaluate(async () => {
+      window.releaseOldListing();
+      delete window.releaseOldListing;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await peer.getByRole('button',{name:'Unpin Team room · Memory'}).count(),0);
+    assert.equal(await peer.getByText(checklist,{exact:true}).count(),0);
     assert.equal(await peer.getByLabel('Team message').inputValue(),'Private draft retained');
     await button('System settings').click();
     await page.getByText('Template for new rooms').waitFor();

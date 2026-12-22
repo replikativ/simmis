@@ -782,13 +782,15 @@
               (with-model
                 (fn [{:keys [step]}]
                   (if (zero? step)
-                    (tool-call "write_file" {:path path :content text} 0)
+                    (tool-call "write_file" {:path path :content text} 17)
                     "Ready"))
                 (let [id (get-in (call :ask-model request) [:receipt :run])]
                   (join! host 60000)
                   (let [row (get-in @(:state host) [:turns id])
                         review (call :workspace-review {:run id})]
                     (is (= :completed (:status row)))
+                    (is (= 17 (:charged (turn/receipt host id))))
+                    (is (= (- budget 17) (:microdollars (turn/view host))))
                     (is (= :open (get-in review [:live :status])))
                     (is (= {path {:state :submitted}} (get-in review [:live :files])))
                     (is (= :absent (get-in review [:main :files path :state])))
@@ -807,9 +809,11 @@
               (is (= :closed (get-in (call :workspace-review {:run (:run cmd)}) [:live :status])))
               (is (= text (get-in (call :workspace {:review (:run cmd)}) [:selected-review :notes 0 :after])))
               (is (= :conflict (:error (call :decide-workspace (assoc cmd :command (uuid))))))
+              ;; Simulate a lost acknowledgement by retrying without using the first receipt.
               (let [reply (call :decide-workspace cmd)] (is (:receipt reply) (pr-str reply)))
               (let [head (files/head conn)]
                 (is (:receipt (call :decide-workspace cmd)))
+                (is (= (- budget 17) (:microdollars (turn/view host))))
                 (is (= head (files/head conn)))
                 (is (= (when (= decision :approved) text) (files/source conn path head))))
               (is (= :conflict (:error (call :decide-workspace
@@ -826,6 +830,9 @@
                     change (first refs)
                     graph (call :file-history {:room "team" :memory "team" :generation 1})
                     commits (:history graph)]
+                (is (= 17 (:charged receipt)))
+                (is (= (- budget 17) (:microdollars (turn/view host))))
+                (is (= 1 (count refs)))
                 (is (= refs (:forks graph)))
                 (is (= [(:trigger receipt) (:message receipt)] ((juxt :trigger :response) view)))
                 (is (string? (:workspace view)))

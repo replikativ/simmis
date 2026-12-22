@@ -126,13 +126,6 @@ body {
   height: 14px;
   flex-shrink: 0;
 }
-.main {
-  grid-area: main;
-  background: var(--mono-bg-base);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
 :where(button) {
   font: inherit;
   color: inherit;
@@ -496,26 +489,6 @@ input::placeholder {
   border-radius: var(--radius-sm);
 }
 
-.property-input {
-  width: 100%;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-base);
-  background: var(--mono-bg-base);
-  color: var(--mono-text-primary);
-  outline: none;
-  box-sizing: border-box;
-}
-
-.property-input:focus {
-  box-shadow: 0 0 0 2px var(--accent-muted);
-}
-
-.property-input::placeholder {
-  color: var(--mono-text-tertiary);
-}
-
 /* Sign in */
 .landing-container {
   min-height: 100vh;
@@ -662,7 +635,7 @@ input::placeholder {
 .source-editor .cm-editor { min-height: 280px; max-height: 65vh; font-size: 13px; }
 .source-editor .cm-scroller { overflow: auto; font-family: monospace; line-height: 1.6; }
 .source-editor .cm-content { padding: 12px 0; }
-.source-editor .cm-gutters { background: transparent; color: var(--mono-text-muted); border-right: 1px solid var(--mono-border); }
+.source-editor .cm-gutters { background: transparent; color: var(--mono-text-secondary); border-right: 1px solid var(--mono-border); }
 .source-editor .cm-cursor { border-left-color: currentColor; }
 .source-editor .cm-focused { outline: 2px solid var(--mono-border); outline-offset: -2px; }
 .nav-sidebar { position: relative; }

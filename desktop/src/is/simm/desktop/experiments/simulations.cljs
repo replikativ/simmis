@@ -89,7 +89,7 @@
       (if (seq rows)
         (el/p {:class "team-note"}
           "Simulated profit change from each baseline. The line spans the 5th to 95th percentiles, the dot marks the median and the centre marks zero. Review decisions launch no campaigns.")
-        (el/p {} "No saved scenarios yet. Save a weekly plan in Campaigns to compare it here."))
+        (el/p {} "No weekly plans have been saved in this room."))
       (mapv (fn [{:keys [command position parent-position scenario budget evidence decision decision-position study-id]}]
               (let [{:keys [p05 p50 p95]} (:versus-reference evidence)]
                 (el/section {:key command :class "scenario-row"}
@@ -164,7 +164,7 @@
                 (el/element :option {:key id :value id :selected (= id (:selected result))} title))
               (:reports result))))))
 
-(defn view [{:keys [section desk sources selected result request] :as state} dispatch!]
+(defn view [{:keys [section desk sources selected result request study?] :as state} dispatch!]
   (let [navigate! #(dispatch! [:editor :simulations %])
         select! #(navigate! (assoc % :section section :room (:id desk)))]
     (el/div {:class "tasks-view team-view"}
@@ -180,7 +180,7 @@
               (mapv (fn [{:keys [desk title] :as item}]
                       (el/element :option {:key (option-id item) :value (option-id item) :selected (= item selected)}
                         (str title " · " (:title desk)))) sources))))
-        (when (and (= "team" (:id desk)) (not= :evaluations section))
+        (when (and study? (= "team" (:id desk)) (not= :evaluations section))
           (el/div {:class "activity-tabs"}
             (mapv (fn [[key label]]
                     (el/button {:key key :aria-pressed (= key section) :class (when (= key section) "selected")

@@ -350,7 +350,7 @@
 
 (deftest simulation-and-timeline-interests-are-independent
   (let [studio {:id "studio" :run-history? true :evaluation? true}
-        q {:directory [studio {:id "team"}]
+        q {:actions ["simmis_study"] :directory [studio {:id "team"}]
            :editors {:simulations {:room "studio" :section :evaluations}
                      :history {:room "team" :source :calendar}}}
         request #(-> % session/simulation-scope :request)]
@@ -372,7 +372,7 @@
                                                            :enquiries session}))))))
 
 (deftest experiment-selection-keeps-independent-studies-separate
-  (let [q {:directory [{:id "team"} {:id "studio" :run-history? true :evaluation? true}]}
+  (let [q {:actions ["simmis_study"] :directory [{:id "team"} {:id "studio" :run-history? true :evaluation? true}]}
         scope #(session/simulation-scope (assoc-in q [:editors :simulations] %))
         warehouse (scope {:room "team" :section :experiments})
         scenarios (scope {:room "team" :section :scenarios})]
@@ -388,3 +388,13 @@
     (is (= (:request (session/book-scope q)) (:request (session/book-scope browsing))))
     (is (= (:request (session/history-scope q))
            (:request (session/history-scope (assoc-in q [:editors :history :picker] {:month "2026-02"})))))))
+
+
+(deftest retained-results-without-a-study
+  (let [scope (session/simulation-scope
+               {:actions ["simmis_experiment-history"]
+                :directory [{:id "team"}]
+                :editors {:simulations {:room "team" :section :scenarios}}})]
+    (is (false? (:study? scope)))
+    (is (= :experiments (:section scope)))
+    (is (= {:op :experiment-history} (:request scope)))))

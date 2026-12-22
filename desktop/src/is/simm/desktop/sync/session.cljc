@@ -201,9 +201,11 @@
     (and run-history? evaluation?)
     (conj {:desk desk :title "Workflow benchmark" :section :evaluations})))
 
-(defn simulation-scope [{:keys [directory editors]}]
+(defn simulation-scope [{:keys [directory editors actions]}]
   (let [{:keys [room section cursor card] :as choice} (:simulations editors)
-        section (or section :experiments)
+        study? (boolean (some #{"simmis_study"} actions))
+        ;; A saved Scenarios tab can outlive the optional study.
+        section (if (and (= section :scenarios) (not study?)) :experiments (or section :experiments))
         sources (vec (mapcat demo-experiments directory))
         kind (if (= section :scenarios) :experiments section)
         eligible (filter #(and (= kind (:section %))
@@ -219,7 +221,7 @@
                     :experiments (if (= "team" (:id desk))
                                    (merge {:op :experiment-history} (select-keys cursor [:before]))
                                    (cond-> {:op :scorecard :room "studio"} card (assoc :id card)))))]
-    (assoc choice :section section :desk desk :sources sources :selected selected :request request)))
+    (assoc choice :study? study? :section section :desk desk :sources sources :selected selected :request request)))
 
 (defn history-scope [{:keys [directory editors]}]
   (let [{:keys [room source memory cursor trail point slot card] :as selection} (:history editors)
