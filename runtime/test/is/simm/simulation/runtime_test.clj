@@ -16,7 +16,7 @@
             [org.replikativ.spindel.core :as spindel]))
 
 (def market-files
-  (let [root (io/file "../examples/workflows/market-discovery-eval")]
+  (let [root (io/file (io/resource "is/simm/simulation/market-discovery-eval"))]
     (into {} (for [file (file-seq root) :when (.isFile file)]
                [(str (.relativize (.toPath root) (.toPath file))) (slurp file)]))))
 

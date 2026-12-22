@@ -1792,7 +1792,7 @@ async function team(context, page, button, restored) {
     await button('Join columns').click();
     await page.locator('a.nav-item').filter({hasText:'Timelines'}).click();
     await page.getByLabel('History room').selectOption('team');
-    await page.locator('.activity-tabs').getByText('Intake',{exact:true}).click();
+    await page.getByLabel('Timeline source').selectOption('intake');
     await page.getByRole('heading', {name:'Enquiry history'}).waitFor();
     await page.goBack();
     await status('Approved for follow-up');
