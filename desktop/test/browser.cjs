@@ -1,0 +1,1896 @@
+// Use only with the fictional desktop profile. Never print account data.
+const {chromium} = require('playwright-core');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295');
+const home = process.env.XDG_STATE_HOME || process.env.HOME + '/.local/state';
+const config = fs.readFileSync(home + '/simmis/team-desktop/account.edn', 'utf8');
+
+const {execFileSync} = require('node:child_process');
+function mcp(calls, reviewer = false) {
+  const messages = [
+    {id:1, method:'initialize', params:{protocolVersion:'2025-11-25', capabilities:{}, clientInfo:{name:'desktop-test',version:'1'}}},
+    {method:'notifications/initialized'},
+    ...calls.map(([name, args], i) => ({id:i+2, method:'tools/call', params:{name:'simmis_' + name, arguments:args}}))
+  ];
+  const input = messages.map(m => JSON.stringify({jsonrpc:'2.0', ...m})).join('\n') + '\n';
+  const output = execFileSync('./scripts/desktop-mcp.py', reviewer ? ['--reviewer'] : [], {input, encoding:'utf8'});
+  const replies = output.trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(replies.length, calls.length + 1);
+  return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
+}
+
+
+async function tabAction(page, label, action) {
+  await page.locator('.tab-bar').getByRole('button',{name:label, exact:true}).first().click({button:'right'});
+  await page.locator('.tab-actions:popover-open').getByRole('button',{name:action,exact:true}).click();
+}
+
+async function scrollProbe(page) {
+  return page.locator('.conversation-scroll').first().evaluate(async box=>{
+    const rows=Array.from(box.querySelectorAll('[data-message]'));
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const measure=Element.prototype.getBoundingClientRect;
+    let count=0;
+    Element.prototype.getBoundingClientRect=function(){
+      if(this.hasAttribute('data-message')) count++;
+      return measure.call(this);
+    };
+    try {
+      await frame();
+      const samples=[];
+      for(let n=1;n<=24;n++){
+        box.scrollTop=-(box.scrollHeight-box.clientHeight)*n/25;
+        await frame();
+        count=0;
+        box.dispatchEvent(new Event('scroll'));
+        samples.push(count);
+      }
+      const first=rows.find(r=>measure.call(r).bottom>measure.call(box).top);
+      const y=measure.call(first).top;
+      const extra=document.createElement('div');
+      extra.style.height='88px';
+      rows.at(-1).append(extra);
+      await frame();
+      const drift=Math.abs(measure.call(first).top-y);
+      extra.remove();
+      await frame();
+      return {rows:rows.length,reads:samples.reduce((n,x)=>n+x,0),max:Math.max(...samples),drift};
+    } finally {
+      Element.prototype.getBoundingClientRect=measure;
+      box.scrollTop=0;
+      await frame();
+    }
+  });
+}
+
+async function navigationProbe(page) {
+  const box=page.locator('.conversation-scroll').first();
+  const marks=box.locator('.timeline-mark');
+  const jump=box.getByRole('button',{name:'Jump to latest'});
+  await marks.first().waitFor();
+  assert.ok(await marks.count()<=12);
+  const height=await box.evaluate(b=>b.scrollHeight);
+  await marks.first().hover();
+  await marks.first().locator('.timeline-preview').waitFor();
+  await marks.first().click();
+  await jump.waitFor();
+  assert.equal(await box.evaluate(b=>b.scrollHeight),height);
+  assert.equal(await marks.first().getAttribute('aria-current'),'location');
+  const button=await jump.boundingBox(), pane=await box.boundingBox();
+  assert.equal(button.width,32);
+  assert.ok(Math.abs(button.y+button.height-pane.y-pane.height+12)<2);
+  // Local DOM fixture, no messages or model calls in the room.
+  const arrivals=await box.evaluate(async b=>{
+    const log=b.querySelector('.conversation-log');
+    const row=log.querySelector('.message-row').cloneNode(true);
+    row.dataset.message=crypto.randomUUID();
+    log.append(row);
+    await new Promise(requestAnimationFrame);
+    const count=b.querySelector('.arrival-label').dataset.arrivals;
+    row.remove();
+    return count;
+  });
+  assert.equal(arrivals,'1 new message');
+  await jump.click();
+  await jump.waitFor({state:'hidden'});
+  assert.equal(await box.evaluate(b=>b.scrollTop),0);
+  console.log('Local transcript navigation and return to latest passed');
+}
+
+async function composerTest(page) {
+  const [workspace]=mcp([['workspace',{room:'studio'}]],true);
+  if (workspace.chat.length<50) {
+    const calls=Array.from({length:50},(_,i)=>['post',{room:'studio',command:require('node:crypto').randomUUID(),
+      text:'Composer fixture **entry '+i+'**'+(' with a variable height paragraph and some text.').repeat(1+i%9)}]);
+    assert.ok(mcp(calls,true).every(r=>r.receipt));
+  }
+  await page.goto(origin+'/?workspace=room.studio');
+  const input=page.getByLabel('Team message');
+  await page.locator('[data-message]').nth(49).waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('.message-body[style*="content-visibility"]').length>=49);
+  const heights=await page.locator('.message-body').evaluateAll(ns=>new Set(ns.map(n=>n.offsetHeight)).size);
+  assert.ok(heights>=3);
+  await navigationProbe(page);
+  const scroll=await scrollProbe(page);
+  console.log('Scroll probe',scroll);
+  assert.ok(scroll.max>0 && scroll.max<=Math.ceil(Math.log2(scroll.rows+1)));
+  assert.ok(scroll.drift<=1);
+  await input.focus();
+  const requests=[];
+  page.on('request', r=>requests.push(new URL(r.url()).pathname));
+  const result=await page.evaluate(async () => {
+    const box=document.querySelector('.message-composer textarea');
+    const log=document.querySelector('.conversation-scroll');
+    const rows=Array.from(log.querySelectorAll('[data-message]'));
+    const counts={}, restore=[];
+    // Compile builds expose CLJS vars. Release builds still check the DOM and draft.
+    const d=window.is?.simm?.desktop;
+    for (const [obj,key] of [[d?.markdown,'view'],[d?.shell,'sidebar'],[d?.session,'interests']]) {
+      if (!obj?.[key]) continue;
+      counts[key]=0;
+      const f=obj[key];
+      obj[key]=new Proxy(f,{apply(fn,self,args){counts[key]++;return Reflect.apply(fn,self,args);}});
+      restore.push(()=>obj[key]=f);
+    }
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    await frame();
+    const times=[];
+    for(const c of 'typing a short sentence') {
+      const start=performance.now();
+      box.value+=c;
+      box.dispatchEvent(new InputEvent('input',{bubbles:true,data:c}));
+      times.push(performance.now()-start);
+      await frame();
+    }
+    await frame();
+    restore.forEach(f=>f());
+    return {counts,keys:times.length,ms:times.reduce((a,b)=>a+b,0),max:Math.max(...times),
+      stable:rows.every(n=>log.contains(n)) && box===document.activeElement};
+  });
+  console.log('Typing in 50-message room',result,requests);
+  assert.ok(result.stable);
+  assert.ok(Object.values(result.counts).every(n=>n===0));
+  assert.ok(!requests.includes('/command'));
+  assert.equal(await input.inputValue(),'typing a short sentence');
+  await input.fill('@gu');
+  await input.press('Enter');
+  assert.equal(await input.inputValue(),'@guide ');
+  await input.fill('/res');
+  await input.press('Enter');
+  assert.equal(await input.inputValue(),'@guide research ');
+  await input.fill('keep this draft');
+  const row=page.locator('[data-message]').first();
+  await row.hover();
+  await row.getByRole('button',{name:'Reply',exact:true}).click();
+  assert.equal(await input.inputValue(),'keep this draft');
+  await page.getByRole('button',{name:/Reply to .*cancel/}).click();
+  assert.equal(await input.inputValue(),'keep this draft');
+  // Hold the command while another edit supersedes its draft.
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route('**/command',async r=>{await gate; await r.continue();},{times:1});
+  const sent='quick send '+require('node:crypto').randomUUID();
+  const request=page.waitForRequest('**/command');
+  await input.fill(sent);
+  await input.press('Enter');
+  try {
+    assert.ok((await request).postData().includes(sent));
+    await input.fill('new draft');
+    await input.press('End');
+    await input.pressSequentially(' still here');
+  } finally { release(); }
+  await page.locator('[data-message]').getByText(sent,{exact:true}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.message-composer .desk-action').disabled);
+  assert.equal(await input.inputValue(),'new draft still here');
+  await page.getByRole('link',{name:'Team room',exact:true}).click();
+  await page.getByRole('heading',{name:'Team room',exact:true}).waitFor();
+  assert.equal(await input.inputValue(),'');
+  await page.getByRole('link',{name:'Research studio',exact:true}).click();
+  await page.getByRole('heading',{name:'Research studio',exact:true}).waitFor();
+  assert.equal(await input.inputValue(),'new draft still here');
+  console.log('Completion, reply, immediate send, delayed acknowledgement and room switching passed');
+}
+
+async function wikiActivity(page) {
+  await page.getByRole('button',{name:'Participants',exact:true}).click();
+  await page.locator('.context-jumps').getByRole('button',{name:'Activity'}).click();
+  const panel=page.locator('.room-activity-panel');
+  await panel.getByRole('button',{name:'Automations'}).click();
+  if(process.env.SIMMIS_STUDIO_COMPARISON){
+    await panel.getByRole('button',{name:'View workflow evaluation'}).click();
+    const report=page.locator('.workflow-comparison');
+    await report.waitFor();
+    const expected=mcp([['evaluation-report',{room:'studio'}]],true)[0].comparison;
+    assert.equal(await report.locator('tbody tr').count(),expected.rows.length);
+    await report.locator('tbody summary').first().click();
+    await report.getByText(expected.rows[0].left.attempt,{exact:true}).waitFor();
+    await page.goBack();
+  }
+  await panel.getByRole('button',{name:'Review earlier posts'}).click();
+  const card=panel.locator('.schedule').filter({hasText:'Wiki maintenance'});
+  await card.getByText('Manual only').waitFor();
+  assert.equal(await card.getByRole('button',{name:'Pause'}).count(),0);
+  const row=page.locator('[data-message]').filter({hasText:'quick send'}).last();
+
+  await card.getByText(/Revisit earlier posts/).click();
+  await card.getByRole('checkbox',{name:'Friday deadline'}).check();
+  const synthesize=card.getByRole('button',{name:'Propose update with @mira'});
+  page.once('dialog', d=>d.dismiss());
+  await synthesize.click();
+  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].models.runs.length,1);
+  page.once('dialog', d=>d.accept());
+  await synthesize.click();
+  await page.locator('[data-message]').getByText('No wiki changes submitted.',{exact:true}).first().waitFor();
+  await card.locator('.schedule-result').filter({hasText:'quick send'})
+    .getByRole('button',{name:'Propose wiki note'}).click();
+  await row.locator('.proposal-link').waitFor();
+  page.once('dialog', d=>d.accept());
+  await card.getByRole('button',{name:'Follow room with @mira'}).click();
+  await card.getByText(/Watching new room posts/).waitFor();
+  await card.getByRole('button',{name:'Pause'}).click();
+  await card.getByRole('button',{name:'Resume'}).click();
+  await card.getByRole('button',{name:'Run now'}).waitFor();
+  await card.getByRole('button',{name:'Stop'}).click();
+  await panel.getByRole('button',{name:'Review earlier posts'}).waitFor();
+  const start=panel.getByRole('button',{name:'Follow room with @mira'});
+  page.once('dialog', d=>d.dismiss());
+  await start.click();
+  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].automations.monitor.activities
+    .filter(a=>a.plan.kind==='wiki' && a.plan.state==='enabled').length,0);
+  page.once('dialog', d=>d.accept());
+  await start.click();
+  const live=panel.locator('.schedule').filter({hasText:'Watching new room posts'});
+  await live.getByRole('button',{name:'Stop'}).click();
+  await panel.getByRole('button',{name:'Review earlier posts'}).waitFor();
+  console.log('Wiki setup, consent, pause, resume, linked proposal and stop passed');
+}
+
+async function listeningTest(page) {
+  const input=page.getByLabel('Team message');
+  await input.fill('');
+  await page.getByRole('button',{name:'Room settings',exact:true}).click();
+  await page.locator('.assignment-name').filter({hasText:'@mira'}).click();
+  const route=page.getByLabel('Direct reply model for @mira');
+  await route.selectOption('rehearsal');
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Direct reply model for @mira"]')?.value==='rehearsal');
+  for (const label of ['Include recent posts in prompts','Compact long runs']) {
+    page.once('dialog', d=>d.accept());
+    await page.getByLabel(label).click();
+    await page.waitForFunction(label=>Array.from(document.querySelectorAll('.assignment-setting'))
+      .some(el=>el.textContent.includes(label) && el.querySelector('input')?.checked),label);
+  }
+  await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
+  await input.fill('Local detail');
+  await page.getByRole('button',{name:'Post only',exact:true}).click();
+  await page.locator('[data-message]').getByText('Local detail',{exact:true}).waitFor();
+  await input.fill('Friday deadline');
+  await page.getByRole('button',{name:'Share in room',exact:true}).click();
+  const shared=page.locator('[data-message]').filter({hasText:'Friday deadline'});
+  await shared.waitFor();
+  const view=()=>mcp([['workspace',{room:'studio'}]],true)[0];
+  assert.equal(view().models.runs.length,0);
+  await input.fill('@mira when is the deadline?');
+  await input.press('Enter');
+  await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
+  const result=view();
+  const id=result.chat.find(m=>m.text==='Friday deadline').id;
+  assert.deepEqual(result.models.runs[0].context['excerpt-ids'],[id]);
+  assert.equal(result.models.runs[0].context['compact?'],true);
+  console.log('Room listening, post only, direct rehearsal and evidence receipt passed');
+}
+
+async function attachedRooms(page) {
+  await page.getByRole('link',{name:'Team room · Memory',exact:true}).click();
+  await page.getByRole('button',{name:'Memory settings',exact:true}).click();
+  const panel = page.locator('.room-preferences');
+  const row = panel.locator('.settings-row').filter({has:page.getByRole('button',{name:'Team room',exact:true})});
+  await row.getByText('Project · Default · Write',{exact:true}).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /:slots|:addr|#object/);
+  await row.getByRole('button',{name:'Manage attachment'}).click();
+  await page.getByText('Team room · Settings',{exact:true}).first().waitFor();
+  console.log('Attached room renders and opens room settings');
+}
+
+async function contactReview(page) {
+  const uuid = require('node:crypto').randomUUID;
+  const ref = {room:'studio', memory:'studio', generation:2};
+  const call = (op, args) => mcp([[op, args]], true)[0];
+  const path = 'Entities/' + uuid() + '.md';
+  const basis = call('files', ref).head;
+  assert.ok(call('install-crm', {...ref, path:'Schema/managed.edn', basis, command:uuid()}).receipt);
+  const draft = { ...ref, path, basis:call('wiki', ref).revision, command:uuid(), kind:'create',
+    text:JSON.stringify({roles:['customer'], set:{'party/name':'Elena Example',
+      'person/email':'elena@example.invalid', 'customer/status':'Active'},
+      card:['customer/status'], body:'Discuss next steps.'}) };
+  const review = call('propose-file', draft).receipt.review;
+  assert.equal(call('wiki', ref).rows.length, 0);
+  assert.ok(call('decide-workspace', {room:ref.room, run:draft.command, review,
+    command:review, decision:'approved'}).receipt);
+  const record = call('wiki', {...ref,path});
+  assert.equal(record.values['party/name'],'Elena Example');
+  assert.equal(mcp([['wiki',{...ref,path}]])[0].error,'denied');
+  const update = { ...draft, command:uuid(), basis:record.revision, kind:'patch',
+    text:JSON.stringify({set:{'customer/status':'Updated'}}) };
+  const second = call('propose-file', update).receipt.review;
+  assert.ok(call('decide-workspace', {room:ref.room, run:update.command, review:second,
+    command:second, decision:'approved'}).receipt);
+  assert.equal(call('wiki', {...ref,path}).values['customer/status'],'Updated');
+  const citation = 'simmis:memory/studio/2/' + record.revision + '/' + encodeURIComponent(path);
+  assert.ok(call('post', {room:ref.room, command:uuid(), text:'Contact reviewed '+citation}).receipt);
+  await page.goto(origin+'/?workspace=room.studio');
+  await page.getByRole('button',{name:'Preview record',exact:true}).click();
+  const card = page.locator('.inline-record');
+  await card.getByText('Elena Example',{exact:true}).waitFor();
+  await card.getByText('Active',{exact:true}).waitFor();
+  assert.equal(await card.getByText('elena@example.invalid').count(),0);
+  await card.getByRole('button',{name:'Open revision'}).click();
+  await page.getByRole('heading',{name:'Elena Example'}).waitFor();
+  await page.getByText('elena@example.invalid',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'View source',exact:true}).click();
+  const source = page.locator('.cm-content[aria-label="Record Markdown"]');
+  await source.waitFor();
+  assert.match(await source.innerText(), /party.name: "Elena Example"/);
+  await page.getByRole('button',{name:'Back to note',exact:true}).click();
+  await page.getByRole('button',{name:'Contacts & matters',exact:true}).click();
+  await page.getByRole('heading',{name:'Contacts & matters',exact:true}).waitFor();
+  console.log('Named contact proposal, MCP access, pinned preview and full record passed');
+  const text = ['# Overview', '', '```clojure',
+    '(simmis.ui/show [[:card "Summary" [["Contacts" "1"]]] [:table ["Stage"] [["Active"]]]])',
+    '```', ''].join('\n');
+  assert.ok(call('save-file',{...ref, path:'Overview.md', basis:call('files',ref).head,
+    command:uuid(), text}).receipt);
+  await page.goto(origin+'/?workspace=memory.studio!!Overview.md');
+  await page.getByRole('button',{name:/Run cell/}).click();
+  const output = page.locator('.saved-cell .notebook-stack');
+  await output.locator('.collection-card').getByText('Summary',{exact:true}).waitFor();
+  await output.getByRole('cell',{name:'Active',exact:true}).waitFor();
+  console.log('Composite saved cell rendered a card and table');
+}
+
+async function navigationTyping(page) {
+  const hit=name=>page.getByRole('button',{name,exact:true}).first().click();
+  await hit('Browse Research studio');
+  const explorer=page.locator('.memory-explorer');
+  const file=explorer.getByRole('button',{name:'Overview.md',exact:true});
+  await file.waitFor();
+  await page.locator('summary[aria-label="Document actions"]').first().click();
+  await hit('Edit file');
+  const source=page.locator('.cm-content[aria-label="Markdown source"]');
+  await source.press('Control+End');
+  await page.evaluate(()=>{
+    const shell=window.is?.simm?.desktop?.shell;
+    window.railRenders=0;
+    if(shell?.sidebar) {
+      const fn=shell.sidebar;
+      shell.sidebar=new Proxy(fn,{apply(f,self,args){
+        window.railRenders++;
+        return Reflect.apply(f,self,args);
+      }});
+      window.restoreRail=()=>{shell.sidebar=fn;};
+    }
+  });
+  await source.pressSequentially(' draft');
+  assert.match(await source.innerText(),/draft/);
+  const field=explorer.getByRole('searchbox');
+  await field.focus();
+  const renders=await page.evaluate(()=>window.railRenders);
+  assert.equal(renders,0,'Markdown edits should leave the sidebar alone');
+  await field.pressSequentially('Overview');
+  assert.equal(await page.evaluate(()=>window.railRenders),0,'file search should stay native until submitted');
+  await page.evaluate(()=>window.restoreRail?.());
+  await field.press('Enter');
+  await explorer.getByRole('button',{name:'Clear file search'}).waitFor();
+  await file.waitFor();
+  await hit('Clear file search');
+  assert.equal(await field.inputValue(),'');
+  const filter=page.getByLabel('Find a room or memory');
+  await filter.fill('Research studio');
+  await page.locator('.nav-sidebar').getByRole('link',{name:'Team room',exact:true}).waitFor({state:'hidden'});
+  await filter.fill('Overview');
+  await filter.press('Enter');
+  await page.locator('.search-results').getByRole('link',{name:/Overview.md/}).first().waitFor();
+  assert.equal(await filter.inputValue(),'');
+  await page.locator('.nav-sidebar').getByRole('link',{name:'Team room',exact:true}).waitFor();
+  console.log('Markdown edits, native file search and immediate global search passed');
+}
+
+async function assignmentDraft(page) {
+  const room='studio', ref={room,memory:'studio',generation:2};
+  const name='Draft-'+require('node:crypto').randomUUID()+'.md';
+  const call=(op,args)=>mcp([[op,{room,...args}]],true)[0];
+  const agent=call('workspace',{}).agents.find(a=>a.handle==='@mira').id;
+  const basis=call('files',ref).head;
+  const created=call('save-file',{...ref,path:name,basis,text:'Before review',command:require('node:crypto').randomUUID()});
+  assert.ok(created.receipt);
+  await page.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(name));
+  await page.getByText('Before review',{exact:true}).first().waitFor();
+  const context=page.getByRole('button',{name:'Document context'});
+  if(await context.getAttribute('aria-expanded')!=='true') await context.click();
+  await page.getByText('Personal REPL',{exact:true}).click();
+  await page.getByLabel('Interpreter',{exact:true}).selectOption(agent);
+  await page.getByLabel('Draft this note in a fork').check();
+  const scratch=page.locator('.cm-content[aria-label="Scratch Clojure"]');
+  await scratch.click();
+  await page.keyboard.insertText('(simmis.memory/save! "After review")');
+  await page.getByRole('button',{name:/Evaluate in fork/}).click();
+  await page.locator('summary').filter({hasText:'simmis.memory/save!'}).first().click();
+  const adopt=page.getByRole('button',{name:'Adopt note'});
+  await adopt.waitFor();
+  assert.equal(call('files',{...ref,path:name}).document.text,'Before review');
+  const run=call('workspace',{}).executions.find(e=>e.input?.path===name);
+  assert.equal(call('execution',{command:run.command}).execution.draft.text,'After review');
+  // Lose the browser acknowledgement after publication. Both clients must
+  // recover the same revision using the original execution command.
+  await page.route('**/command', async route => {
+    assert.match(route.request().postData(), /:adopt-draft/);
+    const committed = await route.fetch();
+    assert.equal(committed.status(), 200);
+    await route.abort();
+  }, {times:1});
+  await adopt.click();
+  const retry=page.getByRole('button',{name:'Retry adopt-draft',exact:true});
+  await retry.waitFor();
+  const published=call('files',{...ref,path:name});
+  assert.equal(published.document.text,'After review');
+  assert.notEqual(published.head,created.receipt.revision);
+  const replay=call('adopt-draft',{command:run.command});
+  assert.equal(replay.receipt.revision,published.head);
+  await retry.click();
+  await retry.waitFor({state:'detached'});
+  await page.getByText('Adopted',{exact:true}).waitFor();
+  assert.equal(call('files',ref).head,published.head);
+  assert.equal(call('execution',{command:run.command}).execution.adopted,true);
+  console.log('Mira note fork, explicit adoption and MCP receipt passed');
+}
+
+async function transcript(p) {
+  const uuid=()=>require('node:crypto').randomUUID();
+  const post=text=>['post',{room:'studio',command:uuid(),text}];
+  const label='Transcript '+uuid().slice(0,6);
+  const receipts=mcp(Array.from({length:54},(_,i)=>post(label+' **entry '+i+'**')),true);
+  assert.ok(receipts.every(r=>r.receipt));
+  await p.goto(origin+'/?workspace=room.studio');
+  const box=p.locator('.conversation-scroll').first();
+  const rows=box.locator('[data-message]');
+  await rows.getByText('entry 53',{exact:true}).waitFor();
+  assert.equal(await rows.count(),50);
+  await box.evaluate(b=>b.scrollTop=-b.scrollHeight);
+  await box.locator('.jump-live').waitFor();
+  const visible=()=>box.evaluate(b=>{
+    const top=b.getBoundingClientRect().top;
+    const row=[...b.querySelectorAll('[data-message]')].find(r=>r.getBoundingClientRect().bottom>top);
+    return [row.dataset.message, Math.round(row.getBoundingClientRect().top-top)];
+  });
+  const [anchor,y]=await visible();
+  const check=async()=>assert.equal(await box.locator('[data-message="'+anchor+'"]').evaluate(
+    r=>Math.round(r.getBoundingClientRect().top-r.closest('.conversation-scroll').getBoundingClientRect().top)),y);
+  await box.locator('.earlier').click();
+  await rows.getByText('entry 0',{exact:true}).waitFor();
+  await check();
+  assert.ok(mcp([post(label+' live')],true)[0].receipt);
+  await box.getByRole('button',{name:'Newer messages'}).waitFor();
+  await check();
+  await box.locator('.jump-live').click();
+  await rows.getByText(label+' live',{exact:true}).waitFor();
+  const composer=p.locator('.message-composer').first();
+  await composer.getByRole('button',{name:'Cite file'}).click();
+  const search=composer.getByLabel('Search files to cite');
+  await search.fill('Calculation');await search.press('Enter');
+  await composer.getByRole('button',{name:'Experiments/Calculation.md',exact:true}).click();
+  assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/studio\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
+  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
+  console.log('Pinned history, arrival during reading, Markdown and draft-only citation passed');
+
+  const [comparison]=mcp([['scorecard',{room:'studio'}]],true);
+  const id=comparison.report.id;
+  await p.goto(origin+'/?workspace=campaigns');
+  await p.getByRole('button',{name:'Discuss in Research studio'}).click();
+  const body=p.getByLabel('Team message').first();
+  assert.ok((await body.inputValue()).includes('Scorecard '+id));
+  await p.getByRole('button',{name:'Post message',exact:true}).first().click();
+  await p.getByRole('button',{name:'Inspect comparison'}).click();
+  await p.getByText('Scorecard '+id,{exact:true}).waitFor();
+  assert.equal(await p.getByLabel('Retained comparison').inputValue(),id);
+  assert.equal(mcp([['scorecard',{room:'studio'}]],true)[0].report.id,id);
+  console.log('Chat opened the retained comparison without another run');
+}
+
+async function notebook(p,restored,open) {
+  const path='Experiments/Calculation.md';
+  const ref={room:'studio',memory:'studio',generation:2};
+  const head=mcp([['files',ref]],true)[0].head;
+  const text='# Test\n\nText **bold**\n\n```clojure\n(def x 40)\n(simmis.report/bars ["Status" "Count"] [["Ready" x] ["Review" 2]])\n(+ x 2)\n```';
+  if (restored) {
+    const [workspace]=mcp([['workspace',{room:'studio'}]],true);
+    assert.deepEqual(workspace.executions.map(x=>x.value),['41','42','43','42']);
+    assert.ok(workspace.executions[1].basis);
+    assert.ok(workspace.executions.slice(2).every(run=>!run.basis && !run.unit));
+    assert.deepEqual(workspace.executions[1].report,{kind:'bars',columns:['Status','Count'],rows:[['Ready',40],['Review',2]]});
+    assert.equal(mcp([['files',{...ref,path}]],true)[0].document.text,text.replace('**bold**','**bold**\nMore text'));
+    return;
+  }
+  const ack=mcp([['save-file',{...ref,basis:head,path,text:text.replace('def x 40','def x 39'),command:require('crypto').randomUUID()}]],true)[0];assert.ok(ack.receipt,JSON.stringify(ack));
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
+  await p.locator('.editable-prose strong').filter({hasText:'bold'}).first().click();
+  const src=p.locator('.source-editor[data-language="inline"] .cm-content');
+  await src.waitFor();
+  await p.keyboard.insertText('★');
+  const edited=await src.locator('.cm-line').filter({hasText:'★'}).innerText();
+  assert.match(edited,/\*\*b\w*★\w*d\*\*/);
+  await src.press('Control+z');
+  await src.press('Control+End');await src.press('Enter');
+  await src.press('Tab');
+  assert.ok(await src.evaluate(el=>el===document.activeElement));
+  assert.equal((await src.locator('.cm-line').last().textContent()),'  ');
+  await src.press('Shift+Tab');
+  assert.ok(await src.evaluate(el=>el===document.activeElement));
+  await p.keyboard.insertText('More text');
+  await p.getByRole('checkbox',{name:'Autosave'}).check();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Done',exact:true}).click();
+  assert.equal(await p.getByRole('button',{name:'Edit cell',exact:true}).count(),0);
+  await p.locator('.saved-cell .cm-content').click();
+  const code=p.locator('.cm-content[aria-label="Edit Clojure cell"]');
+  const token=code.locator('.tok-string').first();
+  await token.waitFor();
+  const colors=await token.evaluate(el=>{
+    const root=document.documentElement, original=root.getAttribute('data-theme');
+    try {
+      return ['light','dark'].map(theme=>{
+        root.dataset.theme=theme;
+        return getComputedStyle(el).color;
+      });
+    } finally {
+      if (original===null) root.removeAttribute('data-theme');
+      else root.dataset.theme=original;
+    }
+  });
+  assert.deepEqual(colors,['rgb(34, 103, 71)','rgb(152, 214, 182)']);
+  await code.press('Control+Home');await code.press('End');await code.press('ArrowLeft');
+  await code.press('Backspace');await code.press('Backspace');await p.keyboard.insertText('40');
+  const draftRun=p.getByRole('button',{name:/Run cell · private draft/});
+  await code.evaluate(el=>window.originalCode=el);
+  await code.press('Control+Enter');
+  await p.locator('.saved-cell').getByText('⇒ 42',{exact:true}).waitFor();
+  assert.ok(await code.evaluate(el=>el===window.originalCode && el===document.activeElement));
+  await code.press('Control+End'); await code.press('Enter'); await p.keyboard.insertText('(+ x 3)');
+  await p.getByText(/Previous result/).first().waitFor();
+  await draftRun.click();
+  await p.locator('.saved-cell').getByText('⇒ 43',{exact:true}).waitFor();
+  await p.locator('.cell-receipt summary').click();
+  assert.match(await p.locator('.cell-receipt pre').innerText(),/\(\+ x 3\)/);
+  assert.ok(mcp([['files',{...ref,path}]],true)[0].document.text.includes('def x 39'));
+  await code.press('Control+End'); await code.press('Shift+Home'); await code.press('Backspace'); await code.press('Backspace');
+  await p.getByRole('button',{name:'Save file',exact:true}).click();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  const [result,graph,stale]=mcp([['files',{...ref,path}],['knowledge',{...ref,path}],['knowledge',{...ref,path,generation:ref.generation+1}]],true);
+  assert.equal(result.document.text,text.replace('**bold**','**bold**\nMore text'));
+  assert.equal(graph.revision,result.head);
+  assert.ok(graph.outline.some(n=>n.kind==='FencedCodeBlock'));
+  assert.equal(stale.error,'stale');
+  assert.equal(mcp([['knowledge',{...ref,path}]])[0].error,'denied');
+  await p.getByRole('button',{name:'Done',exact:true}).click();
+  const context=p.getByRole("button",{name:"Document context"}); if(await context.getAttribute("aria-expanded")!=="true") await context.click();
+  await p.getByText('Personal REPL',{exact:true}).click();
+  await p.evaluate(()=>{
+    const selectors=['.document-title h1','.notebook-page','.saved-cell','.saved-cell .cm-content','.notebook details','.notebook .cm-content'];
+    const refs=selectors.map(k=>document.querySelector(k));
+    if(refs.some(n=>!n)) throw Error('Missing notebook surface');
+    window.removed=[];
+    window.watchPage=new MutationObserver(ms=>{
+      for(const m of ms) for(const n of m.removedNodes) refs.forEach((r,i)=>{if(n.contains(r)) removed.push(selectors[i]);});
+    });
+    watchPage.observe(document.body,{subtree:true,childList:true});
+  });
+  // Six idle HTTP/1.1 long polls used to starve the command until a 20s timeout.
+  const peers=await Promise.all(Array.from({length:5},()=>p.context().newPage()));
+  try {
+    await Promise.all(peers.map(open));
+    await p.bringToFront();
+    await p.getByRole('button',{name:/Run cell/}).click();
+    await p.getByText('⇒ 42',{exact:true}).first().waitFor({timeout:10000});
+    console.log('Six tabs can observe without blocking cell execution');
+  } finally {
+    await Promise.all(peers.map(peer=>peer.close()));
+  }
+  const chart = p.locator('.notebook-page .notebook-report');
+  assert.equal(await chart.getByRole('cell',{name:'Ready'}).innerText(),'Ready');
+  assert.equal(await chart.locator('.report-track div').last().evaluate(el=>el.style.width),'5%');
+  const scratch=p.locator('.cm-content[aria-label="Scratch Clojure"]');await scratch.click();await p.keyboard.insertText('(inc x)');await scratch.press('Control+Enter');
+  await p.locator('summary').filter({hasText:'(inc x)'}).first().click();
+  await p.getByText('⇒ 41',{exact:true}).first().waitFor();
+  assert.deepEqual(await p.evaluate(()=>{watchPage.disconnect();return removed}),[]);
+  assert.ok(await p.locator('.notebook details').first().evaluate(el=>el.open));
+  console.log("Inline editing, autosave, stable cell and REPL DOM passed");
+
+  const listPath='Experiments/Outline.md';
+  const outline='# Outline\n\n- First\n- Next\n  - Child';
+  const [save]=mcp([['save-file',{...ref,basis:result.head,path:listPath,text:outline,command:require('crypto').randomUUID()}]],true);
+  assert.ok(save.receipt,JSON.stringify(save));
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(listPath));
+  await p.getByText('Next',{exact:true}).click();
+  const list=p.locator('.source-editor[data-language="inline"] .cm-content');
+  await list.press('Control+Home');await list.press('ArrowDown');await list.press('End');
+  const lines=()=>list.locator('.cm-line').allTextContents();
+  await list.press('Tab');
+  assert.deepEqual(await lines(),['- First','  - Next','    - Child']);
+  await list.press('Shift+Tab');
+  assert.deepEqual(await lines(),['- First','- Next','  - Child']);
+  await list.press('Control+End');await list.press('Enter');await p.keyboard.insertText('Another');
+  assert.equal((await lines()).at(-1),'  - Another');
+  await p.getByRole('button',{name:'Save file',exact:true}).click();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  assert.equal(mcp([['files',{...ref,path:listPath}]],true)[0].document.text,outline+'\n  - Another');
+  console.log('Outline subtree indent, outdent, continuation and source preservation passed');
+  // Keep one draft while crossing a cell in both directions and following a link.
+  const multi='Experiments/Sections.md';
+  const original='# Sections\n\nSee [[Experiments/Calculation|calculation]] and `[[literal]]`.\n\n```clj\n(+ 1 2)\n```\n\nAfter the cell.\n';
+  const [created]=mcp([['save-file',{...ref,path:multi,text:original,basis:mcp([['files',ref]],true)[0].head,
+    command:require('crypto').randomUUID()}]],true);
+  assert.ok(created.receipt);
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(multi));
+  const preview=p.locator('.saved-cell .cm-content');
+  await preview.click();await code.press('Control+End');await p.keyboard.insertText(' ;; draft');
+  await p.getByText('After the cell.',{exact:true}).click();
+  await src.press('Control+End');await p.keyboard.insertText(' More.');
+  await preview.click();
+  assert.match(await code.innerText(),/;; draft/);
+  await p.locator('.editable-prose').filter({hasText:'calculation'}).locator('p').click({position:{x:4,y:8}});
+  await src.press('Control+Home');await p.keyboard.insertText('Before. ');
+  const link=src.locator('.md-wiki');
+  assert.equal(await link.count(),1);
+  await link.click({modifiers:['Alt']});
+  await src.waitFor();
+  await link.click();
+  await p.locator('.document-title h1').filter({hasText:'Test'}).waitFor();
+  await p.goBack();
+  await src.waitFor();
+  await p.getByRole('button',{name:'Save file',exact:true}).click();
+  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  const expected=original.replace('See ','Before. See ').replace('(+ 1 2)','(+ 1 2) ;; draft').replace('After the cell.','After the cell. More.');
+  assert.equal(mcp([['files',{...ref,path:multi}]],true)[0].document.text,expected);
+  console.log('Direct code and prose editing, wiki navigation and draft restoration passed');
+
+}
+
+async function backToNote(p,ref) {
+  const path='Experiments/Return.md';
+  const call=(op,args)=>mcp([[op,{...ref,...args}]],true)[0];
+  const text='# Return\n\n<!-- simmis:block '+require('crypto').randomUUID()+' -->\n\nVisible.\n\n<!-- /simmis:block -->\n';
+  assert.ok(call('save-file',{basis:call('files',{}).head,command:require('crypto').randomUUID(),path,text}).receipt);
+  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
+  const hit=name=>p.getByRole('button',{name,exact:true}).first().click();
+  const menu=()=>p.locator('summary[aria-label="Document actions"]').first().click();
+  const note=p.locator('.notebook-page');
+  await menu();await hit('View source');
+  await hit('Back to note'); await note.waitFor();
+  await menu();await hit('View source');await menu();await hit('Edit file');await hit('Done');await note.waitFor();
+  await note.locator('p').click();await hit('Markdown');await hit('Back to note');await note.waitFor();
+  await menu();await hit('Edit file');
+  const source=p.locator('.cm-content[aria-label="Markdown source"]');
+  await source.press('Control+End');await source.press('Enter');await p.keyboard.insertText('New **thought**.');
+  await hit('Back to note');
+  await note.locator('strong').filter({hasText:'thought'}).waitFor();
+  assert.doesNotMatch(await note.innerText(),/simmis:block/);
+  await note.locator('p').first().click();
+  await source.press('Control+End');await p.keyboard.insertText(' Edited.');
+  await hit('Markdown');
+  const raw=await p.locator('.source-editor[data-language=markdown]').getAttribute('data-source');
+  assert.equal(raw,text.replace('Visible.','Visible. Edited.')+'\nNew **thought**.');
+  assert.equal(call('files',{path}).document.text,text);
+  await hit('Back to note'); await note.waitFor();await hit('Discard draft');
+  await p.getByText('Visible.',{exact:true}).waitFor();
+  console.log('Source preview, Done and unsaved Markdown round trips passed');
+}
+
+async function blocks(p,ref) {
+  const call=(op,args)=>mcp([[op,{...ref,...args}]],true)[0];
+  const read=path=>call('files',{path});
+  const write=(op,args)=>{
+    const result=call(op,{basis:call('files',{}).head, command:require('crypto').randomUUID(),...args});
+    assert.ok(result.receipt,JSON.stringify(result));
+  };
+  const path='Blocks/Method.md', dest='Blocks/Results.md';
+  const prefix='---\ntag: example # preserved\n---\n# Method\n\n';
+  const text=prefix+'Measure carefully.\n\nOther text.';
+  write('save-file',{path,text});
+  write('save-file',{path:dest,text:'# Results\n\nTarget.'});
+  if (!call('files',{}).files.some(f=>f.path==='Schema/managed.edn'))
+    write('install-crm',{path:'Schema/managed.edn'});
+  const go=file=>p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(file));
+  await go(path);
+  const button=name=>p.getByRole('button',{name,exact:true}).first();
+  const hit=name=>button(name).click();
+  const note=p.locator('.notebook-page');
+  await p.getByRole('heading',{name:'Method',exact:true}).waitFor();
+  assert.doesNotMatch(await note.innerText(),/tag: example/);
+  await hit('Block actions');await hit('Make block');
+  await button('Block details').waitFor();
+  const id=read(path).document.sections.flatMap(s=>s.groups)[0];assert.ok(id);
+  assert.equal(call('edit-block',{path,kind:'promote',position:0,basis:'empty',command:require('crypto').randomUUID()}).error,'stale');
+  assert.doesNotMatch(await note.innerText(),/simmis:block/);
+  await p.getByText('Measure carefully.',{exact:true}).click();
+  const inline=note.locator('.cm-content');
+  await inline.press('Control+End');await p.keyboard.insertText(' Yes.');
+  assert.doesNotMatch(await inline.innerText(),/simmis:|Other text/);
+  await hit('Save file');await hit('Done');
+  const source=read(path).document.text;
+  assert.ok(source.startsWith(prefix));assert.ok(source.includes(id));assert.ok(source.includes('carefully. Yes.'));
+  await hit('Block details');
+  await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
+  await hit('Copy block reference');
+  await p.waitForFunction(async id=>(await navigator.clipboard.readText())==='[[Blocks/Method.md#^'+id+'|block]]',id);
+  await hit('Add block properties');
+  await hit('Customer');
+  await p.getByRole('textbox',{name:'Party · Name',exact:true}).fill('Demo customer');
+  await hit('Save properties');
+  await p.locator('.block-panel').waitFor({state:'hidden'});
+  await hit('Block details');
+  await button('Edit block properties').waitFor();
+  const prior=call('knowledge',{identity:id});
+  assert.equal(prior.root.file,path);
+  await p.locator('.block-panel').getByText('Move block',{exact:true}).click();
+  await p.getByLabel('Destination file').fill(dest);await hit('Move here');
+  await p.locator('.block-panel').waitFor({state:'hidden'});
+  assert.ok(read(dest).document.text.includes(id));assert.ok(!read(path).document.text.includes(id));
+  assert.equal(call('files',{locate:id,'as-of':prior['published-at']}).document.path,path);
+  assert.equal(call('files',{locate:id}).document.path,dest);
+  await p.goto(origin+'/?workspace='+encodeURIComponent('memory.studio!'+prior.revision+'^'+id+'!'+dest));
+  await p.getByText('Historical revision',{exact:true}).first().waitFor();
+  await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
+  await p.reload();
+  await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
+  await hit('Return to latest');
+  await p.locator('.document-title').getByText('Results',{exact:true}).waitFor();
+  const studio=mcp([['workspace',{room:'studio'}]],true)[0];
+  const msg=studio.chat.at(-1).id;
+  const execution=studio.executions[0].command;
+  write('save-file',{path:'Blocks/Link.md',text:'Read [[Blocks/Results.md#^'+id+'|the method]].\n\n[See conversation](simmis:message/studio/'+msg+') [See receipt](simmis:execution/studio/'+execution+')'});
+  await go('Blocks/Link.md');await hit('See conversation');
+  await p.locator('[data-message="'+msg+'"].anchored').waitFor();
+  await go('Blocks/Link.md');await hit('See receipt');
+  await p.locator('.conversation > .room-source pre').first().waitFor();
+  await go('Blocks/Link.md');await hit('the method');
+  await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
+  await hit('Block details');await hit('Edit block properties');
+  assert.equal(await p.getByRole('textbox',{name:'Party · Name',exact:true}).inputValue(),'Demo customer');
+  console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
+}
+
+async function collaboration(page, restored) {
+  const uuid = require('node:crypto').randomUUID;
+  const call = (name,args={}) => mcp([[name,args]],true)[0];
+  const click = name => page.getByRole('button',{name,exact:true}).first().click();
+  const link = name => page.getByRole('link',{name,exact:true});
+  const ready = name => page.getByRole('button',{name,exact:true}).first().waitFor();
+  const title = 'Practice files';
+  if (!restored) {
+    await page.getByText('+ Add memory',{exact:true}).click();
+    await page.getByLabel('Memory name').fill(title);
+    await page.getByLabel('Parent Memory').selectOption('studio');
+    await click('Create Memory');
+  }
+  await link(title).click();
+  const {id, generation, parent} = call('rooms').owned.find(m => m.title === title);
+  const ref = {memory:id,generation};
+  assert.equal(parent,'studio');
+  assert.equal(mcp([['files',ref]])[0].error,'denied');
+  if (restored) {
+    const {files} = call('files',ref);
+    const record = files.find(f => f.path.startsWith('Records/'));
+    assert.equal(call('files',{...ref,path:record.path}).document.form.values.client,'Priya Example');
+    assert.equal(call('files',{...ref,path:'Types/project.md'}).document.table.rows[0].values.name[0],'Initial contact');
+    assert.equal(call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain.table.rows[0].title,'Elena Example');
+    await page.locator('.file-tree').getByRole('button',{name:'Welcome.md'}).click();
+    await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
+    assert.equal(call('workspace',{room:'studio'}).chat.filter(m=>m.text.includes('Research plan')).length,1);
+    console.log('Recovered standalone files, typed record and Guide turn');
+    return;
+  }
+  const first = {command:uuid(),basis:'empty',path:'Notes.md',text:'Call back tomorrow.',...ref};
+  const put = call('save-file',first);
+  assert.ok(put.receipt, JSON.stringify(put));
+  assert.deepEqual(put,call('save-file',first));
+  assert.deepEqual(call('files',{...ref,'if-head':put.receipt.revision}),{'unchanged?':true});
+  await ready('Notes.md');
+  await click('New file');
+  await page.getByLabel('File path').fill('Procedures/Welcome.md');
+  await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes|Team notes]] and `[[Notes]]`');
+  await click('Save file');
+  await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
+  await click('Browse '+title);
+  const explorer = page.locator('.memory-explorer');
+  const search = page.getByLabel('Find files in '+title);
+  await search.fill('welcome');
+  await search.press('Enter');
+  await explorer.getByRole('button',{name:'Procedures/Welcome.md'}).click();
+  await click('Clear file search');
+  await click('Focus Procedures');
+  await explorer.getByRole('button',{name:'Welcome.md'}).waitFor();
+  await click('Browse '+title);
+  assert.equal(await page.locator('.reading-view .wiki-link').count(),1);
+  await click('Team notes');
+  await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  await click('Document context');
+  await page.locator('.context-body').getByRole('button',{name:'Procedures/Welcome.md'}).waitFor();
+  await click('Document context');
+  await page.getByText('Revision history',{exact:true}).click();
+  await page.getByRole('button',{name:new RegExp(put.receipt.revision.slice(0,7))}).click();
+  await page.getByText('Historical revision',{exact:true}).waitFor();
+  await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
+  await click('Return to latest');
+  await click('All files');
+  await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
+  await click('New form template');
+  await click('Save file');
+  await page.getByLabel('Client').fill('Priya Example');
+  await page.getByLabel('Stage').selectOption('In review');
+  await click('Create record');
+  await ready('Save record');
+  assert.equal(await page.getByLabel('Client').inputValue(),'Priya Example');
+  await click('All files');
+  await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
+  await page.getByText('New type',{exact:true}).click();
+  await page.getByLabel('Type name').fill('Project');
+  await page.getByLabel('Type key').fill('project');
+  await click('Create type');
+  await page.getByText('+ Add property',{exact:true}).click();
+  await page.getByLabel('Property label').fill('Related note');
+  await page.getByLabel('Property key').fill('related');
+  await page.getByLabel('Property kind').selectOption('ref');
+  await click('Add property');
+  await page.getByLabel('Related note',{exact:true}).waitFor();
+  await click('All files');
+  await page.locator('.file-tree').getByRole('button',{name:'Notes.md',exact:true}).click();
+  await page.getByText('Assign properties',{exact:true}).click();
+  await page.getByLabel('Page type').selectOption('Types/project.md');
+  await page.getByLabel('Name',{exact:true}).fill('Initial contact');
+  await page.getByLabel('Related note',{exact:true}).fill('Procedures/Welcome.md');
+  await click('Apply properties');
+  await ready('Save properties');
+  await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  const query = {...ref,path:'Types/project.md',property:'related',equals:'Procedures/Welcome.md'};
+  assert.equal(call('files',query).document.table.rows[0].path,'Notes.md');
+  await click('All files');
+  await page.locator('.file-tree').getByRole('button',{name:'project.md',exact:true}).click();
+  await page.locator('.property-table').getByRole('button',{name:'Notes.md'}).waitFor();
+  console.log('Created a type, extended its schema, typed a Markdown page and queried its relation through MCP');
+  await click('All files');
+  await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
+  await click('Set up CRM');
+  await page.getByText('Customize Person',{exact:true}).click();
+  await page.getByLabel('Property or role key').fill('preferred-language');
+  await click('Add to schema');
+  await page.getByLabel('Collection property').locator('option').filter({hasText:'Preferred language'}).waitFor({state:'attached'});
+  await click('Customer');
+  await click('New record');
+  await click('Partner');
+  await page.getByRole('textbox',{name:'Party · Name',exact:true}).fill('Elena Example');
+  await page.getByRole('textbox',{name:'Person · Email',exact:true}).fill('elena@example.test');
+  await page.getByRole('textbox',{name:'Customer · Status',exact:true}).fill('Active');
+  await page.getByRole('textbox',{name:'Partner · Status',exact:true}).fill('Trial');
+  await page.getByLabel('Record notes').fill('See [[Notes]]');
+  await click('Save record');
+  await page.getByRole('heading',{name:'Elena Example'}).waitFor();
+  await page.locator('.collection-card .wiki-link').filter({hasText:'Notes'}).waitFor();
+  await click('Contacts & matters');
+  await click('Customer');
+  await page.getByLabel('Collection property').selectOption({label:'Customer · Status'});
+  await page.getByLabel('Match value').fill('Active');
+  await click('Filter');
+  await ready('Reset');
+  await page.getByLabel('View name').fill('Active clients');
+  await click('Save view');
+  await page.waitForURL(/Collections/);
+  await click('Elena Example');
+  await page.getByText('elena@example.test',{exact:true}).waitFor();
+  await click('Contacts & matters');
+  await click('Matter');
+  await click('New record');
+  await page.getByRole('textbox',{name:'Matter · Title',exact:true}).fill('Initial assessment');
+  await page.getByLabel('Search references').fill('Elena');
+  await click('Search references');
+  await page.getByRole('combobox',{name:'Matter · Client',exact:true}).selectOption({index:1});
+  await click('Save record');
+  await page.getByRole('heading',{name:'Initial assessment'}).waitFor();
+  await click('Elena Example');
+  await page.getByRole('heading',{name:'Elena Example'}).waitFor();
+  await page.locator('.collection-card .wiki-link').filter({hasText:'Notes'}).waitFor();
+  const managed = call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain;
+  assert.equal(managed.table.rows[0].title,'Elena Example');
+  const person = 'Entities/'+managed.table.rows[0].id+'.md';
+  assert.equal(call('files',{...ref,path:person}).document.incoming[0].field,'Client');
+  assert.equal(mcp([['files',{...ref,path:person}]])[0].error,'denied');
+  console.log('Managed CRM record, saved customer table, linked matter and MCP evidence passed');
+  const attach = mode => call('link-memory',{command:uuid(),memory:id,destination:'studio',
+      mode,basis:call('rooms').version});
+  assert.ok(attach('attach').receipt);
+  const path = call('rooms').directory.find(r=>r.id==='studio').memories.find(m=>m.id===id);
+  const via = {room:'studio', memory:id, generation:path.generation};
+  assert.equal(call('save-file',{...first,...via,command:uuid()}).error,'denied');
+  await link(title+' · Research studio').click();
+  await ready('Notes.md');
+  assert.equal(await page.getByRole('button',{name:'New file',exact:true}).count(),0);
+  await page.locator('.file-tree').getByRole('button',{name:'Notes.md',exact:true}).click();
+  await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
+  await page.getByLabel('Document actions').click();
+  await click('Discuss revision');
+  assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
+  await click('Post message');
+  const citation=page.getByRole('button',{name:'Open revision · Notes.md',exact:true}).first();
+  await citation.hover();
+  await page.locator('.directory .related-resource').first().waitFor();
+  await page.mouse.move(0,0);
+  await page.locator('.directory .related-resource').waitFor({state:'detached'});
+  await citation.focus();
+  await page.locator('.directory .related-resource').first().waitFor();
+  await citation.click();
+  await page.getByText('Historical revision',{exact:true}).waitFor();
+  assert.ok(attach('detach').receipt);
+  await link(title+' · Research studio').waitFor({state:'detached'});
+  assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
+  assert.equal(call('files',ref).files.length,9);
+  console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
+  await link('Research studio').click();
+  const studioPane = page.locator('.pane-frame').filter({has:page.getByRole('heading',{name:'Research studio',exact:true})});
+  const context = studioPane.getByRole('button',{name:'Room context',exact:true});
+  await context.waitFor();
+  if ((await context.getAttribute('aria-expanded')) !== 'true') {
+    await studioPane.getByRole('button',{name:'Participants'}).click();
+  }
+  await studioPane.locator('.context-body').waitFor();
+  const inspect=page.getByRole('button',{name:'Inspect Guide',exact:true});
+  await studioPane.locator('.room-activity').getByText(/rejected a simulation worker/).waitFor();
+  await studioPane.getByRole('button',{name:'Room settings',exact:true}).click();
+  await inspect.click();
+  await page.locator('.room-source pre').filter({hasText:'room/commit'}).waitFor();
+  const source = call('source',{room:'studio'});
+  assert.ok(source.files.includes('user.clj'));
+  assert.equal(call("files",{room:"studio",memory:"studio",generation:2,revision:source.revision,path:"user.clj"}).document.text,call("source",{room:"studio",path:"user.clj",revision:source.revision}).text);
+  await page.locator('.room-advanced > summary').click();
+  await page.getByText(/Installed template ·/).click();
+  await click('user.clj');
+  await page.locator('.room-source pre').filter({hasText:call('source',{room:'studio',path:'user.clj',revision:source.revision}).text.slice(0,20)}).waitFor();
+  await page.getByText('Guide checklist',{exact:true}).first().click();
+  await page.getByLabel('Required checklist keys').first().fill('contact summary');
+  page.once('dialog', dialog=>dialog.accept());
+  await click('Review checklist');
+  await page.getByText('Try @guide check contact summary',{exact:true}).first().waitFor();
+  await click('Pause Guide');
+  await ready('Enable Guide');
+  assert.equal(call('post',{room:'studio',command:uuid(),text:'@guide help'}).error,'paused');
+  await click('Enable Guide');
+  await ready('Pause Guide');
+  await click('Back to conversation');
+  await context.click();
+  await page.getByLabel('Team message').fill('@gu');
+  await page.getByLabel('Team message').press('Enter');
+  assert.equal(await page.getByLabel('Team message').inputValue(),'@guide ');
+  await page.getByLabel('Team message').fill('/res');
+  await page.getByLabel('Team message').press('Enter');
+  assert.equal(await page.getByLabel('Team message').inputValue(),'@guide research ');
+  await page.getByLabel('Team message').fill('@guide research callback delays');
+  await click('Post message');
+  await page.locator('[data-message]').getByText(/Research plan — callback delays/).first().waitFor();
+  await page.getByText('Guide activity',{exact:true}).first().click();
+  await page.getByText(/0 model calls/).first().waitFor();
+  await ready('Inspect program');
+  await tabAction(page, 'Research studio', 'Duplicate');
+  const threadAction = page.getByRole('button',{name:'View thread'}).first();
+  const actions = threadAction.locator('..');
+  assert.equal(await page.locator('.conversation-scroll').getByText(/no model cost/).count(),0);
+  await threadAction.focus();
+  assert.equal(await actions.evaluate(el=>getComputedStyle(el).opacity),'1');
+  await threadAction.evaluate(el=>el.blur());
+  await page.mouse.move(0,0);
+  assert.equal(await actions.evaluate(el=>getComputedStyle(el).opacity),'0');
+  await actions.locator('..').hover();
+  await threadAction.click();
+  await ready('Open room');
+  assert.equal(await page.getByRole('button',{name:'Open room'}).count(),1);
+  const threadPane = page.locator('section.column').filter({has:page.locator('.thread-root')});
+  const rootText = await threadPane.locator('.thread-root p').innerText();
+  await threadPane.getByLabel('Team message').fill('Implicit thread reply');
+  await threadPane.getByRole('button',{name:'Post message'}).click();
+  await threadPane.getByText('Implicit thread reply',{exact:true}).waitFor();
+  const messages = call('workspace',{room:'studio'}).chat;
+  assert.equal(messages.find(m=>m.text==='Implicit thread reply').reply, messages.find(m=>m.text===rootText).id);
+  await click('Open room');
+  await click('Join columns');
+  console.log('Room source, inspected SCI Guide, pause, research and independent thread panes passed');
+}
+
+async function sharedMemory(page, restored) {
+  const link = name => page.getByRole('link', {name,exact:true});
+  const click = name => page.getByRole('button', {name,exact:true}).first().click();
+  const [before] = mcp([['rooms',{}]],true);
+  if (!restored) {
+    await page.getByText('+ Add team',{exact:true}).click();
+    assert.equal(await page.getByLabel('Parent room').inputValue(),'');
+    await click('Add child under Team room');
+    await page.getByLabel('Parent room').locator('option[value=team]:checked').waitFor({state:'attached'});
+    assert.equal(await page.getByLabel('Parent room').inputValue(),'team');
+    await page.getByLabel('Room name').fill('Case review');
+    await click('Create room');
+  }
+  await link('Case review').waitFor();
+  const [roster] = mcp([['rooms',{}]],true);
+  const room = roster.directory.find(r => r.title === 'Case review').id;
+  const child = roster.directory.find(r=>r.id===room);
+  assert.equal(child.parent,'team');
+  assert.equal(child.memories.find(m=>m['native?']).title,restored?'Case files':'Case review');
+  assert.equal(roster.settings.organization['manage-directory?'],true);
+  const [created,team] = mcp([['workspace',{room}],['workspace',{room:'team'}]],true);
+  for (const desk of [created,team]) {
+    assert.equal(desk.models.funded,0);
+    assert.equal(desk.models.microdollars,0);
+    assert.deepEqual(desk.models.routes,['rehearsal']);
+  }
+  assert.notEqual(child.native,room);
+  const project=child.memories.find(m=>m['native?']);
+  assert.equal(project.id,child.native);
+  const [installed]=mcp([['files',{room,memory:project.id,generation:project.generation,
+    revision:created.source.revision,path:'AGENTS.md'}]],true);
+  assert.match(installed.document.text,/Memory marked project/);
+  assert.notEqual(created.source.repository,team.source.repository);
+  await page.locator('.room-children').getByRole('link',{name:'Case review',exact:true}).waitFor();
+  assert.equal(roster.rooms.length,4);
+  const [visible, forbidden] = mcp([['rooms',{}],['workspace',{room}]]);
+  assert.equal(visible.settings.system,undefined);
+  assert.equal(visible.settings.organization,undefined);
+  assert.equal(visible.settings.memberships,undefined);
+  const teamView=visible.directory.find(r=>r.id==='team');
+  assert.equal(teamView['manage-room?'],false);
+  assert.equal(teamView['manage-links?'],false);
+  assert.equal(teamView.memories[0]['rename?'],false);
+  assert.equal(visible.directory.find(r=>r['personal?'])['manage-room?'],true);
+  assert.deepEqual(visible.rooms,['team',visible.directory.find(r=>r['personal?']).id]);
+  assert.equal(forbidden.error,'denied');
+  if (restored) {
+    assert.equal(child.memories.length,2);
+    const shared = roster.directory.find(r=>r.id==='studio').memories.find(m=>m.id===child.native);
+    assert.equal(shared['read-only?'],true);
+    const [document] = mcp([['document',{room:'studio',memory:shared.id,generation:shared.generation}]],true);
+    assert.match(document.page,/working notes/);
+    await link('Team room · Case review').click();
+    await page.getByText('Checklist is read only in this room').waitFor();
+    return;
+  }
+  const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',parent:'team',basis:before.version}],
+                               ['receipt',{command:room,room:'studio'}]],true);
+  assert.equal(again.receipt.command,room);
+  assert.equal(receipt.recorded,true);
+  assert.equal(again.receipt.native,child.native);
+  assert.equal(again.receipt.starter.commit,created.source.commit);
+  const [wrong, missing, own] = mcp([
+    ['create-room',{command:room,title:'Case review',parent:'studio',basis:before.version}],
+    ['create-room',{command:require('node:crypto').randomUUID(),title:'Orphan',parent:'missing',basis:roster.version}],
+    ['document',{room,memory:child.native,generation:child.memories[0].generation}]],true);
+  assert.equal(wrong.error,'conflict');
+  assert.equal(missing.error,'denied');
+  assert.match(own.page,/working notes/);
+  await link('Case review').hover();
+  await page.locator('.related-resource').getByRole('link',{name:'Case review · Memory',exact:true}).waitFor();
+  await page.mouse.move(0,0);
+  await link('Case review · Memory').focus();
+  await page.locator('.related-resource').getByRole('link',{name:'Case review',exact:true}).waitFor();
+  await click('Settings');
+  const settings=page.locator('.room-preferences');
+  await settings.getByText('Personal settings').waitFor();
+  assert.equal(await settings.locator('.settings-rename,.access-list').count(),0);
+  assert.equal(await settings.getByText('Template for new rooms').count(),0);
+  assert.equal(child['manage-links?'],true);
+  assert.equal(child['manage-room?'],true);
+  await settings.getByLabel('Appearance').selectOption('dark');
+  await page.locator('html[data-theme="dark"]').waitFor();
+  await settings.getByLabel('Appearance').selectOption('light');
+  await page.locator('html[data-theme="light"]').waitFor();
+  await link('Case review · Memory').click();
+  await click('Memory settings');
+  const rename=settings.getByLabel('Memory name for Case review',{exact:true});
+  assert.equal(await rename.inputValue(),'Case review');
+  await rename.fill('Case files');
+  await rename.press('Enter');
+  await link('Case files').waitFor();
+  const filter=page.getByLabel('Find a room or memory');
+  await filter.fill('Case files');
+  await link('Case review').waitFor();
+  await filter.fill('Case review');
+  await link('Case files').waitFor();
+  await filter.fill('Case files');
+  await filter.press('Enter');
+  const results=page.locator('.search-results');
+  await results.getByRole('link',{name:'Case files',exact:true}).waitFor();
+  const [found]=mcp([['search',{query:'Case files'}]],true);
+  assert.ok(found.groups.some(g=>g.title==='Case files' && g['matched?']));
+  await filter.fill('AGENTS');
+  await filter.press('Enter');
+  await results.getByRole('link',{name:/AGENTS.md/}).first().waitFor();
+  await click('Close Search');
+  await link('Case files').click();
+  await click('Document context');
+  await page.locator('.context-body').getByRole('button',{name:'Case review',exact:true}).waitFor();
+  await click('Document context');
+  await link('Case review').click();
+  await click('Room context');
+  await click('Dock below');
+  await page.getByRole('separator',{name:'Context height'}).waitFor();
+  await click('Dock at right');
+  await page.getByRole('separator',{name:'Context height'}).waitFor({state:'hidden'});
+  assert.equal(await page.locator('.context-body .mount-picker').count(),0);
+  await click('Room settings');
+  if (!await page.getByLabel('Find a Memory',{exact:true}).isVisible())
+    await page.getByText('Attach Memory',{exact:true}).click();
+  await click('Attach Team room');
+  await click('Use Team room by default');
+  await page.locator('.path-row').filter({hasText:'Team room'}).getByText('Default',{exact:true}).waitFor();
+  await click('Back to conversation');
+  await click('Open Team room');
+  await page.getByText('Checklist is read only in this room').waitFor();
+  assert.equal(await page.getByLabel('Checklist revision').count(),0);
+  const [current] = mcp([['rooms',{}]],true);
+  const path = current.directory.find(r=>r.id===room).memories.find(m=>m.id==='team');
+  const args = {room,memory:'team',generation:path.generation};
+  const [read] = mcp([['document',args]],true);
+  assert.equal(read.page,'Confirm the callback time before assessment.');
+  assert.equal(mcp([['document',args]])[0].error,'denied');
+  await click('Pin Team room · Case review');
+  await click('Memory settings');
+  await settings.getByText('Read only through Case review.').waitFor();
+  assert.equal(await settings.locator('.settings-rename').count(),0);
+  await link('Case review').click();
+  await click('Room settings');
+  page.once('dialog',d=>d.accept());
+  await click('Detach Team room');
+  await page.getByRole('button',{name:'Close Team room · Case review · Settings',exact:true}).waitFor({state:'detached'});
+  await link('Team room · Case review').waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Unpin Team room · Case review'}).waitFor({state:'detached'});
+  if (!await page.getByLabel('Find a Memory',{exact:true}).isVisible())
+    await page.getByText('Attach Memory',{exact:true}).click();
+  await click('Attach Team room');
+  await link('Team room · Case review').waitFor();
+  assert.equal(mcp([['document',args]],true)[0].error,'stale');
+  await link('Team room · Memory').click();
+  await page.getByLabel('Checklist revision').waitFor();
+  await tabAction(page, 'Team room · Memory', 'Duplicate');
+  await tabAction(page, 'Team room · Memory · 2', 'Duplicate');
+  assert.equal(await page.locator('section.column').count(),3);
+  const toggles = page.getByRole('button',{name:'Document context',exact:true});
+  await toggles.first().click();
+  await toggles.last().click();
+  assert.equal(await page.locator('.context-body').count(),2);
+  await page.reload();
+  await page.locator('.context-body').nth(1).waitFor();
+  assert.equal(await page.locator('section.column').count(),3);
+  await click('Join columns');
+  const [latest] = mcp([['rooms',{}]],true);
+  const [attached] = mcp([['link-memory',{command:require('node:crypto').randomUUID(),
+    destination:'studio',memory:child.native,mode:'attach',basis:latest.version}]],true);
+  assert.equal(attached.receipt.memory,child.native);
+  console.log('Private creation, MCP replay, explicit sharing, grant changes and three columns passed');
+}
+
+async function checkAssignmentPanel(page) {
+  const settings = page.locator('.assignment').filter({hasText: '@mira'}).first();
+  const sizes = await settings.evaluate(el => {
+    const dock = el.closest('.room-settings');
+    return {overflow: dock.scrollWidth - dock.clientWidth,
+            controls: Array.from(el.querySelectorAll('select'), s => s.offsetHeight)};
+  });
+  assert.ok(sizes.overflow <= 1, 'Room controls fit the settings tab');
+  assert.equal(sizes.controls.length, 2);
+  assert.ok(sizes.controls.every(h => h > 0 && h <= 44), 'Selectors stay on one line');
+}
+
+async function studioRun(page, restored) {
+  const room = 'studio';
+  const call = (name,args) => mcp([[name,{room,...args}]],true)[0];
+  if (!restored) {
+    const view = call('workspace',{});
+    const agent = view.agents.find(a=>a.handle==='@mira').id;
+    assert.equal(view.models.microdollars,10000000);
+    assert.deepEqual(view.models.routes,['rehearsal']);
+    assert.equal(view.agents.find(a=>a.id===agent).policy,'contextual');
+    await page.getByRole('link',{name:'Research studio',exact:true}).click();
+    assert.equal(await page.getByLabel('Send as',{exact:true}).count(),0);
+    await page.getByRole('button',{name:'Participants',exact:true}).click();
+    assert.equal(await page.getByText('Room message',{exact:true}).count(),0);
+    await page.getByRole('button',{name:'Room settings',exact:true}).click();
+    await page.locator('.assignment-name').filter({hasText:'@mira'}).click();
+    await page.getByText('Instructions',{exact:true}).click();
+    await checkAssignmentPanel(page);
+    await page.getByLabel('Room instructions for @mira').fill('Always include units.');
+    await page.getByLabel('Allow SCI proposals for review').check();
+    await page.getByRole('button',{name:'Save and start fresh'}).click();
+    await page.getByLabel('Room instructions for @mira').waitFor({state:'hidden'});
+    const changed=call('workspace',{}).agents.find(a=>a.id===agent);
+    assert.equal(changed.instructions,'Always include units.');
+    assert.equal(changed.proposals,true);
+    await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
+    await page.getByText('Personal REPL',{exact:true}).click();
+    await page.getByLabel('Interpreter',{exact:true}).selectOption(agent);
+    await page.getByText(/Changes @mira/).waitFor();
+    assert.equal(await page.getByText('One-off request',{exact:true}).count(),0);
+    const detached = view.chat.find(x=>x.text.startsWith('simmis:memory/')).text.trim();
+    assert.equal(call('ask-model',{agent,route:'rehearsal',text:'Check',citation:detached,
+      command:require('node:crypto').randomUUID()}).error,'denied');
+    const {generation}=mcp([['rooms',{}]],true)[0].directory.find(r=>r.id==='studio').memories.find(m=>m.id==='studio');
+    const {head}=call('files',{memory:'studio',generation});
+    const citation='simmis:memory/studio/'+generation+'/'+head+'/Experiments%2FCalculation.md';
+    await page.getByRole('button',{name:'Room context',exact:true}).click();
+    // Explicit pinned reads remain available to programmatic callers.
+    const request=call('ask-model',{agent,route:'rehearsal',citation,
+      text:'Compare these fictional hypotheses '+citation,command:require('node:crypto').randomUUID()});
+    assert.equal(request.error,undefined);
+    await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged. No prompt left/).first().waitFor();
+    await page.locator('.active-speaker').waitFor({state:'detached'});
+    assert.doesNotMatch(await page.locator('.message-composer').first().innerText(), /wallet closed|charged|budget left/);
+  }
+  if (!restored) {
+    await page.getByRole('button',{name:'Participants',exact:true}).click();
+    await page.locator('.context-jumps').getByRole('button',{name:'Activity'}).click();
+    const panel=page.locator('.room-activity-panel');
+    await panel.getByRole('button',{name:'Automations'}).click();
+    await panel.getByText("Recurring research",{exact:true}).waitFor();
+    await panel.getByText(/Ask a room agent/).waitFor();
+    await panel.getByText("Local Guide",{exact:true}).click();
+    await panel.getByText(/Responds to @guide/).waitFor();
+    await panel.getByRole('button',{name:'Waiting'}).click();
+    await panel.getByRole('button',{name:'Review history'}).waitFor();
+    await panel.getByRole('button',{name:'Runs',exact:true}).click();
+    const run=page.locator('.room-runs .run-entry').first();
+    await run.locator('summary').first().click();
+    await run.getByText(/wallet closed/).waitFor();
+    await run.getByRole('button',{name:'Inspect child Runs'}).click();
+    await run.getByText(/No visible child Runs/).waitFor();
+    await page.getByRole('button',{name:'Room context',exact:true}).click();
+  }
+  const {models} = call('workspace',{});
+  assert.equal(models.microdollars,10000000);
+  assert.equal(models.runs.length,1);
+  const receipt=call('model-run',{run:models.runs[0].run}).run;
+  assert.ok(receipt.source.path);
+  assert.equal(receipt.status,'completed');
+  assert.equal(receipt['settled?'],true);
+  assert.equal(receipt.charged,0);
+  assert.equal(receipt['execution-status'],'completed');
+  assert.equal(receipt.accounting.granted+receipt.accounting.drawn,receipt.accounting.returned+receipt.charged);
+  assert.equal(receipt.accounting.forfeited,0);
+  assert.equal(receipt.harness['model-steps'],1);
+  assert.ok(receipt.context.tools.includes('read_file'));
+  assert.equal(receipt.context['prompt-id'],receipt.harness['prompt-id']);
+  assert.equal(receipt['published?'],true);
+  await page.locator('a.nav-item').filter({hasText:'Timelines'}).click();
+  await page.getByLabel('History room').selectOption('studio');
+  const history = page.locator('.activity-view');
+  await page.getByLabel('Timeline source').selectOption('timeline');
+  const overview=history.locator('.memory-timeline');
+  await overview.getByText('Current main',{exact:true}).waitFor();
+  const current=await overview.locator('.timeline-cut').getAttribute('data-revision');
+  const slider=overview.getByLabel('Published revision');
+  await slider.press('Home');
+  await overview.getByText('Past revision',{exact:true}).waitFor();
+  assert.notEqual(await overview.locator('.timeline-cut').getAttribute('data-revision'),current);
+  await overview.getByRole('button',{name:'Reset selection'}).click();
+  await overview.getByText('Current main',{exact:true}).waitFor();
+  await page.getByLabel('Timeline source').selectOption('runs');
+  await history.locator('a[href*="message"]').filter({hasText:'Reply'}).first().waitFor();
+  assert.ok(await history.locator('code[title="'+receipt.run+'"]').count());
+  await history.getByRole('button',{name:'Graph'}).click();
+  await history.locator('.ancestry-dot.main').waitFor();
+  const head=call('file-history',{memory:'studio',generation:mcp([['rooms',{}]],true)[0].directory.find(r=>r.id==='studio').memories.find(m=>m.id==='studio').generation});
+  assert.equal(await history.locator('.ancestry-row').first().getAttribute('data-revision'),head.revision);
+  await history.locator('a[href*="revision"]').first().click();
+  await page.getByText('Historical revision',{exact:true}).first().waitFor();
+  assert.equal(await page.getByRole('button',{name:'New file',exact:true}).count(),0);
+  await page.goBack();
+  await history.getByRole('button',{name:'Timeline',exact:true}).click();
+  await page.getByLabel('Timeline source').selectOption('messages');
+  if (restored) {
+    await history.getByRole('button',{name:'Older',exact:true}).click();
+    await history.getByText(/entry 0\b/).first().waitFor();
+    await history.getByRole('button',{name:'Newer',exact:true}).click();
+    await history.getByText(/entry 53\b/).first().waitFor();
+  }
+  await history.locator('a[href*="message"]').first().click();
+  await page.locator('.message-row.anchored').waitFor();
+  assert.equal(call('workspace',{}).models.runs.length,models.runs.length);
+  console.log('Studio Run, passive History, pinned revisions and message navigation passed');
+}
+
+async function assistants(page, restored) {
+  const personal = reviewer => mcp([['rooms',{}]],reviewer)[0].directory.find(r=>r['personal?']);
+  const mine = personal(true), peer = personal(false);
+  assert.notEqual(mine.id,peer.id);
+  assert.notEqual(mine.native,peer.native);
+  for (const [reviewer,other] of [[true,peer],[false,mine]]) {
+    const [forbidden, notes] = mcp([['workspace',{room:other.id}],
+      ['files',{room:other.id,memory:other.native,generation:other.memories[0].generation}]],reviewer);
+    assert.equal(forbidden.error,'denied');
+    assert.equal(notes.error,'denied');
+  }
+  await page.getByRole('link',{name:'My assistants',exact:true}).click();
+  if (!restored) {
+    await page.getByRole('button',{name:'Room context',exact:true}).click();
+    assert.equal(await page.getByLabel('Room model',{exact:true}).isVisible(),false);
+    await page.getByRole('button',{name:'Room settings',exact:true}).click();
+    await page.getByText('Add an agent',{exact:true}).click();
+    await page.getByLabel('Agent name').fill('Ada');
+    await page.getByLabel('Agent handle').fill('ada');
+    await page.getByLabel('Agent persona').selectOption('reviewer');
+    await page.getByLabel('Response policy',{exact:true}).selectOption('mention');
+    await page.getByRole('button',{name:'Add agent',exact:true}).click();
+    await page.locator('.assignment-name').filter({hasText:'@ada'}).click();
+    await page.getByLabel('Response policy for @ada').waitFor();
+    await page.locator('.room-advanced > summary').click();
+    await page.getByLabel('Room model',{exact:true}).selectOption('rehearsal');
+    await page.waitForFunction(()=>document.querySelector('[aria-label="Room model"]')?.value==='rehearsal');
+    assert.equal(await page.getByLabel('Direct reply model for @var').inputValue(),'inherit');
+    await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
+    await page.getByRole('button',{name:'Room context',exact:true}).click();
+    const input=page.getByLabel('Team message');
+    await input.fill('Can you summarize the meeting?');
+    await page.getByRole('button',{name:'Send to Vár'}).waitFor();
+    await input.press('Enter');
+    await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
+    await page.locator('.active-speaker').waitFor({state:'detached'});
+    assert.doesNotMatch(await page.locator('.message-composer').first().innerText(), /wallet closed|charged|budget left/);
+    assert.equal(await page.getByRole('button',{name:/Rehearse with|Ask @var via/}).count(),0);
+    await input.fill('@va');
+    await input.press('Enter');
+    assert.equal(await input.inputValue(),'@var ');
+    await input.fill('@var review my meeting notes');
+    await page.getByRole('button',{name:'Send to Vár'}).waitFor();
+    await input.press('Enter');
+    await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).nth(1).waitFor();
+    await page.locator('.active-speaker').waitFor({state:'detached'});
+    assert.doesNotMatch(await page.locator('.message-composer').first().innerText(), /wallet closed|charged|budget left/);
+    await input.fill('Please @typo check');
+    await input.press('Enter');
+    await page.getByText(/Action refused · unknown-mention/).first().waitFor();
+    await input.fill('Please @ad');
+    await input.press('Enter');
+    assert.equal(await input.inputValue(),'Please @ada ');
+    await input.fill('Please @ada review the draft');
+    await input.press('Enter');
+  }
+  // An SCI assignment has no model Run. Its direct reply still belongs in the room.
+  await page.getByRole('log',{name:'Room messages'}).locator('[data-message]').getByText('Ada',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Open My assistants',exact:true}).waitFor();
+  const workspace = (r,admin) => mcp([['workspace',{room:r.id}]],admin)[0];
+  assert.equal(workspace(mine,true).chat.length,6);
+  assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').route,'rehearsal');
+  assert.equal(workspace(mine,true).models.microdollars,10000000);
+  const theirs = workspace(peer,false);
+  assert.equal(theirs.chat.length,0);
+  assert.equal(theirs.agents.filter(a=>a.handle==='@var').length,1);
+  assert.equal(theirs.agents.some(a=>a.handle==='@ada'),false);
+  if (!restored) {
+    const command = () => require('node:crypto').randomUUID();
+    const change = {agent:theirs.agents.find(a=>a.handle==='@var').id,basis:theirs['agent-version'],policy:'manual'};
+    const [denied,changed] = mcp([['set-agent',{...change,room:'team',command:command()}],
+                                 ['set-agent',{...change,room:peer.id,command:command()}]]);
+    assert.equal(denied.error,'denied');
+    assert.ok(changed.receipt);
+  }
+  assert.equal(workspace(peer,false).agents.find(a=>a.handle==='@var').policy,'manual');
+  assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').policy,'contextual');
+  console.log('Per-user assistants, mention completion and selective local reply passed');
+}
+
+async function team(context, page, button, restored) {
+  const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
+  const checklist = 'Confirm the callback time before assessment.';
+  const privateNote = 'Private hypothesis 17';
+  await nav(page, 'Research studio');
+  if (!restored) {
+    await page.getByLabel('Team message').fill(privateNote);
+    await button('Post message').click();
+    await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
+    await button('Open Research studio').click();
+    await tabAction(page, 'Research studio · Memory', 'Duplicate');
+    const drafts = page.getByLabel('Checklist revision');
+    await page.locator('section.column[aria-label="Research studio · Memory · 2"]').waitFor();
+    await drafts.nth(1).waitFor();
+    await drafts.first().fill('First draft');
+    await drafts.last().fill('Second draft');
+    assert.deepEqual(await drafts.evaluateAll(fields => fields.map(f => f.value)), ['First draft', 'Second draft']);
+    await drafts.first().evaluate(f => {f.setSelectionRange(1, 4); window.movingEditor = f;});
+    await button('Swap columns').click();
+    await page.locator('section.column:first-child[aria-label="Research studio · Memory · 2"]').waitFor();
+    assert.equal(await drafts.first().inputValue(),'Second draft');
+    assert.equal(await drafts.last().inputValue(),'First draft');
+    assert.deepEqual(await drafts.last().evaluate(f => [f === window.movingEditor, f.selectionStart, f.selectionEnd]),
+                     [true, 1, 4]);
+    const tabs = page.locator('.tab-bar .tab.active');
+    await tabs.first().locator('.tab-title').dragTo(tabs.last());
+    await page.locator('section.column').nth(1).waitFor({state:'detached'});
+    // The drop selected the copy. Keep the original visible on the left
+    // when splitting the copy out of a stack containing other tabs.
+    await page.locator('.tab-bar').getByRole('button',{name:'Research studio · Memory',exact:true}).click();
+    await tabAction(page, 'Research studio · Memory · 2', 'Split right');
+    await drafts.nth(1).waitFor();
+    assert.equal(await drafts.last().inputValue(),'Second draft');
+    await page.locator('section.column:first-child[aria-label="Research studio · Memory"]').waitFor();
+    assert.equal(await drafts.first().inputValue(),'First draft');
+    await page.getByText('Document context', {exact:true}).first().click();
+    await button('Open conversation').waitFor();
+    await page.getByRole('button',{name:'Document context',exact:true}).last().click();
+    assert.equal(await page.locator('.context-body').count(),2);
+    const heights = page.getByRole('separator',{name:'Context height'});
+    await heights.first().press('ArrowUp');
+    await page.locator('.context-divider[aria-valuenow="41"]').waitFor();
+    assert.equal(await heights.last().getAttribute('aria-valuenow'),'36');
+    await page.setViewportSize({width:390,height:800});
+    await button('Menu').click();
+    await page.getByRole('link',{name:'Intake',exact:true}).waitFor();
+    await button('Close menu').press('Escape');
+    await button('Menu').waitFor();
+    assert.ok(await page.locator('.column .team-view').evaluateAll(nodes =>
+      nodes.length===2 && nodes.every(n=>n.clientHeight>220)));
+    await page.getByRole('button',{name:'Document context',exact:true}).first().press('Escape');
+    await page.locator('.context-body').nth(1).waitFor({state:'detached'});
+    await page.setViewportSize({width:1420,height:980});
+    await button('Join columns').click();
+  } else {
+    await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
+  }
+  const [studio] = mcp([['workspace',{room:'studio'}]],true);
+  assert.equal(studio.chat.length,restored ? 7 : 1);
+  if (restored) {
+    const [,citation,question,answer,reply] = studio.chat;
+    assert.equal(reply.text,'Implicit thread reply');
+    assert.equal(reply.reply,question.id);
+    assert.equal(reply.thread,question.id);
+    assert.match(citation.text,/^simmis:memory\//);
+    assert.equal(question.text,'@guide research callback delays');
+    assert.equal(answer.reply,question.id);
+    assert.equal(answer.author,'Guide · local');
+  }
+  assert.equal(studio.chat[0].text,privateNote);
+  const [roster, refused, teamView] = mcp([['rooms',{}],['workspace',{room:'studio'}],['workspace',{}]]);
+  assert.deepEqual(roster.rooms,['team',roster.directory.find(r=>r['personal?']).id]);
+  assert.equal(refused.error,'denied');
+  assert.ok(!JSON.stringify(teamView).includes(privateNote));
+  console.log('Private studio, independent drafts and scoped MCP access passed');
+  await nav(page, 'Team room');
+  if (!restored) {
+    const colleague = fs.readFileSync(home + '/simmis/team-desktop/colleague.edn', 'utf8');
+    const peer = await context.newPage();
+    await peer.goto(origin + '/?workspace=room');
+    await peer.locator('#login-email').fill('colleague@example.invalid');
+    await peer.locator('#login-password').fill(colleague.match(/:password "([^"]+)"/)[1]);
+    await peer.getByText('Sign in', {exact:true}).click();
+    await peer.getByLabel('Team message').waitFor();
+    assert.equal(await peer.getByRole('link',{name:'Research studio'}).count(), 0);
+    await peer.getByRole('button',{name:'Settings',exact:true}).click();
+    await peer.getByLabel('Appearance').waitFor();
+    assert.equal(await peer.locator('.settings-rename').count(),0);
+    assert.equal(await peer.getByText('Template for new rooms').count(),0);
+    assert.equal(await peer.getByRole('button',{name:/^(Organization|System) settings$/}).count(),0);
+    await nav(peer,'Team room');
+    await peer.getByLabel('Team message').waitFor();
+    assert.equal(await peer.getByRole('button',{name:'Room settings',exact:true}).count(),0);
+    await peer.getByRole('button',{name:'Close Settings',exact:true}).click();
+    await peer.getByRole("button",{name:"Close Intake",exact:true}).click();
+    await peer.getByRole("button",{name:"Close Intake",exact:true}).waitFor({state:"detached"});
+    // Restore an unauthorized deep link over a saved team tab. Reconciliation
+    // must retire the old subscription and resume the surviving room.
+    await peer.goto(origin + '/?workspace=room.studio');
+    await peer.reload();
+    await peer.getByLabel('Team message').waitFor();
+    assert.equal(await peer.getByText(privateNote,{exact:true}).count(), 0);
+    await peer.route('**/command', async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort();
+    }, {times:1});
+    await peer.getByLabel('Team message').fill('Can we confirm callback times?');
+    await peer.getByText('Post message', {exact:true}).click();
+    await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
+    await peer.getByText('Retry post', {exact:true}).waitFor();
+    await peer.getByRole('button', {name:'Sign out',exact:true}).click();
+    await peer.locator('#login-email').fill('colleague@example.invalid');
+    await peer.locator('#login-password').fill(colleague.match(/:password "([^"]+)"/)[1]);
+    await peer.getByText('Sign in', {exact:true}).click();
+    await peer.getByText('Check interrupted command', {exact:true}).click();
+    await peer.getByText('The interrupted command was recorded.').waitFor();
+    await nav(peer, 'Team room · Memory');
+    await peer.getByLabel('Checklist revision').fill(checklist);
+    await peer.getByText('Propose revision', {exact:true}).click();
+    await nav(page, 'Team room · Memory');
+    // The colleague can see the commit even when the reviewer loses its reply.
+    await page.route('**/command', async route => {
+      assert.match(route.request().postData(), /:resolve/);
+      const committed = await route.fetch();
+      assert.equal(committed.status(), 200);
+      await route.abort();
+    }, {times:1});
+    await button('Approve proposal').click();
+    await peer.locator('.team-note').filter({hasText:checklist}).first().waitFor();
+    const beforeRetry = mcp([['workspace', {}]])[0];
+    assert.equal(beforeRetry.page, checklist);
+    const retryApproval = button('Retry resolve');
+    await retryApproval.click();
+    await retryApproval.waitFor({state:'detached'});
+    assert.equal(mcp([['workspace', {}]])[0].basis, beforeRetry.basis);
+    assert.equal(await peer.getByText('Approve proposal', {exact:true}).count(), 0);
+    await peer.getByRole('button',{name:'Pin Team room · Memory',exact:true}).click();
+    await nav(page, 'Team room');
+    assert.equal(await button('Withdraw colleague access').count(),0);
+    await button('Room settings').click();
+    assert.equal(await page.locator('.room-settings .btn-primary').count(),0);
+    await page.getByText('Attach Memory',{exact:true}).click();
+    await page.getByLabel('Find a Memory',{exact:true}).fill('studio');
+    await button('Attach Research studio').click();
+    const sharedLink=peer.getByRole('link',{name:'Research studio · Team room',exact:true});
+    await sharedLink.click();
+    await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).waitFor();
+    assert.equal(await peer.getByRole('button',{name:'New file',exact:true}).count(),0);
+    const access=page.getByLabel('Access to Research studio',{exact:true});
+    assert.equal(await access.inputValue(),'read');
+    const [grant]=mcp([['rooms',{}]]);
+    assert.ok(!grant.rooms.includes('studio'));
+    const old=grant.directory.find(r=>r.id==='team').memories.find(m=>m.id==='studio');
+    page.once('dialog',dialog=>dialog.accept());
+    await access.selectOption('propose');
+    await peer.getByRole('button',{name:'Close Research studio · Team room',exact:true}).waitFor({state:'detached'});
+    await sharedLink.click();
+    await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
+    await peer.getByLabel('Document actions').click();
+    await peer.getByRole('button',{name:'Propose edit'}).click();
+    const editor=peer.locator('.source-editor .cm-content');
+    await editor.click();
+    await editor.press('Control+End');
+    await peer.keyboard.insertText('\nA peer suggestion for review.');
+    await peer.getByRole('button',{name:'Submit for review'}).click();
+    await peer.getByText(/Submitted for review/).waitFor();
+    await nav(page,'Proposals');
+    await page.locator('.proposal-link').filter({hasText:'AGENTS.md'}).click();
+    await page.locator('.review-versions').getByText(/A peer suggestion/).waitFor();
+    const reviewPane = page.locator('.pane-frame').filter({has:page.locator('.workspace-comparison')});
+    assert.equal(await reviewPane.locator('.message-composer,.conversation,.pane-context').count(),0);
+    await page.locator('.nav-item.active').getByText('Proposals',{exact:true}).waitFor();
+    await reviewPane.locator('.review-ancestry').waitFor({state:'hidden'});
+    const versions=reviewPane.locator('.review-versions');
+    await versions.locator('.patch-add').getByText(/A peer suggestion/).waitFor();
+    for (const mode of ['Split','Blocks','Three-way','Source','Unified']) {
+      await versions.getByRole('button',{name:mode,exact:true}).click();
+      await versions.getByRole('button',{name:mode,pressed:true}).waitFor();
+      await versions.getByText(/A peer suggestion/).first().waitFor();
+      assert.doesNotMatch(await versions.innerText(), /:tag :div|:addr :el-/);
+      if (mode==='Split' || mode==='Unified')
+        await versions.locator('.patch-add code').filter({hasText:/A peer suggestion/}).waitFor();
+    }
+    await reviewPane.getByText('Source and revisions').click();
+    await reviewPane.locator('.review-ancestry').waitFor();
+    await button('Reject').click();
+    await page.locator('.workspace-comparison').getByText('Rejected',{exact:true}).waitFor();
+    await page.locator('.workspace-comparison').getByText('View ancestry',{exact:true}).click();
+    const branch = page.locator('.ancestry-fork').filter({hasText:'AGENTS.md'});
+    await branch.getByText('Rejected',{exact:true}).waitFor();
+    assert.equal(await branch.getByText(/^Published /).count(),0);
+    await branch.getByRole('link',{name:/AGENTS.md/}).click();
+    await page.locator('.workspace-comparison').getByText('Rejected',{exact:true}).waitFor();
+    await reviewPane.getByRole('button',{name:'Back to proposals'}).click();
+    await page.locator('.review-queue').waitFor();
+    await nav(page,'Team room');
+    await button('Room settings').click();
+    page.once('dialog',dialog=>dialog.accept());
+    await access.selectOption('write');
+    await peer.getByRole('button',{name:'Close Research studio · Team room',exact:true}).waitFor({state:'detached'});
+    await sharedLink.click();
+    await peer.getByRole('button',{name:'New file',exact:true}).waitFor();
+    assert.equal(mcp([['files',{room:'team',memory:'studio',generation:old.generation}]])[0].error,'stale');
+    page.once('dialog',dialog=>dialog.accept());
+    await button('Detach Research studio').click();
+    await sharedLink.waitFor({state:'detached'});
+    await peer.getByRole('button',{name:'New file',exact:true}).waitFor({state:'detached'});
+    console.log('Shared room attachment, changed generation, peer editing and withdrawal passed');
+    const change = async label => {
+      page.once('dialog', dialog=>dialog.accept());
+      await button(label+' · Team colleague').click();
+    };
+    // Hold an already decoded response. Switching subscriptions aborts the
+    // network request, but a late completion must also be ignored after regrant.
+    await nav(peer, 'My assistants');
+    await peer.getByLabel('Team message').waitFor();
+    await peer.evaluate(checklist => {
+      const read = Response.prototype.text;
+      Response.prototype.text = async function() {
+        const body = await read.call(this);
+        if (this.url.endsWith('/observe') && body.includes(checklist)) {
+          Response.prototype.text = read;
+          await new Promise(resolve => { window.releaseOldListing = resolve; });
+        }
+        return body;
+      };
+    }, checklist);
+    await nav(peer, 'Team room · Memory');
+    await peer.waitForFunction(() => typeof window.releaseOldListing === 'function');
+    await nav(peer, 'My assistants');
+    await peer.getByLabel('Team message').waitFor();
+    await change('Remove direct access');
+    await peer.getByRole('link',{name:'Team room',exact:true}).waitFor({state:'detached'});
+    await nav(peer,'My assistants');
+    await peer.getByLabel('Team message').waitFor();
+    assert.equal(await peer.getByRole('button',{name:'Unpin Team room · Memory'}).count(),0);
+    await peer.getByLabel('Team message').fill('Private draft retained');
+    await change('Grant direct access');
+    await peer.getByRole('link',{name:'Team room',exact:true}).waitFor();
+    await peer.evaluate(async () => {
+      window.releaseOldListing();
+      delete window.releaseOldListing;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await peer.getByRole('button',{name:'Unpin Team room · Memory'}).count(),0);
+    assert.equal(await peer.getByText(checklist,{exact:true}).count(),0);
+    assert.equal(await peer.getByLabel('Team message').inputValue(),'Private draft retained');
+    await button('System settings').click();
+    await page.getByText('Template for new rooms').waitFor();
+    page.once('dialog', dialog=>dialog.accept());
+    await button('Pause grants').click();
+    await button('Resume grants').waitFor();
+    await button('Organization settings').click();
+    assert.ok(await button('Add to Shared team · Team colleague').isDisabled());
+    await button('System settings').click();
+    page.once('dialog', dialog=>dialog.accept());
+    await button('Resume grants').click();
+    await button('Pause grants').waitFor();
+    await button('Organization settings').click();
+    await change('Suspend account');
+    await peer.locator('#login-email').waitFor();
+    await change('Restore account');
+    await button('Suspend account · Team colleague').waitFor();
+    await button('Close Organization').click();
+    await button('Close System').click();
+    await peer.close();
+    console.log('Colleague chat, Memory proposal, approval and pinned withdrawal passed');
+    await nav(page, 'Campaigns');
+    assert.equal(mcp([['scorecard',{room:'studio'}]],true)[0].report,null);
+    await button('Run comparison').click();
+    await page.getByText(/^Scorecard /).waitFor({timeout:60000});
+    await page.locator('summary').filter({hasText:'screened /'}).first().click();
+    await page.getByText(/^Child Run /).first().waitFor();
+    await page.locator('summary').filter({hasText:'Review tested worker'}).click();
+    await button('Install for simulations').click();
+    await page.getByRole('button',{name:/Installed simulation/}).waitFor();
+    await page.locator('summary').filter({hasText:'Test a variation'}).click();
+    await page.getByLabel('Screening worker source').fill('(defn main [_] false)');
+    const [installed] = mcp([['scorecard',{room:'studio'}]],true);
+    assert.equal(installed.installed,installed.report.id);
+    assert.equal(installed.review.decision,'approved');
+    assert.ok(installed.report.ranking.population.screened>0);
+    await page.getByText('Sampled policies · '+installed.report.ranking.population.screened+' of 32 screened',{exact:true}).waitFor();
+    await button('Fork and test').click();
+    await page.getByText('Screening checks failed.',{exact:true}).waitFor({state:'attached',timeout:60000});
+    const [fork] = mcp([['scorecard',{room:'studio'}]],true);
+    assert.equal(fork.report.policy.parent,installed.installed);
+    assert.equal(fork.report.policy.source,'(defn main [_] false)');
+    if (!(await button('Reject worker').isVisible()))
+      await page.locator('summary').filter({hasText:'Review tested worker'}).click();
+    await button('Reject worker').click();
+    await page.locator('summary').filter({hasText:'Review tested worker · rejected'}).waitFor();
+    await button('Save €2,500').click();
+    await nav(page, 'Research');
+    await button('Reject proposal').click();
+    await page.getByText('rejected by Team reviewer').waitFor();
+    await button('Branch comparison').click();
+    await button('Save €3,750').click();
+    await nav(page, 'Research');
+  } else {
+    await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
+    await nav(page, 'Team room · Memory');
+    await page.getByText(checklist, {exact:true}).first().waitFor();
+    await nav(page, 'Research');
+  }
+  const [{report}] = mcp([['scorecard',{room:'studio'}]],true);
+  assert.equal(report.attempts.length,6);
+  assert.ok(report.attempts.some(a=>!a.passed));
+  assert.equal(report.attempts.flatMap(a=>a.steps).filter(s=>s.id).length,3);
+  await page.getByText('Branched from', {exact:false}).waitFor();
+  const [snapshot] = mcp([['workspace', {}]]);
+  assert.equal(snapshot.page, checklist);
+  assert.equal(snapshot.experiments.length, 2);
+  assert.equal(snapshot.experiments[0].parent, snapshot.experiments[1].command);
+  assert.equal(snapshot.experiments[1].review.decision, 'rejected');
+  const [saved] = mcp([['experiment-history', {}]]);
+  assert.equal(saved.rows[0]['parent-position'], saved.rows[1].position);
+  assert.equal(saved.rows[1].decision, 'rejected');
+  await page.locator('a.nav-item').filter({hasText:'Simulations'}).click();
+  await page.getByLabel('Experiment', {exact:true}).selectOption('experiments/team');
+  await page.locator('.scenario-row').filter({hasText:'From #'+saved.rows[1].position}).waitFor();
+  await page.locator('.scenario-row').filter({hasText:'rejected at #'}).waitFor();
+  await page.getByLabel('Experiment', {exact:true}).selectOption('experiments/studio');
+  await page.getByLabel('Final particle').selectOption({label:'32'});
+  await page.locator('.trace-stages > div').last().getByText('Particle 32',{exact:true}).waitFor();
+  assert.ok(await page.locator('.particle-trace svg path').first().getAttribute('d'));
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(await page.evaluate(() => ['IBM Plex Sans', 'Space Grotesk'].every(name =>
+    Array.from(document.fonts).some(face => face.family.includes(name) && face.status === 'loaded'))), true);
+  await page.getByText('Test results and nested Runs',{exact:true}).click();
+  await page.getByText('Scorecard '+report.id,{exact:true}).waitFor();
+  await button('View parent comparison').click();
+  await page.getByText('Currently installed in simulation',{exact:false}).waitFor();
+  const [unchanged] = mcp([['scorecard',{room:'studio'}]],true);
+  assert.equal(unchanged.report.id, report.id);
+  assert.equal(unchanged.installed, report.policy.parent);
+  await nav(page, 'Research');
+  if (restored) {
+    await nav(page, 'Proposals');
+    await page.getByRole('heading',{name:'Pending review',exact:true}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('workspace'),'proposals');
+    await nav(page, 'Inbox');
+    await button('Assess email').click();
+    await button('Open enquiry').waitFor();
+    const [duplicate, after] = mcp([['import', {}], ['workspace', {}]], true);
+    assert.equal(duplicate.cases.filter(c => c.case === after.mail.case).length, 1);
+    assert.equal(Number(after.units), Number(snapshot.units) - 1);
+    await button('Open enquiry').click();
+    await page.getByRole('button', {name:'Approve for follow-up',exact:true}).waitFor();
+  }
+  console.log('Campaign evidence, branching and MCP state agree');
+}
+
+(async () => {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
+  const context = await browser.newContext({viewport: {width: 1420, height: 980}});
+  // This suite exercises both optional business examples across reloads.
+  await context.addInitScript(()=>{
+    const url=new URL(location.href);
+    if (url.protocol==='http:') {
+      url.searchParams.set('examples','1');
+      history.replaceState(null,'',url);
+    }
+  });
+  const errors = [];
+  context.on('page', p => {
+    p.on('pageerror', e => errors.push(e.message));
+    // Spindel catches rendering errors before they can reach pageerror.
+    p.on('console', m => {
+      if (m.text().includes(':render/error')) {
+        errors.push('Spindel render error');
+        console.error(m.text().slice(0, 240));
+      }
+    });
+  });
+  context.setDefaultTimeout(20000);
+  await context.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort());
+  const page = await context.newPage();
+  const button = name => page.getByRole('button', {name, exact: true}).first();
+  const status = name => page.locator('.intake-assessment').getByText(name, {exact: true}).waitFor();
+  let disconnected = true;
+  async function open(p) {
+    await p.goto(origin + '/?workspace=intake');
+    assert.equal(await p.locator('meta[name=dev-reviewer]').count(),0);
+    const actor = config.match(/:actor "([^"]+)"/)[1];
+    const status = await p.evaluate(async id => (await fetch('/login', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({'dev-reviewer':id})
+    })).status,actor);
+    assert.equal(status,401);
+    await p.locator('#login-email').fill('intake@example.invalid');
+    await p.locator('#login-password').fill(config.match(/:password "([^"]+)"/)[1]);
+    await p.locator('#login-password').press('Enter');
+    if (disconnected) {
+      await p.getByText('Offline', {exact: true}).waitFor();
+      disconnected = false;
+    }
+    await p.locator('.intake-editor').waitFor();
+  }
+  try {
+    await page.route('**/observe', route => disconnected ? route.abort() : route.continue());
+    await open(page);
+    await page.getByText('Online', {exact: true}).waitFor();
+    console.log('Initial subscription recovered after a disconnect');
+    if (process.argv.includes('--composer')) {
+      await composerTest(page);
+      await listeningTest(page);
+      await wikiActivity(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes('--wiki')) {
+      await attachedRooms(page);
+      await contactReview(page);
+      await navigationTyping(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (!process.argv.includes('--restore')) {
+      const peer = await context.newPage();
+      await open(peer);
+      const count = await peer.locator('.intake-row').count();
+      await button('New enquiry').click();
+      await page.getByLabel('Name', {exact: true}).fill('Morgan Example');
+      await page.getByLabel('Reason for consultation').fill('Consultation about a Canadian work permit.');
+      await button('Check enquiry').click();
+      await status('Needs details');
+      await peer.locator('.intake-row').nth(count).waitFor();
+      console.log('Second signed-in desktop observed the submission without a refresh');
+      await peer.locator('.intake-row').first().click();
+      await peer.getByLabel('Name', {exact: true}).fill('Unsubmitted draft');
+      await page.getByLabel('Email or phone').fill('morgan@example.invalid');
+      await button('Check changes').click();
+      await status('Ready for review');
+      await peer.getByText('Use latest revision', {exact: true}).waitFor();
+      assert.equal(await peer.getByLabel('Name', {exact: true}).inputValue(), 'Unsubmitted draft');
+      await peer.close();
+      console.log('A newer revision preserved the other editor’s draft');
+      const commands = [];
+      await page.route('**/command', async route => {
+        commands.push(route.request().postData());
+        if (commands.length > 1) return route.continue();
+        const committed = await route.fetch();
+        assert.equal(committed.status(), 200);
+        await route.abort();
+      });
+      await button('Approve for follow-up').click();
+      await button('Retry submission').waitFor();
+      const args = Object.fromEntries([...commands[0].matchAll(/:(case|revision|command) "([^"]+)"/g)].map(m => [m[1], m[2]]));
+      const [retry, conflict] = mcp([['decide', {...args, decision:'approved'}],
+                                     ['decide', {...args, decision:'rejected'}]], true);
+      assert.equal(retry.receipt.command, args.command);
+      assert.equal(retry.receipt.decision, 'approved');
+      assert.ok(['invalid', 'conflict'].includes(conflict.error));
+      await page.reload();
+      await button('Retry submission').click();
+      await status('Approved for follow-up');
+      assert.equal(commands.length, 2);
+      assert.equal(commands[0] === commands[1], true, 'The retry changed command identity');
+      console.log('An interrupted approval reused the original command after reload');
+    }
+    await status('Approved for follow-up');
+    await page.locator('.intake-history summary').click();
+    assert.equal(await page.locator('.intake-history li').count(), 5);
+    if (!await button('Join columns').count()) {
+      await page.getByRole('link',{name:'Timelines',exact:true}).click();
+      await page.getByRole('link',{name:'Intake',exact:true}).click();
+      await button('Split columns').click();
+    }
+    const divider = page.getByRole('separator', {name:'Left column width'});
+    await divider.press('ArrowRight');
+    await page.locator('.shell-divider[aria-valuenow="55"]').waitFor();
+    await page.locator('.shell-theme').click();
+    await page.locator('html[data-theme="light"]').waitFor();
+    if (await button('Pin Timelines').count()) await button('Pin Timelines').click();
+    await page.reload();
+    await button('Unpin Timelines').waitFor();
+    await page.locator('.shell-divider[aria-valuenow="55"]').waitFor();
+    await page.locator('html[data-theme="light"]').waitFor();
+    const widths = await page.locator('.room-desktop .column').evaluateAll(
+      cols => cols.map(col => col.getBoundingClientRect().width));
+    assert.ok(widths.length === 2 && widths[0] > widths[1] && widths[1] > 200, 'Split column sizes');
+
+    await button('Join columns').click();
+    await page.locator('a.nav-item').filter({hasText:'Timelines'}).click();
+    await page.getByLabel('History room').selectOption('team');
+    await page.getByLabel('Timeline source').selectOption('intake');
+    await page.getByRole('heading', {name:'Enquiry history'}).waitFor();
+    await page.goBack();
+    await status('Approved for follow-up');
+    await team(context, page, button, process.argv.includes('--restore'));
+    await sharedMemory(page, process.argv.includes('--restore'));
+    await collaboration(page, process.argv.includes('--restore'));
+    await notebook(page, process.argv.includes('--restore'), open);
+    if (process.argv.includes('--restore')) await transcript(page);
+    else {
+      const studio={room:'studio',memory:'studio',generation:2};
+      await blocks(page,studio);
+      await backToNote(page,studio);
+    }
+    await studioRun(page,process.argv.includes('--restore'));
+    await assistants(page,process.argv.includes('--restore'));
+    if (process.argv.includes('--restore')) await assignmentDraft(page);
+    await button('Sign out').click();
+    await page.locator('#login-email').waitFor();
+    assert.equal(await page.locator('.intake-editor').count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('History, layout restoration, back navigation and sign-out passed');
+  } finally {
+    await browser.close();
+  }
+})().catch(e => {console.error(e.message.slice(0, 650), e.stack?.match(/browser[.]cjs:\d+:\d+/)?.[0]); process.exitCode = 1;});

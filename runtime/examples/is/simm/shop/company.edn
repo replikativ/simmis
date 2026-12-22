@@ -1,0 +1,18 @@
+{:name "Juniper House"
+ :brief "We sell kitchenware online from a small warehouse in Victoria, BC. Orders go out in arrival order. One parcel per order. No cancellations or stockouts in this period. Our Monday meeting must decide where to spend the next four weeks of discretionary budget. We can book packing shifts or a newsletter feature. Avoid promising delivery dates we cannot meet."
+ :options "One extra shift adds up to 105 dispatch slots for C$210. At most two extra shifts each week. A newsletter placement costs C$450 a week. Marketing estimates 100 extra orders per week from it, with no controlled trial. Both estimates are assumptions."
+ :columns [:week :orders :slots :shipped :waiting :returns]
+ :history [["Oct 05" 485 620 485 0 14]
+           ["Oct 12" 504 620 504 0 12]
+           ["Oct 19" 535 620 535 0 15]
+           ["Oct 26" 602 620 602 0 13]
+           ["Nov 02" 655 570 570 85 15]
+           ["Nov 09" 706 542 542 249 13]
+           ["Nov 16" 728 515 515 462 14]
+           ["Nov 23" 744 525 525 681 16]]
+ :quiet [["Nov 02" 430 620 430 0 15]
+         ["Nov 09" 388 620 388 0 13]
+         ["Nov 16" 354 620 354 0 14]
+         ["Nov 23" 315 620 315 0 16]]
+ :planning {:orders [500 700 800] :slots 525 :per-shift 105 :shift-cost 210
+            :newsletter-orders 100 :newsletter-cost 450 :weeks 4}}

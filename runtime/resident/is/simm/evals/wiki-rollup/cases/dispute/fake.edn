@@ -1,0 +1,1 @@
+{:turns [{:tool-calls [{:name "write_file" :input {:path "/out/summary.md" :content "1 | C-41 copy of June 2022, request letter.\n2 | C-41 reported June 2022, request letter.\n2 | C-41 reported March 2022, request letter.\n4 | C-41 disputed March 2022 or June 2022, request letter."}}]} {:text "Ready."}]}

@@ -1,0 +1,169 @@
+# Working with room agents
+
+The people icon opens **Room context** for all participants and agents.
+The document icon opens the room’s default Memory. Its tooltip follows
+the selected attachment. Neither shortcut starts a Run.
+
+In **Room settings → Room model**, choose one default for the room. External
+models require confirmation when enabled. New direct requests can send
+messages, instructions and authorized Memory content to that provider.
+Providers can receive query results from the whole room, including older
+messages and internal Run traces. Local rehearsal is scripted.
+
+In **My assistants**, type “Are you there?” if Vár is the sole active
+contextual assistant. In a group, start with `@mira compare A and B` or
+`/ask @mira compare A and B`. The composer names the recipient before Enter.
+**Post only** skips immediate dispatch. For a proposal thread check whether
+the composer says **Request changes**. Room agents can still query those
+posts. A single opted-in contextual agent can also receive otherwise
+unaddressed questions. The room header shows active work and Stop. Open
+Activity → Runs for charges, tools and settlement.
+
+Each contextual assignment inherits the room model unless the owner picks an
+override or **Off**. Switching the room default starts new inherited
+conversations. Overrides keep their own conversations, including when the
+room default is off. Pausing preserves the override or opt-out, and resuming
+starts a fresh conversation. The assignment's live workspace is separate
+from this chat history. Explicit model requests with a chosen route, handoff
+or pinned file read are available through Clojure and MCP. A chat citation
+alone does not request a pinned read.
+
+## Enable a provider
+
+The optional external route is enabled at server launch with
+`SIMMIS_STUDIO_LUNA=1 ./scripts/desktop.sh --built`. Use an authorized
+Dvergr native Codex subscription on the server and fictional data only.
+Prefer signed-in sessions. Enabling development auto-login alongside Luna
+lets any local client use the reviewer’s grant. Direct mentions use the saved selection.
+Set `SIMMIS_MODELS` to a comma-separated allowlist of exact Dvergr model IDs
+to offer additional routes. The host must have the providers configured.
+To verify a route, inspect provider calls and returned funds on
+a completed Run. A model name alone doesn't confirm access. The provider
+can receive workspace contents read by the agent. This includes attached
+Memory names, file contents and results of room queries.
+
+Use `simmis_ask-model` with room, agent, route, text and a new command UUID, then `simmis_model-run` with
+`room` and `run`. To cancel send `simmis_stop-model` with the same room and
+Run UUID and a fresh command UUID. `simmis_workspace` returns enabled routes,
+the room budget in microdollars and up to twelve recent Runs under `models`. Each
+published request and answer also points back to its Run.
+
+The demo funds the reviewer's personal room and Studio once per profile
+with USD 10 each. The host controls funding. A Run can end before its
+wallet settles. Inspect its receipt before deciding to retry.
+
+## Rehearse a request
+
+Use the [embedded operations API](mcp.md#collaboration-operations) in a
+trusted host. This example selects a scripted route. The first status may
+still be pending. Keep the command and Run IDs when building a client.
+
+```clojure
+(let [call (partial ops/invoke! host actor)
+      studio {:room "studio"}
+      view (call :workspace studio)
+      mira (first (filter #(and (:active %) (= "@mira" (:handle %))) (:agents view)))
+      request (assoc studio :agent (:id mira) :command (str (random-uuid))
+                     :route "rehearsal" :text "Compare two fictional cohorts.")
+      preview (call :model-context (dissoc request :command))
+      ack (if-let [digest (get-in preview [:context :digest])]
+            (call :ask-model (assoc request :context-digest digest))
+            preview)
+      id (get-in ack [:receipt :run])]
+  (if id (call :model-run (assoc studio :run id)) ack))
+```
+
+Use `simmis_model-context` with the request fields except `command` for
+a read-only preview. It checks authorization and assembles the same input
+as dispatch. It returns the assignment, model, previous Run IDs, selected
+file proof and a `context` map with estimated input, capacity, output
+reserve, tools, prior source count and digest. It does not return the prompt
+or quoted text, reserve funds, send data to a provider or create a Run.
+Supply the optional `context-digest` on `simmis_ask-model` to refuse a
+changed selection before admission. The digest never grants authority.
+Dispatch checks the journaled plan again before calling the model. Inspect
+the estimate in **Room context → Activity → Runs** or via `simmis_model-run`.
+
+## Agent workspace
+
+An assignment has its own SCI session and workspace. A successful Run
+can leave files there for the next Run. Changes under `/memories/<id>`
+require a propose grant and remain private until submitted for
+[review](proposals.md). Ask the agent to submit its work and check
+**Proposals**. A reply describing a file doesn't publish it.
+
+## Query snapshots from the agent REPL
+
+In `clojure_eval` open each authorized Memory by its catalog ID. The
+`:db` value is an immutable published snapshot. It excludes unpublished
+workspace edits. Acquire a fresh value inside a later event handler to
+observe changes. Inspect `(d/schema db)` and the returned `:fields` and
+`:types` maps. Use one snapshot throughout a query. Each source has its
+own commit and no join implies a shared transaction.
+
+```clojure
+(require '[simmis.memory :as mem] '[datahike.api :as d]
+         '[is.simm.memory-query :as wiki])
+(defn customer-names [id]
+  (let [{:keys [db fields types]} (mem/open id)]
+    ;; For a Memory with the CRM schema installed.
+    (d/q '[:find ?name :in $ % ?fields ?type
+           :where [?p :simmis.row/type ?type]
+                  (property ?p ?fields :party/name ?name)]
+         db wiki/rules fields (:customer types))))
+
+(customer-names "team")
+```
+
+`(chat/db)` opens a snapshot of the room. The `post` rule selects
+conversation posts. Raw message queries can also return internal prompts
+and tool results, even after a Memory is detached. Run-scoped handles
+expire when the Run ends.
+
+For example, join team posts to published evidence records by message UUID
+when the evidence vocabulary is installed.
+
+```clojure
+(require '[datahike.api :as d] '[simmis.memory :as mem]
+         '[is.simm.room-query :as chat] '[is.simm.memory-query :as wiki])
+(let [room (chat/db)
+      {:keys [db fields]} (mem/open "team")]
+  (d/q '[:find ?text ?rev :in $ $room % ?fields
+         :where ($room post ?m)
+                [$room ?m :message/id ?id]
+                [$room ?m :message/content ?text]
+                [(str "simmis:message/team/" ?id) ?link]
+                (property ?e ?fields :evidence/locator ?link)
+                (property ?e ?fields :evidence/revision ?rev)]
+       db room (into wiki/rules chat/rules) fields))
+```
+
+Check the cited revision before relying on the quoted text.
+
+### Joining full-text candidates to published data
+
+Use the same database value for both operations. Scriptum ranks file entities,
+then Datahike joins those candidates to the page graph by path. Keep the
+score if you need ranking after the join.
+
+```clojure
+(require '[dvergr.search.secondary :as ft]
+         '[is.simm.memory-query :as wiki])
+
+(defn matching-pages [id text]
+  (let [db (:db (mem/open id))
+        hits (ft/search db :finder/fulltext text {:limit 50})]
+    (->> (d/q '[:find ?path ?score
+                :in $ % [[?e ?score]]
+                :where (file-page ?e ?page)
+                       [?page :kg/page ?path]]
+              db wiki/rules hits)
+         (sort-by second >))))
+```
+
+This is a ranked relation input. Scriptum applies the limit **before** the
+Datalog join, so it cannot establish the absence of all matching entities.
+The sandbox accepts plain text and an optional limit (default 20, maximum
+1000). A missing index generation fails the read. Reopening a Memory can
+change the result. The desktop and knowledge tool offer prefix completion
+and snippets on the same index, with different query semantics.

@@ -1,0 +1,526 @@
+(ns is.simm.desktop.files
+  "One dedicated Geschichte main branch per Memory. The host admits a path
+   and holds its policy fence until publication. This store owns its entire
+   working tree and index. Readers see only published commits."
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [datahike.api :as d]
+            [datahike.experimental.diff :as delta]
+            [geschichte.repo :as repo]
+            [hasch.core :as hasch]
+            [is.simm.desktop.search-index :as finder]
+            [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.notebook :as notebook]
+            [is.simm.desktop.outline :as outline]
+            [is.simm.desktop.properties :as properties])
+  (:import [java.nio.charset StandardCharsets]))
+
+(defn- check [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+(defn- uuid-text? [s]
+  (and (string? s) (some-> (parse-uuid s) str (= s))))
+
+(def ^:private schema
+  [{:db/ident :file-save/id :db/valueType :db.type/uuid
+    :db/cardinality :db.cardinality/one :db/unique :db.unique/value}
+   {:db/ident :file-save/actor :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :file-save/digest :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
+   {:db/ident :file-save/revision :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
+
+(def ^:private adoption-attribute
+  {:db/ident :file-save/adoption :db/valueType :db.type/string :db/cardinality :db.cardinality/one})
+
+;; A no-op adoption can point to an existing head. Only an adoption that
+;; created a commit owns the reverse link, with one indexed lookup per commit.
+(def ^:private publication-attribute
+  {:db/ident :file-save/published :db/valueType :db.type/uuid
+   :db/cardinality :db.cardinality/one :db/unique :db.unique/value})
+
+(defn publishing-review [conn revision]
+  (some-> (d/entity @conn [:file-save/published (parse-uuid revision)]) :file-save/id str))
+
+(declare install-search!)
+
+(defn install! [conn]
+  (repo/init! conn {:name "Memory"})
+  (check (= repo/default-branch (repo/current-ref conn)) :unavailable)
+  (when-not (d/entity @conn [:db/ident :file-save/id])
+    (d/transact conn schema))
+  (when-not (d/entity @conn [:db/ident :file-save/adoption])
+    (d/transact conn [adoption-attribute]))
+  (when-not (d/entity @conn [:db/ident :file-save/published])
+    (d/transact conn [publication-attribute]))
+  (when-not (d/entity @conn [:db/ident :kg/name])
+    (check (nil? (repo/head-commit conn)) :unavailable)
+    (d/transact conn kg/schema))
+  (when-not (d/entity @conn [:db/ident :property/id])
+    (d/transact conn properties/schema))
+  (install-search! conn))
+
+(defn- open! [root id]
+  (check (or (#{"team" "studio"} id) (uuid-text? id)) :invalid)
+  (let [folder (io/file (.getCanonicalFile (io/file root)) (str "memory-" id))
+        _ (check (= folder (.getCanonicalFile folder)) :invalid)
+        path (.getPath folder)
+        config {:schema-flexibility :write :keep-history? true
+                :store {:backend :file :path path :id (hasch/uuid [::store path])}}]
+    (when-not (d/database-exists? config) (d/create-database config))
+    (let [conn (d/connect config)]
+      (try (install! conn) conn
+           (catch Throwable e (d/release conn) (throw e))))))
+
+(defn with-stores
+  "Inside the host's exclusive profile lease, serve receives a lazy lookup
+   function. Finish all uses of the returned connections before leaving serve."
+  [root serve]
+  (let [stores (atom {})
+        lookup (fn [id]
+                 (locking stores
+                   (check @stores :unavailable)
+                   (or (get @stores id)
+                       (let [conn (open! root id)]
+                         (swap! stores assoc id conn)
+                         conn))))]
+    (try (serve lookup)
+         (finally
+           (let [all (locking stores (vals (first (reset-vals! stores nil))))
+                 failures (doall (keep #(try (d/release %) nil (catch Throwable e e)) all))]
+             (when (seq failures) (throw (first failures))))))))
+
+(defn with-store [root id f]
+  (with-stores root #(f (% id))))
+
+(defn head [conn]
+  (or (some-> (repo/head-commit conn) :geschichte.commit/id str) "empty"))
+
+(defn- revision! [conn revision]
+  (let [r (or revision (head conn))]
+    (check (or (= r "empty")
+               (and (uuid-text? r) (repo/commit-by-id conn (parse-uuid r))))
+           :missing)
+    r))
+
+(defn tree
+  ([conn] (tree conn nil))
+  ([conn revision]
+   (let [snapshot (atom @conn)
+         r (revision! snapshot revision)
+         entries (when-not (= r "empty") (repo/tree-at snapshot (parse-uuid r)))]
+     {:revision r :files (mapv (fn [[path entry]] {:path path :size (:size entry)}) entries)})))
+
+(defn listing
+  "Project one directory or path search from a published tree, without blobs."
+  [{:keys [files revision]} {:keys [folder search after-path]}]
+  (let [prefix (if (= folder "/") "" (str folder "/"))
+        needle (some-> search str/trim str/lower-case)
+        _ (check (and (not (and folder search)) (or folder (seq needle))) :invalid)
+        entries (->> files
+                     (keep (fn [{:keys [path] :as file}]
+                             (cond
+                               needle (when (str/includes? (str/lower-case path) needle) file)
+                               (str/starts-with? path prefix)
+                               (if-let [i (str/index-of path "/" (count prefix))]
+                                 {:path (subs path 0 i) :folder? true}
+                                 file))))
+                     distinct (sort-by :path)
+                     (drop-while #(and after-path (not (pos? (compare (:path %) after-path)))))
+                     (take 101) vec)]
+    {:revision revision :files (vec (take 100 entries))
+     :next (when (> (count entries) 100) (:path (nth entries 99)))}))
+
+(defn- commit-rows [commits]
+  (mapv (fn [commit]
+          {:revision (str (:geschichte.commit/id commit))
+           :parents (mapv (comp str :geschichte.commit/id) (:geschichte.commit/parents commit))
+           :message (:geschichte.commit/message commit)
+           :author (:geschichte.commit/author commit)
+           :time (.getTime ^java.util.Date (:geschichte.commit/time commit))})
+        commits))
+
+(defn history [conn]
+  (let [snapshot (atom @conn)]
+    {:revision (head snapshot)
+     :history (commit-rows (repo/log snapshot {:limit 100}))}))
+
+(defn history-window
+  "Continue Geschichte's breadth-first walk. The frontier consists of
+   unconsumed starts followed by newly encountered parents in log order.
+   Keep IDs only. Never retain the connection or DB in a continuation."
+  [snapshot {:keys [frontier seen] :or {seen #{}}}]
+  (let [commits (repo/log snapshot {:limit 100 :exclude seen
+                                    :starts (mapv #(hash-map :geschichte.commit/id %) frontier)})
+        visited (into seen (map :geschichte.commit/id) commits)
+        pending (into [] (comp (remove visited) (distinct))
+                      (concat frontier (map :geschichte.commit/id (mapcat :geschichte.commit/parents commits))))]
+    (check (every? :geschichte.commit/id commits) :stale)
+    {:history (commit-rows commits)
+     :next (when (seq pending) {:frontier pending :seen visited})}))
+
+(defn revision-db
+  "The stage at a logical commit, including unmodified entries. Never use
+   the branch's current index to interpret an earlier revision."
+  [snapshot revision]
+  (let [cid (:geschichte.commit/snapshot (repo/commit-by-id snapshot (parse-uuid revision)))]
+    (check cid :unavailable)
+    (let [db (d/commit-as-db snapshot cid)]
+      (check db :unavailable)
+      db)))
+
+(defn revision-entry [db path]
+  (let [entry (d/entity db [:geschichte.stage/path path])]
+    (when (= :present (:geschichte.stage/state entry))
+      {:content (:geschichte.content/id (:geschichte.stage/content entry))
+       :size (:geschichte.stage/size entry)
+       :mode (:geschichte.stage/mode entry)})))
+
+(defn changed-paths
+  "Compare a workspace to its own ancestor. Persistent index differences
+   supply candidates only. Compare logical entries to exclude staged
+   rewrites, including a change later reverted in the same workspace."
+  [before basis after revision]
+  (cond
+    (= basis revision) []
+    (= "empty" basis) (vec (keys (repo/tree-at after (parse-uuid revision))))
+    :else
+    (let [a (revision-db before basis)
+          b (revision-db after revision)
+          {:keys [added removed]} (delta/diff a b)
+          paths (fn [db datoms]
+                  (into #{} (comp (filter #(= "geschichte.stage" (namespace (:a %))))
+                                  (map :e) (distinct)
+                                  (keep #(:geschichte.stage/path (d/entity db %))))
+                        datoms))]
+      (into [] (filter #(not= (revision-entry a %) (revision-entry b %)))
+            (into (sorted-set) (concat (paths a removed) (paths b added)))))))
+
+(defn- utf8? [^String s]
+  (and (string? s) (.canEncode (.newEncoder StandardCharsets/UTF_8) s)))
+
+(defn- path! [path]
+  ;; Require exact paths. Geschichte normalizes several aliases on input.
+  (check (and (utf8? path) (<= (count path) 512)
+              (or (= "LICENSE" path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup)$" path))
+              (not (re-find #"[\\:\p{Cntrl}]" path))
+              (every? #(and (not (str/blank? %)) (not (#{"." ".." ".git"} (str/lower-case %))))
+                      (str/split path #"/" -1)))
+         :invalid))
+
+(defn write-bytes
+  "The same path, encoding and size limits for a template and a user edit."
+  [path text]
+  (path! path)
+  (check (utf8? text) :invalid)
+  (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
+    (check (<= (alength bytes) 32768) :limit)
+    bytes))
+
+(defn source [snapshot path revision]
+  (when (and (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
+    (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
+      (String. ^bytes raw StandardCharsets/UTF_8))))
+
+(defn- install-search! [conn]
+  ;; Existing published trees are indexed once under the exclusive store
+  ;; lease. A restart may repeat an unfinished batch without duplicating it.
+  (finder/install! conn)
+  (when-not (d/entity @conn [:db/ident :finder/ready])
+    (let [snap (atom @conn)
+          {:keys [revision files]} (tree snap)]
+      (doseq [batch (partition-all 32 files)]
+        (d/transact conn (finder/changes @conn
+                           (for [{:keys [path]} batch]
+                             [path (source snap path revision)]))))
+      (d/transact conn [{:db/ident :finder/ready}]))))
+
+(defn- projection [snapshot revision]
+  (if (= revision (head snapshot))
+    @snapshot
+    (kg/at @snapshot revision)))
+
+(defn navigation [snapshot revision path]
+  (let [db (projection snapshot revision)]
+    (check db :unavailable)
+    {:destinations (kg/destinations db path) :fragments (kg/fragments db path)}))
+
+(defn links [snapshot revision path]
+  (let [db (projection snapshot revision)]
+    (check db :unavailable)
+    (kg/links db path)))
+
+(defn backlinks [conn revision path]
+  (if-let [db (projection (atom @conn) revision)] (kg/backlinks db path) []))
+
+(defn location [snapshot revision id]
+  (let [db (projection snapshot (revision! snapshot revision))
+        path (when db (:kg/file (kg/resolve-id db (parse-uuid id))))]
+    (check path :missing)
+    path))
+
+(defn publication
+  "Resolve a Memory selector to a published Geschichte revision. A Datahike
+   commit can also represent staging work, so follow its published HEAD.
+   For wall time select a whole publication by its Datahike transaction."
+  [snapshot {:keys [revision db-commit as-of]}]
+  (check (<= (count (filter some? [revision db-commit as-of])) 1) :invalid)
+  (let [db @snapshot
+        r (cond
+            db-commit
+            (do (check (uuid-text? db-commit) :invalid)
+                (let [at (d/commit-as-db db (parse-uuid db-commit))]
+                  (check at :missing)
+                  (head (atom at))))
+            (some? as-of)
+            (do (check (and (integer? as-of) (<= 0 as-of Long/MAX_VALUE)) :invalid)
+                (some->> (d/datoms db :aevt :kg/cut)
+                         (filter #(<= (inst-ms (:db/txInstant (d/entity db (:tx %)))) as-of))
+                         (reduce (fn [latest cut]
+                                   (if (or (nil? latest) (> (:tx cut) (:tx latest))) cut latest)) nil)
+                         :v))
+            :else (revision! snapshot revision))
+        cut (when r (first (d/datoms db :avet :kg/cut r)))]
+    (check cut :missing)
+    {:revision r :published-at (inst-ms (:db/txInstant (d/entity db (:tx cut))))
+     :publication-tx (:tx cut)}))
+
+(defn search
+  "The desktop and agent see the same Scriptum generation for this snapshot.
+   An older revision must never fall through to a search of today's content."
+  [conn terms revision]
+  (let [snapshot (atom @conn)
+        current (head snapshot)]
+    (check (seq terms) :invalid)
+    (check (or (nil? revision) (= current revision)) :stale)
+    (assoc (finder/find-files @snapshot terms) :revision current)))
+
+(defn knowledge [conn {:keys [path identity alias query revision db-commit as-of] :as cmd}]
+  (check (= 1 (count (filter some? [path identity alias query]))) :invalid)
+  (if (some? query)
+    (do (check (and (string? query) (<= 1 (count query) 128)
+                    (nil? db-commit) (nil? as-of)) :invalid)
+        (search conn (finder/words query) revision))
+    (do
+      (check (and (or (nil? alias) (and (string? alias) (not (str/blank? alias)) (<= (count alias) 256)))
+                  (or (nil? identity) (uuid-text? identity))) :invalid)
+      (when path (path! path))
+      (let [snapshot (atom @conn)
+            {:keys [revision] :as publication} (publication snapshot cmd)
+            db (kg/at @snapshot revision)]
+        (check db :unavailable)
+        (merge (if alias (kg/candidates db alias) (kg/inspect db path identity)) publication {:head (head snapshot)})))))
+
+(defn preview
+  "Derive editor ranges for supplied text only. No store access or evaluation."
+  [path text]
+  (let [parsed (when (kg/markdown? path) (outline/parse text))
+        units (notebook/units path text parsed)]
+    (cond-> {}
+      parsed (assoc :sections (outline/sections parsed) :body-from (:body-from parsed))
+      (seq units) (assoc :units (vec (take 24 units))))))
+
+(defn compact-document
+  "One published file, without directory, backlinks, history or form expansion."
+  [snapshot {:keys [path revision]}]
+  (path! path)
+  (let [r (revision! snapshot revision)
+        text (source snapshot path r)]
+    (check text :missing)
+    (cond-> {:path path :revision r :text text}
+      (kg/markdown? path)
+      (merge (let [parsed (outline/parse text)]
+               {:sections (outline/sections parsed) :body-from (:body-from parsed)
+                :fragments (when-let [db (projection snapshot r)] (kg/fragments db path))})))))
+
+(defn document [conn {:keys [path revision]}]
+  (path! path)
+  (let [snapshot (atom @conn)
+        r (revision! snapshot revision)
+        text (source snapshot path r)]
+    (check text :missing)
+    (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
+      {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
+      (merge {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
+             (preview path text)))))
+
+(defn- enrich [snapshot doc cmd]
+  (let [{:keys [revision path form text]} doc
+        entries (repo/tree-at snapshot (parse-uuid revision))
+        type? (forms/schema-path? path)
+        definition (:as-type cmd)
+        _ (when definition
+            (check (and (nil? form) (forms/schema-path? definition) (contains? entries definition)) :invalid))
+        shape (if definition
+                (assoc (:form (document snapshot {:revision revision :path definition}))
+                       :body text :record path :assigning? true)
+                form)
+        _ (when (and (or (:property cmd) (:equals cmd)) (not type?)) (check false :invalid))]
+    (cond-> (assoc doc :incoming (properties/incoming @snapshot entries path))
+      (kg/markdown? path)
+      (merge (navigation snapshot revision path))
+      (and (nil? form) (kg/markdown? path)) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
+      shape (assoc :form shape)
+      type? (assoc :table (properties/table @snapshot entries shape cmd))
+      (some #(= "ref" (:type %)) (:fields shape))
+      (assoc :candidates (vec (take 100 (remove forms/schema-path? (keys entries))))))))
+
+(defn link-targets [links]
+  (into #{} (mapcat (fn [link]
+                      (let [p (first (str/split link #"#" 2))]
+                        [p (str p ".md")]))) links))
+
+(defn browse
+  "Project a listing, a document or a Memory overview from one snapshot.
+   A focused read returns metadata only for the document's wiki targets."
+  [conn {:keys [revision path folder search focused if-head] :as cmd}]
+  (let [snapshot (atom @conn)
+        current (head snapshot)]
+    (check (not (and path (or folder search))) :invalid)
+    (check (or path (not (or focused (:as-type cmd) (:property cmd) (:equals cmd)))) :invalid)
+    (check (or (nil? (:after-path cmd)) folder search (forms/schema-path? path)) :invalid)
+    (if (= current if-head)
+      {:unchanged? true}
+      (let [tree (tree snapshot revision)
+            result (cond
+                     (or folder search) (listing tree cmd)
+                     path (let [doc (enrich snapshot (document snapshot cmd) cmd)
+                                targets (into (link-targets (:links doc)) (keep :path (vals (:destinations doc))))]
+                            (cond-> (assoc (merge (history snapshot) tree)
+                                           :document doc :backlinks (backlinks snapshot (:revision tree) path))
+                              focused (assoc :completions (mapv :path (take 100 (:files tree))))
+                              focused (update :files #(filterv (comp targets :path) %))))
+                     :else (merge (history snapshot) tree))]
+        (assoc result :head current)))))
+
+(defn receipt [conn actor command]
+  (boolean (and actor (uuid-text? command)
+                (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
+
+(defn- publish [db plan row additions]
+  (into (conj (repo/prepared-commit-tx db plan) row) additions))
+
+(defn- prepare! [conn actor message writes]
+  ;; An interrupted preparation can leave private stages or untracked content.
+  ;; Restore exactly the unpublished paths, including on an unborn branch.
+  (let [{:keys [staged unstaged untracked]} (repo/status conn)
+        dirty (distinct (concat staged unstaged untracked))]
+    (when (seq dirty)
+      (repo/restore-paths! conn dirty {:source :head :staged? true :worktree? true})))
+  (doseq [p (keys (repo/index-tree conn)) path (keys writes)]
+    (check (not (or (str/starts-with? path (str p "/")) (str/starts-with? p (str path "/"))))
+           :conflict))
+  (doseq [[p bytes] writes] (if bytes (repo/write! conn p bytes) (repo/remove! conn p)))
+  (repo/stage! conn (vec (keys writes)))
+  (repo/prepare-commit conn {:author actor :message message}))
+
+(defn- publish-batch!
+  "Under the caller’s policy fence, plan from one admitted cut. Prepare all
+   paths together. Never recompute a successful command against a later head."
+  [conn actor {:keys [command basis path] :as cmd} cut plan! onto]
+  (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
+              (or (= "empty" basis) (uuid-text? basis))) :invalid)
+  (let [basis (or onto basis)
+        id (parse-uuid command)
+        digest (hasch/uuid (if (or cut (= :edit-block (:op cmd)))
+                             [actor cmd]
+                             [actor (:room cmd) (:memory cmd) (:generation cmd) basis path (:text cmd)]))]
+    (locking conn
+      (let [revision
+            (if-let [prior (d/entity @conn [:file-save/id id])]
+              (do (check (= digest (:file-save/digest prior)) :conflict)
+                  (:file-save/revision prior))
+              (do (check (= basis (head conn)) :stale)
+                  (let [snapshot (atom @conn)
+                        [sources additions] (plan! snapshot)
+                        writes (into {} (for [[p text] sources]
+                                          (if (or (and cut (nil? text))
+                                                  (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
+                                            (do (path! p) (check (nil? text) :invalid) [p nil])
+                                            [p (write-bytes p text)])))
+                        message (if cut (str "Adopt Memory revision " (:revision cut)) (str "Save " path))
+                        plan (prepare! conn actor message writes)
+                        target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
+                        row (cond-> {:file-save/id id :file-save/actor actor
+                                     :file-save/digest digest :file-save/revision target}
+                              (and cut (not= target (:head plan))) (assoc :file-save/published target)
+                              cut (assoc :file-save/adoption (binding [*print-length* nil *print-level* nil]
+                                                                  (pr-str cut))))
+                        index (repo/index-tree conn)
+                        docs (into {} (for [[p text] sources
+                                           :let [content (get-in index [p :content])]]
+                                       (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
+                        facts (into (into (vec (additions docs)) (kg/changes @snapshot docs))
+                                    (finder/changes @snapshot sources))]
+                    (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
+                    (d/transact conn [[:db.fn/call publish plan row
+                                       (cond-> facts
+                                         cut (conj [:db.fn/call kg/verify-projection-tx
+                                                    (vec (keys (:changes cut))) (:graph cut)])
+                                         (not= target (:head plan)) (conj {:kg/cut (str target)}))]])
+                    target)))]
+        {:receipt (cond-> {:command command :revision (str revision)}
+                    cut (assoc :adoption cut)
+                    path (assoc :path path))}))))
+
+(defn publish-files! [conn actor {:keys [path] :as cmd} plan!]
+  (publish-batch! conn actor cmd nil
+                  (fn [snapshot]
+                    (let [[sources additions] (plan! snapshot)]
+                      [sources (fn [docs] (additions (second (docs path))))])) nil))
+
+(defn- adoption-command [command cut]
+  {:command command :basis (:basis cut) :adoption cut})
+
+(defn adopted? [conn reviewer command cut]
+  (and (receipt conn reviewer command)
+       (= (hasch/uuid [reviewer (adoption-command command cut)])
+          (:file-save/digest (d/entity @conn [:file-save/id (parse-uuid command)])))))
+
+(defn adoption-revision [conn reviewer command cut]
+  (when (adopted? conn reviewer command cut)
+    (some-> (d/entity @conn [:file-save/id (parse-uuid command)]) :file-save/revision str)))
+
+(defn review-decision
+  "Approval and rejection compete for the same unique Memory receipt.
+   A rejection records the reviewer and cut without changing the Git head."
+  [conn actor id cut]
+  (when-let [prior (d/entity @conn [:file-save/id (parse-uuid id)])]
+    (cond
+      (adopted? conn actor id cut) :approved
+      (= (hasch/uuid [actor :rejected id cut]) (:file-save/digest prior)) :rejected
+      :else (throw (ex-info "Conflicting review receipt" {:reason :conflict})))))
+
+(defn reject-adoption! [conn actor id cut]
+  (locking conn
+    (if-let [prior (review-decision conn actor id cut)]
+      (check (= :rejected prior) :conflict)
+      (d/transact conn [{:file-save/id (parse-uuid id) :file-save/actor actor
+                         :file-save/digest (hasch/uuid [actor :rejected id cut])
+                         :file-save/adoption (pr-str {:decision :rejected :cut cut})}]))))
+
+(defn publish-adoption!
+  "Host only. The reviewed cut identifies the whole change, including deletions.
+   Recovery with the same command never needs to reopen the child."
+  ([conn actor command cut plan!] (publish-adoption! conn actor command cut plan! nil))
+  ([conn actor command cut plan! onto]
+   ;; The decision retains its original identity. An explicit rebase must
+   ;; additionally match the reviewed destination and revalidate each path.
+   (publish-batch! conn actor (adoption-command command cut) cut plan! onto)))
+
+(defn commit-source! [conn actor {:keys [path text] :as cmd} admit]
+  (check (utf8? text) :invalid)
+  (publish-files! conn actor cmd (fn [snapshot] [{path text} (admit snapshot)])))
+
+(defn save! [conn actor {:keys [path text basis] :as cmd}]
+  (path! path)
+  (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
+  (commit-source!
+   conn actor cmd
+   (fn [snapshot]
+     (when (:inline cmd)
+       (check (kg/markdown? path) :invalid)
+       (outline/check-inline! (source snapshot path basis) text))
+     (let [form (when (kg/markdown? path)
+                  (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
+       (fn [content]
+         (properties/facts content form))))))

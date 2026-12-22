@@ -1,0 +1,25 @@
+# Simmis guides
+
+[Start the desktop](../README.md#start-locally) to try the examples with two fictional accounts. For a separate Clojure process, start with [Room programs](room-programs.md).
+
+## Work with a team
+
+| I want to… | Guide |
+|---|---|
+| Open a room, manage access or change settings | [Desktop](desktop.md) |
+| Choose an agent, understand its access or inspect a Run | [Agents](room-agents.md) |
+| Organize files, wiki pages and typed records | [Memory](memory.md) |
+| Refer to a page, block, message or revision | [Links](linking.md) |
+| Compare a change, ask for revisions or decide what to adopt | [Proposals](proposals.md) |
+
+## Build on Simmis
+
+| I want to… | Guide |
+|---|---|
+| Connect an external agent to a running desktop | [MCP](mcp.md) |
+| Run Clojure code in a room and supply its effects | [Room programs](room-programs.md) |
+| Automate recurring work and understand what survives a restart | [Workflows](workflows.md) |
+| Compare policies or simulate a business decision | [Experiments](experiments.md) |
+| Integrate another client and handle changes in access | [Application contracts](contracts.md) |
+
+See [Contributing](../CONTRIBUTING.md) for the development environment and tests.

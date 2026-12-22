@@ -1,0 +1,212 @@
+(ns is.simm.desktop.chat.room-settings
+  (:require [is.simm.desktop.ui.icons :as icons]
+            [is.simm.desktop.chat.activity :as activity-panel]
+            [is.simm.desktop.ui.controls :as ui]
+            [is.simm.desktop.workspace.settings :as settings]
+            [is.simm.desktop.workspace.layout :as layout]
+            [is.simm.desktop.chat.model-panel :as models]
+            [is.simm.desktop.workspace.navigation :as navigation]
+            [clojure.string :as str]
+            [org.replikativ.spindel.dom.elements :as el]))
+
+(defn- checklist [{:keys [workspace waiting pane] :as state} dispatch!]
+  (let [fields (str/join " " (get-in workspace [:checklist :fields]))
+        version (:guide-version workspace)]
+    (el/details {:class "room-source"}
+      (el/summary {} "Guide checklist")
+      (el/p {} (if (seq fields) (str "Try @guide check " fields) "No checklist installed."))
+      (when (ui/allowed? state :install-checklist)
+        (el/form {:key (str version)
+                  :on-submit (fn [e]
+                               (.preventDefault e)
+                               (let [text (.get (js/FormData. (.-currentTarget e)) "fields")]
+                                 (when (js/confirm (str "Use these fields for future @guide check messages in this room?\n" text))
+                                   (dispatch! [:act {:op :install-checklist :room (layout/room pane)
+                                                     :text text :basis version}]))))}
+          (el/p {} "Enter up to 12 distinct lowercase keys separated by spaces. Guide checks reported keys only. No tools or model calls.")
+          (el/input {:aria-label "Required checklist keys" :name "fields" :required true
+                     :placeholder "contact summary consent" :maxlength 240
+                     :pattern "[a-z][a-z0-9\\-]{0,31}( [a-z][a-z0-9\\-]{0,31}){0,11}"})
+          (el/button {:type "submit" :disabled (boolean waiting)} "Review checklist"))))))
+
+(defn- options [choices current]
+  (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))
+
+(defn- model-select [{:keys [routes route]} label value choices waiting change! & [wiki-agent]]
+  (el/element :label {:class "assignment-setting"}
+    (el/span {} (if (= label "Room model") label "Model"))
+    (el/element :select
+      {:key (str label "-" value) :aria-label label :disabled (boolean waiting)
+       :on-change (fn [e]
+                    (let [choice (.. e -target -value)
+                          target (if (= choice "inherit") route choice)]
+                      (set! (.. e -target -value) value)
+                      (when (or (nil? target) (= "off" target) (and (= "rehearsal" target) (not wiki-agent))
+                                (js/confirm (str "Use " (models/route-label target)
+                                                 " for future direct requests? This starts a fresh conversation. "
+                                                 "Agents can query the entire room, including prior posts and internal Run traces. Results and authorized Memory content can be sent "
+                                                 "to the provider and charged to the room."
+                                                 (when wiki-agent
+                                                   (str "\n\nAlso enable hourly wiki proposals by " (:handle wiki-agent)
+                                                        " using new posts from everyone, including Post only and agent replies, and project Memory. Changes require review.")))))
+                        (change! choice))))}
+      (options (cond-> (into choices (mapv #(vector % (models/route-label %)) routes))
+                 (not (some #{value} (concat (mapv first choices) routes))) (conj [value "Model unavailable"]))
+               value))))
+
+(defn- assignment-controls [{:keys [workspace pane waiting]} dispatch!]
+  (let [base {:room (layout/room pane) :basis (:agent-version workspace)}
+        model (:models workspace)
+        manage? (:manage-agents? workspace)
+        policies [["contextual" "Contextual"] ["mention" "Local · mention"]
+                  ["always" "Local · every post"] ["manual" "Local · /ask"]]]
+    (el/div {:class "memory-links"}
+      (mapv (fn [{:keys [handle id name active policy persona override instructions template proposals questions] :as assignment}]
+              (el/details {:key id :class "assignment"}
+                (el/summary {:class "assignment-name"}
+                  (el/strong {} name) (el/span {} (str handle " · " (if active persona "Paused"))))
+                (when (and manage? active (= policy "contextual") (:models workspace))
+                  (model-select model (str "Direct reply model for " handle) (or override "inherit")
+                                [["inherit" (str "Room default · " (models/route-label (or (:route model) "Off")))]
+                                 ["off" "Off"]] waiting
+                                #(dispatch! [:act (assoc base :op :set-agent :agent id :policy policy :route %)])))
+                (if manage?
+                  (el/element :label {:class "assignment-setting"}
+                    (el/span {} "Participation")
+                    (el/element :select
+                      {:key (str id "-" (:agent-version workspace))
+                       :aria-label (str "Response policy for " handle) :disabled (boolean waiting)
+                       :on-change (fn [e]
+                                    (let [choice (.. e -target -value)]
+                                      (set! (.. e -target -value) (if active policy "pause"))
+                                      (when (or (not= "remove" choice) (js/confirm (str "Remove " handle " from this room?")))
+                                        (dispatch! [:act (assoc base :op :set-agent :agent id :policy choice)]))))}
+                      (options (into policies [["pause" "Paused"] ["remove" "Remove…"]]) (if active policy "pause"))))
+                  (el/span {} (if active (get (into {} policies) policy) "Paused")))
+                (when (and manage? model active (= policy "contextual"))
+                  (el/div {}
+                    (mapv (fn [[setting label confirmation]]
+                            (let [enabled? (boolean (get assignment setting))]
+                              (el/element :label {:key setting :class "assignment-setting"}
+                                (el/span {} label)
+                                (el/input {:type "checkbox" :checked enabled? :disabled (boolean waiting)
+                                           :on-change (fn [e]
+                                                        (set! (.. e -target -checked) enabled?)
+                                                        (when (or enabled? (js/confirm confirmation))
+                                                          (dispatch! [:act (assoc base :op :set-agent :agent id
+                                                                                   :policy policy setting (not enabled?))])))}))))
+                          (cond-> [[:listen "Include recent posts in prompts"
+                                    (str "Include excerpts from up to six shared posts when asking " handle "? This starts a fresh conversation. Agents can query all room posts either way.")]
+                                   [:compact "Compact long runs"
+                                    "Allow additional calls to the same model to summarize long runs using the room budget? This starts a fresh conversation."]]
+                            (not (:personal? model))
+                            (conj [:questions "Answer unaddressed questions"
+                                   (str "Route questions ending in ? to " handle " when no one else is addressed? The assigned model may receive them.")])))))
+                (when-let [w (get-in model [:workspaces id])]
+                  (el/button {:class "thread-action" :disabled (boolean waiting)
+                              :on-click #(when (js/confirm (str "Refresh " name " from current Memories? "
+                                                                "Discard private files and REPL state and start a fresh conversation. Submitted proposals remain available."))
+                                           (dispatch! [:act {:op :refresh-workspace :agent id :workspace w
+                                                             :room (:room base) :basis (:position model)}]))}
+                    "Refresh workspace…"))
+                (when (and manage? template active (:models workspace))
+                  (el/details {:key (str id "-instructions-" (:agent-version workspace))}
+                    (el/summary {} "Instructions")
+                    (el/p {} template)
+                    (el/form {:on-submit (fn [e]
+                                           (.preventDefault e)
+                                           (let [data (js/FormData. (.-currentTarget e))]
+                                             (dispatch! [:act (assoc base :op :set-agent :agent id :policy policy
+                                                                    :proposals (.has data "proposals")
+                                                                    :instructions (.get data "instructions"))])))}
+                      (el/element :textarea {:name "instructions" :maxlength 1500 :rows 3
+                                    :aria-label (str "Room instructions for " handle)
+                                    :placeholder "Additional instructions in this room"
+                                    :ref (fn [^js node] (when node (set! (.-defaultValue node) (or instructions ""))))})
+                      (el/element :label {}
+                        (el/input {:type "checkbox" :name "proposals"
+                                   :ref (fn [^js node] (when node (set! (.-defaultChecked node) (boolean proposals))))})
+                        "Allow SCI proposals for review")
+                      (el/button {:type "submit" :disabled (boolean waiting)} "Save and start fresh"))))))
+            (filterv :id (:agents workspace)))
+      (when manage?
+        (ui/add "Add an agent"
+          (el/form {:class "file-toolbar" :key (str (:agent-version workspace))
+                    :on-submit (fn [e]
+                                 (.preventDefault e)
+                                 (let [data (js/FormData. (.-currentTarget e))]
+                                   (dispatch! [:act (assoc base :op :add-agent :name (.get data "name")
+                                                          :handle (.get data "handle") :persona (.get data "persona")
+                                                          :policy (.get data "policy"))])))}
+            (el/input {:name "name" :placeholder "Display name" :aria-label "Agent name" :required true :maxlength 48})
+            (el/input {:name "handle" :placeholder "Handle without @" :aria-label "Agent handle"
+                       :pattern "[a-zA-Z][a-zA-Z0-9\\-]{0,30}" :required true :maxlength 31})
+            (el/element :select {:name "persona" :aria-label "Agent persona"}
+              (options [["secretary" "Secretary"] ["reviewer" "Reviewer"] ["researcher" "Researcher"]] "secretary"))
+            (el/element :select {:name "policy" :aria-label "Response policy"} (options policies (if (:route model) "contextual" "mention")))
+            (el/button {:type "submit" :disabled (boolean waiting)} "Add agent"))))
+      (when-not (:models workspace)
+        (el/element :small {} "Local scripts run without a model.")))))
+
+(defn guide-controls [{:keys [pane workspace waiting] :as state} dispatch!]
+  (let [id (layout/room pane)]
+    (when (ui/allowed? state :set-guide)
+      (let [enabled (:guide-enabled workspace)]
+        (ui/row "guide"
+          (el/strong {} "Guide")
+          (el/span {} (if enabled "Local" "Paused"))
+          (icons/tool (if enabled :pause :play) (if enabled "Pause Guide" "Enable Guide")
+                      #(dispatch! [:act {:op :set-guide :room id :enabled (not enabled)
+                                         :basis (:guide-version workspace)}]) waiting)
+          (icons/tool :inspect "Inspect Guide"
+                      #(let [tab (layout/settings-tab pane)]
+                         (when (not= tab pane) (dispatch! [:layout :open tab]))
+                         (dispatch! [:source tab {:op :program}]))))))))
+
+(defn view [{:keys [workspace pane directory memberships waiting] :as state} dispatch!]
+  (let [id (layout/room pane)]
+    (el/div {:class "room-preferences room-settings"}
+      (ui/heading (str (:title (navigation/room-info directory id)) " · Settings")
+                  (icons/tool :back "Back to conversation" #(dispatch! [:layout :open (layout/pane :room id)])))
+      (when (= "team" id) (settings/access-list memberships true waiting dispatch!))
+      (navigation/links state dispatch!)
+      (when (:manage-agents? workspace)
+        (el/div {:class "memory-links"}
+          (el/h3 {} "Agents")
+          (guide-controls state dispatch!)
+          (checklist state dispatch!)
+          (assignment-controls state dispatch!)
+          (when-let [model (:models workspace)]
+            (let [monitor (get-in workspace [:automations :monitor])
+                  candidates (filter #(and (:active %) (= "contextual" (:policy %)) (not (:override %)))
+                                     (:agents workspace))
+                  default (when (and monitor (not (:personal? (navigation/room-info directory id)))
+                                     (nil? (:route model)) (= 1 (count candidates))
+                                     (not-any? #(= :wiki (get-in % [:plan :kind])) (:activities monitor)))
+                            (first candidates))
+                  wiki-agent (when (and default (not (:skip-wiki? (:editor state)))) default)]
+              (el/div {}
+                (model-select model "Room model" (or (:route model) "off") [["off" "Off"]] waiting
+                              #(dispatch! [:act (cond-> {:op :set-room-model :room id :basis (:version model) :route %}
+                                                  (and wiki-agent (not= "off" %))
+                                                  (assoc :agent (:id wiki-agent) :coverage "room" :monitor-basis (:basis monitor)))])
+                              wiki-agent)
+                (when default
+                  (el/element :label {:class "assignment-setting"}
+                    (el/span {} (str "Hourly wiki proposals by " (:handle default)))
+                    (el/input {:type "checkbox" :checked (boolean wiki-agent)
+                               :on-change #(dispatch! [:editor pane (assoc (:editor state) :skip-wiki? (not (.. % -target -checked)))])})))
+                (when (and monitor (not default) (not (:personal? (navigation/room-info directory id))))
+                  (activity-panel/wiki-settings state dispatch! monitor)))))
+          (el/details {:class "room-advanced"}
+            (el/summary {} "Advanced")
+            (when-let [{:keys [revision files commit]} (:source workspace)]
+              (el/details {:class "room-source"}
+                (el/summary {} (str "Installed template · " (count files) " files"))
+                (el/p {} (str commit " · Initial revision. Browse the room’s own Memory for current files."))
+                (mapv (fn [path]
+                        (el/button {:key path :on-click #(dispatch! [:source pane {:path path :revision revision}])}
+                                   path)) files))))
+          (when-let [selected (:source-file state)]
+                (el/div {:class "room-source"} (el/strong {} (or (:name selected) (:path selected)))
+                  (el/pre {} (or (:text selected) (:source selected) (when (:error selected) "Source unavailable") "Loading…")))))))))

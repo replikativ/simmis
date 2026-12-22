@@ -1,0 +1,25 @@
+target/
+*.jar
+*.class
+.nrepl-port
+.cpcache/
+.lsp/
+.shadow-cljs/
+node_modules/
+.clj-kondo/.cache
+.clj-kondo/imports/
+.calva/
+.idea/
+*.iml
+__pycache__/
+.claude/
+.codex/
+.internal/
+repl-mcp.log*
+.dvergr/
+config.local.edn
+data/
+.alpha-credentials*
+# konserve store dirs accidentally created in the repo root by REPL sessions
+# (nREPL's cwd is the repo root; a plain :file store keyed by store-id lands here)
+/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-*-*-*-*/

@@ -1,0 +1,1 @@
+{:shared ["r-17" "repeat analysis"] :required [["copy" "23 samples"] ["corrected" "23 samples"] ["reported" "32 samples"] ["corrected" "23 samples"]] :forbidden [["32 samples"] ["32 samples"] ["23 samples"] ["32 samples" "disputed"]]}

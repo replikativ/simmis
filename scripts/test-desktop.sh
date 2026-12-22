@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Isolate the browser rehearsal from every user profile, including the demo.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+profile=$(mktemp -d)
+export XDG_STATE_HOME="$profile"
+unset SIMMIS_DIRECTORY_REPLICAS SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_MODELS SIMMIS_ROOM_GRANTS SIMMIS_AGENT_MODELS
+# Recorded studies and site templates belong to the launching demo profile.
+unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
+# A stale forwarded X display can stall animation frames even in headless Chromium.
+unset DISPLAY
+export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"
+server=
+stop() {
+  if [[ -n $server ]]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" || [[ $? == 143 ]]
+    server=
+    grep -qx 'Simmis desktop closed' "$profile/host.log" || {
+      echo "Desktop failed to close cleanly." >&2
+      tail -n 15 "$profile/host.log" >&2
+      return 1
+    }
+  fi
+}
+cleanup() {
+  stop || true
+  rm -rf -- "$profile"
+}
+trap cleanup EXIT
+[[ -n $CHROME_BIN ]] || { echo "Set CHROME_BIN to a Chrome or Chromium executable." >&2; exit 1; }
+trap 'exit 130' INT TERM
+start() {
+  SIMMIS_DESKTOP_PORT=0 ./scripts/desktop.sh --built >"$profile/host.log" 2>&1 &
+  server=$!
+  for ((n=0; n<420; n++)); do
+    if ! kill -0 "$server" 2>/dev/null; then break; fi
+    port=$(sed -n 's|^Simmis desktop ready at http://127.0.0.1:\([0-9]*\)/$|\1|p' "$profile/host.log")
+    if [[ -n $port ]]; then
+      export SIMMIS_DESKTOP_PORT="$port"
+      return
+    fi
+    sleep 1
+  done
+  tail -n 15 "$profile/host.log" >&2
+  exit 1
+}
+if [[ ${1:-} != --built ]]; then
+  ./scripts/build.sh release
+fi
+(cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+if [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then
+  start
+  node desktop/test/browser.cjs "$2"
+  stop
+elif [[ ${2:-} == --autologin || ${2:-} == --directory ]]; then
+  if [[ $2 == --directory ]]; then
+    test -s desktop/target/directory/worker.js || { echo "Build the directory worker first." >&2; exit 1; }
+    export SIMMIS_DIRECTORY_REPLICAS=1
+  fi
+  export SIMMIS_DEV_AUTOLOGIN=reviewer
+  start
+  node desktop/test/autologin.cjs
+  if [[ $2 == --directory ]]; then node desktop/test/directory.cjs; fi
+  stop
+else
+  start
+  node desktop/test/browser.cjs
+  stop
+  start
+  node desktop/test/browser.cjs --restore
+  stop
+fi

@@ -1,0 +1,3 @@
+{:version 1
+ :splits {:development ["intake" "research" "revisit"]
+          :validation ["ambiguous" "correction"]}}

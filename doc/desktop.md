@@ -1,0 +1,124 @@
+# Using the desktop
+
+Follow the [local setup](../README.md) and sign in as the reviewer.
+The launcher stores the fictional accounts in `account.edn` and
+`colleague.edn` under `${XDG_STATE_HOME:-$HOME/.local/state}/simmis/team-desktop`.
+To try collaboration, open a separate browser profile as the colleague.
+Use synthetic data throughout.
+
+## Try a shared workspace
+
+1. Open **Team room** and post a question. The colleague can reply in a
+   thread. **Research studio** is private to the reviewer. Each account
+   also has its own **My assistants**.
+2. Open the project's Memory from the room header. Create a Markdown file,
+   then use **Cite file** in chat. The citation keeps the reviewed revision
+   even after you edit the file again. See [editing Memory](memory.md).
+3. Use the search at the top of the sidebar to filter names. Press Enter
+   for content matches. Opening a message result loads the surrounding
+   conversation. Use **Latest** to return to the end.
+4. Open **Proposals** to review an [agent's changes](proposals.md).
+   Use **Timelines** for events and **Simulations** for
+   [alternatives and evaluations](experiments.md). A retained experiment
+   doesn't change the live workspace.
+
+Drag tabs between panes or Shift-click a destination to open it alongside.
+Pin a tab to keep it available. Open room context to inspect participants,
+activity, budgets and attached Memories. Use the sliders icon for settings.
+
+## Access and sharing
+
+A room can have several Memories and a Memory can serve several rooms.
+An administrator can use **Room settings → Attached memories → + Attach Memory**
+to share a Memory they manage. Check who can read the destination room and
+which providers its agents use before attaching. Start with read access.
+**Propose** permits reviewed changes. **Write** permits direct changes by
+authorized users. Agent edits still require review. Making a Memory the
+default changes navigation. Creating a child room doesn't grant membership.
+
+Removing direct access leaves other paths such as organization membership
+in place. Check the effective access after changing a grant. Revocation
+can't retract messages, exported files or data already sent to a provider.
+
+## Calendar
+
+Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.
+Use the message list to jump back to the conversation. Published journal
+summaries come from the room’s own Memory when available.
+This view doesn't synchronize events with an external calendar.
+
+## Inspect a fictional business book
+
+As the reviewer, open **Accounting → Journal**. Select 7 December 2026
+for both From and Through using the calendar icons or the keyboard,
+then click Assets:Bank on the subscription.
+The CAD 89.50 debit to expenses leaves CAD 4,910.50 in the bank, including
+the earlier opening capital. Reset dates to see the client payment and
+the separate USD balance. Recorded by limits the report to postings
+already recorded on that UTC date. The demo posts its examples at startup.
+
+The same read is available through MCP as `simmis_book-report` with
+`{"room":"team","view":"ledger","account":"Assets:Bank","from":"2026-12-07","through":"2026-12-07"}`.
+Book access is separate from room membership. The desktop has no posting
+operation. The sample book is recreated at startup.
+
+## Optional examples
+
+Append `/?examples=1&workspace=intake` to the server origin to explore
+fictional intake and campaign workflows. Assess an enquiry, review the
+draft and try the decision controls. These actions simulate a business
+process. They send no email or legal filing. See the
+[campaign example](experiments.md#campaigns) for the data behind that view.
+
+## Optional local reviewer login
+
+On a trusted development machine with fictional data only, launch with
+
+```sh
+SIMMIS_DEV_AUTOLOGIN=reviewer ./scripts/desktop.sh --built
+```
+
+This gives **any client that can reach the loopback port** reviewer access
+without a password, including the ability to request an MCP session. Do not
+forward the port or enable this on a shared machine. The ordinary launcher
+requires credentials. Restart without the setting to restore that behavior.
+
+## Develop with a warm REPL and Shadow
+
+Start the watcher from the repository root and wait for the first
+`[:watch] Build completed` message.
+
+```sh
+./scripts/build.sh watch
+```
+
+In a second terminal, use a separate fictional profile and an available port.
+Keep the profile directory if you want to exercise restart recovery.
+
+```sh
+export XDG_STATE_HOME="$(mktemp -d)"
+SIMMIS_DESKTOP_PORT=0 ./scripts/desktop.sh --repl
+```
+
+The desktop prints the loopback URL after opening the rooms. ClojureScript
+view edits reproject the current Spindel state on Shadow reload. The
+watch build uses `desktop/target/watch/js`, separate from release assets.
+The launcher retains the profile lock. In the JVM terminal try
+
+```clojure
+(require 'is.simm.desktop.review.ancestry :reload)
+(check! 'is.simm.desktop.review.ancestry-test)
+(require 'is.simm.desktop.operations :reload)
+```
+
+Use the same REPL for pure helpers and request handlers reached through
+Vars. Changing captured callbacks, journal folds, initialized stores or
+the world lifecycle can require reopening the profile. Exit with Ctrl-D,
+wait for the server to close and restart the second command. Reload the
+browser for changes to client initialization or event listeners. Refresh
+the stylesheet separately after CSS changes. Do not run a second host
+against the same profile.
+
+For runtime integration tests use a separate REPL started in `runtime`
+with `DVERGR_HOME="$(mktemp -d)" clojure -M:test`. This includes the example
+fixtures and keeps test stores separate from the interactive server.

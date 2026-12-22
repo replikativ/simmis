@@ -1,0 +1,1 @@
+{:turns [{:tool-calls [{:name "write_file" :input {:path "/out/Entity.md" :content "# Entity\nOwner: Team R-029\nAtlas. Recruitment pending. ^study\n"}} {:name "write_file" :input {:path "/out/Overview.md" :content "# Overview\nR-029 [[Entity]] and R-039 [[Other]] both go by Atlas.\n"}}]} {:text "Ready for review."}]}
