@@ -272,7 +272,7 @@ async function listeningTest(page) {
   assert.equal(view().models.runs.length,0);
   await input.fill('@mira when is the deadline?');
   await input.press('Enter');
-  await page.getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
+  await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
   const result=view();
   const id=result.chat.find(m=>m.text==='Friday deadline').id;
   assert.deepEqual(result.models.runs[0].context['excerpt-ids'],[id]);
@@ -1193,7 +1193,7 @@ async function studioRun(page, restored) {
     const request=call('ask-model',{agent,route:'rehearsal',citation,
       text:'Compare these fictional hypotheses '+citation,command:require('node:crypto').randomUUID()});
     assert.equal(request.error,undefined);
-    await page.getByText(/Local rehearsal. Nothing was charged. No prompt left/).first().waitFor();
+    await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged. No prompt left/).first().waitFor();
     await page.locator('.active-speaker').waitFor({state:'detached'});
     assert.doesNotMatch(await page.locator('.message-composer').first().innerText(), /wallet closed|charged|budget left/);
   }
@@ -1302,7 +1302,7 @@ async function assistants(page, restored) {
     await input.fill('Can you summarize the meeting?');
     await page.getByRole('button',{name:'Send to Vár'}).waitFor();
     await input.press('Enter');
-    await page.locator('.conversation-scroll').getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
+    await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
     await page.locator('.active-speaker').waitFor({state:'detached'});
     assert.doesNotMatch(await page.locator('.message-composer').first().innerText(), /wallet closed|charged|budget left/);
     assert.equal(await page.getByRole('button',{name:/Rehearse with|Ask @var via/}).count(),0);
@@ -1312,7 +1312,7 @@ async function assistants(page, restored) {
     await input.fill('@var review my meeting notes');
     await page.getByRole('button',{name:'Send to Vár'}).waitFor();
     await input.press('Enter');
-    await page.locator('.conversation-scroll').getByText(/Local rehearsal. Nothing was charged/).nth(1).waitFor();
+    await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).nth(1).waitFor();
     await page.locator('.active-speaker').waitFor({state:'detached'});
     assert.doesNotMatch(await page.locator('.message-composer').first().innerText(), /wallet closed|charged|budget left/);
     await input.fill('Please @typo check');
