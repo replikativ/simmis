@@ -755,8 +755,8 @@
                   (let [[opened read wrote shell refused evaluated schema hits ranked]
                         (read-string (get-in @(:state host) [:turns run :answer]))]
                     (is (re-find #"[0-9a-f]{8}-[0-9a-f]{4}" opened))
-                    (is (re-find #"Memory unavailable" schema))
-                    (is (re-find #"Memory unavailable" ranked) ranked)
+                    (is (re-find #"Database unavailable to this Run" schema))
+                    (is (re-find #"Database unavailable to this Run" ranked) ranked)
                     (is (not (str/includes? hits "Check the contract")))
                     (is (re-find #"(?i)denied|refused|error" hits))
                     (is (re-find #"Check the contract\." read) "the Run reads the Memory while it may")
@@ -1183,7 +1183,7 @@
               (is (= :dvergr.agent.checkpoint/checkpoint-systems-changed
                      (try (checkpoint/preflight! control control record) nil
                           (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
-              (#'ops/agent-workspace host "team" (get-in @(:state host) [:turns run :endpoint]))
+              (#'ops/agent-workspace host "team" (get-in @(:state host) [:turns run :endpoint]) nil)
               (is (nil? (checkpoint/preflight! control control record)))
               (is (empty? (:deleted (checkpoint/sweep-embedded! control))))
               (doseq [[id path content] [["team" "Plan.md" "First"] ["studio" "Study.md" "Second"]]]

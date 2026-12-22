@@ -691,7 +691,7 @@ async function blocks(p,ref) {
   await p.waitForFunction(async id=>(await navigator.clipboard.readText())==='[[Blocks/Method.md#^'+id+'|block]]',id);
   await hit('Add block properties');
   await hit('Customer');
-  await p.getByLabel('Party · Name',{exact:false}).fill('Demo customer');
+  await p.getByRole('textbox',{name:'Party · Name',exact:true}).fill('Demo customer');
   await hit('Save properties');
   await p.locator('.block-panel').waitFor({state:'hidden'});
   await hit('Block details');
@@ -722,7 +722,7 @@ async function blocks(p,ref) {
   await go('Blocks/Link.md');await hit('the method');
   await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
   await hit('Block details');await hit('Edit block properties');
-  assert.equal(await p.getByLabel('Party · Name',{exact:false}).inputValue(),'Demo customer');
+  assert.equal(await p.getByRole('textbox',{name:'Party · Name',exact:true}).inputValue(),'Demo customer');
   console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
 }
 
@@ -835,10 +835,10 @@ async function collaboration(page, restored) {
   await click('Customer');
   await click('New record');
   await click('Partner');
-  await page.getByLabel('Party · Name').fill('Elena Example');
-  await page.getByLabel('Person · Email').fill('elena@example.test');
-  await page.getByLabel('Customer · Status').fill('Active');
-  await page.getByLabel('Partner · Status').fill('Trial');
+  await page.getByRole('textbox',{name:'Party · Name',exact:true}).fill('Elena Example');
+  await page.getByRole('textbox',{name:'Person · Email',exact:true}).fill('elena@example.test');
+  await page.getByRole('textbox',{name:'Customer · Status',exact:true}).fill('Active');
+  await page.getByRole('textbox',{name:'Partner · Status',exact:true}).fill('Trial');
   await page.getByLabel('Record notes').fill('See [[Notes]]');
   await click('Save record');
   await page.getByRole('heading',{name:'Elena Example'}).waitFor();
@@ -857,10 +857,10 @@ async function collaboration(page, restored) {
   await click('Contacts & matters');
   await click('Matter');
   await click('New record');
-  await page.getByLabel('Matter · Title').fill('Initial assessment');
+  await page.getByRole('textbox',{name:'Matter · Title',exact:true}).fill('Initial assessment');
   await page.getByLabel('Search references').fill('Elena');
   await click('Search references');
-  await page.getByLabel('Matter · Client').selectOption({index:1});
+  await page.getByRole('combobox',{name:'Matter · Client',exact:true}).selectOption({index:1});
   await click('Save record');
   await page.getByRole('heading',{name:'Initial assessment'}).waitFor();
   await click('Elena Example');
@@ -942,7 +942,7 @@ async function collaboration(page, restored) {
   assert.equal(await page.getByLabel('Team message').inputValue(),'@guide research ');
   await page.getByLabel('Team message').fill('@guide research callback delays');
   await click('Post message');
-  await page.getByText(/Research plan — callback delays/).first().waitFor();
+  await page.locator('[data-message]').getByText(/Research plan — callback delays/).first().waitFor();
   await page.getByText('Guide activity',{exact:true}).first().click();
   await page.getByText(/0 model calls/).first().waitFor();
   await ready('Inspect program');
@@ -1820,4 +1820,4 @@ async function team(context, page, button, restored) {
   } finally {
     await browser.close();
   }
-})().catch(e => {console.error(e.message.slice(0, 650)); process.exitCode = 1;});
+})().catch(e => {console.error(e.message.slice(0, 650), e.stack?.match(/browser[.]cjs:\d+:\d+/)?.[0]); process.exitCode = 1;});
