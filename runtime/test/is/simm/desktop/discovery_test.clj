@@ -1,0 +1,132 @@
+(ns is.simm.desktop.discovery-test
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.collections :as coll]
+            [is.simm.desktop.directory :as directory]
+            [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.files :as files]
+            [is.simm.memory :as memory]
+            [jsonista.core :as json])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(defn- reason [f]
+  (try (f) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
+
+(def owner "owner")
+(def colleague "colleague")
+(def agent-id "agent")
+(def assignment {:id agent-id :owner owner :active true})
+
+(defn- directory []
+  ;; The studio room holds its own Memory and a read-only link to the team's.
+  (-> (directory/seed "org")
+      (directory/change {:op :link-memory :basis 0 :destination "studio" :memory "team" :mode "attach"})))
+
+(defn- scopes [catalog]
+  {owner (directory/scope catalog owner ["team" "studio"] 0 true)
+   colleague (directory/scope catalog colleague ["studio"] 7 false)})
+
+(deftest an-agent-holds-at-most-read-and-propose-and-never-more-than-its-principals
+  (let [catalog (directory)
+        {o owner c colleague} (scopes catalog)
+        ;; Effective rights in a room, after the link ceiling.
+        rights (fn rights ([scope] (rights scope "studio"))
+                 ([scope room] (into {} (map (juxt (comp first :target) :rights))
+                                     (memory/paths catalog scope {:room room}))))]
+    (testing "the owner decides; the agent reads and proposes on the native Memory only"
+      (is (= memory/actions (get (rights o) "studio")))
+      (is (= {"studio" #{:read :propose} "team" #{:read}}
+             (rights (discovery/scope "studio" assignment 3 {owner o})))))
+    (testing "another requester narrows the agent to what both hold"
+      ;; The explicit destination grant covers the shared Memory alone.
+      (is (= {"studio" #{:read :propose} "team" #{:read}}
+             (rights (discovery/scope "studio" assignment 3 {owner o colleague c}))))
+      (is (= {} (rights c "team")))
+      (is (= {"studio" #{:read :propose}}
+             (rights (discovery/scope "studio" assignment 3
+                                      {owner o colleague (update c :grants dissoc ["studio" ["team" :main]])}))))
+      (is (= {} (rights (discovery/scope "studio" assignment 3
+                                         {owner o colleague (assoc c :grants {})})))))
+    (testing "only the room's attachments"
+      (is (= {"team" #{:read :propose}} (rights (discovery/scope "team" assignment 3 {owner o}) "team")))
+      (is (= {} (rights (discovery/scope "team" assignment 3 {owner o})))))
+    (testing "a paused or removed assignment, or one without its owner, sees nothing"
+      (is (= :denied (reason #(discovery/scope "studio" (assoc assignment :active false) 3 {owner o}))))
+      (is (= :denied (reason #(discovery/scope "studio" (assoc assignment :removed true) 3 {owner o}))))
+      (is (= :denied (reason #(discovery/scope "studio" assignment 3 {colleague c}))))
+      (is (= :denied (reason #(discovery/scope "studio" assignment 3 {owner c})))))
+    (testing "a basis admitted under one assignment version is stale under the next"
+      (let [basis (memory/admit catalog (discovery/scope "studio" assignment 3 {owner o})
+                                "studio" ["studio" :main] :propose)]
+        (is (= basis (memory/recheck! catalog (discovery/scope "studio" assignment 3 {owner o}) basis)))
+        (is (= :stale (reason #(memory/recheck! catalog (discovery/scope "studio" assignment 4 {owner o}) basis))))
+        (is (= :denied (reason #(memory/admit catalog (discovery/scope "studio" assignment 3 {owner o})
+                                              "studio" ["studio" :main] :decide))))))))
+
+(defn- with-root [f]
+  (let [root (.toFile (Files/createTempDirectory "discovery-" (make-array FileAttribute 0)))]
+    (try (f root)
+         (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest the-catalog-summarizes-and-the-model-sees-only-ids-rights-and-counts
+  (with-root
+    (fn [root]
+      (files/with-stores root
+        (fn [lookup]
+          (let [conn (lookup "studio")
+                command #(hash-map :command (str (random-uuid)) :memory "studio" :generation 1 :basis (files/head conn))
+                save! #(files/save! conn "owner" (assoc (command) :path %1 :text %2))]
+            (save! "Procedures/Intake.md" "# Intake\nConfidential step")
+            (save! "Procedures/Review.md" "# Review")
+            (save! "Tools/report.clj" "(ns tools.report)")
+            (save! "Home.md" "# Home")
+            (coll/write! conn "owner" (assoc (command) :op :install-crm :path "Schema/managed.edn"))
+            (let [domain (get-in (coll/browse conn {:path "Schema/managed.edn"}) [:document :domain])
+                  field #(some (fn [f] (when (= [%1 %2] ((juxt :role :label) f)) (:id f))) (:fields domain))]
+              (coll/write! conn "owner" (assoc (command) :op :save-entity :path (str "Entities/" (random-uuid) ".md")
+                                               :text (json/write-value-as-string
+                                                      {:roles ["customer"] :body ""
+                                                       :values {(field "party" "Name") "Alice"
+                                                                (field "customer" "Status") "Active"}}))))
+            (let [catalog (directory)
+                  scope (discovery/scope "studio" assignment 1 {owner (get (scopes catalog) owner)})
+                  result (discovery/catalog catalog scope "studio"
+                                            #(when (= % "studio") (discovery/summary (lookup %))))
+                  [studio team] (:memories result)
+                  text (discovery/prompt result)]
+              (is (= ["studio" "team"] (mapv :id (:memories result))))
+              (is (= {:title "Research studio" :default? true :native? true :rights #{:read :propose}
+                      :operations ["simmis_memory_files" "simmis_memory_knowledge" "simmis_wiki"] :files 6 :pages 4 :sources 1
+                      :folders [{:path "Procedures" :files 2} {:path "Entities" :files 1}
+                                {:path "Schema" :files 1} {:path "Tools" :files 1}]}
+                     (select-keys studio [:title :default? :native? :rights :operations :files :pages :sources :folders])))
+              (is (= (files/head conn) (:revision studio)))
+              (is (= 1 (:count (some #(when (= "customer" (:role %)) %) (:types studio)))))
+              (is (= {:id "team" :title "Team room" :rights #{:read} :operations ["simmis_memory_files" "simmis_memory_knowledge"]}
+                     (select-keys team [:id :title :rights :operations])))
+              (testing "the model reads ids, offered rights and counts: no names, and no proposing before forks"
+                (is (= (str "Memories attached to this room:\n"
+                            "- memory studio (project, default, read): 6 files, 4 pages, 1 Clojure sources\n"
+                            "- memory team (read)")
+                       text)))
+              (testing "an edit changes the presented catalog but not its authority basis"
+                (save! "Procedures/Escalation.md" "# Escalation")
+                (let [after (discovery/catalog catalog scope "studio"
+                                               #(when (= % "studio") (discovery/summary (lookup %))))]
+                  (is (not= text (discovery/prompt after)))
+                  (is (= (discovery/authority result) (discovery/authority after)))
+                  (is (not= (discovery/authority result)
+                            (discovery/authority
+                             (discovery/catalog catalog (discovery/scope "studio" assignment 2 {owner (get (scopes catalog) owner)})
+                                                "studio" (constantly nil))))))))))))))
+
+(deftest selecting-an-attached-vault-keeps-the-project
+  (let [catalog (directory/change (directory) {:op :link-memory :basis 1 :destination "studio"
+                                               :memory "team" :mode "default"})
+        scope (discovery/scope "studio" assignment 1 {owner (get (scopes catalog) owner)})
+        result (discovery/catalog catalog scope "studio" (constantly nil))]
+    (is (= ["studio" "team"] (mapv :id (:memories result))))
+    (is (= "Memories attached to this room:\n- memory studio (project, read)\n- memory team (default, read)"
+           (discovery/prompt result)))))

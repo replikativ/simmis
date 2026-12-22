@@ -1,0 +1,56 @@
+(ns is.simm.desktop.temporal-test
+  (:require [clojure.test :refer [deftest is]]
+            [is.simm.desktop.coverage :as coverage]
+            [is.simm.desktop.rollup :as rollup]
+            [is.simm.desktop.period :as period]))
+
+(deftest immutable-batch-groups
+  (let [batch (fn [i] {:run (str i) :maintenance {:posts [{:id (str i) :time (mod i 3)}]}})
+        build #(reduce coverage/admit nil (map batch (range %)))
+        before (build 4096)
+        index (build 10001)
+        state {:wiki-index index}
+        view #(mapv :node (:rows (coverage/page state %)))
+        leaves (fn leaves [id]
+                 (if (get-in index [:nodes id :run]) [id] (mapcat leaves (view id))))]
+    (is (<= (count (view nil)) 14))
+    (is (= 10001 (reduce + (map :posts (:rows (coverage/page state nil))))))
+    (is (= (map str (reverse (range 10001))) (mapcat leaves (view nil))))
+    (is (= {:first-time 0 :last-time 2}
+           (select-keys (last (:rows (coverage/page state nil))) [:first-time :last-time])))
+    (is (= (select-keys (:nodes index) (keys (:nodes before))) (:nodes before)))
+    (is (identical? index (coverage/admit index (batch 10000))))
+    (is (thrown? clojure.lang.ExceptionInfo (coverage/page state "missing")))))
+
+(deftest calendar-boundaries
+  (let [{:keys [from until previous next] :as month}
+        (period/coordinates {:date "2024-02-29" :level "month"})
+        check (fn [at] {:plan {:id at :state :enabled :next-fire at :kind :wiki}})]
+    (is (= (* 29 86400000) (- until from)))
+    (is (= ["2024-01-01" "2024-03-01"] [previous next]))
+    (is (thrown? clojure.lang.ExceptionInfo (period/coordinates {:date "2023-02-29"})))
+    (is (= [from (dec until)]
+           (mapv :time (period/planned month [(check until) (check (dec until)) (check from)
+                                              (assoc (check from) :fault? true)
+                                              (assoc (check from) :progress :review)
+                                              (assoc-in (check from) [:plan :state] :paused)]))))))
+
+(deftest recursive-summaries-stop-at-gaps
+  (let [add #(coverage/admit %1 {:run %2 :maintenance {:posts [{:time 1}]}})
+        before (reduce add nil ["a" "b" "c"])
+        inputs (rollup/inputs before #(str "Prior " (:batches %)))
+        after (add before "d")
+        root (get-in after [:nodes (first (:roots after))])
+        render #(rollup/render "d" inputs %)
+        lines (render "1 | Copy.\n2 | June reported.\n4 | Disputed March or June.")
+        notes [{:path "day.md" :after (clojure.string/join "\n" lines)}]]
+    (is (= [1 2] (mapv :batches inputs)))
+    (is (= "Disputed March or June." (rollup/excerpt root notes "day.md")))
+    (is (= 1 (count (rollup/inputs before #(when (= 1 (:batches %)) "ok")))))
+    (is (empty? (rollup/inputs before #(when (= 2 (:batches %)) "older"))))
+    (is (= 1 (count (render "1 | A\n4 | No pair."))))
+    (is (empty? (render "1 | [[forged]]")))
+    (is (empty? (render "1 | https://example.org")))
+    (is (empty? (render (str "1 | " (apply str (repeat 241 "x"))))))
+    (is (empty? (render "1 | ")))
+    (is (nil? (rollup/render "d" nil "1 | Manual.")))))

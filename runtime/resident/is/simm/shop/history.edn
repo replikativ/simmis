@@ -1,0 +1,26 @@
+;; A fictional shop. Dates are observation dates, values describe that week's record.
+;; Each row has its own stable primary sources. A copy never supersedes a primary.
+[{:id "stock" :day "2026-09-07" :subject "S-27" :label "Blue kettle stock count"
+  :old "102 units" :new "120 units" :evidence "stocktake sheet"}
+ {:id "supplier" :day "2026-09-14" :subject "V-15" :label "Pine Works lead time"
+  :old "14 days" :new "21 days" :evidence "supplier confirmation"}
+ {:id "refund" :day "2026-09-21" :subject "O-03" :label "Refund on a chipped teapot"
+  :old "37 euros" :new "73 euros" :evidence "credit note"}
+ {:id "shift" :day "2026-09-28" :subject "W-12" :label "Friday picking crew"
+  :old "12 people" :new "9 people" :evidence "signed roster"}
+ {:id "invoice" :day "2026-10-05" :subject "I-98" :label "Oak Street purchase"
+  :old "540 euros" :new "504 euros" :evidence "revised invoice"}
+ {:id "campaign" :day "2026-10-12" :subject "A-84" :label "Search channel weekly spend"
+  :old "2750 euros" :new "2570 euros" :evidence "campaign statement"}
+ {:id "delivery" :day "2026-10-19" :subject "D-37" :label "Restock order delay"
+  :old "7 days" :new "17 days" :evidence "carrier receipt"}
+ {:id "returns" :day "2026-10-26" :subject "R-40" :label "Returns accepted"
+  :old "32 orders" :new "23 orders" :evidence "returns ledger"}
+ {:id "orders" :day "2026-11-02" :subject "O-92" :label "Weekend order count"
+  :old "760 orders" :new "706 orders" :evidence "order export"}
+ {:id "picking" :day "2026-11-09" :subject "W-32" :label "Picking capacity per shift"
+  :old "160 orders" :new "106 orders" :evidence "shift log"}
+ {:id "shipments" :day "2026-11-16" :subject "W-35" :label "Weekly shipments"
+  :old "542 orders" :new "515 orders" :evidence "dispatch log"}
+ {:id "backlog" :day "2026-11-23" :subject "W-41" :label "Waiting orders at close"
+  :old "618 orders" :new "681 orders" :evidence "warehouse count"}]

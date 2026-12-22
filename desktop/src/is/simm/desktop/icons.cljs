@@ -1,0 +1,51 @@
+(ns is.simm.desktop.icons
+  "Shared navigation icons and labelled, keyboard-accessible actions."
+  (:require [org.replikativ.spindel.dom.elements :as el]))
+
+(defn icon [kind]
+  (el/svg {:width "16" :height "16" :viewBox "0 0 24 24" :aria-hidden "true"
+           :fill "none" :stroke "currentColor" :stroke-width "1.7"
+           :stroke-linecap "round" :stroke-linejoin "round"}
+    (el/element :path
+      {:d (case kind
+            :search "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6"
+            :intake "M4 4h16v16H4z M4 13h5l1 3h4l1-3h5 M12 7v5m-3-3 3 3 3-3"
+            :accounting "M4 3h16v18H4zM4 9h16M10 9v12M4 15h16"
+            :simulations "M3 12h5c5 0 4-7 9-7h4M8 12c5 0 4 7 9 7h4M8 12h13"
+            :history "M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2"
+            :proposals "M6 8v8m12 0v-3a5 5 0 0 0-5-5h-2m3-3-3 3 3 3M6 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5M18 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5"
+            :calendar "M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4"
+            :feed "M4 5a15 15 0 0 1 15 15M4 11a9 9 0 0 1 9 9M4 18a1 1 0 1 0 2 0a1 1 0 1 0-2 0"
+            :inbox "M3 5h18v14H3z M3 6l9 7 9-7"
+            :link "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"
+            :reply "M10 5 3 12l7 7v-5c5 0 8 1 11 5-1-7-4-10-11-10z"
+            :thread "M3 3h14v10H8l-5 4z M10 16v2h6l5 4V8h-1"
+            :participants "M15 20v-2a6 5 0 0 0-12 0v2 M9 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8 M16 4a3.5 3.5 0 0 1 0 7 M17 14q4 1 4 5v1"
+            :room "M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6"
+            :memory "M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h4"
+            :campaigns "M3 4v16h18 M7 16v-4 M12 16V6 M17 16V9"
+            :research "M5 5v14 M5 15Q17 15 17 6 M2 3h6v4H2z M14 2h6v4h-6z"
+            :duplicate "M8 8h12v12H8z M4 14V4h10"
+            :pin "M8 3h8l-1 8 3 3v1H6v-1l3-3z M12 15v6"
+            :close "M6 6l12 12M6 18 18 6"
+            :split "M3 4h18v16H3z M12 4v16"
+            :join "M3 4h18v16H3z M3 9h18"
+            :swap "M3 8h18l-4-4 M21 16H3l4 4"
+            :organization "M3 21V6l12-3v18M15 10h6v11H3M7 9h4M7 13h4M7 17h4"
+            :system "M3 4h18v6H3zM3 14h18v6H3zM6 7h2M6 17h2"
+            :down "M12 4v16m-7-7 7 7 7-7"
+            :back "M20 12H4m7-7-7 7 7 7"
+            :play "M6 4v16l13-8z"
+            :pause "M8 5v14M16 5v14"
+            :inspect "M8 6l-6 6 6 6M16 6l6 6-6 6M14 3l-4 18"
+            :add "M4 12h16M12 4v16"
+            :default "M12 3l3 6 6 1-4.5 4.5 1 6-5.5-3-5.5 3 1-6L3 10l6-1z"
+            :settings "M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 4h4v4H9zM14 10h4v4h-4zM6 16h4v4H6z"
+            :theme "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18")})))
+
+(defn tool
+  ([icon-key label action] (tool icon-key label action false))
+  ([icon-key label action disabled?]
+   (el/button {:class (str "shell-tool shell-" (name icon-key))
+              :aria-label label :title label :disabled (boolean disabled?) :on-click (fn [_] (action))}
+    (icon icon-key))))

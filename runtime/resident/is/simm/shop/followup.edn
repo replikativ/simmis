@@ -1,0 +1,25 @@
+;; Synthetic follow-up. Freeze the cases and splits before any development feedback.
+[{:id "linen" :day "2027-01-04" :subject "L-13" :label "Linen sets on shelf"
+  :old "83 sets" :new "38 sets" :evidence "shelf count sheet"}
+ {:id "freight" :day "2027-01-06" :subject "F-72" :label "Freight lead time"
+  :old "17 days" :new "7 days"}
+ {:id "deposit" :day "2027-01-08" :subject "D-61" :label "Workshop deposits"
+  :old "91 deposits"}
+ {:id "dispatch" :day "2027-01-10" :subject "P-14" :label "Weekend dispatch"
+  :old "76 parcels" :new "67 parcels"}
+ {:id "material" :day "2027-02-01" :subject "M-83" :label "Fabric purchases"
+  :old "320 metres" :new "302 metres" :evidence "purchase receipt"}
+ {:id "repair" :day "2027-02-03" :subject "R-91" :label "Repair turnaround"
+  :old "6 days" :new "16 days"}
+ {:id "loyalty" :day "2027-02-05" :subject "L-63" :label "Active loyalty members"
+  :old "121 members"}
+ {:id "damage" :day "2027-02-07" :subject "D-37" :label "Transport damage"
+  :old "42 items" :new "24 items"}
+ {:id "reserve" :day "2027-03-01" :subject "R-88" :label "Reserved lamps"
+  :old "54 lamps" :new "45 lamps" :evidence "reservation ledger"}
+ {:id "waitlist" :day "2027-03-03" :subject "W-92" :label "Class waiting list"
+  :old "114 names" :new "14 names"}
+ {:id "ticket" :day "2027-03-05" :subject "T-15" :label "Open support tickets"
+  :old "25 tickets"}
+ {:id "kiln" :day "2027-03-07" :subject "K-78" :label "Kiln output"
+  :old "90 mugs" :new "109 mugs"}]

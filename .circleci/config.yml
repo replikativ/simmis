@@ -1,0 +1,69 @@
+version: 2.1
+
+orbs:
+  browser-tools: circleci/browser-tools@2.4.2
+  node: circleci/node@7.2.1
+
+jobs:
+  runtime-evaluations:
+    docker:
+      - image: cimg/openjdk:22.0
+    steps:
+      - checkout
+      - run: &install-runtime-cli
+          name: Install Clojure CLI 1.12.0.1488
+          command: |
+            curl -fsSLO https://download.clojure.org/install/linux-install-1.12.0.1488.sh
+            chmod +x linux-install-1.12.0.1488.sh
+            sudo ./linux-install-1.12.0.1488.sh
+      # These fixtures execute SCI candidates and scripted model responses.
+      - run:
+          name: Test runtime evaluations
+          command: |
+            cd runtime
+            clojure -X:deps prep
+            clojure -M -e "(require 'is.simm.desktop.intake 'is.simm.rooms.team-host 'is.simm.rooms.evolution-host)
+              (shutdown-agents) (System/exit 0)"
+            cd ..
+            ./scripts/room-contracts.sh memory schemas simulation
+          no_output_timeout: 15m
+      - run:
+          name: Verify resident programs, replay and synthetic intake
+          command: ./scripts/room-contracts.sh programs
+          no_output_timeout: 20m
+      - run:
+          name: Test RSS coding evaluation with a scripted model
+          command: ./scripts/room-contracts.sh coding
+          no_output_timeout: 15m
+
+      - run:
+          name: Check reference Memory, wiki maintenance and Juniper workflow experiments
+          command: ./scripts/room-contracts.sh experiments
+          no_output_timeout: 20m
+
+  resident-desktop:
+    docker:
+      - image: cimg/openjdk:22.0
+    resource_class: large
+    steps:
+      - checkout
+      - run: *install-runtime-cli
+      - run:
+          name: Check room source, access paths, Guide replay and Memory commits
+          command: ./scripts/room-contracts.sh resident
+          no_output_timeout: 15m
+      - browser-tools/install_chrome
+      - node/install:
+          node-version: '22'
+      - run:
+          name: Exercise two signed-in views, interrupted approval and host restart
+          command: |
+            npm ci --prefix desktop
+            ./scripts/room-contracts.sh resident-browser
+          no_output_timeout: 20m
+
+workflows:
+  verify:
+    jobs:
+      - runtime-evaluations
+      - resident-desktop

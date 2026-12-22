@@ -1,0 +1,3 @@
+{:turns [{:tool-calls [{:name "write_file" :input {:path "/out/Journal/demo/2026/12/21.md" :content "# R-17 corrected \u2014 repeat analysis\n[[Projects/Atlas]]\n[Report 1](simmis:message/demo/00000000-0000-4000-8000-000000000001) 32 samples\n[Report 2](simmis:message/demo/00000000-0000-4000-8000-000000000002) 23 samples\n"}}
+{:name "write_file" :input {:path "/out/Journal/demo/2026/12.md" :content "# December\nR-17 corrected \u2014 repeat analysis. 23 samples. [[Journal/demo/2026/12/21]]\n[[Journal/demo/2026/12/02]]\n"}}
+{:name "write_file" :input {:path "/out/Journal/demo/2026.md" :content "# Year\nR-17 corrected \u2014 repeat analysis. 23 samples affects planning. [[Journal/demo/2026/12]]\n"}}]} {:text "Review ready."}]}

@@ -1,0 +1,23 @@
+{:paths ["src" "resident"]
+ :deps {is.simm/starter {:local/root "../starter"}
+        com.vladsch.flexmark/flexmark {:mvn/version "0.64.8"}
+        clj-commons/clj-yaml {:mvn/version "1.0.29"}
+        com.vladsch.flexmark/flexmark-ext-tables {:mvn/version "0.64.8"}
+        com.vladsch.flexmark/flexmark-ext-gfm-tasklist {:mvn/version "0.64.8"}
+        com.vladsch.flexmark/flexmark-ext-gfm-strikethrough {:mvn/version "0.64.8"}
+        com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
+        com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
+        org.replikativ/dvergr {:mvn/version "0.2.425"}
+        org.replikativ/katzen {:mvn/version "0.1.12"}
+        org.replikativ/foerster {:mvn/version "0.2.169"}
+        org.replikativ/sci {:mvn/version "0.15.60-replikativ.4"}}
+ :aliases {:distributed-test {:extra-paths ["optional"]
+                              :extra-deps {org.replikativ/spindel-distributed {:local/root "../../spindel-distributed"}}
+                              :main-opts ["-m" "is.simm.desktop.distributed-test"]}
+           :local-katzen {:override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}
+           :raster-test {:extra-paths ["optional"]
+                         :extra-deps {org.replikativ/foerster-raster {:mvn/version "0.1.15"}}
+                         :jvm-opts ["--enable-preview" "--enable-native-access=ALL-UNNAMED" "--add-modules=jdk.incubator.vector"
+                                    "-Xss8m" "-XX:ReservedCodeCacheSize=512m" "-Xmx3g"]}
+           :examples {:extra-paths ["examples"]}
+           :test {:extra-paths ["test" "examples"]}}}

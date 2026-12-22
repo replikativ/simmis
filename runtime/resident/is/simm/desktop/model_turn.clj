@@ -1,0 +1,577 @@
+(ns is.simm.desktop.model-turn
+  "Explicit, bounded room hires. The supervisor owns the routes and grant.
+   Journal the intent before egress and the answer before public delivery."
+  (:require [clojure.string :as str]
+            [dvergr.activity :as activity]
+            [dvergr.agent.checkpoint :as checkpoint]
+            [replikativ.logging :as log]
+            [dvergr.agent.program :as program]
+            [dvergr.room.operation :as operation]
+            [dvergr.resource.statement :as statement]
+            [dvergr.agent.workspace :as ws]
+            [dvergr.agent.harness :as harness]
+            [dvergr.discourse :as d]
+            [dvergr.discourse.enrichment :as enrichment]
+            [dvergr.tools :as tools]
+            [is.simm.desktop.model-context :as context]
+            [is.simm.desktop.draft :as draft]
+            [is.simm.desktop.proposal :as proposal]
+            [is.simm.desktop.memory-fs :as memory-fs]
+            [is.simm.desktop.maintenance :as maintenance]
+            [is.simm.desktop.coverage :as coverage]
+            [is.simm.desktop.rollup :as rollup]
+            [is.simm.desktop.rehearsal :as rehearsal]
+            [is.simm.desktop.research :as research]
+            [is.simm.desktop.participant :as participant]
+            [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.notebook :as notebook]
+            [is.simm.desktop.allowance :as allowance]
+            [org.replikativ.spindel.core :as sp]
+            [hasch.core :as hasch]
+            [is.simm.desktop.speaker :as speaker]
+            [is.simm.rooms.journal :as journal]))
+
+(def routes {"rehearsal" "local-rehearsal" "luna" "codex-subscription-luna-6"})
+(def ^:dynamic *live?* false)
+(def ^:dynamic *personal?* false)
+(def ^:dynamic *extra-models* [])
+(def ^:dynamic *preferences* {})
+
+(defn configured-models []
+  ;; Exact Dvergr registry IDs only. Provider resolution stays in model/chat.
+  (let [ids (remove str/blank? (map str/trim (str/split (or (System/getenv "SIMMIS_MODELS") "") #",")))]
+    (when (some #{"luna" "rehearsal" "off" "inherit"} ids)
+      (throw (ex-info "Reserved model route" {})))
+    (vec (distinct ids))))
+(defn- check [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+(declare install!)
+
+(defn- tool-events [turn messages]
+  ;; The activity envelope can contain arguments, results and reasoning.
+  ;; Only names of tools offered to this assignment leave the private trace.
+  (let [allowed (set (get-in turn [:context :tools]))
+        run (parse-uuid (:run turn))]
+    (->> messages
+         (filter #(and (= run (activity/message-run-id %)) (= (:endpoint turn) (:from %))))
+         (mapcat activity/message-activities)
+         (keep #(when (and (= run (:activity/run-id %)) (= :tool (:activity/kind %)))
+                  (when-let [tool (allowed (:activity/tool-name %))]
+                    (cond-> {:tool tool}
+                      (#{:failed :cancelled} (:activity/status %))
+                      (assoc :failure (case (:activity/outcome %)
+                                        "clojure-eval/web-helper-unavailable" :web-helper
+                                        "http/domain-denied" :domain
+                                        "clojure-eval/cancelled" :cancelled
+                                        :evaluation))))))
+         (take-last 32) vec)))
+
+(defn open! [control notify!]
+  (when (or (some? allowance/*grants*) *personal?* (= :desktop-studio (:id control)))
+    (install!)
+    (allowance/provision! control)
+    ;; Seed the guide at boot so a passive preview sees the same parent as a hire.
+    (memory-fs/select-scratch! control)
+    (let [active (atom nil)]
+      ;; Owned and drained by the room. The durable activity log supplies
+      ;; the final projection even if the last notification arrives late.
+      (d/on-each-message
+       control
+       (fn [message]
+         (when-let [{:keys [turn]} @active]
+           (let [names (mapv :tool (tool-events turn [message]))]
+             (when (seq names)
+               (let [[before after] (swap-vals! active
+                                                (fn [a]
+                                                  (if (= (:run turn) (:run a))
+                                                    (update a :recent-tools #(vec (take-last 32 (into % names)))) a)))]
+                 (when (not= before after) (notify!))))))))
+      {:preferences *preferences* :personal? *personal?*
+       :aliases routes
+       :routes (into (cond-> ["rehearsal"] *live?* (conj "luna")) *extra-models*)
+       :listeners (atom {}) :active active :blocked? (atom false)})))
+
+(defn fold [s {:keys [op run command result position] :as row}]
+  (let [s (assoc s :position position)]
+    (case op
+      :ask-model (-> (reduce #(assoc-in %1 [:wiki-runs (:id %2)] run) s (get-in row [:maintenance :posts]))
+                     (assoc-in [:receipts command] row)
+                     (assoc-in [:turns run] (assoc row :status :running))
+                     (cond-> (not (:wiki-cursor row)) (assoc-in [:trigger-run (:trigger row)] run))
+                     (update :run-order conj run)
+                     (cond-> (:wiki-cursor row) (update :wiki-index coverage/admit row))
+                     (cond-> (:wiki-cursor row)
+                       (update-in [:activities (:activation row) :plan]
+                                  #(maintenance/schedule (assoc % :cursor (:wiki-cursor row) :last-run run)
+                                                         (:started row)))))
+      :steer-model (-> s (assoc-in [:receipts command] row)
+                       (update-in [:turns run :guidance] (fnil conj []) (select-keys row [:command :text])))
+      :guidance-taken (assoc-in s [:turns run :guidance (dec (count (get-in s [:turns run :guidance]))) :step]
+                                (:step row))
+      :stop-model (-> s (assoc-in [:receipts command] row)
+                      (assoc-in [:turns run :status] :stopping))
+      :model-result
+      (let [proposals (or (:workspace-proposals result)
+                          (when-let [p (:workspace-proposal result)] [p]))
+            s (if (seq proposals) s
+                (reduce #(update %1 :wiki-runs dissoc (:id %2)) s (get-in s [:turns run :maintenance :posts])))]
+        (reduce (fn [state {:keys [cut] :as proposal}]
+                  (-> state
+                      (draft/index-submission proposal)
+                      (assoc-in [:review-latest [(:workspace cut) (:parent cut)]] (:digest cut))))
+                (update-in s [:turns run] merge
+                           (cond-> (dissoc result :workspace-proposals :workspace-proposal)
+                             (seq proposals) (assoc :reviews (mapv :id proposals))))
+                proposals))
+      :model-published
+      (let [{:keys [actor agent session]} (get-in s [:turns run])]
+        (cond-> (assoc-in s [:turns run :published?] true)
+          (get-in s [:turns run :suggestion]) (assoc-in [:suggestions run] (get-in s [:turns run :suggestion]))
+          session (assoc-in [:direct-head [actor agent session]] run))))))
+
+(defn receipt [{:keys [state models] :as host} id]
+  (when-let [turn (get-in @state [:turns id])]
+    (let [{:keys [run recent-tools preview step]} @(:active models)]
+      (cond-> (select-keys turn [:run :command :agent :handle :route :model :status :started :ended
+                                 :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation :proposal])
+        (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview preview :step step)
+        (and (= run id) (seq recent-tools)) (assoc :recent-tools recent-tools)
+        (:maintenance turn) (assoc :wiki-sources (mapv :id (get-in turn [:maintenance :posts]))
+                                   :wiki-basis (select-keys (:maintenance turn) [:memory :basis :policy :journal]))
+        (seq (:reviews turn)) (assoc :workspace-review? true :reviews (:reviews turn))
+        (:proposal turn) (assoc :review (:execution (notebook/lookup host (:actor turn) id)))
+        (:published? turn) (assoc :message (:response turn))))))
+
+(defn history [{:keys [state]} {:keys [before]}]
+  ;; Admission order survives replay and ties in the clock. Keep prompts,
+  ;; tool arguments and workspace contents out of this listing.
+  (let [{:keys [run-order turns]} @state
+        ids (if before
+              (let [tail (drop-while #(not= before %) run-order)]
+                (check (seq tail) :invalid)
+                (next tail))
+              run-order)
+        page (vec (take 31 ids))]
+    {:older (when (> (count page) 30) (nth page 29))
+     :rows (mapv (fn [id]
+                   (let [t (get turns id)]
+                     (cond-> (select-keys t [:run :handle :status :started :ended :trigger :settled? :charged])
+                       (:published? t) (assoc :response (:response t)))))
+                 (take 30 page))}))
+
+(defn view [{:keys [models state control] :as host}]
+  (when models
+    {:workspaces (into {} (for [[id a] (:roster @state)
+                                w (ws/workspaces control (:actor a)) :when (:workspace/default? w)]
+                            [id (str (:workspace/id w))]))
+     :position (:position @state)
+     :routes (:routes models) :personal? (:personal? models)
+     :route (:room-route @state) :version (:model-version @state 0)
+     :funded (long (allowance/funded control))
+     :microdollars (long (allowance/balance control))
+     :blocked? @(:blocked? models)
+     :runs (mapv #(receipt host %) (take 12 (:run-order @state)))}))
+
+(defn- request! [room {:keys [actor endpoint text trigger run message parent wiki-cursor maintenance]}]
+  (let [id (parse-uuid trigger)]
+    (cond
+      wiki-cursor
+      (let [source (peek (:posts maintenance))
+            post (speaker/lookup-message room (parse-uuid (:id source)))]
+        (check (= [(:author source) (:text source)] [(str (:from post)) (:content post)]) :stale)
+        post)
+      message
+      (let [post (speaker/lookup-message room id)]
+        (check (= [(keyword actor) :team text] ((juxt :from :to :content) post)) :stale)
+        post)
+      :else
+      (let [meta {:role :user :audience #{endpoint} :object {:kind ::request :id (parse-uuid run)}}
+            msg (if parent
+                  (let [prior (speaker/lookup-message room (parse-uuid parent))]
+                    (check prior :stale)
+                    (d/reply (keyword actor) nil text prior meta))
+                  (assoc (d/message (keyword actor) nil text nil meta) :thread-root-id id))]
+        (speaker/ensure-post! room (d/with-recipients (assoc msg :id id) #{:team endpoint}))))))
+
+(defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
+  (when (and (= status :completed) (not (:silent? turn)) (not published?))
+    (let [parent (request! control turn)
+          reply (d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)})]
+      (speaker/ensure-post! control (assoc reply :id (parse-uuid response)))
+      (journal/record! host fold {:op :model-published :run run}))))
+
+(defn- reconcile
+  "A Run can finish before the answer reaches the journal. Report the
+   durable execution and its debit independently of answer publication."
+  [room id result]
+  (let [facts (harness/receipt room id)]
+    (merge {:settled? false} result (statement/plain (dissoc facts :run)))))
+
+(defn- result! [{:keys [state control] :as host} id result]
+  (let [run-id (parse-uuid id)
+        turn (get-in @state [:turns id])
+        events (tool-events turn (d/messages control {:run-ids #{run-id} :limit 32}))
+        receipt (cond-> (reconcile control run-id result)
+                  (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events))]
+    (journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))}))
+  (publish! host (get-in @state [:turns id])))
+
+(defn recover! [{:keys [state] :as host}]
+  ;; The room has already reconciled native orphan Runs and wallet leases.
+  ;; Uncertain dispatches must never be retried automatically.
+  (doseq [[id turn] (:turns @state)]
+    (case (:status turn)
+      (:running :stopping) (result! host id {:status :interrupted :usage-incomplete? true})
+      :completed (publish! host turn)
+      nil)))
+
+(defonce ^:private proposals (atom {}))
+
+(defn- offer! [id offer]
+  (let [[before _] (swap-vals! proposals
+                               #(if (and (contains? % id) (nil? (get % id)))
+                                  (assoc % id offer) %))]
+    (and (contains? before id) (nil? (get before id)))))
+
+(def suggestion-tool
+  (assoc research/tool
+         :effect :reads
+         :authorize (fn [_ _] {:decision :authorized :sources #{::proposal}})
+         :execute (fn [input {:keys [run-id]}]
+                    (let [spec (research/suggestion (or (:source input) (get input "source"))
+                                                    (or (:frequency input) (get input "frequency")))]
+                      (if (and spec (offer! run-id spec))
+                        {:type :success :content "Suggested for review in Activity → Automations. Nothing is scheduled."}
+                        {:type :error :error "Choose a listed source and frequency. One proposal per Run."})))))
+
+(def proposal-tool
+  "`model-context/proposal-tool` as a Dvergr tool: the Run records one
+   expression for review and goes on; nothing runs."
+  (assoc context/proposal-tool
+         :effect :reads
+         :authorize (fn [_ _] {:decision :authorized :sources #{::proposal}})
+         :execute (fn [{:strs [code] :as input} {:keys [run-id]}]
+                    (let [code (or code (:code input))]
+                      (if (and (string? code) (not (str/blank? code)) (<= (count code) 4000)
+                               (offer! run-id code))
+                        {:type :success :content "Proposed for review. It has not run."}
+                        {:type :error :error "One proposal of at most 4000 characters per Run."})))))
+
+(defn install! []
+  (rehearsal/install!)
+  (tools/register! suggestion-tool)
+  (tools/register! proposal-tool))
+
+(defn- usage [{:keys [run/metrics]}]
+  (let [{:keys [used by-type unreported-types]} (:usage metrics)]
+    {:model (:model metrics)
+     :harness (select-keys metrics [:inputs-id :prompt-id :model-steps])
+     :usage-incomplete? (boolean (seq unreported-types))
+     :usage (cond-> {:tokens (or by-type {})}
+              used (assoc :microdollars (long used)))}))
+
+(defn- outcome [result proposal]
+  (let [value (:run/value result)]
+    (merge
+     (usage result)
+     (case (:run/status result)
+       :completed
+       (cond
+         (map? proposal)
+         {:status :completed :suggestion proposal
+          :answer (str "I suggest checking " (:title proposal) " via " (:provider proposal)
+                       ". " (:label proposal) ". The room administrator can review the schedule here.")}
+         proposal {:status :completed :proposal proposal
+                   :answer "I proposed a Clojure expression for review. It has not run."}
+         (enrichment/silent-reply? value) {:status :completed :silent? true}
+         (and (string? value) (not (str/blank? value)) (<= (count value) 16000))
+         {:status :completed :answer value}
+         :else {:status :failed :reason :invalid})
+       :cancelled {:status :cancelled}
+       {:status :failed :reason (or (:run/error result) (:run/status result))})
+     (when (= :review (:run/settlement-status result))
+       {:edits :dropped}))))
+
+(defn- archive [host w turn result seed]
+  (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)))
+    (try
+      (let [{:keys [changes project]} (memory-fs/review-input w (:file-conn host) (:memory-authority turn))
+            changes (if seed
+                      (keep #(when (= (:memory %) (get-in turn [:revision-plan :memory]))
+                               (memory-fs/revision-change % seed)) changes)
+                      changes)
+            _ (check (<= (count changes) 8) :limit)
+            proposals (for [change changes
+                            :let [change (if-let [batch (:maintenance turn)]
+                                           (memory-fs/complete-markdown! w change (maintenance/journal-links
+                                             (assoc batch :summaries (rollup/render (:run turn) (:siblings batch) (:run/value result)))
+                                             change))
+                                           change)
+                                  {:keys [cut] :as p}
+                                  (draft/archive (:run turn) (:workspace/id w) (:memory-authority turn) [(assoc change :wiki? (boolean (:maintenance turn)))])]
+                            :when (not= (:digest cut)
+                                        (get-in @(:state host) [:review-latest [(:workspace cut) (:parent cut)]]))]
+                        (if seed
+                          (proposal/link p (get-in @(:state host) [:review-cuts (:review turn)]) (:stack turn))
+                          p))]
+        (if-let [batch (:maintenance turn)]
+          (maintenance/assess (assoc batch :snapshot (:before (first changes))) proposals)
+          (cond-> {}
+            project (assoc :project project)
+            (seq proposals)
+            (assoc :workspace-proposals
+                   ;; Only a new, unambiguous conversation can become a review
+                   ;; thread. Existing threads retain their original routing.
+                   (if (and (not (next proposals)) (not seed)
+                            (not (:message turn)) (not (:parent turn)))
+                     [(assoc (first proposals) :discussion-root (:trigger turn))]
+                     (vec proposals))))))
+      (catch Exception e
+        ;; A projection failure must not lose an already settled answer.
+        (cond-> {:review-unavailable (or (:reason (ex-data e)) :unavailable)}
+          (:maintenance turn) (assoc :answer "Wiki draft withheld. Check source links and the current Memory revision."))))))
+
+(defn- preview! [{:keys [models notify!]} run step delta]
+  ;; Only the current step, bounded and transient. The final answer goes
+  ;; through normal publication. Throttle invalidations, never provider IO.
+  (when (and (string? delta) (seq delta))
+    (let [now (System/nanoTime)
+          [old new] (swap-vals! (:active models)
+                                 (fn [a]
+                                   (if (and (= run (:run a)) (>= step (:step a 0)))
+                                     (let [before (if (= step (:step a)) (:preview a) "")
+                                           text (str before (subs delta 0 (min (count delta) (- 8000 (count before)))))]
+                                       (cond-> (assoc a :preview text :step step)
+                                         (and (not= text before)
+                                              (or (nil? (:notice a)) (> (- now (:notice a)) 150000000)))
+                                         (assoc :notice now)))
+                                     a)))]
+      (when (not= (:notice old) (:notice new)) (notify!)))))
+
+(defn- take-guidance! [{:keys [models state notify!] :as host} run step]
+  (locking state
+    (let [turn (get-in @state [:turns run])
+          note (peek (:guidance turn))]
+      (when (and (= run (:run @(:active models))) (= :running (:status turn)))
+        (swap! (:active models) assoc :preview "" :step step)
+        (when (and note (nil? (:step note)))
+          (journal/record! host fold {:op :guidance-taken :run run :step step})
+          (notify!)
+          (:text note))))))
+
+(defn- perform! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop?]
+  (let [id (parse-uuid (:run turn))]
+    (request! control turn)
+    (let [[system & conversation] (context/messages host turn)
+          presented (context/presented (into [system] conversation))
+          w (workspace! endpoint)]
+      (swap! proposals assoc id nil)
+      (try
+        (let [seed (when-let [plan (:revision-plan turn)]
+                     (try (memory-fs/resume-review! w (:file-conn host) @(:state host) plan)
+                          (catch Exception e
+                            (throw (ex-info "Cannot prepare proposal" {::preparation true
+                                                                       :reason (or (:reason (ex-data e)) :unavailable)} e)))))
+              prompt (context/prompt host w system (:memory-authority turn))
+              handle (sp/with-world (:ctx control)
+                       ;; One journaled identity for admission, the Run and its wallet.
+                       (program/hire-prepared-in!
+                        control control (context/agent-def turn prompt) endpoint
+                        {:task (context/task-text (butlast conversation) (last conversation))
+                         :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
+                        nil nil {:id id :allocation (allowance/draw-policy control)
+                                 :on-text (operation/named ::preview (partial preview! host (:run turn)))
+                                 :take-guidance! (operation/named ::guidance (partial take-guidance! host (:run turn)))}))]
+          ;; An operation replay is a durable view, never a new handle.
+          ;; Without the journaled answer we cannot reconstruct a proposal.
+          (if (map? handle)
+            {:status :interrupted :usage-incomplete? true}
+            (do
+              (when @stop? (program/cancel! control id))
+              (let [result (sp/with-world (:ctx control) @handle)]
+                (when (= :review (:run/settlement-status result))
+                  (harness/abandon-automatic! control id))
+                (let [reply (merge (outcome result (get @proposals id))
+                                   {:presented presented :workspace (str (:workspace/id w))}
+                                   (archive host w turn result seed))]
+                  (if (and (:maintenance turn) (= :completed (:status reply)))
+                    (assoc reply :silent? (boolean (and (:wiki-cursor turn)
+                                                        (not (:workspace-proposals reply))
+                                                        (not (:review-unavailable reply))
+                                                        (= :merged (:run/settlement-status result))))
+                                 :answer (if (= :merged (:run/settlement-status result))
+                                                         (:answer reply) "Wiki work could not settle. No changes submitted."))
+                    reply))))))
+        (catch clojure.lang.ExceptionInfo e
+          ;; The fork failed before a hire. There is no uncertain dispatch
+          ;; to recover and other room Runs can still proceed.
+          (if (::preparation (ex-data e))
+            {:status :failed :reason (:reason (ex-data e))}
+            (throw e)))
+        (finally
+          (swap! proposals dissoc id)
+          (when (or (:review turn) (:maintenance turn))
+            (try (ws/discard! w)
+                 (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :error (ex-message e)}))))
+          ;; Completed Runs relinquish their checkpoint in the terminal
+          ;; transaction. Leave held records and other rooms' pins alone.
+          (try (checkpoint/sweep-embedded! control)
+               (catch Exception e
+                 (log/warn ::sweep-deferred "Checkpoint sweep deferred until the next Run"
+                           {:room (:id control) :error (ex-message e)}))))))))
+
+(defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
+  (let [active (:active models) stop? (atom false)]
+    (reset! active {:run run :stop? stop? :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
+    (swap! active assoc :worker
+           (future
+             (let [outcome (try (perform! host turn stop?)
+                                (catch Throwable _ {:status :interrupted :usage-incomplete? true}))]
+               (locking state
+                 (when (= :interrupted (:status outcome)) (reset! (:blocked? models) true))
+                 (try
+                   (result! host run outcome)
+                   (catch Throwable failure
+                     ;; A lost settlement or publication acknowledgement needs
+                     ;; recovery under the next desk owner before another hire.
+                     (reset! (:blocked? models) true)
+                     (throw failure))
+                   (finally (reset! active nil) (notify!)))))))))
+
+(defn- cancel! [control {:keys [stop? run]}]
+  (reset! stop? true)
+  (program/cancel! control (parse-uuid run)))
+
+(defn retire! [{:keys [models control state]} agent]
+  (when models
+    (when-let [a (get-in @state [:roster agent])]
+      (when-not (:active a)
+        (participant/retire! control (:listeners models) (:actor a))
+        ;; a paused or removed assignment's session and unadopted files end
+        (run! ws/discard! (ws/workspaces control (:actor a)))))))
+
+(defn close! [{:keys [models state control]}]
+  (when models
+    (when-let [worker (locking state
+                        (when-let [active @(:active models)]
+                          (when-not (:finishing? active) (cancel! control active))
+                          (:worker active)))]
+      @worker)
+    (try (participant/close! control (:listeners models))
+         ;; Workspaces are process-local and end with their room's desk.
+         (finally (run! ws/discard! (ws/workspaces control))))))
+
+(defn- direct-context [state a {:keys [actor agent route text message citation continue-from direct]}]
+  (check (and (= "contextual" (:policy a)) (= (:session a) direct) (= route (:route a))
+              text (not (or message citation continue-from))) :denied)
+  (let [prior (get-in state [:direct-head [actor agent (:session a)]])]
+    (cond-> {:session (:session a)}
+      prior (assoc :continue-from prior))))
+
+(defn- revision-plan [{:keys [workspace-review state]} {:keys [review stack]}]
+  (let [read! (fn [id] (workspace-review {:review id}))
+        row (read! review)]
+    (check (and (= review (:id row)) (not (:decision row)) (not (:superseded? row))) :stale)
+    (loop [r row ancestors ()]
+      (check (< (count ancestors) 16) :limit)
+      (if (and (:parent-review r) (not= :approved (:parent-state r)))
+        (let [parent (read! (:parent-review r))]
+          (check (and (= :pending (:parent-state r)) (= (:memory parent) (:memory row))
+                      (not (:decision parent)) (not (:superseded? parent))) :stale)
+          (recur parent (conj ancestors (:id parent))))
+        {:review review :stack (boolean stack) :ancestors (vec ancestors)
+         :memory (:memory row) :paths (mapv :path (:notes row))
+         :started? (boolean (:thread row)) :thread (str (proposal/thread-id row))}))))
+
+(defn- request-context [{:keys [state models control] :as host}
+                        {:keys [actor agent route message text citation direct] :as request}]
+  (let [s @state
+        a (agents/effective s (get-in s [:roster agent]))
+        request (if (or (:activation request) (:messages request))
+                  (maintenance/prepare host a request) request)
+        request (if-let [thread (:thread request)]
+                  (do
+                    (check (and text (not (some request [:activation :messages :message :direct :handoff
+                                                         :continue-from :citation :review]))) :invalid)
+                    (assoc request :parent thread :route (or route (:route a))))
+                  request)
+        _ (when (:stack request) (check (:review request) :invalid))
+        request (if (:review request)
+                  (do
+                    (check (and text (not (some request [:activation :messages :message :direct :handoff :continue-from :citation]))) :invalid)
+                    (let [plan (revision-plan host request)]
+                      (assoc request :revision-plan plan :parent (:thread plan) :route (or route (:route a)))))
+                  request)
+        request (if (or (:thread request) (:review request) (:route request)) request
+                  (assoc request :route (:route a) :direct (or direct (:session a))))
+        {:keys [route direct handoff text]} request]
+    (check (and (:active a) (some #{route} (:routes models))) :denied)
+    (check (not= (some? text) (some? message)) :invalid)
+    (when handoff
+      (let [source (get-in s [:turns handoff])]
+        (check (and text (not direct) (not= agent (:agent source))
+                    (= actor (:actor source)) (:published? source) (string? (:answer source))
+                    (= :completed (:status source))) :denied)))
+    (let [post (when message (speaker/lookup-message control (parse-uuid message)))]
+      (when message
+        (check (and (= "contextual" (:policy a)) (= (keyword actor) (:from post))
+                    (= :team (:to post)) (some #{(:actor a)} (get-in post [:metadata :audience]))) :denied)
+        (check (nil? (get-in @state [:trigger-run message])) :conflict))
+      (context/prepare
+       host (merge request
+                   (when direct
+                     (cond-> (direct-context @state a request)
+                       (:listen a) (assoc :scope (:scope (agents/sharing @state)))
+                       (:compact a) (assoc :compact true)))
+                   (select-keys a [:persona :handle :proposals])
+                   {:assignment-version (:agent-version @state)
+                    :prompt (agents/prompt a) :model (get (:aliases models) route route)
+                    :endpoint (:actor a) :text (or text (:content post))})))))
+
+(defn preview [host actor cmd]
+  (select-keys (request-context host (assoc cmd :actor actor))
+               [:agent :handle :assignment-version :model :context :history :trimmed? :source]))
+
+(defn command! [{:keys [state models control notify!] :as host} actor
+                {:keys [op command run message] :as cmd}]
+  (check models :denied)
+  (let [request (assoc cmd :actor actor)
+        active @(:active models)
+        prior (get-in @state [:receipts command])]
+    (if prior
+      (do (check (= request (:intent prior)) :conflict)
+          (journal/acknowledge-duplicate! host)
+          (when (= op :ask-model) (publish! host (get-in @state [:turns (:run prior)]))))
+      (case op
+        :ask-model
+        (do
+          (check (and (nil? active) (nil? (:endpoint @(:notebook host)))) :busy)
+          (check (not @(:blocked? models)) :busy)
+          (let [plan (request-context host request)
+                id (random-uuid)
+                balance (long (allowance/balance control))
+                _ (check (pos? balance) :limit)
+                plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
+                row (assoc plan :run (str id) :budget-at-start balance :intent request
+                           :trigger (or message (when (:wiki-cursor plan)
+                                                  (:id (peek (get-in plan [:maintenance :posts]))))
+                                        (str (hasch/uuid [::request id])))
+                           :response (str (hasch/uuid [::response id]))
+                           :started (System/currentTimeMillis))]
+            (when (:review row)
+              (proposal/discuss! control (get-in @state [:review-cuts (:review row)])))
+            (launch! host (journal/record! host fold row))))
+        :steer-model
+        (let [turn (get-in @state [:turns run])
+              notes (:guidance turn)]
+          (check (and (= run (:run active)) (= actor (:actor turn)) (= :running (:status turn))) :stale)
+          (check (or (empty? notes) (:step (peek notes))) :busy)
+          (check (< (count notes) 16) :limit)
+          (journal/record! host fold (assoc request :intent request)))
+        :stop-model
+        (do (check (and (= run (:run active)) (not (:finishing? active))) :stale)
+            (journal/record! host fold (assoc request :intent request))
+            (cancel! control active))))
+    (notify!)
+    {:receipt {:command command :run (get-in @state [:receipts command :run])}}))

@@ -1,0 +1,1 @@
+{:paths [] :deps {is.simm/starter {:local/root "starter"}}}
