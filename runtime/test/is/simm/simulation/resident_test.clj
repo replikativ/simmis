@@ -9,6 +9,7 @@
             [dvergr.participant.journal :as journal]
             [dvergr.participant.workspace :as ws]
             [dvergr.resource :as resource]
+            [is.simm.examples.funding :as funding]
             [dvergr.substrate.geschichte :as gs]
             [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
@@ -36,8 +37,7 @@
 
 (defn seed! [archive control]
   (resource/install-unit! control {:symbol search/unit :precision 0})
-  (resource/mint! control {:id (random-uuid)
-                           :resources {search/unit 10M resource/microdollars 100M}})
+  (funding/seed! control {search/unit 10M} 100M)
   (basin/with-basin
    (fn [system]
      (:id (history/capture! archive (get-in system [:networks basin/west :room])

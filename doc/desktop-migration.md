@@ -1,10 +1,20 @@
 # Simmis desktop migration
 
+This page describes the local team prototype. The [replacement specification](simmis-spec.md)
+and [acceptance gates](simmis-map.md) guide the next implementation.
+
 Use the original desktop as an interaction reference. New code runs on the
-released runtime with a fresh profile. There is no import, compatibility
+[local runtime](room-contracts.md) with a fresh profile. There is no import, compatibility
 layer or shared database with the old application. The workbench supplied
 examples of transaction receipts and Spindel mounting. It is not a second
 application dependency.
+
+The [replacement checks](room-contracts.md) run the new runtime and desktop
+without loading the alpha application. The desktop owns its base
+stylesheet in `desktop/base.css`. Agents can submit bounded Markdown changes for
+[review and recovery](room-agents.md#workspace-review). Still to cover are
+late Memory attachments, streamed activity and resume after funding against
+the [harness boundary](agent-sandbox-map.md#harness-ownership).
 
 ## What owns what
 
@@ -29,20 +39,20 @@ renderer. Only functioning perspectives appear in its navigation.
 
 | Area | Available in the new desktop | Next acceptance requirement |
 |---|---|---|
-| Identity | Generated local reviewer, session expiry, sign-out, cancelled requests | Organization membership, revocation while a pane is pinned, media read permissions |
-| Layout | Sidebar, themes, two singleton tabs, pin, split, swap, resize, browser history and saved preferences | Multiple independent rooms, tab healing, keyboard and drag interactions |
-| Reactive data | Intake room notifications, cursor reads and revision-aware edits | Authorized roster, room switching and revoked projections |
-| Commands | Assessment and decision IDs, replay after lost replies, stale review refusal | Shared command lifecycle for document, chat and journal writes |
-| Business applications | Fictional intake queue, review, enquiry history | Shared firm and matter roles, documents, outbound approval and operations |
-| Rooms and agents | Program tests exercise nested coordination, funding and cancellation | Chat and Run panes with streaming, steering, stop, resume and cost details |
-| Knowledge | Existing desktop remains the reference | Documents, Memory, files, backlinks, search and retained sources |
-| Coordination | Room programs and restart tests | Tasks, workflow editing, schedules, notifications and feed |
-| Reviews | Intake decisions only | Ancestry, rejected experiments, nested SMC, interpreter reload/reset, adoption and reconciliation |
+| Identity | Two local identities, withdrawal of pinned views, session expiry and sign-out | Organization membership, delegated identity, media read permissions |
+| Layout | Three tab stacks, keyboard moves, drag, resize, pinned paths, independent drafts, responsive context and saved preferences | Scroll restoration across hiding and full keyboard navigation |
+| Reactive data | Authorized roster, scoped snapshots, keyed Spindel columns, cursor reads and revision-aware edits | Dynamic membership and bounded, versioned projections |
+| Commands | Shared desktop and MCP operations, assessment and decision IDs, replay after lost replies, stale review refusal | Shared command lifecycle for document, chat and journal writes |
+| Business applications | Fictional inbox, intake queue, history, recorded campaign comparisons | Shared firm and matter roles, documents, outbound approval and operations |
+| Rooms and agents | Nested private rooms, pinned offline source, addressable thread tabs, scoped replies and parent navigation, addressed SCI Guide and pause/recovery | Run panes with streaming, steering, stop, resume and cost details |
+| Knowledge | Native checklists, standalone Memories, read-only mounts, searchable sidebar trees, file tabs, Geschichte Markdown history, indexed wiki backlinks, revision citations, [typed pages, records, relations and tables](memory-properties.md) | Block properties, multiple types, schema migrations, block anchors, binary previews, file moves, full declarations, branch review and remote read caching |
+| Coordination | Open work from pending reviews, room programs and restart tests | Tasks, workflow editing, schedules, notifications and feed |
+| Reviews | Intake decisions, checklist proposals, retained campaign branches | Ancestry, rejected experiments, nested SMC, interpreter reload/reset, adoption and reconciliation |
 | Accounting | Execution grants and balances tested on the host | Kontor journal, historical corrections, long ledgers, precision and drilldown |
 | Evaluation | Offline examples and inference contracts | Reviewable scorecards and trajectories, held-out evaluation, separate adoption permissions |
 | Operations | One exclusive local host per fresh profile | Administration, model configuration, retention, backup and audited recovery |
 
-The original [desktop views](../src/is/simm/uis/web/desktop/views) retain
+The original [desktop views](https://github.com/replikativ/simmis/tree/522c1faf18ca6185ee07525718a64a9bd31121f4/src/is/simm/uis/web/desktop/views) retain
 the broader feature set. The temporary intake RPC, worker socket and separate
 worker launcher have been removed. The original build has no intake route.
 
@@ -55,7 +65,7 @@ worker launcher have been removed. The original build has no intake route.
    shared matter data. Test membership changes during load, old replies,
    sign-out, and revocation across restored tabs. Treat an actor change as
    a new session with a fresh projection.
-3. Bring chat and agent Runs through that boundary. Re-evaluate Spindel
+3. Bring multi-room chat and agent Runs through that boundary. Re-evaluate Spindel
    Distributed for multiplexed streams when the roster and chat exercise
    multiple concurrent scopes. Preserve the same command and read contracts.
 4. Port knowledge, workflows, history, accounting and administration in

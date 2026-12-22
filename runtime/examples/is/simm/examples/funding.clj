@@ -5,6 +5,13 @@
             [dvergr.resource :as r]
             [dvergr.resource.lifecycle :as lifecycle]))
 
+(defn seed!
+  "Provision a fresh simulation ledger. Keep synthetic units separate from money."
+  [room units microdollars]
+  (r/mint! room {:id (random-uuid) :resources units})
+  (r/pay-in! room {:id (random-uuid) :who "Simmis fixture supervisor"
+                   :why "Synthetic simulation budget" :microdollars microdollars}))
+
 (defn with-run! [room parent grant body]
   (let [id (random-uuid)
         wallet (r/run-wallet-id id)

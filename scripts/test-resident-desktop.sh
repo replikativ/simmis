@@ -4,6 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
+unset SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_MODELS SIMMIS_ROOM_GRANTS SIMMIS_AGENT_MODELS
+# A stale forwarded X display can stall animation frames even in headless Chromium.
+unset DISPLAY
 export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"
 server=
 stop() {
@@ -44,9 +47,20 @@ if [[ ${1:-} != --built ]]; then
   ./scripts/build-resident-desktop.sh release
 fi
 (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
-start
-node desktop/test/browser.cjs
-stop
-start
-node desktop/test/browser.cjs --restore
-stop
+if [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then
+  start
+  node desktop/test/browser.cjs "$2"
+  stop
+elif [[ ${2:-} == --autologin ]]; then
+  export SIMMIS_DEV_AUTOLOGIN=reviewer
+  start
+  node desktop/test/autologin.cjs
+  stop
+else
+  start
+  node desktop/test/browser.cjs
+  stop
+  start
+  node desktop/test/browser.cjs --restore
+  stop
+fi

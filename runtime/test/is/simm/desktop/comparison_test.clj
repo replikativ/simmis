@@ -1,0 +1,53 @@
+(ns is.simm.desktop.comparison-test
+  (:require [clojure.test :refer [deftest is]]
+            [clojure.string :as str]
+            [is.simm.desktop.comparison :as c]
+            [geschichte.diff :as diff]))
+
+(defn- project [before after] (c/project {:path "Note.md" :before before :after after}))
+
+(deftest reconstruct-both-sides
+  (doseq [a [nil "" "a" "a\n" "first\nlast" "Ω\r\na\n" "a\nb\nc\n"]
+          b [nil "" "a" "a\n" "a\nb\n" "b\na\n" "first\nextra\nlast" "a\nc\n"]]
+    (let [{:keys [ranges]} (project a b)
+          lines #(:lines (diff/text-lines %))
+          left (lines a) right (lines b)]
+      (is (= (range (count left)) (mapcat (fn [[_ i j]] (range i j)) ranges)))
+      (is (= (range (count right)) (mapcat (fn [[_ _ _ i j]] (range i j)) ranges)))
+      (doseq [[op i j k l] ranges :when (= op :same)]
+        (is (= (subvec left i j) (subvec right k l))))))
+  (is (= [[:change 0 1 0 1]] (:ranges (project "x" "x\n"))))
+  (is (= :source (:format (project nil (apply str (repeat 2000 "\n"))))))
+  (is (not (contains? (c/project {:path "file.clj" :after "1"}) :blocks))))
+
+(deftest stable-identity-and-untrusted-markup
+  (let [a "Alpha ^00000000-0000-0000-0000-000000000001"
+        b "Bravo ^00000000-0000-0000-0000-000000000002"
+        doc #(str/join "\n\n" %)
+        changes #(:blocks (project (doc [a b]) (doc %)))]
+    (is (= [:moved] (mapv :kind (changes [b a]))))
+    (is (= [:edited] (mapv :kind (changes [(str "New " a) b]))))
+    (is (= [:added] (mapv :kind (changes ["Intro" a b])))))
+  (is (= :lines (:format (project nil "<!-- simmis:block malformed -->"))))
+  (is (nil? (:blocks (project nil "<!-- simmis:block malformed -->")))))
+
+(deftest pinned-records
+  (let [pin (str (random-uuid))
+        path "Example.md"
+        source (fn [p r]
+                 (is (= ["Types/task.md" pin] [p r]))
+                 "```json\n{\"title\":\"Task\",\"fields\":[{\"id\":\"done\",\"label\":\"Done\",\"type\":\"boolean\"}]}\n```")
+        note (fn [value] (str "```simmis\n{\"schema\":\"Types/task.md\",\"schema-revision\":\"" pin
+                              "\",\"values\":" value "}\n```\nBody"))
+        props (fn [current]
+                (:properties (c/review-file source {:files {path current}}
+                                            {:path path :before (note "{\"done\":false}")
+                                             :after (note "{\"done\":true}")})))]
+    (is (false? (:body-changed? (props {:state :base}))))
+    (is (get-in (c/review-file source {:files {path {:state :base}}}
+                                {:path path :before (note "{}") :after (str (note "{}") " changed")})
+                [:properties :body-changed?]))
+    (is (= [false nil true] (get-in (props {:state :changed :text (note "{}")}) [:rows 0 :values])))
+    (is (= [false false true] (get-in (props {:state :base}) [:rows 0 :values])))
+    (is (:unavailable? (props {:state :unavailable})))
+    (is (:unavailable? (props {:state :changed :text "Untyped"})))))

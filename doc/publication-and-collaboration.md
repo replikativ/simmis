@@ -42,6 +42,49 @@ content-type/disposition rules. Publishing a Markdown attachment must not let it
 scripts run with ambient Simmis credentials. Scope checks do not replace browser
 content isolation.
 
+### Room sites and contact requests
+
+Proposed first public interaction for the [wiki record example](simmis-spec.md#programming-a-wiki-record-and-publishing-a-form).
+The alpha at `1431c5a8` served anonymous GET and HEAD at `/apps/<slug>/`
+from `app/` on the canonical default repository's main commit. Its private
+widget sandbox separately allowed reads against a page database and gated
+writes as the viewer. Keep public rendering independent of that viewer API.
+The resident desktop does not yet implement this release and form contract.
+
+1. **Prepare.** An agent proposes static files and a typed form declaration
+   in a fork. Preview with fictional data. Show the exact public bytes,
+   fields, receipt destination and retention policy for review. Export a
+   clean allowlist of assets. Exclude private links, metadata, source maps,
+   hidden record fields and repository history by default.
+2. **Publish.** A separate authorized action pins the release and form
+   version. Adoption alone exposes nothing. Use an isolated public origin
+   without desktop cookies or an authenticated bridge. Start with static
+   pages and host-rendered forms. Keep arbitrary public SCI handlers deferred.
+3. **Receive.** The host resolves the active deployment and inbox. Accept
+   only the declared fields, initially a name, contact address and topic
+   choice. Bound field sizes, rate, storage and retention. Reject retired
+   versions, unexpected fields and caller-selected routing. Scope retries
+   to a release, form and submission key with a payload fingerprint.
+   Return a generic acknowledgement without revealing existing contacts.
+4. **Review.** Store the original as restricted external evidence. Show a
+   neutral arrival notice to authorized reviewers. Keep submitted text out
+   of instructions, automatic model context, executable Markdown, tool
+   arguments and workflow triggers. Validation cannot establish trust.
+   Preserve provenance when copying values. Any later model-assisted triage
+   needs its own explicit data policy and authority limits. See
+   [OWASP guidance on indirect prompt injection](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html).
+5. **Promote.** A reviewer can dismiss, match an existing page or request a
+   new Person. Show the selected values and destination before committing.
+   An agent prepares a proposal in its fork. Record the resulting decision
+   against the submission so recovery cannot create a second page. Contacting
+   someone, enrolling them or scheduling work requires separate authorization.
+
+Exercise a duplicate POST, revoked release, simulated submission, ambiguous
+match and interrupted promotion. Verify that a visitor cannot read a Person,
+that a submission alone spends no room funds, and that rejecting an agent
+proposal leaves the canonical wiki unchanged. Start with synthetic contact
+requests. Sensitive intake and uploads need separate review.
+
 ### Datahike and Konserve
 
 Read-only access prevents mutation; it does not establish which data may be read.

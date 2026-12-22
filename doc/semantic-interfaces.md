@@ -183,6 +183,24 @@ validation, conflict handling and display semantics. Test cross-Room access,
 revocation, stale deployments, request retries and fork isolation before
 expanding to arbitrary agent-authored endpoints.
 
+## Discoverability in agent-authored views
+
+Follow the [desktop disclosure rules](navigation.md#progressive-disclosure).
+An author provides an accessible label and a semantic destination, such as
+a reference to a record, a block in a particular revision, or a room message.
+The host owns resolution, permissions, placement, interaction and dismissal.
+A saved record card can select schema fields. The host supplies their labels,
+values and relation summaries from the same revision. A relation preview
+does not recursively retrieve other records.
+
+For example, a report can link a customer name to the corresponding entity
+page. Hover shows its existing card fields, opening it reaches that same
+page, and editing still uses the standard revision check. Supply a plain
+label when a target cannot be resolved. Never let an author install a
+hover callback, supply trusted HTML, or choose a different read capability.
+This contract applies to built-in renderers and future view adapters. It
+does not grant arbitrary SCI code access to desktop DOM or network APIs.
+
 ## Consistency laws
 
 These are practical acceptance conditions, not a request for a new categorical
@@ -249,3 +267,184 @@ HTML escaping, real canonical page/block models, and two independent DOM
 mounts of the same entity. Static output has no commands or editable controls.
 This is component infrastructure: it does not yet publish a website editor,
 replace the legacy type editor, or expose a general SCI component API.
+
+## Resident desktop proposal for discussion
+
+The [current writer](memory-properties.md) supports one type per page and
+path-based references. The implementation boundary above describes legacy
+code. See the [review](reference-review.md#schema-and-workflow-review) for
+what was exercised there. The choices below are proposals. The [CRM probe](schema-probe.md) tests
+the role semantics and compares physical layouts in isolation.
+
+### One identity, several roles
+
+Use the same person in a contact card, a customer list and a partner
+directory. The following sketch uses readable aliases for stable IDs.
+
+```clojure
+{:types {:person {}
+         :customer {:requires #{:person}}
+         :partner {:requires #{:person}}}
+ :properties {:person/email {:from :person :to :email :cardinality :one}
+              :customer/since {:from :customer :to :date :cardinality :one}
+              :partner/territories {:from :partner :to :region :cardinality :many}}}
+```
+
+* Explicit tags alone match the old Markdown model. They let a Customer
+  lack Person unless every writer checks that combination.
+* Acyclic requirements let assigning Customer imply Person. This is the
+  proposed default for a vocabulary of individual contacts. Compute effective
+  membership once for validation, query selection, relationship targets,
+  discovery and forms. Keep asserted types separate from their closure.
+  Removing Customer retains Person through Partner or an explicit assertion.
+  Preview affected fields and require a migration decision before orphaning
+  values. A role never grants access.
+* If a company can also be a customer, define a common Party type or model
+  a relationship with its own identity, parties, dates and status. Use a
+  relationship when the same party has different terms with two firms.
+  A saved view can present either model as a customer list.
+
+Use stable IDs for entities, blocks, types and properties. Qualify references
+with their source and world. A label, a path and a Datahike entity number are
+all unsuitable for portable identity. Merge inherited properties by ID.
+Reject cycles and contradictory definitions. Disambiguate two distinct
+properties labelled Status by declaring type. Give refinements like Email a
+versioned validator shared by every writer. Unsupported refinements must be
+visible and unavailable for editing.
+
+### From a schema to an interface
+
+Resolve the installed schema and selected source revision into a bounded
+projection. Preserve the declared type, effective memberships, field identities,
+value kinds, constraints, reference targets, provenance, completeness and
+available operations. Resolve a field's edit target independently of layout.
+A field from a join can be displayed even when there is no unique edit target.
+
+| Meaning | Default presentation | Customization boundary |
+|---|---|---|
+| One scalar | Typed value and compatible editor | Labels, grouping, formatting |
+| Typed reference | Linked title and scoped picker | Card or compact link |
+| Many references | Linked collection | List, table or graph |
+| Entity | Form or card with shared fields once | Sections and field order |
+| Collection | Paged table with stable column IDs | Board, chart or custom pane |
+| Certified evidence | Read-only result cells and links | Same values in chat, report and inspector |
+
+Try an ordinary declaration first. An agent can compose those same projections
+and intents in a Spindel/SCI pane when a declaration is insufficient. A new
+source needs an authorized reader and explicit commands. A new visual treatment
+alone should require neither. Derive MCP discovery from the same contract.
+Opening a view cannot execute a cell, install a schema, fund a Run or post a
+report.
+
+### One installation path
+
+Allow a human or room program to describe a logical change, inspect its effect
+and request installation against an exact schema version. Separate the ability
+to propose, install, edit data and publish. Recheck authority, dependencies and
+basis at installation. Include affected records, saved columns and incompatible
+bindings in the preview. Record a durable receipt. Resolve old documents under
+their original definition and require an explicit plan for incompatible changes.
+
+For room eval, allow direct Datahike work on separately granted application
+databases. Offer scoped reads for managed data. A raw connection with writable
+access to the managed Memory would bypass the Geschichte writer. Publish an
+application database through a reviewed mapping of identities, properties,
+constraints, ownership and commands before relying on its fields in standard
+views. A mapping cannot create a second authority for Markdown or ledger data.
+
+Separate this logical decision from storage. Compare the current typed fact
+index to host-installed native attributes with stable identities. Use identical
+CRM fixtures, query results, revision and fork tests. Measure writes, index
+growth, point reads, selective joins, reverse links and cold/warm page reads.
+Test a divergent schema edit on two branches before recommending a migration.
+Check whether the original katzen projection can express these contracts
+without a second editable definition. Choose one production binding per source.
+
+## Comparison views and agent-authored explanations
+
+A reviewer asks what changed, whether the change still applies and what its
+consequences might be. Keep these answers separate. An attractive preview
+can omit details and a simulation can be wrong.
+
+### Implemented review contract
+
+The host owns the list of changed objects, the submitted bytes, the current
+target check and the decision. A workspace review covers one Memory. Group
+related reviews by Run without inferring a joint publication. See
+[workspace references](workspace-references.md#review-navigation).
+
+| Reference | Evidence | Use |
+| --- | --- | --- |
+| Base | Archived before text at the fork basis | Explain the author's starting point |
+| Submitted | Archived after text at submission | The only candidate under review |
+| Current main | Authorized snapshot taken at review read | Show concurrent edits and recheck eligibility |
+| Live workspace | Optional later draft while the workspace is open | Inspect ongoing work without changing the submission |
+| Adopted | Recorded publication revision if available | Open the actual outcome |
+
+The desktop, Clojure and MCP receive the same comparison from
+`:workspace-review`. The summary list omits bodies. The full response pairs
+each `:notes` entry with the `:comparisons` entry at the same ordinal.
+A citation retains that ordinal even when the visible file list is folded.
+A missing file differs from an empty one. An unavailable snapshot cannot
+establish either condition.
+
+* `:lines` carries ranges `[kind old-start old-end new-start new-end]` with
+  zero-based, end-exclusive line coordinates. Both unified and split read
+  the same Geschichte edits. Preserve CR and final-newline differences.
+  A bounded comparison can mark an entire region as replaced. Above 1,600
+  combined newline characters, show source without constructing a row per line.
+* Optional `:blocks` describe changed Markdown sections by UTF-16 source
+  spans. Use the outline parser's identity only when unambiguous. An ordinary
+  changed paragraph may appear as removal and addition. A move requires a
+  shared explicit ID. Reordering equivalent sequences can have more than one
+  valid explanation. Render Markdown inertly. Source remains available for
+  property, marker, formatting and whitespace changes. Omit this projection
+  on invalid structure or more than 256 sections per side.
+* Optional `:properties` joins typed record or page values by field ID across
+  base, current main and submitted text. Each side uses its own explicit
+  schema pin. Missing definitions differ from unset values. Keep false,
+  exact supported integers and ordered lists. Flag changes to the field
+  contract. If types differ or a schema cannot be loaded, preserve the
+  source review and mark the comparison unavailable. This projection does
+  not grant permission to edit schema definitions or managed CRM entities.
+* Three-way shows base, current main and submission. If main moved, the
+  existing writer permits explicit rebasing only when every affected path
+  still matches its base. This view offers no line-level conflict resolution.
+  A fresh command rechecks the exact basis, authorization and schema.
+
+Yggdrasil's pairwise diff and three-way conflict adapters apply to retained
+native snapshots. A frozen Simmis submission can outlive its fork and its
+private commit. Use Geschichte directly on retained text in that case.
+Never infer a safe merge from an empty conflict list without resolving the
+inputs. An optional proposed result must come from the same planner and
+basis checks used for publication.
+
+### Extension boundary for the next applications
+
+[OpenAI's Intelligent UI article](https://openai.com/index/how-we-built-intelligent-ui/)
+illustrates how expressive answers can use familiar syntax, default styling,
+local state and isolated execution. For Simmis, keep Markdown for prose,
+Clojure for computation and Spindel for incremental rendering. Start from
+the existing report table, bars, property and comparison views.
+
+Distinguish three lifetimes.
+
+1. A transient answer may request a bounded standard view over its own
+   evidence. Keep selection and expansion local to the pane and stable
+   across partial updates. An incomplete answer cannot enable a decision.
+2. A saved view names a schema, projection, rendering choice and version.
+   Prefer this for reusable dashboards and customer workflows.
+3. A new interactive renderer is code. Propose it in a fork and require
+   separate installation approval. Future SCI renderers receive bounded
+   data and host-provided intents. No direct DOM, connection, storage,
+   network, ambient credentials or decision callbacks. Constrain work,
+   output size and lifetime before enabling arbitrary programs.
+
+For example, an intake simulation could add a distribution of waiting time
+and a local staffing selector alongside a workflow change. The host keeps
+the full change list, current target, source, warnings and approval outside
+the explanation. Activating a scenario must not execute the workflow,
+transfer money or contact a client. If the custom view fails or is unknown,
+keep the trusted comparison usable. Treat model text as content even when
+it resembles a command. These extension points are design requirements.
+The current review executes no agent-generated renderer.

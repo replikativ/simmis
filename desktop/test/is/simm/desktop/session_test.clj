@@ -1,0 +1,390 @@
+(ns is.simm.desktop.session-test
+  (:require [clojure.test :refer [deftest is]]
+            [is.simm.desktop.genealogy :as genealogy]
+            [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.session :as session]))
+
+(deftest draft-lifetime-follows-the-pane
+  (let [pane (layout/pane :memory "studio")
+        copy (assoc pane 2 1)
+        cmd {:op :propose :command "first" :text "same"}
+        draft {:text "same" :basis 7}
+        state {:layout (reduce layout/step (layout/initial)
+                               [[:open pane] [:duplicate pane] [:pin pane]])
+               :enquiries {:drafts {pane draft copy {:text "other"} :parent "campaign"}
+                           :waiting cmd :origin pane}}
+        step #(session/change-layout %1 layout/step %2)
+        closed (-> state (step [:pin pane]) (step [:close pane]))
+        reopened (-> closed (step [:open pane]) (assoc-in [:enquiries :drafts pane] draft))
+        ack #(session/finish-command (:enquiries %) cmd {} false)]
+    (is (= state (step state [:close pane])))
+    (is (= (:enquiries state) (:enquiries (step state [:move pane {:column 1}]))))
+    (is (= {copy {:text "other"} :parent "campaign"} (:drafts (ack state))))
+    (is (= "newer" (get-in (ack (assoc-in state [:enquiries :drafts pane :text] "newer"))
+                             [:drafts pane :text])))
+    (let [later (assoc (:enquiries reopened) :waiting (assoc cmd :command "second") :origin pane)]
+      (is (= later (session/finish-command later cmd {} false))))
+    (is (= cmd (get-in closed [:enquiries :waiting])))
+    (is (= draft (get-in (ack reopened) [:drafts pane])))
+    (let [withdrawn (session/change-layout state layout/reconcile [{:id "team"}])]
+      (is (= {:parent "campaign"} (get-in withdrawn [:enquiries :drafts])))
+      (is (nil? (get-in withdrawn [:enquiries :origin]))))))
+
+(deftest visible-render-inputs-are-owned-by-pane
+  (let [pane (layout/pane :memory "studio")
+        layout (reduce layout/step (layout/initial) [[:open pane] [:duplicate pane]])
+        s {:status :online :layout layout :enquiries {:loaded {"studio" {:page "Original"}}}}
+        before (session/render-items nil s)
+        after (session/render-items before (assoc-in s [:enquiries :drafts pane] {:text "Edited"}))]
+    (is (not (identical? (first before) (first after))))
+    (is (identical? (second before) (second after)))
+    (is (identical? (last before) (last after)))
+    (is (nil? (session/render-items after {})))
+    (is (= 1 (count (session/render-items after (update s :layout layout/step [:join])))))))
+
+(deftest drafts-and-reads-stay-with-their-origin
+  (let [room (layout/pane :room "studio")
+        copy (assoc room 2 1)
+        cmd {:command "same" :text "OK" :reply "first" :op :post}
+        later {:text "OK" :reply "second"}
+        state {:layout (reduce layout/step (layout/initial) [[:open room] [:duplicate room]])
+               :enquiries {:windows {room {:thread "first"}} :waiting cmd :origin room :drafts {room later}}}]
+    (is (= later (get-in (session/finish-command (:enquiries state) cmd {} false) [:drafts room])))
+    (is (= {(layout/route room) {:room "studio" :thread "first"}} (:windows (session/interests state))))
+    (is (nil? (get-in (session/change-layout state layout/step [:close room]) [:enquiries :windows room])))
+    (is (not= (layout/route room) (layout/route copy)))
+    (is (= {:op :recover :room "team" :command "same"} (session/interrupted cmd)))
+    (is (= {:op :file-receipt :memory "m" :generation 2 :command "same"}
+           (session/interrupted (assoc cmd :op :save-file :memory "m" :generation 2))))))
+
+(deftest stale-file-response-is-never-editable
+  (let [memory {:id "m" :generation 1}
+        pane (layout/attachment "owned" memory)
+        state {:status :online :layout (layout/step (layout/initial) [:open pane])
+               :enquiries {:owned [memory] :browsers {(layout/route pane)
+                                                      {:request {:memory "m" :generation 1 :path "Old.md"}
+                                                       :data {:document {:text "old"}}}}}}
+        displayed #(get-in (session/render-items nil %) [0 :data :files :document :text])]
+    (is (nil? (displayed state)))
+    (is (= "old" (displayed (assoc-in state [:enquiries :editors pane] {:path "Old.md"}))))
+    (is (nil? (displayed (assoc-in state [:enquiries :editors pane] {:path "Old.md" :revision "elsewhere"}))))))
+
+(deftest addressed-tabs-own-their-drafts-and-subscriptions
+  (let [root (str (random-uuid))
+        room (layout/pane :room "studio")
+        thread (layout/address room {:thread root})
+        doc (layout/address [:memory "owned" 0 "book" 1] {:path "a/b!c & d.md" :revision root})
+        l (reduce layout/step (layout/initial) [[:open room] [:visit thread] [:alongside doc]])
+        both (layout/step l [:visit thread])
+        cmd {:op :post :text "hello" :reply root}
+        q {:origin thread :waiting cmd :drafts {thread {:text "hello"} room {:text "hello"}}}]
+    (doseq [k [thread doc]]
+      (is (= k (layout/focused (layout/from-url (layout/initial) (layout/route k))))))
+    (is (= [thread (assoc thread 2 1)] (layout/showing both)))
+    (is (= both (layout/step both [:visit thread])))
+    (is (= root (session/reply-to thread {})))
+    (is (= "nested" (session/reply-to thread {:reply "nested"})))
+    (is (= {room {:text "hello"}} (:drafts (session/finish-command q cmd {} false))))
+    (is (= root (get-in (session/interests {:layout l :enquiries q}) [:windows (layout/route thread) :thread])))
+    (is (= "a/b!c & d.md" (get-in (session/interests {:layout l :enquiries q}) [:browsers (layout/route doc) :path])))
+    (is (= [:inbox] (layout/showing (layout/reconcile l []))))))
+
+(deftest rail-scopes-search-and-expansion-to-authorized-paths
+  (let [pane [:memory "owned" 0 "book" 2]
+        q {:names {pane "Book"}}
+        tree {:open? true :expanded #{"Clients"}}
+        requests #(vals (session/rail-requests (session/change-tree q pane %)))]
+    (is (= #{"/" "Clients"} (set (map :folder (requests tree)))))
+    (is (= [{:memory "book" :generation 2 :search "Alice"}]
+           (requests (assoc tree :search "Alice"))))
+    (is (empty? (requests (assoc tree :open? false))))
+    (is (empty? (session/rail-requests (assoc q :trees {pane tree} :names {}))))))
+
+(deftest save-clears-only-submitted-draft
+  (let [origin (layout/pane :memory "team")
+        cmd {:op :save-file :path "New.md" :text "one"}
+        apply-reply #(session/finish-command {:origin origin :waiting cmd :editors {origin {:draft {:text %}}}}
+                                             cmd {} false)]
+    (is (empty? (:editors (apply-reply "one"))))
+    (is (= "two" (get-in (apply-reply "two") [:editors origin :draft :text])))))
+
+(deftest matching-text-in-a-new-draft-survives-old-ack
+  (let [pane (layout/pane :memory "studio")
+        cmd {:op :propose :text "same" :command "old"}
+        q {:origin pane :waiting cmd :submitted-draft 1
+           :drafts {pane {:text "same" :draft-id 2}}}]
+    (is (= (:drafts q) (:drafts (session/finish-command q cmd {} false))))))
+
+(deftest autosave-never-replays-a-pending-command
+  (let [p (layout/pane :memory "team")
+        editor {:draft {:path "p.md" :id 1 :text "B" :saved "A" :basis "v1" :auto? true}}
+        q {:directory [{:id "team" :memories [{:native? true :id "team" :generation 1}]}]
+           :actions ["simmis_save-file"] :editors {p editor}
+           :browsers {(layout/route p) {:request {:room "team" :memory "team" :generation 1}
+                                        :data {:head "v1" :document {:path "p.md"}}}}}
+        save #(session/autosave-command {:enquiries % :layout (layout/step (layout/initial) [:open p])
+                                         :status :online} p 1 "B")
+        cmd (save q)
+        pending (assoc q :waiting cmd :origin p :submitted-editor editor)
+        edited (assoc-in pending [:editors p :draft :text] "A")
+        result (session/finish-command edited cmd {:receipt {:revision "v2"}} false)]
+    (is (= :save-file (:op cmd)))
+    (is (true? (:inline (save (assoc-in q [:editors p :draft :region] {:start 0 :end 1})))))
+    (is (nil? (save (assoc q :waiting {:op :post}))))
+    (is (nil? (save (assoc-in q [:editors p :draft :id] 2))))
+    (is (= ["A" "B" "v2"] ((juxt :text :saved :basis) (get-in result [:editors p :draft]))))))
+
+(deftest transcript-and-citations-match-the-request
+  (let [room (layout/pane :room "studio")
+        key (layout/route room)
+        picker {:memory "notes" :generation 3 :folder "/"}
+        state {:status :online :layout (layout/step (layout/initial) [:open room])
+               :enquiries {:directory [{:id "studio" :memories [{:id "notes" :generation 3}]}]
+                           :windows {room {:limit 100}}
+                           :pages {key {:request {:room "studio" :limit 100} :data {:chat ["correct"]}}}
+                           :editors {room {:picker picker}}
+                           :browsers {key {:request (assoc picker :room "studio") :data {:revision "pinned"}}}}}
+        data #(get-in (session/render-items nil %) [0 :data])]
+    (is (= ["correct"] (:chat (:workspace (data state)))))
+    (is (nil? (:workspace (data (assoc-in state [:enquiries :windows room :limit] 150)))))
+    (is (= "pinned" (:revision (:files (data state)))))
+    (is (nil? (:files (data (assoc-in state [:enquiries :directory 0 :memories 0 :generation] 4)))))
+    (is (empty? (:browsers (session/interests (assoc-in state [:enquiries :directory] [])))))))
+
+(deftest block-selection-does-not-replace-the-page-or-reuse-another-form
+  (let [pane (layout/attachment "owned" {:id "m" :generation 1})
+        base {:path "note.md" :memory "m" :generation 1}
+        state {:status :online :layout (layout/step (layout/initial) [:open pane])
+               :enquiries {:editors {pane {:path "note.md" :block {:id "second"}}}
+                           :browsers {(layout/route pane)
+                                      {:request (assoc base :block-id "first")
+                                       :data {:document {:text "same page"} :block-model {:record {:id "first"}}}}}}}
+        files #(get-in (session/render-items nil %) [0 :data :files])]
+    (is (= {:document {:text "same page"} :refreshing? true} (files state)))
+    (is (nil? (files (assoc-in state [:enquiries :editors pane :path] "other.md"))))
+    (is (nil? (files (assoc-in state [:enquiries :editors pane :revision] "older"))))
+    (is (= {:op :file-receipt :memory "m" :generation 1 :command "cmd"}
+           (session/interrupted (assoc base :op :edit-block :command "cmd" :text "private"))))))
+
+(deftest direct-assistant-is-explicit
+  (let [agent {:active true :handle "@var" :policy "contextual"}
+        workspace {:agents [agent]}
+        pick #(session/direct-assistant workspace {:text %} nil)]
+    (doseq [text ["@var summarize the meeting" "@VAR, hello" "/ask @var hi" "@var a\nb"]]
+      (is (= agent (pick text))))
+    (doseq [text ["hey" "ask @var" "@var " "@var hi @mira" "@var @mira hi" "@various hey" "@guide hi"]]
+      (is (nil? (pick text))))
+    (is (nil? (session/direct-assistant workspace {:text "@var hi"} "thread")))
+    (is (nil? (session/direct-assistant workspace {:text "@var hi" :route "rehearsal"} nil)))
+    (doseq [change [{:active false} {:policy "manual"} {:policy "mention"}]]
+      (is (nil? (session/direct-assistant {:agents [(merge agent change)]} {:text "@var hi"} nil))))))
+
+(deftest personal-routing-requires-one-contextual-assistant
+  (let [agent {:handle "@var" :active true :policy "contextual"}
+        pick (fn [agents draft]
+               (session/direct-assistant {:agents agents :models {:personal? true}} draft nil))]
+    (is (= agent (pick [agent] {:text "Are you there?"})))
+    (is (nil? (pick [agent (assoc agent :handle "@mira")] {:text "Hello"})))
+    (doseq [draft [{:text "/help"} {:text "Hi @someone"} {:text "See this" :citation "ref"}]]
+      (is (nil? (pick [agent] draft))))))
+
+(deftest interrupted-adoption-checks-publication-not-just-execution
+  (let [command {:op :adopt-draft :room "studio" :command "note"}
+        check {:op :execution :room "studio" :command "note" :adoption true}]
+    (is (= check (session/interrupted command)))
+    (is (= check (session/interrupted check)))
+    (is (= (dissoc check :adoption)
+           (session/interrupted (assoc command :op :repl :draft true :text "private"))))))
+
+(deftest interrupted-workspace-review-retains-the-exact-decision
+  (let [cmd {:room "studio" :op :decide-workspace :decision :rejected :run "run" :command "cut"}
+        check (assoc cmd :op :workspace-review)]
+    (is (= check (session/interrupted cmd)))
+    (is (= check (session/interrupted check)))))
+
+(deftest question-routing-needs-an-unambiguous-opt-in
+  (let [a {:active true :policy "contextual" :questions true :handle "@mira"}
+        route #(session/direct-assistant {:agents %1} {:text %2} nil)]
+    (is (= a (route [a] "Any evidence?")))
+    (is (nil? (route [a] "FYI")))
+    (is (nil? (route [a] "What about @bob?")))
+    (is (nil? (route [a (assoc a :handle "@bob")] "Who knows?")))))
+
+(deftest shared-access-changes-retain-only-continuously-private-drafts
+  (let [personal {:id "mine" :personal? true :memories [{:id "private" :generation 1}]}
+        mine (layout/pane :room "mine")
+        shared (layout/pane :room "team")
+        q {:directory [personal {:id "team"}] :drafts {mine "mine" shared "shared" :parent "old"}
+           :editors {shared {:draft "withdrawn"}}}]
+    (is (= {:drafts {mine "mine"} :editors {}} (session/private-drafts q [personal])))
+    (is (nil? (session/private-drafts q [(assoc-in personal [:memories 0 :generation] 2)])))
+    (is (nil? (session/private-drafts q [])))))
+
+(deftest settings-only-use-their-own-projection
+  (let [directory [{:id "studio" :memories [{:id "studio" :native? true :generation 1}]}]
+        state {:status :online
+               :enquiries {:directory directory :loaded {"studio" {:chat ["room"]}}
+                           :settings {:personal {:name "Actor"} :memberships [{:subject "peer"}]
+                                      :system {:template {:commit "pin"}}}}}
+        open #(assoc state :layout (layout/step (layout/initial) [:open %]))
+        data #(-> (session/render-items [] (open %)) first :data)
+        memory (layout/settings-tab (layout/pane :memory "studio"))]
+    (is (= {} (:browsers (session/interests (open memory)))))
+    (is (= directory (:directory (data memory))))
+    (is (not-any? (data memory) [:workspace :files :memberships :system]))
+    (is (not-any? (data :settings) [:directory :system :memberships]))
+    (is (= "Actor" (get-in (data :settings) [:personal :name])))
+    (is (= [{:subject "peer"}] (:memberships (data :organization))))
+    (is (nil? (:system (data :organization))))
+    (is (nil? (:memberships (data :system))))))
+
+(deftest history-is-visible-and-path-scoped
+  (let [desk {:id "team" :memories [{:id "notes" :generation 3}]}
+        state {:layout (layout/step (layout/initial) [:open :history])
+               :enquiries {:directory [desk]}}
+        request #(get (session/interests %) :activity)
+        select #(assoc-in state [:enquiries :editors :history] %)]
+    (is (= {:op :calendar :room "team"} (request state)))
+    (is (nil? (request (assoc state :layout (layout/initial)))))
+    (is (nil? (request (select {:source :runs}))))
+    (is (nil? (request (select {:source :messages :room "revoked"}))))
+    (is (nil? (request (select {:source :revisions :memory ["notes" 2]}))))
+    (is (= {:op :file-history :room "team" :memory "notes" :generation 3}
+           (request (select {:source :revisions :memory ["notes" 3]}))))))
+
+(deftest revision-pages-cannot-override-the-selected-mount
+  (let [q {:directory [{:id "team" :memories [{:id "a" :generation 2}]}]
+           :editors {:history {:source :revisions :memory ["a" 2]
+                               :cursor {:page "position" :memory "b" :generation 4}}}}]
+    (is (= {:op :file-history :room "team" :memory "a" :generation 2 :page "position"}
+           (:request (session/history-scope q))))
+    (is (nil? (:request (session/history-scope (assoc-in q [:directory 0 :memories 0 :generation] 3)))))))
+
+(deftest timeline-selection-is-local-and-mount-scoped
+  (let [q {:directory [{:id "studio" :memories [{:id "notes" :native? true :generation 4}]}]}
+        select #(assoc-in q [:editors :history] {:source :timeline :memory ["notes" %] :point "past"})
+        request {:op :file-history :room "studio" :memory "notes" :generation 4}]
+    (is (= (assoc request :op :calendar) (:request (session/history-scope q))))
+    (is (= request (:request (session/history-scope (select 4)))))
+    (is (= "past" (:point (session/history-scope (select 4)))))
+    (is (nil? (:request (session/history-scope (select 3)))))))
+
+(deftest simulation-reads-stay-in-their-room
+  (let [request (fn [desk]
+                  (:request (session/simulation-scope
+                              {:directory [desk]
+                               :editors {:simulations {:section :experiments :card "id" :slot {:scorecard "id" :index 7}
+                                                   :cursor {:before 20 :room "other"}}}})))]
+    (is (= {:op :experiment-history :before 20} (request {:id "team"})))
+    (is (= {:op :scorecard :room "studio" :id "id"} (request {:id "studio" :run-history? true})))
+    (is (nil? (request {:id "studio"})))
+    (is (nil? (request {:id "other" :run-history? true})))))
+
+(deftest particle-paths-use-recorded-parents
+  (let [rank {:population {"a" 2 "b" 1} :cases ["a" "b" "c"]
+              :history [{:resampled? true :ancestors [1 2 1]}
+                        {:resampled? false}
+                        {:resampled? true :ancestors [2 0 2]}]}
+        trace (genealogy/trace-slot rank 0)]
+    (is (= [1 2 2 0] (:path trace)))
+    (is (= [3 2 2 1] (:roots trace)))
+    (is (nil? (genealogy/trace-slot (assoc-in rank [:history 0 :ancestors] [3 1 0]) 0)))
+    (is (nil? (genealogy/trace-slot (update rank :history pop) 0)))
+    (is (nil? (genealogy/trace-slot nil nil)))))
+
+(deftest one-pinned-record-preview-per-room-pane
+  (let [pane (layout/pane :room "studio")
+        k (layout/route pane)
+        request {:memory "notes" :generation 3 :compact true :path "Entities/contact.md" :revision "old"}
+        state {:status :online :layout (layout/step (layout/initial) [:open pane])
+               :enquiries {:directory [{:id "studio" :memories [{:id "notes" :generation 3}]}]
+                           :editors {pane {:record-preview (assoc request :message "first")}}
+                           :browsers {k {:request (assoc request :room "studio") :data {:revision "old"}}}}}
+        data #(get-in (session/render-items nil %) [0 :data :files])]
+    (is (= (assoc request :room "studio") (get-in (session/interests state) [:browsers k])))
+    (is (= "old" (:revision (data state))))
+    (is (nil? (data (assoc-in state [:enquiries :editors pane :record-preview :revision] "other"))))
+    (is (nil? (data (assoc-in state [:enquiries :directory 0 :memories 0 :generation] 4))))
+    (is (empty? (:browsers (session/interests (assoc-in state [:enquiries :directory] [])))))))
+
+(deftest typing-is-local-to-the-visible-composer
+  (let [room (layout/pane :room "studio")
+        other (layout/pane :room "team")
+        l (reduce layout/step (layout/initial) [[:open room] [:duplicate room]])
+        [left right] (layout/showing l)
+        state {:status :online :layout l
+               :enquiries {:drafts {other {:text "hidden"} right {:text "sibling"}}}}
+        edited (assoc-in state [:enquiries :drafts left] {:text "Hello"})
+        items (session/render-items nil state)]
+    (is (session/typing? state edited))
+    (let [slots (session/composer-slots [nil nil nil] edited)]
+      (is (= [left right nil] slots))
+      (is (= slots (session/composer-slots slots (update edited :layout layout/step [:swap]))))
+      (is (= [nil right nil] (session/composer-slots slots (update edited :layout layout/step [:close left]))))
+      (is (= [nil nil nil] (session/composer-slots slots (assoc edited :status :offline)))))
+    (is (every? true? (map identical? items (session/render-items items edited))))
+    (is (= (session/interests state) (session/interests edited)))
+    (doseq [changed [(assoc edited :status :offline)
+                     (assoc-in edited [:enquiries :waiting] {:op :post})
+                     (assoc-in edited [:enquiries :directory] [])
+                     (assoc-in edited [:enquiries :drafts :parent] 1)
+                     (assoc-in edited [:enquiries :drafts other] {:text "different"})
+                     (assoc-in edited [:enquiries :drafts (layout/pane :memory "team")] {:text "Note"})]]
+      (is (not (session/typing? state changed))))))
+
+(deftest sidebar-only-observes-navigation-and-authorized-listings
+  (let [pane [:memory "owned" 0 "book" 2]
+        rail (session/rail-key pane "/")
+        state {:status :online :actor "Reviewer"
+               :enquiries {:names {pane "Book"} :trees {pane {:open? true}}
+                           :browsers {rail {:data :listing} "document" {:data :body}}}}
+        item (session/render-sidebar nil state)
+        project #(session/render-sidebar item %)]
+    (is (= {rail {:data :listing}} (get-in item [:enquiries :browsers])))
+    (is (identical? item (project (assoc-in state [:enquiries :editors pane :draft :text] "typing"))))
+    (is (identical? item (project (assoc-in state [:enquiries :browsers "document"] :new))))
+    (is (not (identical? item (project (assoc-in state [:enquiries :browsers rail] :new)))))
+    (is (not (identical? item (project (assoc state :filter "Book")))))
+    (is (empty? (get-in (project (assoc-in state [:enquiries :names] {})) [:enquiries :browsers])))
+    (is (nil? (project (assoc state :status :offline))))))
+
+(deftest simulation-and-timeline-interests-are-independent
+  (let [studio {:id "studio" :run-history? true :evaluation? true}
+        q {:directory [studio {:id "team"}]
+           :editors {:simulations {:room "studio" :section :evaluations}
+                     :history {:room "team" :source :calendar}}}
+        request #(-> % session/simulation-scope :request)]
+    (is (= {:op :evaluation-report :room "studio"} (request q)))
+    (is (= {:op :calendar :room "team"} (:request (session/history-scope q))))
+    (is (nil? (request (assoc-in q [:directory 0 :run-history?] false))))
+    (is (nil? (request (assoc q :directory [{:id "team"}]))))
+    (is (= {:op :study} (request (assoc-in q [:editors :simulations] {:section :scenarios}))))))
+
+(deftest accounting-interests-require-a-current-book
+  (let [directory [{:id "team" :book "Business"} {:id "studio"}]
+        session {:directory directory :editors {:accounting {:room "team" :view "ledger" :account "Assets:Bank" :unknown true}}}
+        scope #(-> % session/book-scope :request)]
+    (is (= {:room "team" :view "ledger" :account "Assets:Bank"} (scope session)))
+    (is (nil? (scope (assoc-in session [:directory 0 :book] nil))))
+    (is (nil? (scope (assoc-in session [:editors :accounting :room] "studio"))))
+    (is (nil? (:accounting (session/interests {:layout (layout/initial) :enquiries session}))))
+    (is (= (scope session) (:accounting (session/interests {:layout (layout/step (layout/initial) [:open :accounting])
+                                                           :enquiries session}))))))
+
+(deftest experiment-selection-keeps-independent-studies-separate
+  (let [q {:directory [{:id "team"} {:id "studio" :run-history? true :evaluation? true}]}
+        scope #(session/simulation-scope (assoc-in q [:editors :simulations] %))
+        warehouse (scope {:room "team" :section :experiments})
+        scenarios (scope {:room "team" :section :scenarios})]
+    (is (= 3 (count (:sources warehouse))))
+    (is (= (:selected warehouse) (:selected scenarios)))
+    (is (nil? (:request (scope {:room "studio" :section :scenarios}))))
+    (is (not= (:selected (scope {:room "studio" :section :experiments}))
+              (:selected (scope {:room "studio" :section :evaluations}))))))
+
+(deftest browsing-months-does-not-refresh-reports
+  (let [q {:directory [{:id "team" :book "Book"}]}
+        browsing (assoc-in q [:editors :accounting :picker] {:label "From" :month "2026-02"})]
+    (is (= (:request (session/book-scope q)) (:request (session/book-scope browsing))))
+    (is (= (:request (session/history-scope q))
+           (:request (session/history-scope (assoc-in q [:editors :history :picker] {:month "2026-02"})))))))

@@ -1,121 +1,251 @@
 (ns is.simm.desktop.shell
   "Desktop chrome. The session owns navigation, persistence and subscriptions."
-  (:require [is.simm.desktop.layout :as layout]
+  (:require [is.simm.desktop.tab-drag :as drag]
+            [is.simm.desktop.preview :as preview]
+            [is.simm.desktop.icons :refer [icon tool]]
+            [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.controls :as ui]
+            [is.simm.desktop.separator :as separator]
+            [is.simm.desktop.navigation :as nav]
+            [clojure.string :as str]
+            [is.simm.desktop.panes :as panes]
+            [org.replikativ.spindel.dom.foreach :refer [ifor-each]]
+            [org.replikativ.spindel.core :as sp :include-macros true]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(def ^:private titles {:intake "Intake" :history "History"})
+(defn- title [names tab]
+  (or (nav/label names tab) (layout/titles (layout/kind tab))))
 
-(defn- icon [kind]
-  (el/svg {:width "16" :height "16" :viewBox "0 0 24 24" :aria-hidden "true"
-           :fill "none" :stroke "currentColor" :stroke-width "1.7"
-           :stroke-linecap "round" :stroke-linejoin "round"}
-    (el/element :path
-      {:d (case kind
-            :intake "M4 4h16v16H4z M4 13h5l1 3h4l1-3h5 M12 7v5m-3-3 3 3 3-3"
-            :history "M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2"
-            :pin "M8 3h8l-1 8 3 3v1H6v-1l3-3z M12 15v6"
-            :close "M6 6l12 12M6 18 18 6"
-            :split "M3 4h18v16H3z M12 4v16"
-            :join "M3 4h18v16H3z M3 9h18"
-            :swap "M3 8h18l-4-4 M21 16H3l4 4"
-            :theme "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18")})))
+(defn- hint [{:keys [directory pending]} tab]
+  (let [room (nav/room-info directory (layout/room tab))
+        memory (some #(when (= tab (layout/attachment (:id room) %)) %) (:memories room))]
+    (case (layout/kind tab)
+      :room (str (if (:personal? room) "Personal room" "Room") " · "
+                 (count (:memories room)) (if (= 1 (count (:memories room))) " attached Memory" " attached Memories")
+                 (when-let [m (some #(when (:default? %) %) (:memories room))]
+                   (str "\nDefault · " (:title m))))
+      :memory (if room
+                (str "Memory in " (:title room) "\n" (nav/access-label memory))
+                "Personal Memory · Browse files and revisions")
+      :proposals (str pending " awaiting review · Compare changes and see past decisions.")
+      :history "Follow room events, branches and decisions over time."
+      :simulations "Compare experiments and inspect the evidence behind a result."
+      :accounting "Review journals, account balances and reporting periods."
+      :feed "Browse updates across your rooms."
+      :inbox "See what needs your attention."
+      "Open this perspective.")))
 
-(defn- sidebar [{:keys [layout status actor notice]} dispatch!]
-  (let [[label tone] (case status
+(defn- destination [layout {:keys [names pending] :as enquiries} dispatch! tab caption peer]
+  (let [active (layout/focused layout)
+        active? (= tab (cond (:review (layout/resource active)) :proposals
+                             (layout/room active) (assoc active 2 0)
+                             :else active))]
+    (el/a {:key (layout/route tab) :href (layout/link tab) :aria-label (title names tab)
+           :class (str "nav-item" (when active? " active"))
+           :on-focus #(when peer (dispatch! [:related :pair-focus peer]))
+           :on-blur #(when peer (dispatch! [:related :pair-focus nil]))
+           :aria-current (when active? "page")
+           :data-peek (preview/tip (title names tab) (str (hint enquiries tab) "\nShift-click to open alongside"))
+           :on-click (fn [e]
+                       (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e))
+                         (.preventDefault e)
+                         (dispatch! [:layout (if (.-shiftKey e) :alongside :open) tab])))}
+      (icon (layout/kind tab))
+      (el/span {} (or caption (title names tab)))
+      (when (and (= tab :proposals) (pos? pending))
+        (el/strong {:class "nav-count" :title "Pending workspace proposals"} (str pending))))))
+
+(defn- filter-input! [^js box dispatch!]
+  ;; Filtering changes the shape of the whole tree. Coalesce the typing
+  ;; burst, and never publish from a previous session or a submitted form.
+  (js/clearTimeout (.-simmisFilter box))
+  (if (empty? (.-value box))
+    (dispatch! [:filter nil])
+    (set! (.-simmisFilter box)
+          (js/setTimeout #(when (.-isConnected box) (dispatch! [:filter (.-value box)])) 120))))
+
+(defn- sidebar [{:keys [layout status actor notice] :as state} dispatch!]
+  (let [management (get-in state [:enquiries :management])
+        [label tone] (case status
                        :online ["Online" "connected"]
                        :offline ["Offline" "disconnected"]
                        ["Connecting" "connecting"])]
-    (el/aside {:class "nav-sidebar"}
+    (el/aside {:data-preview-rail "sidebar" :class (str "nav-sidebar" (when (:menu? state) " menu-open"))
+               :on-keydown (fn [e]
+                             (when (and (:menu? state) (= "Escape" (.-key e)))
+                               (dispatch! [:menu])
+                               (.focus (.querySelector (.-currentTarget e) ".menu-toggle"))))}
+      (el/button {:class "menu-toggle" :aria-expanded (str (boolean (:menu? state)))
+                  :on-click #(dispatch! [:menu])} (if (:menu? state) "Close menu" "Menu"))
       (el/div {:class "nav-header"}
         (el/div {:class "nav-logo"}
           (el/img {:src "/logo.png" :class "nav-logo-svg" :alt ""})
           (el/span {:class "nav-logo-text"} "Simm.is")))
       (el/nav {:class "nav-content" :aria-label "Perspectives"}
+        (el/form {:class "nav-search"
+                  :on-submit (fn [e]
+                               (.preventDefault e)
+                               (let [^js box (.querySelector (.-currentTarget e) "input")
+                                     query (str/trim (.-value box))]
+                                 (when (seq query)
+                                   (js/clearTimeout (.-simmisFilter box))
+                                   (set! (.-value box) "")
+                                   (dispatch! [:editor :search {:query query}])
+                                   (dispatch! [:filter nil])
+                                   (dispatch! [:layout :open :search]))))}
+          (el/span {:class "nav-search-icon"} (icon :search))
+          (el/input {:type "search" :class "nav-search-input" :maxlength 128 :placeholder "Search · Enter for all"
+                     :aria-label "Find a room or memory"
+                     :on-commit (ui/search-draft (:filter state))
+                     :on-input #(filter-input! (.-target %) dispatch!)}))
         (el/div {:class "nav-title"} "Perspectives")
-        (mapv (fn [k]
-                (let [active? (= k (layout/focused layout))]
-                  (el/a {:key (name k) :href (layout/href {:active k})
-                         :class (str "nav-item" (when active? " active"))
-                         :aria-current (when active? "page")
-                         :on-click (fn [e]
-                                     (when-not (or (.-ctrlKey e) (.-metaKey e)
-                                                   (.-altKey e) (.-shiftKey e))
-                                       (.preventDefault e)
-                                       (dispatch! [:layout :open k])))}
-                    (icon k)
-                    (el/span {} (titles k)))))
-              layout/perspectives))
+        (let [link (fn [tab & [caption peer]]
+                     (destination layout (:enquiries state) dispatch! tab caption peer))]
+          (el/div {} (mapv link layout/perspectives) (nav/tree state dispatch! link))))
       (when (seq notice)
         (el/div {:class "shell-notice" :role "alert"} notice))
       (el/div {:class "shell-account"}
-        (el/span {:class "shell-actor" :title actor} actor)
+        (el/button {:class "shell-actor" :data-peek (preview/tip actor "Personal settings · Choose your desktop appearance.") :aria-label "Settings"
+                    :on-click #(dispatch! [:layout :open :settings])}
+          (icon :settings) (el/span {} actor))
         (el/button {:on-click (fn [_] (dispatch! [:logout]))} "Sign out"))
       (el/div {:class "nav-footer"}
-        (el/div {:role "status" :class (str "nav-status nav-status--" tone)}
+        (el/div {:role "status" :tabindex 0
+                 :data-peek (pr-str {:title (str label " · Desktop server") :connection true})
+                 :class (str "nav-status nav-status--" tone)}
           (el/span {:class "nav-status-dot"})
           (el/span {:class "nav-status-text"} label))
-        (el/button {:class "shell-theme" :title "Change theme"
+        (when (management :organization)
+          (preview/control :organization "Organization settings" "Manage organization access and policy." #(dispatch! [:layout :open :organization])))
+        (when (management :system)
+          (preview/control :system "System settings" "Inspect system policy and room defaults." #(dispatch! [:layout :open :system])))
+        (el/button {:class "shell-theme" :aria-label "Change theme" :data-peek (preview/tip "Change theme" "Cycle between light, dark and system appearance.")
                     :on-click (fn [_] (dispatch! [:layout :theme]))}
           (icon :theme)
-          (case (:theme layout) :light "Light" :dark "Dark" "System"))))))
+          (case (:theme layout) :light "Light" :dark "Dark" "Auto"))))))
 
-(defn- tool [icon-key label action]
-  (el/button {:class (str "shell-tool shell-" (name icon-key))
-              :aria-label label :title label :on-click (fn [_] (action))}
-    (icon icon-key)))
+(defn- copy-tab! [k]
+  (let [dest (if (layout/room k) (assoc k 2 0) k)
+        url (str js/location.origin js/location.pathname (layout/link dest))
+        fallback #(js/prompt "Copy tab link" url)]
+    (if-let [clipboard (.-clipboard js/navigator)]
+      (-> (.writeText clipboard url) (.catch fallback))
+      (fallback))))
 
-(defn- tab [{:keys [tabs pins]} selected k dispatch!]
-  (let [label (titles k)
-        pinned? (contains? pins k)]
-    (el/div {:key (name k)
+(defn- open-actions! [e]
+  (.preventDefault e)
+  (let [tab (.closest (.-currentTarget e) ".tab")
+        popup (.querySelector tab ".tab-actions")]
+    (letfn [(show! []
+              (when (.-isConnected tab)
+                (.showPopover popup)
+                (preview/place! tab popup)
+                (.focus (.querySelector popup "button") #js {:preventScroll true})))]
+      ;; Chromium on Linux sends contextmenu before pointerup, which
+      ;; would immediately light-dismiss an already visible popover.
+      (if (and (= "contextmenu" (.-type e)) (pos? (.-buttons e)))
+        (.addEventListener js/window "pointerup" show! #js {:once true})
+        (show!)))))
+
+(defn- tab [{:keys [pins columns] :as layout} names i selected slot k dispatch!]
+  (let [label (title names k)
+        pinned? (contains? pins k)
+        pin-label (str (if pinned? "Unpin " "Pin ") label)
+        close? (and (next (layout/tabs layout)) (not pinned?))
+        tabs (:tabs (nth columns i))
+        commands (concat
+                  [["Copy link" #(copy-tab! k)]]
+                  (when (layout/room k)
+                    [["Duplicate" #(dispatch! [:layout :duplicate k])]])
+                  (when (pos? slot)
+                    [["Move left" #(dispatch! [:layout :move k {:column i :slot (dec slot)}])]])
+                  (when (< (inc slot) (count tabs))
+                    [["Move right" #(dispatch! [:layout :move k {:column i :slot (+ slot 2)}])]])
+                  (for [j (range (count columns)) :when (not= i j)]
+                    [(str "Move to pane " (inc j)) #(dispatch! [:layout :move k {:column j}])])
+                  (when (layout/can-split? layout k)
+                    [["Split left" #(dispatch! [:layout :move k :left])]
+                     ["Split right" #(dispatch! [:layout :move k :right])]])
+                  [[(if pinned? "Unpin" "Pin") #(dispatch! [:layout :pin k])]]
+                  (when close? [["Close" #(dispatch! [:layout :close k])]]))]
+    (el/div {:key (layout/route k) :draggable "true" :data-tab-route (layout/route k)
+             :on-contextmenu open-actions!
+             :on-keydown (fn [e]
+                           (when (or (= "ContextMenu" (.-key e))
+                                     (and (.-shiftKey e) (= "F10" (.-key e))))
+                             (open-actions! e)))
              :class (str "tab" (when (= k selected) " active") (when pinned? " pinned"))}
       (el/button {:class "tab-title" :aria-pressed (str (= k selected))
+                  :aria-description "Drag to move. Right-click or press Shift+F10 for tab actions."
                   :on-click (fn [_] (dispatch! [:layout :open k]))}
         label)
-      (tool :pin (str (if pinned? "Unpin " "Pin ") label) #(dispatch! [:layout :pin k]))
-      (when (and (> (count tabs) 1) (not pinned?))
-        (tool :close (str "Close " label) #(dispatch! [:layout :close k]))))))
+      (el/button {:class "shell-tool shell-link" :aria-label (str "Copy link to " label)
+                  :data-peek (preview/tip "Copy link" "Copy this destination without your pane layout. Access stays unchanged.")
+                  :on-click (fn [_] (copy-tab! k))}
+        (icon :link))
+      (el/button {:class "shell-tool shell-pin" :aria-label pin-label :aria-pressed (str pinned?)
+                  :data-peek (preview/tip pin-label (if pinned? "Allow closing this tab again."
+                                                      "Protect against closing. The tab stays movable and live."))
+                  :on-click #(dispatch! [:layout :pin k])}
+        (icon :pin))
+      (when close? (tool :close (str "Close " label) #(dispatch! [:layout :close k])))
+      (el/button {:class "shell-tool tab-options" :aria-label (str "Tab actions for " label)
+                  :on-click open-actions!} "⋯")
+      (el/div {:class "control-preview tab-actions" :role "group" :popover "auto"
+               :aria-label (str label " actions")
+               :on-keydown (fn [e]
+                             (when (= "Escape" (.-key e))
+                               (.preventDefault e)
+                               (let [popup (.-currentTarget e)]
+                                 (.hidePopover popup)
+                                 (.focus (.querySelector (.closest popup ".tab") ".tab-title")))))}
+        (mapv (fn [[caption action]]
+                (el/button {:key caption
+                            :on-click (fn [e]
+                                        (.hidePopover (.closest (.-currentTarget e) ".tab-actions"))
+                                        (action))}
+                  caption)) commands)))))
 
-(defn- divider [width dispatch!]
-  (el/div {:class "shell-divider" :role "separator" :tabindex 0
-           :aria-label "Left column width" :aria-orientation "vertical"
-           :aria-valuenow width :aria-valuemin 25 :aria-valuemax 75
-           :on-pointerdown (fn [e] (.setPointerCapture (.-currentTarget e) (.-pointerId e)))
-           :on-pointermove
-           (fn [e]
-             (let [handle (.-currentTarget e)]
-               (when (.hasPointerCapture handle (.-pointerId e))
-                 (let [box (.getBoundingClientRect (.-parentElement handle))]
-                   (dispatch! [:layout :width
-                               (js/Math.round (* 100 (/ (- (.-clientX e) (.-left box))
-                                                        (.-width box))))])))))
-           :on-keydown (fn [e]
-                         (when-let [change ({"ArrowLeft" -5 "ArrowRight" 5} (.-key e))]
-                           (.preventDefault e)
-                           (dispatch! [:layout :width (+ width change)])))}))
+(defn- divider [cuts i dispatch!]
+  (separator/control (if (zero? i) "Left column width" "Middle column boundary")
+                     true (nth cuts i) (+ 20 (get cuts (dec i) 0)) (- (get cuts (inc i) 100) 20)
+                     #(dispatch! [:layout :width i %])))
 
-(defn- column [{:keys [tabs split? active] :as layout} selected first? dispatch! render-pane]
-  (el/section {:key (if first? "first" "second") :aria-label (titles selected)
-               :class (str "column" (when (= selected active) " active"))}
-    (el/div {:class "tab-bar"}
-      (mapv #(tab layout selected % dispatch!) (if split? [selected] tabs))
-      (when first?
-        (el/div {:class "shell-tools"}
-          (when split? (tool :swap "Swap columns" #(dispatch! [:layout :swap])))
-          (tool (if split? :join :split) (if split? "Join columns" "Split columns")
-                #(dispatch! [:layout :split])))))
-    (el/div {:class "column-content" :key (name selected)
-             :on-pointerdown (fn [_]
-                               (when (not= selected active)
-                                 (dispatch! [:layout :open selected])))}
-      (render-pane selected))))
+(defn- column [{:keys [columns focus] :as layout} names i dispatch! data]
+  (el/component
+    (let [{:keys [tabs selected]} (nth columns i)
+          n (count columns)]
+      (el/section {:data-stack (str i) :aria-label (title names selected)
+                   :class (str "column" (when (= i focus) " active"))}
+        (el/div {:class "tab-bar"}
+          (mapv #(tab layout names i selected %1 %2 dispatch!) (range) tabs)
+          (when (zero? i)
+            (el/div {:class "shell-tools"}
+              (when (= n 2)
+                (tool :swap "Swap columns" #(dispatch! [:layout :swap])))
+              (when (and (< n 3) (or (layout/room (layout/focused layout))
+                                        (> (count (:tabs (nth columns focus))) 1)))
+                (tool :split "Split columns" #(dispatch! [:layout :split])))
+              (when (> n 1) (tool :join "Join columns" #(dispatch! [:layout :join]))))))
+        (el/div {:class "column-content" :key (layout/route selected)
+                 :on-pointerdown (fn [_] (when (not= i focus) (dispatch! [:layout :open selected])))
+                 :on-focusin (fn [_] (when (not= i focus) (dispatch! [:layout :open selected])))}
+          (sp/await (panes/view data dispatch! selected)))))))
 
-(defn view [{:keys [layout] :as state} dispatch! render-pane]
-  (let [{:keys [active width split? tabs]} layout]
-    (el/div {:class "app-shell app-shell--chromeless room-desktop"}
-      (sidebar state dispatch!)
-      (el/main {:class (str "columns-container" (when split? " shell-split"))
-                :style {:--left-width (str width "%")}}
-        (column layout (if split? (first tabs) active) true dispatch! render-pane)
-        (when split? (divider width dispatch!))
-        (when split? (column layout (second tabs) false dispatch! render-pane))))))
+(defn view [{:keys [layout items composers] :as state} dispatch! marker]
+  (el/component
+    (let [cuts (:cuts layout)
+          sizes (map (fn [[a b]] (str "minmax(0," (- b a) "fr)"))
+                     (partition 2 1 (concat [0] cuts [100])))]
+      (el/div {:class "app-shell app-shell--chromeless room-desktop"}
+        (preview/surface)
+        (sp/await (drag/marker marker))
+        (ifor-each :actor [(:sidebar state)] (fn [item] (sidebar item dispatch!)))
+        (el/main {:class (str "columns-container" (when (seq cuts) " shell-split"))
+                  :style {:--stacks (str/join " 0 " sizes)}}
+          (ifor-each :key items
+            (fn [item]
+              (if (:cuts item)
+                (divider (:cuts item) (:index item) dispatch!)
+                (column (:layout item) (:names item) (:index item) dispatch!
+                        (assoc (:data item) :composer (get composers (get-in layout [:columns (:index item) :selected]))))))))))))

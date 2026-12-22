@@ -1,0 +1,407 @@
+(ns is.simm.desktop.conversation
+  "Bounded views and addressed delivery on the canonical Dvergr message log."
+  (:require [clojure.string :as str]
+            [datahike.api :as dh]
+            [datahike.index.entity-set :as es]
+            [dvergr.search.secondary :as secondary]
+            [is.simm.desktop.search-index :as index]
+            [dvergr.discourse :as d]
+            [dvergr.activity :as activity]
+            [dvergr.room.store :as store]
+            [hasch.core :as hasch]
+            [is.simm.desktop.agents :as agents]
+            [is.simm.room-query :as room-query]
+            [is.simm.desktop.room-journal :as digest]
+            [is.simm.desktop.speaker :as speaker]
+            [is.simm.desktop.proposal :as proposal]))
+
+(defn- require! [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+(defn message [control command]
+  (speaker/lookup-message control (hasch/uuid [:is.simm.desktop.operations/post command])))
+
+(defn- pinned-checklist [state id]
+  (let [install (get-in state [:receipts (str id)])]
+    (when (= :install-checklist (:op install))
+      {:command (str id) :fields (str/split (:text install) #" ")})))
+
+(defn own-public-post? [snapshot actor {:keys [id from to metadata]}]
+  (boolean (and actor (= (keyword actor) from)
+                (not (get-in snapshot [:turns (get-in snapshot [:trigger-run (str id)]) :maintenance]))
+                (room-query/post? to (:dvergr/recipients metadata)))))
+
+(defn- deliver-guide! [guide control state post]
+  (require! (or (:guide-enabled state) (speaker/recorded-reply control (:id post))) :paused)
+  (let [object (get-in post [:metadata :object])
+        fields (when (= ::checklist (:kind object))
+                 (let [pinned (pinned-checklist state (:id object))]
+                   (require! pinned :unavailable)
+                   (:fields pinned)))]
+    (speaker/respond! guide control (assoc post :to :guide :checklist-fields fields))))
+
+(defn- deliver! [control guide s post]
+  ;; Only the original durable endpoints may run. Continue after a local
+  ;; failure so one broken speaker cannot suppress a sibling's reply.
+  (let [targets (disj (get-in post [:metadata :dvergr/recipients] #{}) :team)
+        targets (cond-> targets (= :guide (:to post)) (conj :guide))
+        roster (into {} (map (juxt :actor identity)) (vals (:roster s)))
+        attempt (fn [target]
+                  (try
+                    (if (= target :guide)
+                      (deliver-guide! guide control s post)
+                      (let [assignment (roster target)]
+                        (require! assignment :unavailable)
+                        (agents/respond! control post assignment)))
+                    nil
+                    (catch Exception e e)))]
+    (when-let [failure (first (into [] (keep attempt) (sort targets)))]
+      (throw failure))))
+
+(defn comment!
+  "A room-visible review comment never dispatches an agent, even with @mentions."
+  [{:keys [control notify!]} actor command review text]
+  (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
+        thread (proposal/discuss! control review)
+        parent (speaker/lookup-message control (parse-uuid thread))]
+    (speaker/ensure-post! control
+      (assoc (d/reply (keyword actor) :team text parent
+                      {:role :user :object {:kind ::comment :id (parse-uuid (:id review))}})
+             :id id))
+    (notify!)
+    {:receipt {:command command :message (str id) :thread thread}}))
+
+(defn post! [{:keys [control notify! guide state people owner decide-attention]} actor {:keys [command text reply share]}]
+  (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
+        prior (message control command)
+        sender (keyword actor)
+        to (speaker/address text)
+        parent (when reply (speaker/lookup-message control (parse-uuid reply)))]
+    (when (and share (not prior))
+      (require! (and (= share (:scope (agents/sharing @state)))
+                     (= :team to) (not (re-find #"^\s*/|@" text))) :stale))
+    (when reply (require! (room-query/post? (:to parent) (get-in parent [:metadata :dvergr/recipients])) :denied))
+    (when prior
+      (require! (= share (when (= ::shared (get-in prior [:metadata :object :kind]))
+                           (str (get-in prior [:metadata :object :id])))) :conflict)
+      (require! (= [sender text reply] [(:from prior) (:content prior) (some-> prior :in-reply-to str)]) :conflict))
+    (when (and (nil? prior) (= to :guide)) (require! (:guide-enabled @state) :paused))
+    (let [{:keys [targets mentions audience]}
+          (when-not prior (agents/attention @state (agents/members owner people @state)
+                                            text (:from parent) (or decide-attention agents/contextual-decision)))
+          metadata (cond-> {:role :user}
+                     share (assoc :object {:kind ::shared :id (parse-uuid share)})
+                     (seq mentions) (assoc :mentions mentions)
+                     (or (seq audience) (seq targets)) (assoc :audience (into audience targets))
+                     (and (= to :guide) (:checklist @state))
+                     (assoc :object {:kind ::checklist :id (parse-uuid (get-in @state [:checklist :command]))}))
+          post (or prior
+                   (assoc (if parent
+                            (d/reply sender to text parent metadata)
+                            (assoc (d/message sender to text nil metadata) :thread-root-id id))
+                          :id id))
+          post (if (seq targets)
+                 (d/with-recipients post (cond-> (conj targets :team) (= to :guide) (conj :guide)))
+                 post)]
+      (try
+        (when-not prior (d/post! control post))
+        (deliver! control guide @state post)
+        {:receipt {:command command :message (str id)}}
+        (finally (notify!))))))
+
+(defn- timeline-row? [chat row]
+  (and (:message/id row) (= chat (:db/id (:message/chat row)))
+       (room-query/post? (:message/to row) (:message/recipients row))))
+
+(defn- public-message [db chat id]
+  (when-let [row (and id (dh/entity db [:message/id id]))]
+    (when (timeline-row? chat row) row)))
+
+(defn- author [people from]
+  (cond
+    (= :automation from) {:author "Room automation" :author-kind :automation}
+    (= :guide from) {:author speaker/label :author-kind :agent :handle "@guide"}
+    (contains? people from) (get people from)
+    :else {:author (get people (some-> from name) "Participant")}))
+
+(defn shared-posts
+  "One immutable window, newest first. Read only explicitly shared team
+   posts for automatic prompt inclusion. Explicit room queries are independent."
+  [{:keys [conn control people]} scope pinned]
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        ids (if pinned
+              (mapv (fn [id]
+                      (let [row (public-message db chat (parse-uuid id))]
+                        (require! (and (= :team (:message/to row))
+                                       (= ::shared (:message/object-kind row))
+                                       (= scope (str (:message/object-id row)))) :stale)
+                        [(:db/id row)]))
+                    pinned)
+              (dh/q {:query '[:find ?m :in $ ?chat ?scope ?kind
+                            :where [?m :message/object-id ?scope]
+                                   [?m :message/object-kind ?kind]
+                                   [?m :message/chat ?chat]
+                                   [?m :message/to :team]]
+                   :args [db chat (parse-uuid scope) ::shared]
+                   :order-by '[?m :desc] :limit 6}))]
+    (mapv (fn [[eid]]
+            (let [m (dh/entity db eid)]
+              (cond-> {:id (str (:message/id m)) :text (:message/content m)
+                       :author (:author (author people (:message/from m)))}
+                (:message/thread-root-id m) (assoc :thread (str (:message/thread-root-id m))))))
+          ids)))
+
+(defn- snippet [^String text]
+  ;; Stop at a code point boundary, including when an emoji straddles the limit.
+  (when text
+    (if (> (.codePointCount text 0 (.length text)) 96)
+      (str (.substring text 0 (.offsetByCodePoints text 0 96)) "…")
+      text)))
+
+(defn- public-work [message]
+  ;; Only metadata on the admitted envelope. Never traverse a run tree or
+  ;; expose private prompts, tool payloads, arbitrary outcomes or reasoning.
+  (mapv (fn [a]
+          (cond-> {:id (str (:activity/id a))
+                   :kind (:activity/kind a) :verb (:activity/verb a)}
+            (:activity/status a) (assoc :status (:activity/status a))
+            (:activity/run-id a) (assoc :run (str (:activity/run-id a)))
+            (:activity/tool-name a) (assoc :tool (snippet (:activity/tool-name a)))))
+        (take 32 (activity/message-activities message))))
+
+(defn- project [control people state visible loaded {:keys [id from content ts thread-root-id in-reply-to] :as msg}]
+  ;; Imported envelopes may refer to another audience. Only publish links and
+  ;; previews for targets that would themselves pass this window's policy.
+  (let [parent (visible in-reply-to)
+        thread (or thread-root-id id)
+        activity (when parent (speaker/activity control msg))
+        checklist (when (and activity (= ::checklist (:message/object-kind parent)))
+                    (pinned-checklist state (:message/object-id parent)))
+        run-id (some-> (or (get-in msg [:metadata :run-id]) (get-in msg [:metadata :object :id])) str)
+        turn (get-in state [:turns (or (get-in state [:trigger-run (str id)]) run-id)])
+        invitations (when (and (= :team (:to msg)) (not turn))
+                      (into [] (keep (fn [endpoint]
+                                       (let [a (get people endpoint)]
+                                         (when (= "contextual" (get-in state [:roster (:assignment a) :policy]))
+                                           (:assignment a)))))
+                            (get-in msg [:metadata :audience])))
+        work (public-work msg)]
+    (cond-> (assoc (author people from) :id (str id) :text content :time ts
+             :thread (when (or (= id thread) (visible thread)) (str thread))
+             :reply (when parent (str in-reply-to)))
+      (or (:thread turn) (:review turn)) (assoc :discussion-only? true)
+      (seq invitations) (assoc :invitations invitations)
+      (and turn (or (= (str id) (:trigger turn)) (= (str id) (:response turn))))
+      (assoc :model-run (select-keys turn [:run :status :route :model :settled?]))
+      (and (:suggestion turn) (:published? turn) (= (str id) (:response turn)))
+      (assoc :schedule-ref (select-keys turn [:run :schedule-state]))
+      (and (= :automation from) (get-in state [:schedule-posts id]))
+      (assoc :schedule-ref (let [activation (get-in state [:schedule-posts id])]
+                             {:activation activation :run (get-in state [:activities activation :plan :run])}))
+      (and (:wiki-cursor turn) (:published? turn) (= (str id) (:response turn)))
+      (assoc :schedule-ref (select-keys turn [:run :activation]))
+      (seq (get-in msg [:metadata :audience]))
+      (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
+                             (sort (get-in msg [:metadata :audience]))))
+      (seq (get-in msg [:metadata :mentions])) (assoc :mentions (vec (sort (get-in msg [:metadata :mentions]))))
+      (and parent (not (loaded in-reply-to)))
+      (assoc :parent (assoc (author people (:message/from parent))
+                            :text (snippet (:message/content parent))))
+      (seq work) (assoc :work work)
+      (seq (drop 32 (activity/message-activities msg))) (assoc :work-truncated? true)
+      activity (assoc :guide-activity (cond-> activity checklist (assoc :checklist checklist))))))
+
+(defn- participants [people snapshot]
+  (reduce (fn [names {:keys [actor name handle id]}]
+                         (assoc names actor {:author name :author-kind :agent :handle handle :assignment id}))
+                       people (vals (:roster snapshot))))
+
+(defn search [{:keys [control conn people state]} terms by]
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        names (participants people @state)
+        writer #(author names (:message/from %))
+        matches-author? #(or (nil? by) (by (writer %)))
+        ;; Rank on the immutable room index first. If other conversations,
+        ;; internal envelopes or an author filter displace a hit on a full
+        ;; page, rerank with the exact timeline restriction before reporting
+        ;; results or overflow. A short page already exhausts the index.
+        ranked (when (seq terms) (index/ranked db secondary/message-fulltext-ident terms {}))
+        visible (when ranked
+                  (filterv (fn [[eid]]
+                             (let [row (dh/entity db eid)]
+                               (and (timeline-row? chat row) (matches-author? row)))) ranked))
+        hits (if (or (empty? terms)
+                     (and (= (count ranked) index/probe-size) (not= ranked visible)))
+               (let [ids (dh/q (into '[:find [?m ...] :in $ ?chat :where] room-query/post-clauses) db chat)
+                     allowed (if by (filterv #(matches-author? (dh/entity db %)) ids) ids)]
+                 (cond
+                   (empty? allowed) []
+                   (empty? terms) (map vector (take index/probe-size (sort > allowed)))
+                   :else (index/ranked db secondary/message-fulltext-ident terms
+                                       {:filter (es/entity-bitset-from-longs allowed)})))
+               visible)]
+    (if hits
+      {:messages (mapv (fn [[eid]]
+                         (let [row (dh/entity db eid)]
+                           (assoc (writer row) :id (str (:message/id row))
+                                  :summary (snippet (:message/content row)))))
+                       (take index/page-size hits))
+       :limited? (> (count hits) index/page-size)}
+      {:unavailable? true})))
+
+(defn- page [db chat thread cursor direction limit]
+  (let [forward? (= direction :newer)]
+    (dh/q {:query (cond-> (into '[:find ?m ?id :in $ ?chat ?bound :where] room-query/post-clauses)
+                    true (conj (if forward? '[(> ?m ?bound)] '[(< ?m ?bound)]))
+                    thread (conj ['?m :message/thread-root-id thread] [(list 'not= '?id thread)]))
+           :args [db chat cursor]
+           :order-by (if forward? '[?m :asc] '[?m :desc]) :limit limit})))
+
+(defn- thread-tail
+  "Bounded AVET walk. Hidden envelopes never contribute a count or preview."
+  [db chat root n]
+  (->> (dh/rseek-datoms db :avet :message/thread-root-id root Long/MAX_VALUE)
+       (take-while #(and (= :message/thread-root-id (:a %)) (= root (:v %))))
+       (keep (fn [datom]
+               (let [row (dh/entity db (:e datom))]
+                 (when (and (not= root (:message/id row)) (timeline-row? chat row)) row))))
+       (take n)))
+
+(defn thread-posts
+  "Pin a public root and recent replies before the request itself is posted."
+  [{:keys [control conn]} thread pinned]
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        root (parse-uuid thread)
+        post (fn [id]
+               (let [m (public-message db chat id)]
+                 (require! (and m (= root (or (:message/thread-root-id m) id))) :denied)
+                 m))
+        rows (if pinned (map #(post (parse-uuid %)) pinned)
+                 (concat (thread-tail db chat root 5) [(post root)]))]
+    (mapv (fn [m] {:id (str (:message/id m)) :author (str (:message/from m))
+                    :text (:message/content m)}) rows)))
+
+(defn- thread-summary [db chat people id]
+  (let [tail (thread-tail db chat id 51)]
+    (when-let [last-post (first tail)]
+      {:replies (min 50 (count tail)) :more? (> (count tail) 50)
+       :author (:author (author people (:message/from last-post)))
+       :time (some-> (:message/created-at last-post) inst-ms)})))
+
+(defn window [{:keys [control conn people state]} {:keys [before thread anchor limit actor] :or {limit 50}}]
+  ;; Select public IDs before fetching bodies. The cursor is an opaque message
+  ;; UUID. The room's append-only Datahike entity order also handles backdating.
+  (let [db @conn
+        slug (store/room-id->slug (:id control))
+        chat (:db/id (dh/entity db [:room/slug slug]))
+        visible (memoize (partial public-message db chat))
+        thread-id (some-> thread parse-uuid)
+        root (visible thread-id)
+        _ (when thread
+            (require! (and root (= thread-id (or (:message/thread-root-id root) thread-id))) :denied))
+        _ (require! (not (and anchor before)) :invalid)
+        cursor-id (or anchor before)
+        cursor (some-> cursor-id parse-uuid visible)
+        _ (when cursor-id
+            (require! (and cursor (or (nil? thread) (= thread-id (:message/thread-root-id cursor)))) :invalid))
+        _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
+        rows (page db chat thread-id
+                   (cond anchor (inc (:db/id cursor)) before (:db/id cursor) :else Long/MAX_VALUE)
+                   :older (inc limit))
+        ids (mapv second (reverse (take limit rows)))
+        ;; The final partial page overlaps the preceding window, so a client
+        ;; with an expanded window can still advance without dropping rows.
+        ahead (when (and cursor (seq rows)) (page db chat thread-id (ffirst rows) :newer (inc limit)))
+        by-id (when (seq ids) (into {} (map (juxt :id identity))
+                                    (d/messages control {:message-ids ids :limit limit})))
+        snapshot @state
+        people (participants people snapshot)
+        loaded (cond-> (set ids) root (conj thread-id))]
+    {:root (when root (assoc (author people (:message/from root))
+                             :id thread :text (:message/content root)))
+     :older (when (> (count rows) limit) (str (first ids)))
+     :newer (when (seq ahead) (str (second (last (take limit ahead)))))
+     :anchor anchor :chat-limit limit :thread thread
+     :chat (mapv (fn [id]
+                   (let [msg (by-id id)
+                         summary (when (and (not thread) (= id (:thread-root-id msg)))
+                                   (thread-summary db chat people id))]
+                     (cond-> (project control people snapshot visible loaded msg)
+                       summary (assoc :discussion summary)
+                       (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
+                       (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) ids)}))
+
+(defn history [host request]
+  (let [{:keys [chat older newer]} (window host (assoc request :limit 30))]
+    {:older older :newer newer
+     :rows (mapv (fn [message]
+                   (-> (select-keys message [:id :author :time :reply :model-run])
+                       (assoc :summary (snippet (:text message)))))
+                 (rseq chat))}))
+
+(def batch-limit 48)
+
+(defn room-batch
+  "Use the transcript's indexed page and ordering for workflow discovery.
+   Nil captures the live edge. Keep generated maintenance traffic out of
+   its own input, but advance over it so an idle room stays idle."
+  [{:keys [conn control state]} after]
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        s @state
+        rows (when chat (page db chat nil (or after Long/MAX_VALUE) (if after :newer :older) (if after batch-limit 1)))]
+    (if after
+      (mapv (fn [[eid id]]
+              (let [row (dh/entity db eid)
+                    run (or (get-in s [:trigger-run (str id)]) (some-> (:message/run-id row) str))]
+                {:cursor eid :id (str id) :size (count (:message/content row))
+                 :day (digest/day (inst-ms (:message/created-at row)))
+                 :generated? (boolean (get-in s [:turns run :maintenance]))})) rows)
+      (or (ffirst rows) 0))))
+
+(defn install-time-index! [conn]
+  ;; Index the original instant, including rows from earlier installations.
+  (when-not (:db/index (dh/entity @conn [:db/ident :message/created-at]))
+    (dh/transact conn {:tx-data [[:db/add :message/created-at :db/index true]]
+                       :tx-options {:allow-index-backfill? true}})))
+
+(defn- headline [names row]
+  (merge (author names (:message/from row))
+         {:id (str (:message/id row)) :time (inst-ms (:message/created-at row))
+          :summary (snippet (:message/content row))}))
+
+(defn calendar [{:keys [conn control people state]} {:keys [from until] :as interval} after]
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        cursor (when after (public-message db chat (parse-uuid after)))
+        t (if cursor (inst-ms (:message/created-at cursor)) from)
+        _ (require! (and (or (not after) cursor) (<= from t (dec until))) :invalid)
+        start (cond-> [:message/created-at (java.util.Date. t)]
+                cursor (conj (inc (:db/id cursor))))
+        names (participants people @state)
+        rows (into [] (comp (take-while #(and (= :message/created-at (:a %)) (< (inst-ms (:v %)) until)))
+                            (map #(dh/entity db (:e %)))
+                            (filter #(timeline-row? chat %))
+                            (take 31)
+                            (map #(headline names %)))
+                   (dh/seek-datoms db {:index :avet :components start}))]
+    (cond-> (assoc interval :rows (vec (take 30 rows)))
+      (> (count rows) 30) (assoc :after (:id (nth rows 29))))))
+
+(defn highlights [{:keys [conn control people state owner]} actor]
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        names (participants people @state)
+        handle (some #(when (= actor (:actor %)) (:handle %)) (agents/members owner people @state))]
+    (when chat
+      (mapv (fn [[eid]]
+              (let [row (dh/entity db eid)
+                    parent (when-let [id (:message/in-reply-to row)] (public-message db chat id))]
+                (cond-> (headline names row)
+                  (and (not= (keyword actor) (:message/from row))
+                       (or (contains? (set (:message/mention-handles row)) handle)
+                           (= (keyword actor) (:message/from parent)))) (assoc :direct? true))))
+            (page db chat nil Long/MAX_VALUE :older 5)))))

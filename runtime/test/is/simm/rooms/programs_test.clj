@@ -30,7 +30,7 @@
   (fixture/with-stores nil :install
     (fn [archive control _]
       (r/install-unit! control {:symbol search/unit :precision 0})
-      (r/mint! control {:id (random-uuid) :resources {search/unit 12M r/microdollars 100M}})
+      (funding/seed! control {search/unit 12M} 100M)
       (basin/with-basin
        (fn [system]
          (let [snapshot (coupled/checkpoint system)

@@ -4,6 +4,7 @@
             [dvergr.chat.schema :as chat]
             [dvergr.discourse :as d]
             [dvergr.resource :as resource]
+            [is.simm.examples.funding :as funding]
             [dvergr.room.store :as store]
             [dvergr.room.store.datahike :as ds]
             [dvergr.runtime.ctx :as ctx]
@@ -215,12 +216,10 @@
       (try
         (case phase
           :seed (do (resource/install-unit! control {:symbol search/unit :precision 0})
-                    (resource/mint! control {:id (random-uuid)
-                                             :resources {search/unit 6M resource/microdollars 100M}})
+                    (funding/seed! control {search/unit 6M} 100M)
                     (first-round! archive control))
           :review (do (resource/install-unit! control {:symbol search/unit :precision 0})
-                      (resource/mint! control {:id (random-uuid)
-                                               :resources {search/unit 10M resource/microdollars 100M}})
+                      (funding/seed! control {search/unit 10M} 100M)
                       (review-round! archive control))
           :forecast (do (resource/install-unit! control {:symbol search/unit :precision 0})
                         (resource/mint! control {:id (random-uuid) :resources {search/unit 8M}})

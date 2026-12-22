@@ -1,5 +1,13 @@
 {:deps {:aliases [:build]}
- :builds {:app {:target :browser
+ :http {:host "127.0.0.1"}
+ :builds {:watch {:target :browser
+                  :output-dir "target/watch/js"
+                  :asset-path "/js"
+                  :modules {:app {:init-fn is.simm.desktop.client/init!}}
+                  :devtools {:after-load is.simm.desktop.client/reload!}}
+          :directory {:target :browser :output-dir "target/directory" :asset-path "/directory"
+                      :modules {:worker {:init-fn is.simm.desktop.directory-worker/init!}}}
+          :app {:target :browser
                 :output-dir "target/js"
                 :asset-path "/js"
                 :modules {:app {:init-fn is.simm.desktop.client/init!}}

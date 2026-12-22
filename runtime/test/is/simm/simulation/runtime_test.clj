@@ -3,6 +3,8 @@
             [clojure.test :refer [deftest is]]
             [datahike.api :as db]
             [dvergr.agent.experiment :as experiment]
+            [dvergr.agent.experiment.funding :as funding]
+            [dvergr.model.registry :as registry]
             [dvergr.agent.roster :as roster]
             [dvergr.agent.run :as run]
             [dvergr.discourse :as discourse]
@@ -43,6 +45,31 @@
                                       :candidates [:analyst]}))]
     (is (= 2 (count (:attempts result))))
     (:scorecard result)))
+
+(deftest generated-work-cannot-choose-its-own-funding
+  (registry/ensure-models-loaded!)
+  (let [agents (roster/make-agent
+                (roster/make-roster)
+                {:id :analyst :tools #{} :sandbox #{}
+                 :model-policy {:provider :anthropic :model "claude-haiku-4-5"}
+                 :program {:kind :llm :max-model-steps 2 :budget-dollars 0.25}})
+        generated {:name "market" :files market-files :split "development"
+                   :candidates [:analyst] :repetitions 2
+                   :source :development :amount-dollars 999 :judge {:dollars-per-cell 42}}
+        plan (simulation/prepare agents generated nil)
+        budget {:source :development :amount-dollars 1.20M
+                :judge {:dollars-per-cell 0.05M} :max-total-dollars 1.20M}
+        refusal (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
+    (is (empty? (select-keys plan [:funding :source :amount-dollars :judge]))
+        "only the host can supply the money options")
+    (is (= ::funding/no-source
+           (refusal #(funding/require-source! (:funding (simulation/funded-plan plan {}))))))
+    (let [approved (:funding (simulation/funded-plan plan budget))]
+      (is (= 4 (:cell-count approved)))
+      (is (= {:grants 1000000M :judge 200000M} (:lines approved)))
+      (is (= 1200000M (:amount approved))))
+    (is (= ::funding/over-total
+           (refusal #(simulation/funded-plan plan (assoc budget :max-total-dollars 1.19M)))))))
 
 (deftest revise-market-agent-in-running-room
   (let [room (discourse/make-room {:id :market :ctx (ctx/world) :store (memory/make)})]

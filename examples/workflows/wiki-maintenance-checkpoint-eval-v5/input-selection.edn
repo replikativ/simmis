@@ -1,5 +1,0 @@
-{:kind :knowledge
- :policy {:version 1
-          :trigger-roots ["inbox" "transcripts" "captures"]
-          :context-roots ["wiki"]
-          :exclude-prefixes []}}

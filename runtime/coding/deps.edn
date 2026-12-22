@@ -1,4 +1,5 @@
 {:paths ["src"]
  :aliases {:test {:extra-paths ["test"]}}
  :deps {is.simm/runtime {:local/root ".."}
-        org.replikativ/dvergr-benchmarks {:mvn/version "0.2.397"}}}
+        org.replikativ/dvergr-benchmarks {:mvn/version "0.2.423"
+                                            :exclusions [org.replikativ/dvergr]}}}

@@ -1,7 +1,10 @@
 (ns is.simm.desktop.intake-test
   (:require [clojure.test :as t :refer [deftest is]]
+            [datahike.api :as dh]
             [dvergr.resource :as r]
             [is.simm.desktop.intake :as adapter]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.rooms.journal :as journal]
             [is.simm.desktop.ledger :as ledger]
             [is.simm.intake.host :as host]
             [is.simm.intake.process :as process]
@@ -31,6 +34,8 @@
             (is (= [:contact] (get-in first-pass [:cases 0 :missing])))
             (is (= first-pass (send! request))))
           (is (= :review (get-in (send! edit) [:cases 0 :status])))
+          (is (= revision (get-in (send! request) [:cases 0 :revision])))
+          (is (thrown? Exception (send! (assoc edit :revision revision))))
           (is (thrown? Exception (send! (assoc decision :revision id))))
           (is (thrown? Exception (send! (assoc edit :event (str (random-uuid))))))
           (is (thrown? Exception (adapter/execute! desk (random-uuid) decision)))
@@ -110,5 +115,127 @@
       (finally
         (doseq [file (reverse (file-seq root))] (clojure.java.io/delete-file file true))))))
 
+(deftest withdrawal-after-lost-acknowledgement
+  (fixture/funded! {host/unit 1M}
+    (fn [control run]
+      (let [owner (str (random-uuid))
+            peer (str (random-uuid))
+            open #(ops/with-workspace control run owner {owner "Owner" peer "Colleague"}
+                                      nil (constantly nil) %)
+            args {:basis 0 :command (str (random-uuid)) :subject peer :relation "direct" :enabled false}
+            append! journal/append!]
+        (open
+          (fn [workspace]
+            (is (= :denied (:error (ops/invoke! workspace peer :membership args))))
+            (is (= :invalid (:error (ops/invoke! workspace peer :workspace {:actor owner}))))
+            (with-redefs [journal/append! (fn [desk row]
+                                            (append! desk row)
+                                            (throw (ex-info "lost reply" {})))]
+              (is (= :unavailable (:error (ops/invoke! workspace owner :membership args)))))
+            (doseq [actor [peer owner]]
+              (is (not (ops/can? workspace actor :read)))
+              (is (= :denied (:error (ops/invoke! workspace actor :workspace {})))))))
+        (open
+          (fn [workspace]
+            (is (not (ops/can? workspace peer :read)))
+            (is (= 1 (get-in (ops/invoke! workspace owner :membership args) [:receipt :position])))
+            (is (= :conflict (:error (ops/invoke! workspace owner :membership (assoc args :enabled true)))))))))))
+
+(deftest interrupted-detach-fences-cross-room-reads
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "simmis-links-" (make-array java.nio.file.attribute.FileAttribute 0)))
+        owner (str (random-uuid))
+        peer (str (random-uuid))
+        append! journal/append!
+        link {:destination "studio" :memory "team" :basis 0 :mode "attach" :command (str (random-uuid))}
+        detach (assoc link :mode "detach" :basis 1 :command (str (random-uuid)))
+        path {:room "studio" :memory "team" :generation 3}]
+    (try
+      (fixture/funded! {host/unit 1M}
+        (fn [team run]
+          (ops/with-workspace team run owner {owner "Owner" peer "Colleague"} nil (constantly nil)
+            (fn [workspace]
+              (let [open (fn [f]
+                           (ledger/with-studio root
+                             (fn [studio]
+                               (ops/with-workspace studio nil owner {owner "Owner"} nil (constantly nil)
+                                 #(f (assoc workspace :studio %))))))]
+                (open
+                 (fn [host]
+                   (is (= :denied (:error (ops/invoke! host peer :link-memory link))))
+                   (is (:receipt (ops/invoke! host owner :link-memory link)))
+                   (is (:page (ops/invoke! host owner :document path)))
+                   (is (= :denied (:error (ops/invoke! host peer :document path))))
+                   (with-redefs [journal/append! (fn [desk row]
+                                                   (append! desk row)
+                                                   (throw (ex-info "lost reply" {})))]
+                     (is (= :unavailable (:error (ops/invoke! host owner :link-memory detach)))))
+                   (is (= :denied (:error (ops/invoke! host owner :document path))))
+                   (is (= ["team"] (:rooms (ops/invoke! host owner :rooms {}))))
+                   (is (:page (ops/invoke! host owner :workspace {})))))
+                (open
+                 (fn [host]
+                   (is (= 2 (:version (ops/invoke! host owner :rooms {}))))
+                   (is (:receipt (ops/invoke! host owner :link-memory detach)))
+                   (is (= :denied (:error (ops/invoke! host owner :document path)))))))))))
+      (finally
+        (doseq [file (reverse (file-seq root))] (clojure.java.io/delete-file file true))))))
+
 (defn -main []
   (System/exit (if (t/successful? (t/run-tests 'is.simm.desktop.intake-test)) 0 1)))
+
+(deftest independent-organization-team-and-direct-membership
+  (fixture/funded! {host/unit 1M}
+    (fn [control run]
+      (let [owner (str (random-uuid))
+            alex (str (random-uuid))
+            jo (str (random-uuid))
+            open #(ops/with-workspace control run owner {owner "Owner" alex "Alex" jo "Jo"}
+                                      nil (constantly nil) %)]
+        (open
+          (fn [desk]
+            (let [call #(ops/invoke! desk %1 %2 %3)
+                  change (fn [basis relation enabled]
+                           (call owner :membership {:command (str (random-uuid)) :subject alex
+                                                    :basis basis :relation relation :enabled enabled}))]
+              (is (= :denied (:error (call owner :membership {:command (str (random-uuid)) :subject owner
+                                                              :basis 0 :relation "direct" :enabled false}))))
+              (is (= :invalid (:error (change 0 "other" true))))
+              (is (:receipt (change 0 "team" true)))
+              (is (= :stale (:error (change 0 "direct" false))))
+              (is (:receipt (change 1 "direct" false)))
+              (is (= ["team"] (:rooms (call alex :rooms {}))))
+              (is (nil? (get-in (call alex :rooms {}) [:settings :memberships])))
+              (is (:receipt (change 2 "team" false)))
+              (is (= [] (:rooms (call alex :rooms {}))))
+              (is (= :denied (:error (call alex :workspace {}))))
+              (is (= :denied (:error (call alex :post {:text "test" :command (str (random-uuid))}))))
+              (is (= :denied (:error (call alex :document {:room "team" :memory "team" :generation 1}))))
+              (is (= ["team"] (:rooms (call jo :rooms {}))))
+              (is (:receipt (change 3 "direct" true)))
+              (is (:receipt (change 4 "organization" false)))
+              (is (= :denied (:error (call alex :rooms {}))))
+              (is (= #{"team" "direct" "organization"}
+                     (set (dh/q '[:find [?r ...] :in $ ?a :where
+                                  [?e :simmis.edge/subject ?a] [?e :simmis.edge/relation ?r]]
+                                @(:conn desk) alex)))))))
+        (open (fn [desk]
+                (is (not (ops/can? desk alex :signed-in)))
+                (is (ops/can? desk jo :read))
+                (is (:receipt (ops/invoke! desk owner :membership
+                                           {:command (str (random-uuid)) :subject alex
+                                            :basis 5 :relation "organization" :enabled true})))
+                (is (ops/can? desk alex :read))
+                (let [policy {:command (str (random-uuid)) :basis 0 :frozen true}
+                      operator (assoc desk :operator jo)
+                      change (fn [basis enabled]
+                               (ops/invoke! operator owner :membership
+                                            {:command (str (random-uuid)) :subject alex
+                                             :basis basis :relation "direct" :enabled enabled}))]
+                  (is (= :denied (:error (ops/invoke! operator owner :grant-policy policy))))
+                  (is (:receipt (ops/invoke! operator jo :grant-policy policy)))
+                  (is (ops/can? operator alex :read))
+                  (is (= :stale (:error (change 6 false))))
+                  (is (:receipt (change 7 false)))
+                  (is (= :denied (:error (change 8 true))))
+                  (is (not (ops/can? operator alex :read))))))))))

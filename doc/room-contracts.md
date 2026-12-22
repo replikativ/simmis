@@ -1,11 +1,21 @@
 # Room acceptance checks
 
+The [runtime](../runtime/deps.edn) pins Dvergr by Git revision. Only optional source checks need sibling repositories.
+
+## Replacement application
+
+Run `./scripts/room-contracts.sh replacement` from the root with JDK 22,
+Clojure CLI, Node 22, Chrome or Chromium (`CHROME_BIN`) and
+`npm ci --prefix desktop`. This selects `memory schemas simulation programs
+coding resident resident-browser`. The last group builds the desktop and
+exercises a fresh local profile across a restart. No live model credentials
+are required. Run the cross-process
+restart and takeover probes below when changing coordinator recovery.
+
 ## Standalone room programs
 
 Run the Simmis examples from the repository root with JDK 22 and Clojure CLI.
-The [runtime dependencies](../runtime/deps.edn) pin the published Dvergr
-library. The first run downloads dependencies. No sibling checkout,
-browser, running desktop, client data or model credentials are required.
+No browser, running desktop, client data or model credentials are required.
 
 ~~~sh
 ./scripts/room-contracts.sh simulation programs team restart
@@ -15,33 +25,24 @@ browser, running desktop, client data or model credentials are required.
 
 The `simulation` group runs the simulation, invoice, history and network suites.
 The `programs` group runs the room and adapter tests. Include `team` and
-`restart` to exercise handoff between fresh JVMs. To compare a change in a
-sibling Dvergr checkout, opt into the override explicitly from `runtime/`.
+`restart` to exercise handoff between fresh JVMs. To run the program tests directly from `runtime/`
 
 ~~~sh
 DVERGR_HOME="$(mktemp -d)" clojure -J-Djdk.virtualThreadScheduler.parallelism=32 \
-  -M:test:local-dvergr -m is.simm.rooms.programs-test
+  -M:test -m is.simm.rooms.programs-test
 ~~~
 
-## Full stack baseline
+## Optional upstream checks
 
-The baseline also exercises the original desktop and the upstream source
-tests. Check out `spindel` and `dvergr` beside Simmis. Use JDK 22, Node 22+
-with the desktop npm dependencies installed and Chrome or Chromium
-(set `CHROME_BIN` if necessary). Keep the desktop available for manual
-comparison.
+The default baseline runs the same groups as `replacement`. Check out Spindel and Dvergr beside Simmis for the additional source suites.
 
 ~~~sh
-./scripts/room-contracts.sh baseline
 ./scripts/room-contracts.sh spindel runtime programs
 # In a shell using JDK 27 for the optional numerical check
 ./scripts/room-contracts.sh raster
 ~~~
 
-Groups run serially. The default baseline combines `dvergr` and `harness` in
-one `runtime` invocation and runs all rows except optional Raster. Run one
-suite at a time per checkout. Dvergr shares its temporary directory across
-test invocations.
+Run one upstream suite at a time per checkout. Dvergr shares its temporary directory across test invocations.
 
 The runner prints Git identities for the checkouts it uses. Each result
 applies to the selected combination of sources and published dependencies.
@@ -50,7 +51,6 @@ applies to the selected combination of sources and published dependencies.
 - `dvergr`, `harness` and `runtime` exercise local Dvergr source with its
   pinned Spindel dependency.
 - Simmis program groups always use the published library.
-- The original desktop uses its separate pinned stack.
 
 ## Contract map
 
@@ -66,11 +66,11 @@ Use the [Spindel engine specification](https://github.com/replikativ/spindel/blo
 | restart | RP4. Separate JVMs hand off a saved answer, an uncertain debit and untouched work to a newly funded run | [Intake restart](../runtime/test/is/simm/intake/process_test.clj) |
 | takeover | RP4. Two live JVMs, one machine-fenced Datahike file store. The original generation loses permission to dispatch, append and reserve. Its release leaves the successor current. | [Ownership probe](../runtime/test/is/simm/rooms/ownership_probe.clj) |
 | team | RP4. A coordinator loses an acknowledgement, is replaced, then verifies no work remains in a third JVM | [Team handoff](../runtime/test/is/simm/simulation/team_test.clj) |
-| desktop | Existing authenticated RPC inventory and control-plane permissions | [Control matrix](../test/is/simm/authority/control_plane_matrix_test.clj) |
-| browser | Existing browser suite including old-session callbacks, offline roster changes, pending scope revocation and tab reconciliation | [Epoch cases](../test/is/simm/uis/web/desktop/db_signal_epoch_test.cljs), [roster](../test/is/simm/uis/web/desktop/roster_notify_epoch_test.cljs) |
+| desktop | Existing authenticated RPC inventory and control-plane permissions | [Control matrix](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/test/is/simm/authority/control_plane_matrix_test.clj) |
+| browser | Existing browser suite including old-session callbacks, offline roster changes, pending scope revocation and tab reconciliation | [Epoch cases](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/test/is/simm/uis/web/desktop/db_signal_epoch_test.cljs), [roster](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/test/is/simm/uis/web/desktop/roster_notify_epoch_test.cljs) |
 | raster (optional) | Compiled observation, derivative and agreement of inferred estimates with a reference likelihood | [Raster fixture](../runtime/optional/is/simm/simulation/raster_test.clj) |
 
-Raster uses the newer ClassFile API and the preview options in the [numerical test alias](room-dynamics.md). JDK 22 cannot load that compiler.
+Raster uses the newer ClassFile API and the preview options in the [numerical test alias](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/doc/room-dynamics.md). JDK 22 cannot load that compiler.
 
 The room tests exercise the desktop adapter in process, including read-only projection, restart and stable decision receipts.
 The [desktop rehearsal](desktop-port.md#test) also tests the production browser bundle with a fresh profile and a host restart.

@@ -120,7 +120,7 @@
              :schema-flexibility :write :keep-history? false :max-string-length 0}
         team (roster/make-agent (roster/make-roster)
                                 {:id :coder :tools #{:clojure_eval}
-                                 :model-policy {:provider :test :model "stub"}
+                                 :model-policy {:provider :fake :model "fake/replay"}
                                  :program {:kind :llm :max-model-steps 2 :auto-compact? false}})
         ;; Deliberately mishandle equality so the recipient can diagnose a zero.
         source "(ns invoice.policy) (defn requires-approval? [cents] (> cents 25000))"

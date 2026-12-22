@@ -6,6 +6,7 @@
             is.simm.simulation.evolution-test
             is.simm.simulation.history-test
             is.simm.simulation.invoice-test
+            is.simm.simulation.lifecycle-test
             is.simm.simulation.network-test
             is.simm.simulation.runtime-test
             is.simm.simulation.search-test))
@@ -16,6 +17,7 @@
                             'is.simm.simulation.evolution-test
                             'is.simm.simulation.history-test
                             'is.simm.simulation.invoice-test
+                            'is.simm.simulation.lifecycle-test
                             'is.simm.simulation.network-test
                             'is.simm.simulation.runtime-test
                             'is.simm.simulation.search-test)]

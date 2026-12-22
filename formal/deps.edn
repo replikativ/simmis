@@ -1,0 +1,10 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        org.replikativ/ansatz {:mvn/version "0.2.686"}}
+ :aliases {:transport {:extra-paths ["probe"]
+                       :extra-deps {org.replikativ/spindel-distributed {:local/root "../../spindel-distributed"}
+                                    org.replikativ/spindel {:mvn/version "0.2.214"}}
+                       :jvm-opts ["-Xss16m" "-Xmx1g"]
+                       :main-opts ["-m" "simmis.transport"]}
+           :check {:jvm-opts ["-Xss16m" "-Xmx1g"]
+                   :main-opts ["-m" "simmis.check"]}}}

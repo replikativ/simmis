@@ -113,23 +113,29 @@ run() (
         exit 1
       fi
       wait "$first" ;;
+    memory)
+      cd runtime
+      clojure -M:test -e "(require 'is.simm.memory-test)
+        (System/exit (if (clojure.test/successful? (clojure.test/run-tests 'is.simm.memory-test)) 0 1))" ;;
+    schemas) cd runtime; clojure -M:test -m is.simm.schema.managed-test ;;
+    coding)
+      cd runtime/coding
+      clojure -M:test -e "(require 'clojure.test 'is.simm.simulation.coding.rss-test)
+        (let [result (clojure.test/run-tests 'is.simm.simulation.coding.rss-test)]
+          (System/exit (if (and (pos? (:test result)) (clojure.test/successful? result)) 0 1)))" ;;
+    resident) cd runtime; clojure -M:test -m is.simm.desktop.suite ;;
+    resident-browser) ./scripts/test-resident-desktop.sh ;;
     simulation) cd runtime; clojure -M:test -m is.simm.simulation.suite ;;
     programs) cd runtime; ./resident/run.sh programs ;;
     restart) cd runtime; ./resident/intake.sh restart ;;
     team) cd runtime; ./resident/run.sh team ;;
-    desktop)
-      clojure -M:test -e "(require 'clojure.test 'is.simm.authority.control-plane-matrix-test
-        'is.simm.model.rpc-coverage-test)
-        (System/exit (if (clojure.test/successful? (clojure.test/run-tests
-          'is.simm.authority.control-plane-matrix-test 'is.simm.model.rpc-coverage-test)) 0 1))" ;;
-    browser) npm run test:browser ;;
     *) echo "Unknown contract group: $1" >&2; exit 2 ;;
   esac
 )
 groups=()
 for selection in "${@:-baseline}"; do
   case "$selection" in
-    baseline) groups+=(spindel runtime simulation programs restart takeover team desktop browser) ;;
+    baseline|replacement) groups+=(memory schemas simulation programs coding resident resident-browser) ;;
     *) groups+=("$selection") ;;
   esac
 done

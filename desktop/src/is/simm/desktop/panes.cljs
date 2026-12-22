@@ -1,6 +1,15 @@
 (ns is.simm.desktop.panes
   (:require [clojure.string :as str]
+            [is.simm.desktop.layout :as layout]
+            [is.simm.desktop.finder :as finder]
+            [is.simm.desktop.history :as history]
+            [is.simm.desktop.accounting :as accounting]
+            [is.simm.desktop.simulations :as simulations]
+            [is.simm.desktop.team :as team]
+            [is.simm.desktop.reviews :as reviews]
+            [is.simm.desktop.settings :as settings]
             [is.simm.desktop.enquiries :as q]
+            [org.replikativ.spindel.core :as sp :include-macros true]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (def titles {:pending "Pending" :clarify "Needs details" :review "Ready for review"
@@ -15,7 +24,7 @@
        :on-input #(dispatch! [:change k (.. % -target -value)])})))
 
 (defn- button [title disabled event dispatch!]
-  (el/button {:class "btn btn-primary" :disabled (boolean disabled)
+  (el/button {:class "btn desk-action" :disabled (boolean disabled)
               :on-click (fn [_] (dispatch! event))} title))
 
 (defn- events [history]
@@ -29,7 +38,7 @@
                             (titles status)))))
           history)))
 
-(defn- history [{:keys [cases position pending]} dispatch!]
+(defn- enquiry-history [{:keys [cases position pending]} dispatch!]
   (el/div {:class "tasks-view intake-view"}
     (el/div {:class "tasks-header"} (el/h2 {} "Enquiry history"))
     (el/p {:class "intake-note"} (str "Intake journal · " position " events"))
@@ -58,25 +67,28 @@
         (= :review status)
         (el/div {}
           (el/p {} suggestion)
-          (el/div {:class "intake-actions"}
+          (when (team/allowed? state :decide)
+           (el/div {:class "intake-actions"}
             (button "Approve for follow-up" busy [:send :approved (q/basis state)] dispatch!)
-            (button "Decline" busy [:send :rejected (q/basis state)] dispatch!)))
+            (button "Decline" busy [:send :rejected (q/basis state)] dispatch!))))
         :else (el/p {} "Recorded locally. No message was sent.")))))
 
 (defn- intake [{:keys [draft cases pending sending? error] :as state} dispatch!]
   (let [selected (q/selected state)
+        readonly? (not (team/allowed? state :assess))
         busy (boolean pending)]
     (el/div {:class "intake-view tasks-view"}
       (el/div {:class "tasks-header"}
         (el/h2 {} "Immigration intake")
         (el/div {:class "intake-actions"}
           (button "Refresh" false [:refresh] dispatch!)
-          (button "New enquiry" busy [:edit nil] dispatch!)))
+          (when-not readonly? (button "New enquiry" busy [:edit nil] dispatch!))))
       (el/p {:class "intake-note"} "Local demonstration · Fictional enquiries only · No external delivery")
       (when error
         (el/p {:class "proposal-error" :role "alert"}
           (case error
             :storage "Local storage unavailable. No command sent."
+            (:denied :conflict) "This command was refused. Refresh and review your access."
             :invalid "Check the enquiry fields and try again."
             :stale "The enquiry changed. Review the latest version."
             :paused "Assessment paused. Ask the operator to check the room."
@@ -99,12 +111,12 @@
             (el/p {} "Checked enquiries appear here.")))
         (el/div {:class "intake-editor"}
           (el/h3 {} (if selected "Enquiry details" "New enquiry"))
-          (field draft busy dispatch! :name "Name")
-          (field draft busy dispatch! :contact "Email or phone")
-          (field draft busy dispatch! :summary "Reason for consultation")
+          (field draft (or readonly? busy) dispatch! :name "Name")
+          (field draft (or readonly? busy) dispatch! :contact "Email or phone")
+          (field draft (or readonly? busy) dispatch! :summary "Reason for consultation")
           (el/div {:class "intake-actions"}
-            (button (if selected "Check changes" "Check enquiry")
-                    (or busy (not (q/dirty? state)) (q/stale? state)) [:send :assess (q/basis state)] dispatch!)
+            (when-not readonly? (button (if selected "Check changes" "Check enquiry")
+                    (or busy (not (q/dirty? state)) (q/stale? state)) [:send :assess (q/basis state)] dispatch!))
             (when selected (button (if (q/stale? state) "Use latest revision" "Undo edits")
                                    busy [:edit selected] dispatch!)))
           (when selected (assessment state selected dispatch!))
@@ -114,8 +126,18 @@
               (events (:history selected)))))))))
 
 (defn view [state dispatch! perspective]
-  (if (:cases state)
+  (el/component
     (case perspective
-      :history (history state dispatch!)
-      :intake (intake state dispatch!))
-    (el/p {:class "tasks-view"} "Loading enquiries…")))
+      (:settings :organization :system) (settings/view state dispatch! perspective)
+      :proposals (reviews/perspective state dispatch!)
+      :search (finder/view state dispatch!)
+      :accounting (accounting/view state dispatch!)
+      :simulations (simulations/view state dispatch!)
+      :history (history/view state dispatch! enquiry-history)
+      :intake (intake state dispatch!)
+      (let [k (layout/kind perspective)]
+        (cond
+          (layout/memory-settings? perspective) (settings/memory state dispatch! perspective)
+          (case k :campaigns (:study state) :room true :feed true :inbox (or (not layout/examples?) (:workspace state)) (:workspace state))
+          (sp/await (team/view (assoc state :pane perspective) dispatch! k))
+          :else (el/p {:class "tasks-view"} "Loading workspace…"))))))

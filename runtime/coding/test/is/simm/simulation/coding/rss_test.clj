@@ -30,7 +30,7 @@
         team (roster/make-agent
               (roster/make-roster)
               {:id :control :tools #{:clojure-eval}
-               :model-policy {:provider :test :model "scripted-rss"}
+               :model-policy {:provider :fake :model "fake/replay"}
                :program {:kind :llm :auto-compact? false :max-model-steps 3}})
         code (str "(spit " (pr-str benchmark/source-path) " " (pr-str source) ")")
         calls (atom 0)
@@ -52,7 +52,7 @@
                      (with-redefs [providers/ensure-initialized! (constantly nil)
                                    chat-agent/messages->api-format (fn [messages _ _] messages)
                                    model-chat/chat chat]
-                       (let [id (rss/evaluate! room team :control)]
+                       (let [id (rss/evaluate! room team :control {})]
                          (is (= #{:db} (versioning/branches @repo))
                              "the attempt discarded its workspace branch before returning the scorecard")
                          id))))

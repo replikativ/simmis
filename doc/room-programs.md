@@ -59,7 +59,7 @@ delivery with a finite search or a coordinated team.
 
 Spindel SCI evaluates ordinary Clojure in each example. The [Simmis host](../runtime/resident/is/simm/rooms/host.clj) selects reviewed source and builds the resident grant. The [Dvergr runner](https://github.com/replikativ/dvergr/blob/baf15e13b0d4469541de490840410b5e39d133eb/src/dvergr/room/program.clj) creates an inbox position and a preference signal, binds a table of operations to the actual world, and supplies the room effects. `room/checkpoint` publishes an addressed value that the host can intercept. `room/perform` suspends the task until an allowed host operation returns. A resident uses `room/commit` to report its next state and result for the admitted input. A missing binding fails closed. A preference does not grant an operation.
 
-The host and [intake](intake-room.md) use the same [Dvergr interpreter](https://github.com/replikativ/dvergr/blob/baf15e13b0d4469541de490840410b5e39d133eb/doc/room-cookbook.md#rp2-host-adapter). Each named operation runs as a child of the requesting task. Invoice evaluation uses the admitted Run and returns evidence for human review. Team and evolution use a manager-funded Run for evaluation. The supervisor can also restrict execution to verified replay. Closing the dedicated world waits for native work to exit before returning control to the workflow owner.
+The host and [intake](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/doc/intake-room.md) use the same [Dvergr interpreter](https://github.com/replikativ/dvergr/blob/baf15e13b0d4469541de490840410b5e39d133eb/doc/room-cookbook.md#rp2-host-adapter). Each named operation runs as a child of the requesting task. Invoice evaluation uses the admitted Run and returns evidence for human review. Team and evolution use a manager-funded Run for evaluation. The supervisor can also restrict execution to verified replay. Closing the dedicated world waits for native work to exit before returning control to the workflow owner.
 
 From `runtime` with JDK 22 and Clojure CLI, run the following offline.
 
@@ -74,7 +74,7 @@ From `runtime` with JDK 22 and Clojure CLI, run the following offline.
 
 The host reads the current lead's request before each step. [The coordinator loop](../runtime/resident/is/simm/rooms/team.clj) receives it in the inbox, publishes the assignment, executes it and acknowledges completion. The lead's [resident program](../runtime/examples/is/simm/examples/team/coordinator.clj) uses durable observations to decide whether to delegate, consult another role or replace itself. After disagreement the [new lead](../runtime/examples/is/simm/examples/team/consensus.clj) installs an auditor. The next iteration reads the new lead immediately.
 
-The [host](../runtime/resident/is/simm/rooms/team_host.clj) checks each proposed assignment against the lead's current request, bounds execution and requires a completed action before acknowledgement. [Participant bindings](../runtime/examples/is/simm/examples/team_host.clj) resolve real Geschichte revisions, enforce allowed transitions, request evaluations and deliver evidence. A restart reconstructs the next action from participant journals. The test pauses after installing the auditor and before acknowledging installation. On recovery the idempotent installation returns the current ticket. See [programming a team](programming-a-team.md).
+The [host](../runtime/resident/is/simm/rooms/team_host.clj) checks each proposed assignment against the lead's current request, bounds execution and requires a completed action before acknowledgement. [Participant bindings](../runtime/examples/is/simm/examples/team_host.clj) resolve real Geschichte revisions, enforce allowed transitions, request evaluations and deliver evidence. A restart reconstructs the next action from participant journals. The test pauses after installing the auditor and before acknowledging installation. On recovery the idempotent installation returns the current ticket. See [programming a team](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/doc/programming-a-team.md).
 
 ## Organizational evolution
 
@@ -93,7 +93,7 @@ The host already owns a funded Run and the reviewed context.
 
 The first round spends four evaluation units. Two offspring of the same parent share one revised design, so the second round spends two. The losing design remains readable. A replay of both generations reuses receipts and history without invoking the scorer again. The team walkthrough uses a separate five-design wet-weather campaign followed by five independent dry-weather reviews.
 
-This exercise evolves room declarations and links from a frozen coupled system. The host uses Foerster's weights and resampling functions. The [intake SMC experiment](intake-room.md#run-the-room-under-foerster) separately exercises continuation resampling. Neither experiment automatically merges live interpreter heaps.
+This exercise evolves room declarations and links from a frozen coupled system. The host uses Foerster's weights and resampling functions. The [intake SMC experiment](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/doc/intake-room.md#run-the-room-under-foerster) separately exercises continuation resampling. Neither experiment automatically merges live interpreter heaps.
 
 ## Invoice policy
 
@@ -146,3 +146,89 @@ requires a new decision and command ID.
 ## Boundaries
 
 Each managed workflow has one active generation. The `takeover` check exercises two live JVMs sharing a file store on one machine. The late-answer scenario uses distinct Runs within one JVM. Cross-machine failover and live provider recovery remain unverified. The invoice test reopens a host on the same stores within one JVM. The team and intake tests also exercise fresh JVMs. The institution supplies real identity, authorization and policy review. No external credentials, payment mechanism or production case data are involved. The desktop port remains separate.
+
+## Room activity for wiki maintenance
+
+In non-personal rooms enable hourly maintenance with the room model or
+choose **Follow room** in **Activity → Automations**. Inspect the last
+batch there or control the schedule on the result in chat. The [workflow specification](wiki-graph.md#following-new-evidence)
+defines the evidence boundary, automatic proposal and review cycle.
+
+For local quotation only, choose **Review earlier posts** and expand
+**Revisit earlier posts**. The activating administrator can use **Propose
+wiki note** on their own public post. This explicit action authorizes that
+individual quotation, even for an older post. The local quotation uses
+[a small Spindel resident](../runtime/resident/is/simm/desktop/wiki.sci).
+
+The host checks the activation, principal, wall-clock eligibility, source
+digest and current native Memory grant. A short-lived resident receives
+the selected quotation and a message reference, with no tool operations.
+It emits Markdown. The host stages a new `Notes/<message-id>.md` in a
+temporary fork and journals the immutable review cut and message association
+together. The proposal links back to the exact message. The command ID is
+the review Run key. No agent session, wallet or model Run is created.
+Replaying the command returns its receipt. A new command for a message
+already submitted conflicts, including after rejection or reactivation.
+Stopping the activity leaves submitted proposals reviewable. Adoption
+uses the same grant and base checks as other note proposals. The native
+Memory may be attached elsewhere, so check its audience before adoption.
+
+This local action captures one note at a time. It does not reconcile
+existing pages or generate summaries. Publishing project code cannot
+silently replace the bundled resident.
+
+See [the knowledge graph contract](wiki-graph.md) for sourced records and
+multi-record agent proposals. The manual quotation is independent of them.
+
+### Next steps for unattended maintenance
+
+The earlier [version 6 workflow](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/resources/is/simm/workflows/maintain-wiki/v6/workflow.edn)
+and [digest specification](https://github.com/replikativ/simmis/blob/522c1faf18ca6185ee07525718a64a9bd31121f4/doc/conversation-digests-and-knowledge.md) describe
+the source-coverage and review behavior to retain.
+
+Today [bootstrap](../runtime/resident/is/simm/desktop/bootstrap.clj) installs
+a pinned project tree in an empty native Memory. Opening a desk restores the
+journal, starts the local Guide and calls the
+[automation supervisor](../runtime/resident/is/simm/desktop/automation.clj).
+A research suggestion only becomes a schedule after approval. The local
+diagnostic opens an SCI resident for each sample. Research polling is still a
+host handler. Neither discovers executable files by scanning the Memory.
+
+Ship one editable Spindel resident with the room template. Compose the
+Simmis workflow with the generic Dvergr sandbox at packaging time. Keep
+wiki paths, page types, evidence selection and review policy in the Simmis
+layer. Record a per-room activity ID and an approved source revision in
+the host journal. Restore that binding on reopen. Adopting new source
+makes a revision available for activation without changing the running
+revision. Use a shared room clock and independent Dvergr activations for
+timed work. Event-driven activities consume inbox events directly.
+
+Extend the existing activation card with pending inputs, permissions,
+funding and destination status. Keep the manual trigger available.
+
+1. Observe eligible source IDs and revisions. Keep a durable cursor and a
+   bounded queue of deferred items. Do no inference just to show this state.
+   Room-agent listening, workflow source grants and publication rights are
+   independent. Never infer a workflow grant from a direct request. Room
+   coverage includes Post only messages. Exclude private tool output and
+   the activity's own notices.
+2. A manual request or scheduled activation freezes an authorized batch,
+   its destination Memory revision and the resident source version. Use
+   Dvergr scheduling, Run identity, cancellation, wallet and recovery.
+   A retry resumes the same occurrence. An uncertain dispatch stays held.
+3. A digest may help navigation. Pass original evidence to the maintainer
+   even when a digest exists. Do not reuse private model compaction.
+4. Produce edits in a fork of the selected Memory. Preserve block IDs,
+   typed properties and existing links. Require a record for every input
+   with exact source ID and revision, affected page paths or an explanation
+   for no change or deferral. Hold incomplete coverage for follow-up.
+5. Publish a proposal with links back to source messages, the Run and its
+   cost. A review decision controls adoption. Recheck source visibility,
+   destination audience and revision at review. Keep rejected evidence
+   without resubmitting the same work on every tick.
+
+The default to decide is whether an authorized room queues a batch for
+manual launch or starts it automatically on an idle interval with a separate
+spending limit drawn from the room. A wider destination audience requires
+a separate publication decision. A room's default Memory can be shared
+with other rooms.
