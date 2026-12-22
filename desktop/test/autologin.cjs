@@ -23,7 +23,7 @@ const colleague = fs.readFileSync(process.env.XDG_STATE_HOME + '/simmis/team-des
     }
     await page.goto(origin);
     await online.waitFor();
-    await page.getByText('Intake reviewer',{exact:true}).first().waitFor();
+    await page.getByText('Team reviewer',{exact:true}).first().waitFor();
     assert.equal(attempts,1);
     await Promise.all([page.waitForRequest(r => r.url() === origin+'/login'),expire()]);
     await online.waitFor();

@@ -22,7 +22,7 @@ provision() {
   mv "$tmp" "$root/$file.edn"
   trap - RETURN
 }
-provision account intake@example.invalid "Intake reviewer"
+provision account intake@example.invalid "Team reviewer"
 provision colleague colleague@example.invalid "Team colleague"
 export DVERGR_HOME="$root/home"
 unset DVERGR_CONFIG

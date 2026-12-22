@@ -1638,7 +1638,7 @@ async function team(context, page, button, restored) {
     await button('Save €2,500').click();
     await nav(page, 'Research');
     await button('Reject proposal').click();
-    await page.getByText('rejected by Intake reviewer').waitFor();
+    await page.getByText('rejected by Team reviewer').waitFor();
     await button('Branch comparison').click();
     await button('Save €3,750').click();
     await nav(page, 'Research');

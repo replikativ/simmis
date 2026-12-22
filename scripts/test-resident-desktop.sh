@@ -31,7 +31,7 @@ trap cleanup EXIT
 [[ -n $CHROME_BIN ]] || { echo "Set CHROME_BIN to a Chrome or Chromium executable." >&2; exit 1; }
 trap 'exit 130' INT TERM
 start() {
-  SIMMIS_DESKTOP_PORT=0 ./scripts/intake-desktop.sh --built >"$profile/host.log" 2>&1 &
+  SIMMIS_DESKTOP_PORT=0 ./scripts/desktop.sh --built >"$profile/host.log" 2>&1 &
   server=$!
   for ((n=0; n<420; n++)); do
     if ! kill -0 "$server" 2>/dev/null; then break; fi

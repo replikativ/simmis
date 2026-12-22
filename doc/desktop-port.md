@@ -24,14 +24,14 @@ From the repository root run
 
 ```sh
 npm ci --prefix desktop
-./scripts/intake-desktop.sh
+./scripts/desktop.sh
 ```
 
 The first build and JVM startup can take several minutes. The launcher prints
 the path to the private reviewer account and the server prints the ready URL.
 Open [the desktop](http://127.0.0.1:47295/?workspace=inbox). Use the email
 and password from the local account file. Ctrl-C stops the server. Reuse
-the bundle with `./scripts/intake-desktop.sh --built` after an unchanged build.
+the bundle with `./scripts/desktop.sh --built` after an unchanged build.
 Set `SIMMIS_DESKTOP_PORT` to use a different loopback port.
 
 ### Develop with a warm REPL and Shadow
@@ -48,7 +48,7 @@ Keep the profile directory if you want to exercise restart recovery.
 
 ```sh
 export XDG_STATE_HOME="$(mktemp -d)"
-SIMMIS_DESKTOP_PORT=0 ./scripts/intake-desktop.sh --repl
+SIMMIS_DESKTOP_PORT=0 ./scripts/desktop.sh --repl
 ```
 
 The desktop prints the loopback URL after opening the rooms. ClojureScript
@@ -80,7 +80,7 @@ Reserve the full desktop restart rehearsal for checkpoints.
 On a trusted development machine with fictional data only, launch with
 
 ```sh
-SIMMIS_DEV_AUTOLOGIN=reviewer ./scripts/intake-desktop.sh --built
+SIMMIS_DEV_AUTOLOGIN=reviewer ./scripts/desktop.sh --built
 ```
 
 This gives **any client that can reach the loopback port** reviewer access
@@ -600,7 +600,7 @@ to interact with the running desktop without opening its stores again.
 
 ## Application boundary
 
-The [launcher](../scripts/intake-desktop.sh) holds an exclusive profile lock.
+The [launcher](../scripts/desktop.sh) holds an exclusive profile lock.
 The [host](../runtime/resident/is/simm/desktop/intake.clj) restores journal
 owners before accepting requests. A stable grant receipt prevents a new mint
 on each boot. The host selects the stub and transfers only the remaining
