@@ -28,14 +28,14 @@ export DVERGR_HOME="$root/home"
 unset DVERGR_CONFIG
 if [[ ${1:-} == --repl ]]; then
   test -s desktop/target/watch/js/app.js && test -s desktop/base.css || {
-    echo "Start scripts/build-resident-desktop.sh watch first." >&2
+    echo "Start scripts/build.sh watch first." >&2
     exit 1
   }
   cd desktop
   exec clojure -M:server:test:dev -m is.simm.desktop.dev "$root" "${SIMMIS_DESKTOP_PORT:-47295}"
 fi
 if [[ ${1:-} != --built ]]; then
-  ./scripts/build-resident-desktop.sh
+  ./scripts/build.sh
 fi
 test -s desktop/target/js/app.js && test -s desktop/base.css || { echo "Build the desktop first." >&2; exit 1; }
 echo "Local fictional account in $root/account.edn"

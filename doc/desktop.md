@@ -89,7 +89,7 @@ Start the watcher from the repository root and wait for the first
 `[:watch] Build completed` message.
 
 ```sh
-./scripts/build-resident-desktop.sh watch
+./scripts/build.sh watch
 ```
 
 In a second terminal, use a separate fictional profile and an available port.

@@ -107,7 +107,7 @@ const path = require('node:path');
       assert.ok(sample.warm.cacheGets > 0);
       assert.equal(sample.warm.originGets, 0);
       assert.equal(sample.warmContent.originGets, 0);
-    } else if (process.argv[3] === 'memory') {
+    } else {
       const assert = require('node:assert/strict');
       const [sample] = report.results;
       assert.ok(sample.cold.originGets > 0 && sample.warm.cacheGets > 0);
@@ -120,8 +120,6 @@ const path = require('node:path');
           if (mode === 'cold' && key === 'Single') assert.deepEqual(reads, ids);
         }
       }
-    } else if (report.results.length !== 2 ||
-        report.results.some(r => !r.cold.originBytes || !r.warm.cacheGets || r.warm.originGets || r.eager.originGets))
-      throw new Error('Replica assertions failed');
+    }
   } finally { link?.close(); loopback?.close(); await browser.close(); }
 })().catch(e => {console.error(e); process.exitCode = 1;});

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Isolated synthetic rehearsal. Publish only a complete, checked report.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p target
 tmp=$(mktemp -d target/replay.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT

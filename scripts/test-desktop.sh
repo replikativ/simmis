@@ -46,7 +46,7 @@ start() {
   exit 1
 }
 if [[ ${1:-} != --built ]]; then
-  ./scripts/build-resident-desktop.sh release
+  ./scripts/build.sh release
 fi
 (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
 if [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then

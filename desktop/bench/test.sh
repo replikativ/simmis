@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Build isolated probes without modifying the desktop or a dependency checkout.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 here=$PWD
-dh=${DATAHIKE_DIR:-$here/../datahike-async-reads}
 work=$(mktemp -d)
 cleanup() {
   if [[ -n ${fixture_pid:-} ]]; then
@@ -14,17 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT
 overrides=()
-case "${1:-indexes}" in
-  indexes)
-    git -C "$dh" archive 2f105b2618f3961b541ca0dd9c47744722787d86 | tar -x -C "$work"
-    cp desktop/bench/replica.cljs "$work/test/"
-    cd "$work"
-    # Only the historical index probe needs a Konserve override.
-    overrides=(-Sdeps '{:deps {org.replikativ/konserve {:mvn/version "0.9.419"}}}')
-    ln -s "$dh/node_modules" node_modules
-    mkdir -p target/classes
-    javac --release 8 -cp "$(clojure -Spath -M:cljs)" -d target/classes java/src/datahike/java/{IEntity,QueryResult}.java
-    ;;
+case "${1:-memory}" in
   memory|remote)
     cd "$work"
     mkdir test
@@ -35,7 +24,7 @@ case "${1:-indexes}" in
  :aliases {:cljs {:extra-deps {org.clojure/clojurescript {:mvn/version "1.12.134"}
                                thheller/shadow-cljs {:mvn/version "3.3.6"}}}}}
 EDN
-    if [[ $1 == remote ]]; then
+    if [[ ${1:-memory} == remote ]]; then
       cp "$here/desktop/bench/remote_replica.cljs" test/replica.cljs
       mkdir -p test/is/simm
       cp "$here/runtime/src/is/simm/memory.clj" test/is/simm/
@@ -47,7 +36,7 @@ EDN
       fixture_pid=$!
     fi
     ;;
-  *) echo "usage: $0 [indexes|memory|remote]" >&2; exit 2 ;;
+  *) echo "usage: $0 [memory|remote]" >&2; exit 2 ;;
 esac
 cat >shadow-cljs.edn <<'EDN'
 {:deps {:aliases [:cljs]}
@@ -63,4 +52,4 @@ if [[ -n ${fixture_pid:-} ]]; then
   done
   [[ -s ready ]] || { cat fixture.log >&2; exit 1; }
 fi
-node "$here/desktop/bench/replica.cjs" "$work" "${1:-indexes}"
+node "$here/desktop/bench/replica.cjs" "$work" "${1:-memory}"

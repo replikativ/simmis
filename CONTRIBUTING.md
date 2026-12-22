@@ -15,18 +15,18 @@ Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chro
 
 ```sh
 ./scripts/room-contracts.sh resident       # Server and room behavior
-./scripts/test-resident-desktop.sh         # Optimized desktop, browser and MCP
+./scripts/test-desktop.sh         # Optimized desktop, browser and MCP
 ./scripts/room-contracts.sh                # Full local suite, including the two above
 ```
 
-The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-resident-desktop.sh --built` to reuse a current browser build.
+The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build.
 
 ## Package a room template
 
 The root Clojure project packages the starter. The desktop reads the bundled files offline. To reproduce the default bundle from a local checkout containing the pinned [dvergr-sandbox](https://github.com/replikativ/dvergr-sandbox) commit, run
 
 ```sh
-clojure -M scripts/package_sandbox.clj /path/to/dvergr-sandbox
+clojure -M starter/package_sandbox.clj /path/to/dvergr-sandbox
 ```
 
 This replaces the packaged EDN in `starter/`. The [bundle reader](starter/is/simm/documents/starter_bundle.clj) checks the source commit, file manifest and digest. Keep the sandbox checkout off the host classpath because it contains a `user.clj` intended for room use.

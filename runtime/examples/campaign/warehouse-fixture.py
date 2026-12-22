@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[3]
 revision = "6214db991e8e29512cb7fe85174d25f1eddef5c2"
 path = "results/kettle-and-pine/warehouse/report.json"
 raw = subprocess.check_output(["git", "-C", root.parent / "foerster-marketing", "show", revision + ":" + path])

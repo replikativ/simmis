@@ -1,5 +1,5 @@
 ;; Build-only, offline acquisition from an already fetched checkout. Run:
-;;   clojure -M scripts/package_sandbox.clj /path/to/dvergr-sandbox
+;;   clojure -M starter/package_sandbox.clj /path/to/dvergr-sandbox
 ;; Never add that checkout's root (and user.clj) to a host/runtime classpath.
 (require '[clojure.java.io :as io]
          '[clojure.string :as str]

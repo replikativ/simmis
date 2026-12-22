@@ -1,86 +1,25 @@
-pom.xml
-pom.xml.asc
+target/
 *.jar
 *.class
-/lib/
-/classes/
-/target/
-/checkouts/
-.lein-deps-sum
-.lein-repl-history
-.lein-plugins/
-.lein-failures
 .nrepl-port
 .cpcache/
 .lsp/
 .shadow-cljs/
 node_modules/
 .clj-kondo/.cache
-# Library-exported lint configs, regenerable from deps by clj-kondo:
-#   clj-kondo --lint "$(clojure -Spath)" --dependencies --copy-configs --skip-lint
 .clj-kondo/imports/
 .calva/
-/public/js
-/public/main.css
-/public/vendor/katex/
-/public/vendor/docx/
-.idea
+.idea/
 *.iml
-
-# REPL-MCP logs
-repl-mcp.log
-repl-mcp.log-*
-
-# Dev scratch files
-src/is/simm/dev/user.clj
-
-# Separate git repositories (managed independently)
-/incremental/
-/incremental-clj/
-/incremental-ocaml/
-/clojure/
-/datahike/
-/distributed-scope/
-/electric/
-/partial-cps/
-/replicant/
-/replikativ/
-/zsxf/
-# Local dev symlinks to sibling repos
-/clojure
-/datahike
-/distributed-scope
-/electric
-/partial-cps
-/replikativ
-/spindel
-/zeitlauf
-/zsxf
-/opencode.json
+__pycache__/
+.claude/
+.codex/
+.internal/
+repl-mcp.log*
 .dvergr/
 config.local.edn
 data/
-
-# Agent/editor scratch
-.claude/
-.codex
-.internal/
-LSAI_CONTEXT.md
-
-# a convenience symlink to a sibling checkout; it was TRACKED, so this rule
-# never applied to it and it shipped as a dangling out-of-tree link
-simmis-whilo
-
+.alpha-credentials*
 # konserve store dirs accidentally created in the repo root by REPL sessions
 # (nREPL's cwd is the repo root; a plain :file store keyed by store-id lands here)
 /[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-*-*-*-*/
-
-# Slide decks (large; reveal.js is its own git repo)
-doc/presentations/
-doc/presentations.zip
-.alpha-credentials*
-__pycache__/
-
-/runtime/target/
-/runtime/.cpcache/
-/desktop/target/

@@ -8,7 +8,7 @@ not deploy a change.
 
 ## Replay a collaborative experiment
 
-Run `./scripts/experiment-replay.sh` with JDK 22, Clojure CLI and Python 3.
+Run `./runtime/examples/experiment-replay.sh` with JDK 22, Clojure CLI and Python 3.
 Open the printed file locally. No browser login, server, remote model or live
 application profile is required. The run uses temporary storage and publishes
 a self-contained report only after its assertions pass. Each successful run
@@ -128,7 +128,7 @@ The [study fixture](../runtime/resident/is/simm/desktop/warehouse.json)
 extracts scenarios and demand draw count from
 [Foerster Marketing's recorded report](https://github.com/replikativ/foerster-marketing/blob/6214db991e8e29512cb7fe85174d25f1eddef5c2/results/kettle-and-pine/warehouse/report.json)
 under the [Apache 2.0 license](../LICENSES/Apache-2.0.txt). Simmis adds
-the source commit and report digest. Run `python3 scripts/warehouse-fixture.py`
+the source commit and report digest. Run `python3 runtime/examples/campaign/warehouse-fixture.py`
 with that repository adjacent to verify the projection. The comparison uses
 four weeks of spending and five of carryover. The upstream study pairs the
 1,000 demand draws with capacity samples in 4,000 simulations per state

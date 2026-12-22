@@ -33,7 +33,7 @@
   (case uri
     "/" ["text/html" "index.html"]
     "/js/worker.js" ["application/javascript" "target/directory/worker.js"]
-    "/logo.png" ["image/png" "../public/logo.png"]
+    "/logo.png" ["image/png" "logo.png"]
     "/main.css" ["text/css" "base.css"]
     "/fonts/space-grotesk.woff2" ["font/woff2" "fonts/space-grotesk.woff2"]
     "/fonts/ibm-plex-sans.woff2" ["font/woff2" "fonts/ibm-plex-sans.woff2"]
