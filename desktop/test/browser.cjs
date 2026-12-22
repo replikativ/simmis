@@ -453,7 +453,7 @@ async function transcript(p) {
   await p.goto(origin+'/?workspace=room.studio');
   const box=p.locator('.conversation-scroll').first();
   const rows=box.locator('[data-message]');
-  await box.getByText('entry 53',{exact:true}).last().waitFor();
+  await rows.getByText('entry 53',{exact:true}).waitFor();
   assert.equal(await rows.count(),50);
   await box.evaluate(b=>b.scrollTop=-b.scrollHeight);
   await box.locator('.jump-live').waitFor();
@@ -466,13 +466,13 @@ async function transcript(p) {
   const check=async()=>assert.equal(await box.locator('[data-message="'+anchor+'"]').evaluate(
     r=>Math.round(r.getBoundingClientRect().top-r.closest('.conversation-scroll').getBoundingClientRect().top)),y);
   await box.locator('.earlier').click();
-  await box.getByText('entry 0',{exact:true}).last().waitFor();
+  await rows.getByText('entry 0',{exact:true}).waitFor();
   await check();
   assert.ok(mcp([post(label+' live')],true)[0].receipt);
   await box.getByRole('button',{name:'Newer messages'}).waitFor();
   await check();
   await box.locator('.jump-live').click();
-  await box.getByText(label+' live',{exact:true}).waitFor();
+  await rows.getByText(label+' live',{exact:true}).waitFor();
   const composer=p.locator('.message-composer').first();
   await composer.getByRole('button',{name:'Cite file'}).click();
   const search=composer.getByLabel('Search files to cite');
@@ -1374,7 +1374,7 @@ async function team(context, page, button, restored) {
   if (!restored) {
     await page.getByLabel('Team message').fill(privateNote);
     await button('Post message').click();
-    await page.getByText(privateNote,{exact:true}).waitFor();
+    await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
     await button('Open Research studio').click();
     await tabAction(page, 'Research studio · Memory', 'Duplicate');
     const drafts = page.getByLabel('Checklist revision');
@@ -1421,7 +1421,7 @@ async function team(context, page, button, restored) {
     await page.setViewportSize({width:1420,height:980});
     await button('Join columns').click();
   } else {
-    await page.getByText(privateNote,{exact:true}).waitFor();
+    await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
   }
   const [studio] = mcp([['workspace',{room:'studio'}]],true);
   assert.equal(studio.chat.length,restored ? 7 : 1);

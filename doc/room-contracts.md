@@ -373,3 +373,22 @@ successfully on a clean rerun. The `programs` group passed 40 tests and
 Before changing an owner, name the relevant contract, run the affected groups and record revision, failures and unknowns. At handoff, use an independent review to challenge the schedule, crash window, authority and evidence. Require the same checks on the candidate plus a regression for the specific bug. Identify the old path removed and the rollback point. Keep a single writer for a real operation.
 
 Business products can specialize Simmis rooms, forms, policy, roles and delivery adapters. Test fixtures stay synthetic. Training experiments should reuse recorded execution identity, grader revision, score, ancestry and costs. A workflow decision does not authorize training on its data. The current evidence covers simulated scoring, resampling, numerical gradients and trajectory export separately. It does not demonstrate agent training, improved policy quality, production tenant isolation, durable multi-owner fencing or cross-store atomicity.
+
+## Release rehearsal · 2026-12-22
+
+With Dvergr 0.2.425 and the bundled starter, the optimized build completed
+without warnings. The offline experiments passed 29 tests (526 assertions),
+the coding fixture passed 1 (32 assertions) and desktop logic passed 63
+(364 assertions). The resident suite passed 146 tests (2,748 assertions).
+
+The [browser test](../desktop/test/browser.cjs) used a disposable profile.
+It verified independent users, lost approval acknowledgments, withdrawal of
+a pinned view, and a local SCI assistant replying in the transcript. After
+restarting the host it dropped the response to a successful note adoption.
+MCP replayed the execution command and the desktop retried it. Both observed
+the same published revision. Navigation previews are excluded from message
+assertions.
+
+These checks use separate fixtures. The [S7 case](simmis-spec.md#s7-reference-scenario)
+still needs to connect a charged Run, the review decision, delayed delivery
+after regrant and a rejected benchmark fork to one source revision.
