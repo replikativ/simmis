@@ -84,13 +84,13 @@ clojure -M:test -e "(require 'is.simm.shop-test) (let [r (clojure.test/run-tests
 ```
 
 The [test](../runtime/test/is/simm/shop_test.clj) uses a disposable room
-and file-backed Memory. [The monitor](../runtime/resident/is/simm/shop/watch.sci)
+and file-backed Memory. [The monitor](../runtime/examples/is/simm/shop/watch.sci)
 records a forecast before accepting a later observation. The host is
 responsible for authenticating and ordering the evidence. A hit resets
 the miss count. Two consecutive misses hold the monitor for review.
 This threshold is a demonstration policy, not a statistical drift test.
 
-The [builder](../runtime/resident/is/simm/shop/repair.sci) tries changes
+The [builder](../runtime/examples/is/simm/shop/repair.sci) tries changes
 to capacity and backlog handling. Passing candidates face a second set
 of cases before the host stages a proposed edit. This example adopts
 that edit explicitly.
@@ -124,7 +124,7 @@ published bytes, revision, access generation and digest at admission.
 The separate Kettle & Pine example compares weekly budgets in EUR under
 different warehouse conditions. Saving a candidate doesn't buy ads.
 
-The [study fixture](../runtime/resident/is/simm/desktop/warehouse.json)
+The [study fixture](../runtime/examples/campaign/warehouse.json)
 extracts scenarios and demand draw count from
 [Foerster Marketing's recorded report](https://github.com/replikativ/foerster-marketing/blob/6214db991e8e29512cb7fe85174d25f1eddef5c2/results/kettle-and-pine/warehouse/report.json)
 under the [Apache 2.0 license](../LICENSES/Apache-2.0.txt). Simmis adds

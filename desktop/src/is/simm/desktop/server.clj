@@ -20,8 +20,6 @@
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.sync.excerpt :as excerpt]
-            [is.simm.shop.company :as company]
-            [is.simm.shop.installation :as installation]
             [jsonista.core :as json])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
@@ -267,15 +265,7 @@
         ;; Bind on the opening thread, including registry virtual threads.
         ;; Only the two demo rooms receive an implicit initial allowance.
         shop-study (when-let [path (System/getenv "SIMMIS_SHOP_STUDY")]
-                     (let [study (company/display-report (edn/read-string (slurp path)))]
-                       (reduce (fn [result [k env]]
-                                 (if-let [file (System/getenv env)]
-                                   (assoc result k (edn/read-string (slurp file)))
-                                   result))
-                               study [[:forecast "SIMMIS_SHOP_FORECAST"] [:design "SIMMIS_SHOP_DESIGN"]
-                                      [:independent "SIMMIS_SHOP_INDEPENDENT"] [:workflow "SIMMIS_SHOP_WORKFLOW"]
-                                      [:repair "SIMMIS_SHOP_REPAIR"] [:regression "SIMMIS_SHOP_REGRESSION"]
-                                      [:wiki-trial "SIMMIS_SHOP_WIKI_TRIAL"]])))
+                     ((requiring-resolve 'is.simm.shop.installation/load-study) path))
         comparisons (when-let [path (System/getenv "SIMMIS_STUDIO_COMPARISON")]
                       (ops/comparisons (edn/read-string (slurp path))))
         runtime (atom nil)
@@ -349,7 +339,7 @@
                                                        :business-book book
                                                        :operator owner :template (bootstrap/prepare!)
                                                        :file-conn file-conn})
-                                          host (if (:card shop-study) (installation/install! host shop-study) host)]
+                                          host (if (:card shop-study) ((requiring-resolve 'is.simm.shop.installation/install!) host shop-study) host)]
                                       (ops/with-memory-tools host
                                         (fn []
                                           (reset! runtime host)

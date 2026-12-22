@@ -15,7 +15,7 @@
     (is (empty? (ops/available-tools desk nil)))
     (is (= {:error :denied} (ops/invoke! desk "owner" :unknown {})))
     (is (not (ops/can? desk "owner" :unknown)))
-    (doseq [[op [_ action]] ops/catalog]
+    (doseq [[op [_ action]] (ops/catalog)]
       (testing (name op)
         (is (contains? #{:signed-in :read :contribute :admin :assess :decide :manage-agents :manage-policy} action))
         (is (tools (str "simmis_" (name op))))

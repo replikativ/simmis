@@ -1,8 +1,7 @@
 (ns is.simm.desktop.operations
   "One local workspace. The supervisor binds subjects and the intake owner.
    Clients cannot select a tenant, wallet, interpreter, source or writer."
-  (:require [clojure.java.io :as io]
-            [jsonista.core :as json]
+  (:require [is.simm.desktop.campaign :as campaign]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
@@ -45,17 +44,9 @@
             [is.simm.intake.host :as intake]
             [is.simm.rooms.journal :as journal]))
 
-(def study
-  (json/read-value (io/resource "is/simm/desktop/warehouse.json")
-                   (json/object-mapper {:decode-key-fn true})))
+(def ^:private tools (delay (contract/catalog @campaign/study)))
 
-(defn- evidence [{:keys [scenario budget study-id]}]
-  (when (= study-id (:sha256 study))
-    (first (for [s (:states study) :when (= scenario (:name s))
-                 p (:plans s) :when (== budget (:budget p))]
-             (assoc p :baseline (:reference-budget s) :draws (:draws study))))))
-
-(def catalog (contract/catalog study))
+(defn catalog [] @tools)
 
 (defn- room-model [s {:keys [route command]}]
   (assoc s :model-session command :room-route (when-not (= "off" route) route)))
@@ -133,6 +124,7 @@
         request (assoc cmd :actor actor)
         ;; Recheck the current attachment even on replay. Only a new
         ;; command needs to fork the file store and prepare a review.
+        plan (when (= op :experiment) (campaign/evidence @campaign/study cmd))
         suggestion (when (= op :propose-file) ((:prepare-suggestion host) request))
         prior (get-in s [:receipts command])]
     (if prior
@@ -181,7 +173,7 @@
           (:create-room :create-memory :rename-memory) nil ; directory/change validates before append
           (:wiki-note :propose-file) nil ; the caller rechecks the path before preparing a fork
           :propose (require! (= basis (:basis s)) :stale)
-          :experiment (require! (and (evidence cmd)
+          :experiment (require! (and plan
                                      (or (nil? (:parent cmd))
                                          (get-in s [:experiments (:parent cmd)]))) :invalid)
           :install-checklist
@@ -211,7 +203,7 @@
                     :create-room (assoc request :native (str (random-uuid)) :starter (bootstrap/prepare!))
                     :wiki-note (assoc request :submission ((:submit-note host) request (automation/wiki-note host (assoc request :room (:wiki-room host)))))
                     :propose-file (assoc request :submission (suggestion))
-                    :experiment (assoc request :evidence (evidence cmd))
+                    :experiment (assoc request :evidence plan)
                     request)]
           (try {:receipt (journal/record! host fold row)}
                (finally (notify!))))))))
@@ -279,7 +271,7 @@
 (defn available-tools [host actor]
   ;; A personal room can outlive access to the shared room.
   (let [writer? (delay (shared-writer? host actor))]
-    (for [[op [description action props required]] catalog
+    (for [[op [description action props required]] (catalog)
           :when (and (can? host actor :signed-in)
                      (or (permitted-action? host actor op action writer?)
                          (and (contract/room-ops op) (get-in host [:personal actor])
@@ -559,7 +551,7 @@
 (defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
   (locking state
     (try
-      (let [[_ action props required] (get catalog op)]
+      (let [[_ action props required] (get (catalog) op)]
         ;; Memory reads are authorized by the exact mount in document/file-operation!.
         (require! (and action (permitted-action? host actor op
                                                   (if (#{:document :knowledge :files :wiki :file-history} op) :signed-in action)
@@ -656,7 +648,7 @@
                                         :installed (:installed @state) :version (:workflow-version @state 0)
                                         :review (get-in @state [:workflow-decisions (get-in result [:report :id])])))))
               :experiment-history (experiment-history @state (:before cmd))
-              :study study
+              :study @campaign/study
               (:decide-workflow :refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-guide :install-checklist :experiment :propose :wiki-note :propose-file :resolve :membership :grant-policy :create-room :create-memory :rename-memory :link-memory)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (let [active (:run @(:active (:models host)))]

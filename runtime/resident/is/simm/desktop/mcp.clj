@@ -16,7 +16,7 @@
      :tool-defs (atom tools)
      :resource-defs (atom {:resources [] :templates []})
      :tool-handlers (atom (into {} (map (fn [op] [(str "simmis_" (name op)) (handler op)]))
-                                 (keys ops/catalog)))}))
+                                 (keys (ops/catalog))))}))
 
 (defn handle! [context message]
   (when (= "tools/list" (:method message))

@@ -24,7 +24,7 @@
                    :agent id-field :route text-field :direct id-field
                    :text text-field :message id-field :handoff id-field :continue-from id-field :citation text-field})
 
-(defn- operations [study]
+(def ^:private operations
   {:create-room ["Create a private room with its own Memory. Optional parent groups rooms without sharing access." :admin
                  create-fields [:command :title :basis]]
    :rename-memory ["Rename a managed Memory without changing its room, attachments or file revisions." :admin
@@ -180,11 +180,6 @@
    :benchmark-receipt ["Resolve an exact Studio benchmark command without executing it." :admin {:command id-field} [:command]]
    :experiment-history ["Page through saved Team scenarios and their decisions without running a study." :read
                         {:before {:type "integer" :minimum 1}} []]
-   :study ["Read the recorded synthetic warehouse study." :read {} []]
-   :experiment ["Save a candidate from the study, optionally branching from a prior candidate." :contribute
-                {:command id-field :study-id text-field :parent id-field
-                 :scenario {:type "string" :enum (mapv :name (:states study))}
-                 :budget {:type "integer" :minimum 0}} [:command :study-id :scenario :budget]]
    :resolve ["Approve or reject a pending proposal. No campaign is launched." :decide
              {:command id-field :proposal id-field :decision {:type "string" :enum ["approved" "rejected"]}}
              [:command :proposal :decision]]
@@ -199,9 +194,17 @@
 
 (def room-ops (into file-ops #{:book-report :shop-study :evaluation-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :benchmark :decide-workflow :scorecard :benchmark-receipt :program :install-checklist :set-monitor :set-guide :source :document :workspace :post :propose :wiki-note :propose-file :resolve :receipt :recover}))
 
+(defn- campaign-operations [study]
+  {:study ["Read the recorded synthetic warehouse study." :read {} []]
+   :experiment ["Save a candidate from the study, optionally branching from a prior candidate." :contribute
+                {:command id-field :study-id text-field :parent id-field
+                 :scenario {:type "string" :enum (mapv :name (:states study))}
+                 :budget {:type "integer" :minimum 0}} [:command :study-id :scenario :budget]]})
+
 (defn catalog [study]
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
-          (assoc (operations study) :rooms ["List accessible rooms and reviewable workspace proposals, including recent decisions." :signed-in {} []]) room-ops))
+          (assoc (cond-> operations study (merge (campaign-operations study)))
+                 :rooms ["List accessible rooms and reviewable workspace proposals, including recent decisions." :signed-in {} []]) room-ops))
 
 (defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength]} v]
   (case type

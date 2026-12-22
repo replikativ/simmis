@@ -13,7 +13,7 @@ report = json.loads(raw)
 fixture = {"source": "replikativ/foerster-marketing", "revision": revision,
            "sha256": hashlib.sha256(raw).hexdigest(),
            "draws": report["demand-draws"], "states": report["states"]}
-target = root / "runtime/resident/is/simm/desktop/warehouse.json"
+target = root / "runtime/examples/campaign/warehouse.json"
 if json.loads(target.read_text()) != fixture:
     raise SystemExit("Warehouse fixture diverged from pinned report")
 print("Warehouse scenarios, plan evidence and source digest agree.")

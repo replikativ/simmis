@@ -1,6 +1,7 @@
 (ns is.simm.shop.installation
   "Opt-in installation of a trusted synthetic study in the demo desktop."
-  (:require [hasch.core :as hasch]
+  (:require [clojure.edn :as edn]
+            [hasch.core :as hasch]
             [dvergr.discourse :as d]
             [is.simm.desktop.proposal :as proposal]
             [is.simm.desktop.speaker :as speaker]
@@ -104,3 +105,14 @@
                             (cond-> (lookup key)
                               (= key id) (assoc :shop-study report)
                               (and reports (= key id)) (assoc :comparisons reports)))))))
+
+(defn load-study [path]
+  (reduce (fn [result [k env]]
+            (if-let [file (System/getenv env)]
+              (assoc result k (edn/read-string (slurp file)))
+              result))
+          (company/display-report (edn/read-string (slurp path)))
+          [[:forecast "SIMMIS_SHOP_FORECAST"] [:design "SIMMIS_SHOP_DESIGN"]
+           [:independent "SIMMIS_SHOP_INDEPENDENT"] [:workflow "SIMMIS_SHOP_WORKFLOW"]
+           [:repair "SIMMIS_SHOP_REPAIR"] [:regression "SIMMIS_SHOP_REGRESSION"]
+           [:wiki-trial "SIMMIS_SHOP_WIKI_TRIAL"]]))

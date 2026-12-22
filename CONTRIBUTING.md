@@ -34,3 +34,23 @@ This replaces the packaged EDN in `starter/`. The [bundle reader](starter/is/sim
 ## Update dependencies
 
 The desktop host uses [runtime/deps.edn](runtime/deps.edn). Keep Dvergr and the optional [coding benchmark artifact](runtime/coding/deps.edn) on the same version. See [bundled material](LICENSES/README.md) for the upstream sources and licenses.
+
+## Where to make a change
+
+The browser starts in [client.cljs](desktop/src/is/simm/desktop/client.cljs).
+Follow a tab from [panes](desktop/src/is/simm/desktop/workspace/panes.cljs)
+to its feature under `desktop/src/is/simm/desktop/`. The `workspace` namespace
+group owns navigation and layout. The `sync` group coordinates requests and
+session state. Shared controls live in `ui`. Keep feature-specific controls
+with their views.
+
+For a new command, add its input schema and required action to the
+[operation contract](runtime/resident/is/simm/desktop/contract.clj).
+Implement its handler in the runtime and exercise authorization, stale
+requests and retries through [the host](runtime/resident/is/simm/desktop/operations.clj).
+The browser and MCP share dispatch and validation.
+
+The desktop server includes [examples](runtime/examples/) on its classpath.
+Plain `clojure -M` in `runtime/` omits the warehouse dataset and Juniper House.
+Use `clojure -M:examples` there to include both. Historical experiment
+receipts remain readable without the warehouse data.

@@ -49,7 +49,7 @@
                              (and (= id (:world-id ctx)) (= endpoint (:fn-name ctx))
                                   (= {} (:arg-map ctx))
                                   (ops/can? desk (get-in ctx [:principal :sub])
-                                            (second (ops/catalog :workspace)))))
+                                            (second (:workspace (ops/catalog))))))
                   grant! (fn [basis enabled]
                            (ops/invoke! desk owner :membership
                                         {:command (str (random-uuid)) :basis basis :subject actor
