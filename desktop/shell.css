@@ -853,11 +853,11 @@
   font:13px/1.6 ui-monospace, monospace; tab-size:2;
 }
 .syntax-block code { background:transparent; font:inherit; padding:0; }
-.syntax-block .tok-keyword, .syntax-block .tok-macroName { color:light-dark(#774589, #dcb1eb); }
-.syntax-block .tok-string, .syntax-block .tok-string2 { color:light-dark(#226747, #98d6b6); }
-.syntax-block .tok-atom, .syntax-block .tok-number, .syntax-block .tok-bool { color:light-dark(#904719, #edb084); }
-.syntax-block .tok-definition, .syntax-block .tok-typeName, .syntax-block .tok-propertyName { color:light-dark(#285c85, #a3cbee); }
-.syntax-block .tok-comment { color:var(--mono-text-secondary); font-style:italic; }
+:is(.syntax-block, .source-editor) .tok-keyword, :is(.syntax-block, .source-editor) .tok-macroName { color:light-dark(#774589, #dcb1eb); }
+:is(.syntax-block, .source-editor) .tok-string, :is(.syntax-block, .source-editor) .tok-string2 { color:light-dark(#226747, #98d6b6); }
+:is(.syntax-block, .source-editor) .tok-atom, :is(.syntax-block, .source-editor) .tok-number, :is(.syntax-block, .source-editor) .tok-bool { color:light-dark(#904719, #edb084); }
+:is(.syntax-block, .source-editor) .tok-definition, :is(.syntax-block, .source-editor) .tok-typeName, :is(.syntax-block, .source-editor) .tok-propertyName { color:light-dark(#285c85, #a3cbee); }
+:is(.syntax-block, .source-editor) .tok-comment { color:var(--mono-text-secondary); font-style:italic; }
 
 .proposal-discussion { margin-block: 18px 12px; border-top: 1px solid var(--mono-border); padding-top: 10px; }
 .review-comments p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 8px; }

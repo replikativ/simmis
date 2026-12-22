@@ -532,6 +532,21 @@ async function notebook(p,restored,open) {
   assert.equal(await p.getByRole('button',{name:'Edit cell',exact:true}).count(),0);
   await p.locator('.saved-cell .cm-content').click();
   const code=p.locator('.cm-content[aria-label="Edit Clojure cell"]');
+  const token=code.locator('.tok-string').first();
+  await token.waitFor();
+  const colors=await token.evaluate(el=>{
+    const root=document.documentElement, original=root.getAttribute('data-theme');
+    try {
+      return ['light','dark'].map(theme=>{
+        root.dataset.theme=theme;
+        return getComputedStyle(el).color;
+      });
+    } finally {
+      if (original===null) root.removeAttribute('data-theme');
+      else root.dataset.theme=original;
+    }
+  });
+  assert.deepEqual(colors,['rgb(34, 103, 71)','rgb(152, 214, 182)']);
   await code.press('Control+Home');await code.press('End');await code.press('ArrowLeft');
   await code.press('Backspace');await code.press('Backspace');await p.keyboard.insertText('40');
   const draftRun=p.getByRole('button',{name:/Run cell · private draft/});

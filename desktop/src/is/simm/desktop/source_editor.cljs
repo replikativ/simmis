@@ -5,7 +5,8 @@
   (:require ["@codemirror/state" :refer [EditorState Compartment]]
             ["@codemirror/view" :refer [EditorView keymap lineNumbers drawSelection Decoration]]
             ["@codemirror/commands" :refer [defaultKeymap history historyKeymap indentMore indentLess]]
-            ["@codemirror/language" :refer [syntaxTree syntaxHighlighting defaultHighlightStyle]]
+            ["@codemirror/language" :refer [syntaxTree syntaxHighlighting]]
+            ["@lezer/highlight" :refer [classHighlighter]]
             ["@codemirror/lang-markdown" :refer [markdown]]
             [is.simm.desktop.syntax :as syntax]
             ["@codemirror/autocomplete" :refer [autocompletion]]
@@ -180,7 +181,7 @@
                                                                    (do (.dispatchEvent el (js/CustomEvent. "input" #js {:bubbles true :composed true :detail #js {:evaluate true :source (.toString (.. view -state -doc))}})) true)
                                                                    false))}]
                                                 defaultKeymap historyKeymap))
-                                   (syntaxHighlighting defaultHighlightStyle)
+                                   (syntaxHighlighting classHighlighter)
                                    (.of lang (language-extension (.getAttribute el "data-language")))
                                    (.of permissions #js [(.of (.-readOnly EditorState) (readonly? el))
                                                         (.of (.-editable EditorView) (not (readonly? el)))])
