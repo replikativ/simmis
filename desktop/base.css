@@ -8623,7 +8623,7 @@ body.tab-dragging .column-drop-zone {
 /* ONE axis carrying three relations to the present — earlier than (left),
    instead of (parallel), later than (right). Everything is absolutely
    positioned from a fraction computed in `timeline-layout`; the rail itself
-   only provides the coordinate space. See doc/demo-and-timeline-plan.md §2. */
+   only provides the coordinate space. */
 .tl-rail { padding: 10px 0 6px;
            border-top: 1px solid var(--mono-border);
            border-bottom: 1px solid var(--mono-border); margin-bottom: 16px; }

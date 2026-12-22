@@ -9,18 +9,18 @@ clojure -M:transport
 
 The first checks [proofs](src/simmis/proof.clj) and [concrete traces](src/simmis/check.clj)
 against the [executable definitions](src/simmis/model.clj). The second requires
-a sibling spindel-distributed checkout (tested at 4659202) and runs a JVM
+a sibling spindel-distributed checkout and runs a JVM
 [conformance probe](probe/simmis/transport.clj). Neither adds dependencies to the app.
 
 ## What the model answers
 
 | Requirement | Statement and scope |
 |---|---|
-| S2, S3 | `observation-trace` preserves the invariant over arbitrary finite lists. If a value is visible, the observer is allowed and the accepted packet has the current epoch. Each replacement clears visibility and advances that epoch. |
-| S3 | `observed-progress` prevents the accepted basis moving backwards within an epoch. A delta also requires an exact predecessor. A new epoch can start from an earlier cut. |
-| S2, S5 | `dispatch-requires-authority` says a dispatch increment requires live mode, the effective right and a matching generation. |
-| S5 | `fork-isolated` says no finite sequence of policy changes, nested forks and dispatch attempts after a fork can increment its inherited count of live business admissions. |
-| [C1](../doc/execution-lifetimes.md) | For one occurrence initially at zero or one admission, `slot-at-most-once` bounds every finite trace by one. `claimed-stays-claimed` preserves a recorded admission across policy changes, retries and forks. |
+| Visibility | `observation-trace` preserves the invariant over arbitrary finite lists. If a value is visible, the observer is allowed and the accepted packet has the current epoch. Each replacement clears visibility and advances that epoch. |
+| Ordering | `observed-progress` prevents the accepted basis moving backwards within an epoch. A delta also requires an exact predecessor. A new epoch can start from an earlier cut. |
+| Authorization | `dispatch-requires-authority` says a dispatch increment requires live mode, the effective right and a matching generation. |
+| Fork isolation | `fork-isolated` says no finite sequence of policy changes, nested forks and dispatch attempts after a fork can increment its inherited count of live business admissions. |
+| [Workflow admission](../doc/workflows.md) | For one occurrence initially at zero or one admission, `slot-at-most-once` bounds every finite trace by one. `claimed-stays-claimed` preserves a recorded admission across policy changes, retries and forks. |
 
 Each occurrence needs a stable key and persistent, serialized receipt. The
 slot proofs assume both. They do not cover selecting keys or moving a cursor.
@@ -59,6 +59,3 @@ covers conservation under separate premises. Spindel's
 [fork model](https://github.com/replikativ/spindel/blob/1f773352/formal/README.md)
 addresses state at a cut. None alone establishes that the application chose
 the correct principal, projection or payer. Check those at the host boundary.
-Only expand the proofs when a new observable distinction has a corresponding
-runtime test. Use load tests for latency and bandwidth, and product tests for
-layout and authoring ergonomics.

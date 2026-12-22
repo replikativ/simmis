@@ -1,24 +1,36 @@
-# Working on Simmis
+# Building Simmis
 
-Start with the [local setup](README.md#start-locally). The browser and JVM host live in `desktop/`, server programs in `runtime/` and the offline room template in `starter/`. Use the [warm development loop](doc/desktop-port.md#develop-with-a-warm-repl-and-shadow) for interactive changes. The root Clojure project is for packaging the starter.
+Follow the [local setup](README.md#start-locally) first. For interactive changes use the [Clojure REPL and Shadow CLJS watcher](doc/desktop.md#develop-with-a-warm-repl-and-shadow).
 
-## Verify changes
+| Directory | What lives here |
+|---|---|
+| [desktop](desktop/) | Browser client, JVM server and local development tools |
+| [runtime](runtime/) | Room programs, host operations and domain examples |
+| [starter](starter/) | Offline template for new room Memories |
+| [formal](formal/README.md) | Standalone checks for access changes, observation and dispatch |
 
-Run these from the repository root after installing the desktop npm dependencies. Set `CHROME_BIN` to Chrome or Chromium if it is outside PATH.
+## Test a change
+
+Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chromium executable if it is outside your path.
 
 ```sh
-./scripts/room-contracts.sh resident
-./scripts/test-resident-desktop.sh
+./scripts/room-contracts.sh resident       # Server and room behavior
+./scripts/test-resident-desktop.sh         # Optimized desktop, browser and MCP
+./scripts/room-contracts.sh                # Full local suite, including the two above
 ```
 
-The browser test builds the optimized app, runs the desktop logic tests and starts an isolated fictional profile on a random loopback port. It exercises browser and MCP actions, stops the host and verifies recovery. To include memory, schemas, simulations, room programs, coding evaluations and offline experiments, use `./scripts/room-contracts.sh` instead of the two commands above. See [contract groups](doc/room-contracts.md) for optional upstream checks.
+The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-resident-desktop.sh --built` to reuse a current browser build.
 
-## Dependency review
+## Package a room template
 
-The host pins Dvergr in [runtime/deps.edn](runtime/deps.edn). Keep the coding benchmark artifact on the same release. Rerun the checks from a fresh checkout when updating either dependency. The optional directory replica has a [separate worker build](doc/browser-replica.md#opt-in-published-directory-reader).
+The root Clojure project packages the starter. The desktop reads the bundled files offline. To reproduce the default bundle from a local checkout containing the pinned [dvergr-sandbox](https://github.com/replikativ/dvergr-sandbox) commit, run
 
-The starter is packaged as data. To reproduce its contents from a fetched sandbox repository, run `clojure -M scripts/package_sandbox.clj /path/to/dvergr-sandbox`. For an update, review the source and its license, update the commit and digest in [starter_bundle.clj](starter/is/simm/documents/starter_bundle.clj), rebuild and verify the manifest and tests. Keep the sandbox checkout off the host classpath.
+```sh
+clojure -M scripts/package_sandbox.clj /path/to/dvergr-sandbox
+```
 
-## Comparing against the alpha
+This replaces the packaged EDN in `starter/`. The [bundle reader](starter/is/simm/documents/starter_bundle.clj) checks the source commit, file manifest and digest. Keep the sandbox checkout off the host classpath because it contains a `user.clj` intended for room use.
 
-The [archived application](https://github.com/replikativ/simmis/tree/archive/alpha) has a separate history. Run `python3 scripts/review-reference.py` to check the inventory of prior views. In a shallow or single-branch clone, first run `git fetch origin refs/heads/archive/alpha:refs/remotes/origin/archive/alpha`. Follow the [navigation acceptance plan](doc/navigation.md) and record behavioral gaps in the [roadmap](doc/roadmap.md).
+## Update dependencies
+
+The desktop host uses [runtime/deps.edn](runtime/deps.edn). Keep Dvergr and the optional [coding benchmark artifact](runtime/coding/deps.edn) on the same version. See [bundled material](LICENSES/README.md) for the upstream sources and licenses.

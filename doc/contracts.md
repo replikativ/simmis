@@ -1,0 +1,67 @@
+# Building a client or extension
+
+## Authority
+
+Use the [same operations](mcp.md) for desktop interactions and automation.
+The server determines the actor from the session. Send the exact room,
+Memory and attachment generation returned by the authorized directory.
+Direct ownership omits the room. A parent in the sidebar grants no rights.
+A change to an attachment can invalidate an existing route. Reopen the
+directory and clear stale results when authorization changes.
+
+The local desktop has one organization and a fixed set of demo accounts.
+Keep personal preferences, organization membership, room assignments and
+system policy separate. A user with access to a Memory can read the
+whole Memory. Place confidential data in a separately authorized store.
+Filtering a table or choosing which fields appear in a card only changes
+the presentation.
+
+## Writes and receipts
+
+Read the current basis before changing a resource. Generate a command ID
+once per intent and retain the request until its outcome is known.
+After a disconnect look up the receipt or retry with the identical payload.
+If the basis changed, compare with current state before issuing a new
+command. A model admission, answer, wallet settlement and adopted file
+are distinct observations. Use the [review operation](proposals.md) to
+publish an agent edit. See [recurring work](workflows.md) for delivery
+semantics and [linking](linking.md) for pinning source evidence.
+
+## Rendering
+
+Keep drafts and selection local. Make passive reads safe to repeat.
+Render controls from server-authorized state. For example, opening an
+old automation message should show the current status of the referenced
+activation. Copying its Markdown should never create a working approval
+button. Use the [desktop REPL](desktop.md#develop-with-a-warm-repl-and-shadow)
+to iterate on a view.
+
+## Optional directory replica
+
+The desktop can serve a narrow replica for sidebar folder navigation.
+Build the optional module from `desktop` with
+`clojure -J-Xss4m -M:build -m shadow.cljs.devtools.cli release directory`.
+Set `SIMMIS_DIRECTORY_REPLICAS=1` on the desktop server. Without that flag
+the existing projection remains the default. The same fallback applies to
+large trees, unavailable workers, failed storage or an invalidated root.
+
+There are two different commits. The source Geschichte revision identifies
+the published file tree. A separate immutable Datahike commit indexes only
+its paths, parents and sizes. The server keeps up to eight such directories
+in memory. It builds them on demand, with a maximum of 4,096 files and
+4 MiB of encoded objects per directory. The host rebuilds
+the directory on head change under the host lock. Measure that cost before
+enabling it broadly. It never serves arbitrary objects from a Memory or
+room database. Those can include private stages, internal mail or receipts.
+
+A dedicated worker opens the directory at the issued commit. Konserve Sync
+pull reads missing EDN objects through the desktop's authenticated POST
+transport. The worker uses a frontend-only IndexedDB tier. The JVM and
+worker share the folder query and paging code. The server checks the exact
+attachment, generation and current head for each object and again before
+the UI accepts a warm result. A changed head invalidates the read. The client
+uses disposable cache names per access route, clearing them on session and
+policy changes. A crashed tab may leave downloaded names on disk. This mode
+is intended for development on a trusted device. Full files, private room
+data and Scriptum remain server-side. This is not a general-purpose
+replication endpoint.

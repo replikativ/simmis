@@ -1,6 +1,6 @@
 # RSS coding evaluations
 
-This branch uses the [sibling Dvergr checkout](../../doc/room-contracts.md). Use `is.simm/coding` from the local `runtime/coding` directory until the runtime dependency is published. The module gets the RSS fixture from the published `org.replikativ/dvergr-benchmarks` artifact with Dvergr core supplied by `runtime`. Applications that only depend on `runtime` do not load the benchmark module.
+Add `is.simm/coding {:local/root "/path/to/simmis/runtime/coding"}` to your Clojure dependencies to run the RSS coding benchmark. The module loads the Simmis runtime and the matching published Dvergr benchmark artifact. Applications using only `runtime/` skip the benchmark dependency. See [experiments](../../doc/experiments.md) for workflow comparisons.
 
 Use a Dvergr room with a committed workspace and a file-backed scorecard store. The host owns the room, workspace, and database connection.
 

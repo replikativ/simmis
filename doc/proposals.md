@@ -72,38 +72,3 @@ to A2, a child of A cannot silently move to A2. Reject the blocked child
 and build again on A2. The implementation supports one target Memory
 per request and up to 15 open ancestors. It does not perform automatic
 restacking or preserve a live REPL across revision requests.
-
-## Clojure and MCP
-
-Use the same operations in the desktop, the server REPL and MCP. Use
-`simmis_rooms` to discover current proposals, and `simmis_workspace-review`
-with `room` and `review` to read one exact submission. In Clojure,
-`call` below is `(partial ops/invoke! host actor)` under the acting principal.
-Use a fresh command UUID for each intent and reuse it on transport retry.
-
-```clojure
-(def submission (call :workspace-review {:room room :review review}))
-(def request {:room room :review (:id submission) :agent assignment
-              :text "Cite the primary source and retain the exception."})
-;; Preview the configured assignment without posting or spending.
-(call :model-context request)
-;; Explicit dispatch. Add :stack true for a dependent proposal.
-(call :ask-model (assoc request :command command-id))
-```
-
-The corresponding MCP names are `simmis_model-context`, `simmis_ask-model`
-and `simmis_post`. The last takes room, review, command and text for
-reviewer comments. Decisions use `simmis_decide-workspace` with the exact
-review ID as command, the originating Run, and an explicit decision.
-Reading a thread does not grant permission to review, dispatch or adopt.
-
-## Verification
-
-The scripted model test `proposal-thread-revision-and-stack` exercises
-restart, command replay, a no-edit response, multiple dependency levels,
-supersession, and ordered adoption. The desktop navigation test uses
-`SIMMIS_WIKI_FEEDBACK=1` with a feedback recording. The Juniper House
-fixture replays a separate synthetic room's request and answer as labelled
-automation messages. Its evaluations compare two specific task versions
-on previously used cases. Neither the demo installer nor viewing an
-evaluation calls a provider. New revisions require their own evaluation.
