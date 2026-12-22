@@ -12,9 +12,11 @@
   (if (or root anchor)
     chat
     (let [roots (into #{} (keep #(when (:discussion %) (:id %))) chat)]
-      (filterv (fn [{:keys [thread reply schedule-ref guide-activity model-run discussion-only?]}]
+      (filterv (fn [{:keys [thread reply schedule-ref guide-activity assignment model-run discussion-only?]}]
                  (or (not reply) (not (roots thread)) schedule-ref guide-activity
-                     (and model-run (not discussion-only?))))
+                     ;; Local SCI assistants have an assignment but no model Run.
+                     (and (not discussion-only?)
+                          (or model-run (and assignment (= reply thread))))))
                chat))))
 
 (defn measure-body!

@@ -1306,6 +1306,7 @@ async function assistants(page, restored) {
     await page.getByLabel('Agent name').fill('Ada');
     await page.getByLabel('Agent handle').fill('ada');
     await page.getByLabel('Agent persona').selectOption('reviewer');
+    await page.getByLabel('Response policy',{exact:true}).selectOption('mention');
     await page.getByRole('button',{name:'Add agent',exact:true}).click();
     await page.locator('.assignment-name').filter({hasText:'@ada'}).click();
     await page.getByLabel('Response policy for @ada').waitFor();
@@ -1341,7 +1342,8 @@ async function assistants(page, restored) {
     await input.fill('Please @ada review the draft');
     await input.press('Enter');
   }
-  await page.locator('.conversation-scroll').getByText('Ada',{exact:true}).waitFor();
+  // An SCI assignment has no model Run. Its direct reply still belongs in the room.
+  await page.getByRole('log',{name:'Room messages'}).locator('[data-message]').getByText('Ada',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Open My assistants',exact:true}).waitFor();
   const workspace = (r,admin) => mcp([['workspace',{room:r.id}]],admin)[0];
   assert.equal(workspace(mine,true).chat.length,6);
