@@ -62,4 +62,4 @@ The browser and the local Model Context Protocol (MCP) client use the same [serv
 
 ## Further reading
 
-[User and developer guides](doc/README.md) · [Building and testing](CONTRIBUTING.md) · [MIT license](LICENSE.md) · [Bundled material and licenses](LICENSES/README.md)
+[User and developer guides](doc/README.md) · [Building and testing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE) · [Bundled material and licenses](LICENSES/README.md)

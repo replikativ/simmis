@@ -54,3 +54,11 @@ The desktop server includes [examples](runtime/examples/) on its classpath.
 Plain `clojure -M` in `runtime/` omits the warehouse dataset and Juniper House.
 Use `clojure -M:examples` there to include both. Historical experiment
 receipts remain readable without the warehouse data.
+
+## Licensing
+
+Unless you explicitly state otherwise, contributions you intentionally submit
+for inclusion in Simmis are licensed under the [Apache License, Version 2.0](LICENSE),
+as described in section 5. Submit only material you have the right to contribute.
+For third-party material, preserve its notices and document the source, changes
+and license in [Licensing and attribution](LICENSES/README.md).

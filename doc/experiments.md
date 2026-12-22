@@ -127,7 +127,7 @@ different warehouse conditions. Saving a candidate doesn't buy ads.
 The [study fixture](../runtime/examples/campaign/warehouse.json)
 extracts scenarios and demand draw count from
 [Foerster Marketing's recorded report](https://github.com/replikativ/foerster-marketing/blob/6214db991e8e29512cb7fe85174d25f1eddef5c2/results/kettle-and-pine/warehouse/report.json)
-under the [Apache 2.0 license](../LICENSES/Apache-2.0.txt). Simmis adds
+under the [Apache 2.0 license](../LICENSE). Simmis adds
 the source commit and report digest. Run `python3 runtime/examples/campaign/warehouse-fixture.py`
 with that repository adjacent to verify the projection. The comparison uses
 four weeks of spending and five of carryover. The upstream study pairs the
