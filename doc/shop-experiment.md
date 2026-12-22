@@ -28,7 +28,7 @@ store or inference engine.
 
 ## Reproduce the repair without a provider
 
-From `runtime/` with the sibling Dvergr checkout and JDK 22, run
+From `runtime/` with JDK 22, run
 
 ```sh
 clojure -M:test -e "(require 'is.simm.shop-test) (let [r (clojure.test/run-tests 'is.simm.shop-test)] (System/exit (if (clojure.test/successful? r) 0 1)))"

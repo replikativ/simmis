@@ -6,7 +6,7 @@ This release candidate is for local evaluation with fictional data. It replaces 
 
 ## Start locally
 
-Use Linux, JDK 22, Clojure CLI, Node 22 or newer, npm, Git, OpenSSL and flock. The first build fetches dependencies, including a pinned Git revision of Dvergr.
+Use Linux, JDK 22, Clojure CLI, Node 22 or newer, npm, Git, OpenSSL and flock. The first build fetches dependencies, including the pinned Dvergr release.
 
 ```sh
 npm ci --prefix desktop
@@ -20,6 +20,7 @@ Start in **Team room** and open its Memory. Try the [optional business examples]
 
 ## Explore
 
+- [Roadmap](doc/roadmap.md) records the current phase, release gates and next acceptance exercise.
 - [Desktop walkthrough and MCP](doc/desktop-port.md) covers room settings, shared documents, proposals and the local client.
 - [System specification](doc/simmis-spec.md), [room programming](doc/room-programs.md) and [agent model](doc/room-agents.md) describe how the host works.
 - [Proposal lifecycle](doc/proposal-lifecycle.md) and [temporal navigation](doc/temporal-navigation.md) explain how to inspect changes and experiments.

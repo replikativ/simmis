@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
 unset SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_MODELS SIMMIS_ROOM_GRANTS SIMMIS_AGENT_MODELS
+# Recorded studies and site templates belong to the launching demo profile.
+unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
 # A stale forwarded X display can stall animation frames even in headless Chromium.
 unset DISPLAY
 export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"

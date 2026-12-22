@@ -1,16 +1,24 @@
 # Room acceptance checks
 
-The [runtime](../runtime/deps.edn) pins Dvergr by Git revision. Only optional source checks need sibling repositories.
+The [runtime](../runtime/deps.edn) pins the published Dvergr release. Only optional source checks need sibling repositories.
 
 ## Replacement application
 
 Run `./scripts/room-contracts.sh replacement` from the root with JDK 22,
 Clojure CLI, Node 22, Chrome or Chromium (`CHROME_BIN`) and
 `npm ci --prefix desktop`. This selects `memory schemas simulation programs
-coding resident resident-browser`. The last group builds the desktop and
+coding experiments resident resident-browser`. The last group builds the desktop and
 exercises a fresh local profile across a restart. No live model credentials
 are required. Run the cross-process
 restart and takeover probes below when changing coordinator recovery.
+
+Run `./scripts/room-contracts.sh experiments` for the offline evaluation checks.
+They cover the [reference Memory](../runtime/test/is/simm/reference_memory_test.clj),
+[wiki context](../runtime/test/is/simm/wiki_eval_test.clj),
+[workflow comparisons](../runtime/test/is/simm/workflow_eval_test.clj) and
+[Juniper House](../runtime/test/is/simm/shop_test.clj). These cases use
+synthetic data and scripted model responses. They test the evaluation
+machinery. Model quality still needs separate trials on held-out examples.
 
 ## Standalone room programs
 

@@ -420,9 +420,26 @@ async function assignmentDraft(page) {
   assert.equal(call('files',{...ref,path:name}).document.text,'Before review');
   const run=call('workspace',{}).executions.find(e=>e.input?.path===name);
   assert.equal(call('execution',{command:run.command}).execution.draft.text,'After review');
+  // Lose the browser acknowledgement after publication. Both clients must
+  // recover the same revision using the original execution command.
+  await page.route('**/command', async route => {
+    assert.match(route.request().postData(), /:adopt-draft/);
+    const committed = await route.fetch();
+    assert.equal(committed.status(), 200);
+    await route.abort();
+  }, {times:1});
   await adopt.click();
+  const retry=page.getByRole('button',{name:'Retry adopt-draft',exact:true});
+  await retry.waitFor();
+  const published=call('files',{...ref,path:name});
+  assert.equal(published.document.text,'After review');
+  assert.notEqual(published.head,created.receipt.revision);
+  const replay=call('adopt-draft',{command:run.command});
+  assert.equal(replay.receipt.revision,published.head);
+  await retry.click();
+  await retry.waitFor({state:'detached'});
   await page.getByText('Adopted',{exact:true}).waitFor();
-  assert.equal(call('files',{...ref,path:name}).document.text,'After review');
+  assert.equal(call('files',ref).head,published.head);
   assert.equal(call('execution',{command:run.command}).execution.adopted,true);
   console.log('Mira note fork, explicit adoption and MCP receipt passed');
 }

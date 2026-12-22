@@ -1,5 +1,7 @@
 # Simmis rollout and acceptance agenda
 
+[Ordered roadmap](roadmap.md) tracks the active phase. The labels below are local to this document.
+
 [System contract](simmis-spec.md) · [Component map](simmis-map.md) · [Desktop inventory](desktop-migration.md)
 
 Deliver one working decision from source to evidence before generalizing.

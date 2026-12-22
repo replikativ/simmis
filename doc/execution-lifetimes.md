@@ -195,7 +195,7 @@ destination. A visible message grants no access to private execution details.
 
 ### Reproduction and limits
 
-Run from the replacement checkout with sibling Dvergr. The
+Run from the Simmis checkout. The
 [experiment](../runtime/test/is/simm/simulation/lifecycle_test.clj) uses
 in-memory Datahike and a real resident with no provider.
 

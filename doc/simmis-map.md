@@ -128,7 +128,19 @@ compression and hardware with results. No end-to-end performance claim yet.
 | B5 permission and transport integration | Two authenticated actors, two rooms, shared pin, same-session withdrawal, late packet, renewed membership, revoked media and MCP. | [Local Chromium and stdio MCP](desktop-port.md) cover two accounts and pinned withdrawal in one team. Private studio ACL and roster tested separately. Dynamic room revocation, media and delegation open. |
 | B6 complete S7 | One fixture drives desktop intents and MCP, reorders replies, interrupts after commit, compares evidence and settlement. Include an isolated simulation branch. | [Inspectable rehearsal](experiment-replay.md) with conversation fork. Browser approval recovered via MCP. Full workspace fork and combined settlement open. |
 
-Prioritize B5 and the smallest B4 experiment before expanding the desktop.
+### Release evidence for B6
+
+Use the [ordered roadmap](roadmap.md) to decide when to switch the default
+branch. The existing tests exercise separate failure boundaries.
+
+| Boundary | Where to check | Remaining connection |
+|---|---|---|
+| Lost reply | [Browser](../desktop/test/browser.cjs) exercises intake approval and assignment draft adoption through the desktop and MCP. Check the same command and unchanged Memory head on retry. | Include the model Run charge and public proposal decision in the same trace. |
+| Authority changes | [Access tests](../runtime/test/is/simm/desktop/access_test.clj) check discovery and invocation after withdrawal. The browser drops a pinned view and preserves an unrelated draft on regrant. | Delay a pre-withdrawal response until after regrant and verify it cannot restore the old view. Repeat with the opt-in directory worker. |
+| Review and settlement | [Run tests](../runtime/test/is/simm/desktop/model_turn_test.clj) cover governed replay, interrupted checkpoints and independent Memory decisions. | Carry one reviewed source revision through the public proposal, the experiment and the rejected branch. |
+| Experiment isolation | [Juniper tests](../runtime/test/is/simm/shop_test.clj) check repair, forecasting and nested rooms. | Verify the live head, effect count, rejected ancestry and cost from the same two-user case. |
+
+These checks supply evidence for S7 individually. The combined exercise remains open.
 Use S7 as the integration gate. When a counterexample crosses a library
 boundary, reproduce it in that library before changing the abstraction.
 

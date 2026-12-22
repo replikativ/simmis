@@ -36,6 +36,11 @@ jobs:
           command: ./scripts/room-contracts.sh coding
           no_output_timeout: 15m
 
+      - run:
+          name: Check reference Memory, wiki maintenance and Juniper workflow experiments
+          command: ./scripts/room-contracts.sh experiments
+          no_output_timeout: 20m
+
   resident-desktop:
     docker:
       - image: cimg/openjdk:22.0
