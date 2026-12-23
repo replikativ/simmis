@@ -506,6 +506,11 @@
 
 (defn epoch [db id] (:simmis.party/epoch (person db id) 0))
 
+(defn room-version
+  "Identify one continuous period of account and room access."
+  [db actor room-id]
+  {:epoch (epoch db actor) :revision (inc (membership-epoch db room-id actor))})
+
 (defn access-revision
   "Moves whenever `id` lost rights somewhere. A client holding an older value
    must drop what it cached."
@@ -620,9 +625,10 @@
   (when (can? db actor :signed-in :organization)
     (let [{:simmis.organization/keys [id version]} (d/entity db self)
           {:keys [rooms memories]} (directory db actor)
-          epoch (:simmis.party/epoch (person db actor))
-          paths (for [{room-id :id :keys [memories]} rooms, m memories]
-                  (assoc m :room (str room-id) :target [(str (:id m)) :main]))]
+          paths (for [{room-id :id :keys [memories]} rooms
+                      :let [version (room-version db actor room-id)]
+                      m memories]
+                  (assoc m :room (str room-id) :version version :target [(str (:id m)) :main]))]
       {:catalog
        (reduce (fn [c {:keys [room target generation] :as path}]
                  (let [g (attachment db (parse-uuid room) (:id path))]
@@ -648,7 +654,6 @@
                                 memories)}
                paths)
        :scope {:organization (str id) :actor (str actor)
-               :grants (into {} (map (fn [{:keys [room target rights]}]
+               :grants (into {} (map (fn [{:keys [room target rights version]}]
                                        [[room target]
-                                        {:epoch epoch :rights rights
-                                         :revision (inc (membership-epoch db (parse-uuid room) actor))}])) paths)}})))
+                                        (assoc version :rights rights)])) paths)}})))

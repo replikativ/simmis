@@ -1258,7 +1258,7 @@
           state (atom initial)
           delivery (delivery/owner state)
           desk (access/describe
-                {:books books :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                {:books books :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
                  :projection agents/projection :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
