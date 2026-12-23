@@ -2,7 +2,8 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [datahike.api :as d]
             [dvergr.system.db :as system]
-            [is.simm.desktop.organization :as org]))
+            [is.simm.desktop.organization :as org]
+            [is.simm.memory :as memory]))
 
 (def ^:dynamic *conn* nil)
 (def names [:admin :admin2 :owner :member :outsider :suspended])
@@ -183,3 +184,62 @@
     (run! :admin :add-person (assoc (account :nobody) :password-hash "secret-hash"))
     (is (not-any? #(re-find #"secret-hash" %)
                   (d/q '[:find [?r ...] :where [_ :simmis.audit/request ?r]] @*conn*)))))
+
+(defn- view [k] (org/view @*conn* (ids k)))
+(defn- admit [k r m action]
+  (let [{:keys [catalog scope]} (view k)] (memory/admit catalog scope (str r) [(str m) :main] action)))
+(defn- recheck [k basis]
+  (let [{:keys [catalog scope]} (view k)] (memory/recheck! catalog scope basis)))
+(defn- epoch [k] (:simmis.party/epoch (d/entity @*conn* [:party/id (ids k)])))
+
+(deftest the-memory-view-agrees-with-the-predicate
+  (let [private-source (random-uuid) borrowed (random-uuid)]
+    (run! :member :create-room :id private-source :memory borrowed :title "Hidden source")
+    (run! :member :attach :room room :memory borrowed :level :propose)
+    (doseq [k names :let [{:keys [catalog scope]} (view k)]
+            r (cons room (map home (remove #{:suspended} names))) m [native shared private borrowed]
+            action [:read :propose :decide]
+            :let [admitted? (= :accepted (reason #(memory/admit catalog scope (str r) [(str m) :main] action)))]]
+      ;; Through a room you may do no more than overall, and never enter a room
+      ;; you cannot read.
+      (when admitted? (is (can? k :read [:room r])) (is (can? k action [:memory m]))))
+    (is (map? (admit :member room native :propose)))
+    (is (map? (admit :owner room native :decide)))
+    (refused :denied (admit :member room native :decide))
+    (refused :denied (admit :admin room native :read))
+    (refused :denied (admit :suspended room native :read))
+    (testing "a shared Memory does not reveal the room it came from"
+      (let [text (pr-str (view :owner))]
+        (is (re-find (re-pattern (str borrowed)) text))
+        (is (not (re-find (re-pattern (str private-source)) text)))
+        ;; The Memory's own title is shared with it. It starts as the room's.
+        (is (= "Hidden source" (get-in (view :owner) [:catalog :memories (str borrowed) :title])))))
+    (is (nil? (view :suspended)))
+    (is (nil? (view :nobody)))))
+
+(deftest admitted-work-stops-when-access-changes
+  (let [basis (admit :member room shared :read) before (epoch :member)]
+    (testing "unrelated new things do not interrupt it"
+      (run! :member :create-room :id (random-uuid) :memory (random-uuid) :title "New")
+      (run! :member :create-memory :id (random-uuid) :title "New")
+      (is (= before (epoch :member)))
+      (is (= basis (recheck :member basis))))
+    (testing "detaching and attaching again does not revive it"
+      (run! :owner :detach :room room :memory shared)
+      (refused :denied (recheck :member basis))
+      (run! :owner :attach :room room :memory shared :level :read)
+      (is (< (:generation basis) (:generation (admit :member room shared :read))))
+      (refused :stale (recheck :member basis))))
+  (testing "nor does leaving and rejoining, or suspending and restoring"
+    (let [basis (admit :member room native :propose)]
+      (run! :owner :remove-member :room room :person (ids :member))
+      (run! :owner :add-member :room room :person (ids :member))
+      (refused :stale (recheck :member basis)))
+    (let [basis (admit :member room native :propose)]
+      (run! :admin :set-status :person (ids :member) :status :suspended)
+      (run! :admin :set-status :person (ids :member) :status :active)
+      (refused :stale (recheck :member basis))))
+  (testing "every accepted command moves the directory version once"
+    (let [version #(get-in (view :owner) [:catalog :version]) before (version)]
+      (run! :owner :create-memory :id (random-uuid) :title "One more")
+      (is (= (inc before) (version))))))

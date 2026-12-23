@@ -13,15 +13,26 @@
    it changes, so a concurrent revocation cannot slip between check and write."
   (:require [clojure.string :as str]
             [datahike.api :as d]
-            [dvergr.system.db :as system]))
+            [dvergr.system.db :as system]
+            [is.simm.memory :as memory]))
 
 (def schema
   (mapv (fn [[ident type & [unique]]]
           (cond-> {:db/ident ident :db/valueType type :db/cardinality :db.cardinality/one}
             unique (assoc :db/unique unique)))
-        [[:simmis.party/status :db.type/keyword]     ; :active | :suspended
-         ;; Moves whenever this person's access may have changed. A client or a
-         ;; Run holding an older epoch must read its rights again.
+        [[:simmis.organization/key :db.type/keyword :db.unique/identity] ; always :self
+         [:simmis.organization/id :db.type/uuid]
+         ;; Counts accepted commands. A response cut at one version is stale at
+         ;; the next. Dvergr writes other rows here, so a tx id would not do.
+         [:simmis.organization/version :db.type/long]
+         ;; Attachments made in a room so far. It outlives them, so a detached
+         ;; and reattached Memory never gets an earlier generation back.
+         [:simmis.room/attached :db.type/long]
+         [:simmis.grant/generation :db.type/long]
+         [:simmis.party/status :db.type/keyword]     ; :active | :suspended
+         ;; Moves whenever access this person already holds may have changed. A
+         ;; session or Run with an older epoch must stop. Gaining a new room or
+         ;; Memory does not move it.
          [:simmis.party/epoch :db.type/long]
          [:simmis.party/home :db.type/ref]           ; the private assistants room
          [:simmis.room/memory :db.type/ref]          ; the Memory a room was created with
@@ -44,6 +55,8 @@
 
 (def ^:private permission->level {:read :read :propose :propose :read-write :write})
 (def ^:private level->permission (into {} (map (juxt val key)) permission->level))
+
+(def ^:private self [:simmis.organization/key :self])
 
 (defn- refuse! [reason] (throw (ex-info (name reason) {:reason reason})))
 (defn- check [ok reason] (when-not ok (refuse! reason)))
@@ -150,10 +163,10 @@
     :system/owner [:party/id owner]}
    {:db/id "room" :room/id id :room/slug (str id) :room/name title :room/type type
     :room/created (java.util.Date.) :room/owner [:party/id owner]
-    :room/parties [[:party/id owner]] :simmis.room/memory "memory"
+    :room/parties [[:party/id owner]] :simmis.room/memory "memory" :simmis.room/attached 1
     :room/default-repository "memory"}
    {:grant/id (random-uuid) :grant/room "room" :grant/system "memory"
-    :grant/permission :owner :grant/created (java.util.Date.)}])
+    :simmis.grant/generation 1 :grant/permission :owner :grant/created (java.util.Date.)}])
 
 (defn- new-person [db {:keys [id home memory name role password-hash] :as request}]
   (let [address (email (:email request))]
@@ -203,17 +216,16 @@
   (check (can? db actor :create-room :organization) :denied)
   (check (and (uuid? id) (uuid? memory) (not= id memory)) :invalid)
   (check (not (or (room db id) (d/entity db [:system/id memory]))) :conflict)
-  {:result id :tx (into (new-room id memory (text title 120) actor :project) (epoch+ db [actor]))})
+  {:result id :tx (new-room id memory (text title 120) actor :project)})
 
 (defmethod change :create-memory [db actor {:keys [id title]}]
   (check (can? db actor :create-memory :organization) :denied)
   (check (uuid? id) :invalid)
   (check (not (d/entity db [:system/id id])) :conflict)
   {:result id
-   :tx (cons {:system/id id :system/type :repo :system/name (text title 120)
-              :system/scope (str "memory-" id) :system/owner [:party/id actor]
-              :system/created (java.util.Date.)}
-             (epoch+ db [actor]))})
+   :tx [{:system/id id :system/type :repo :system/name (text title 120)
+         :system/scope (str "memory-" id) :system/owner [:party/id actor]
+         :system/created (java.util.Date.)}]})
 
 (defmethod change :add-member [db actor {:keys [person] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
@@ -239,15 +251,17 @@
   ;; Sharing needs both sides: the Memory is yours and you are in the room.
   (check (and (can? db actor :manage [:memory memory]) (can? db actor :contribute [:room id])) :denied)
   (check (levels level) :invalid)
-  (let [prior (attachment db id memory)]
+  (let [prior (attachment db id memory)
+        generation (inc (:simmis.room/attached (room db id) 0))]
     (check (not= :owner (:grant/permission prior)) :invalid)
     {:result id
      :tx (into (if prior [[:db/retractEntity (:db/id prior)]] [])
-               ;; A fresh grant id each time: work admitted under the previous
+               ;; A fresh generation each time: work admitted under the previous
                ;; attachment cannot continue under this one.
                (cons {:grant/id (random-uuid) :grant/room [:room/id id] :grant/system [:system/id memory]
+                      :simmis.grant/generation generation
                       :grant/permission (level->permission level) :grant/created (java.util.Date.)}
-                     (epoch+ db (members (room db id)))))}))
+                     (cons {:room/id id :simmis.room/attached generation} (epoch+ db (members (room db id))))))}))
 
 (defmethod change :detach [db actor {id :room memory :memory}]
   (check (or (can? db actor :manage [:memory memory]) (can? db actor :manage [:room id])) :denied)
@@ -280,7 +294,9 @@
   (check (uuid? command) :invalid)
   (let [{:keys [result tx]} (change db actor request)]
     (concat tx
-            [{:simmis.audit/id command :simmis.audit/op (:op request) :simmis.audit/actor actor
+            [{:simmis.organization/key :self
+              :simmis.organization/version (inc (:simmis.organization/version (d/entity db self) 0))}
+             {:simmis.audit/id command :simmis.audit/op (:op request) :simmis.audit/actor actor
               :simmis.audit/result result :simmis.audit/at (java.util.Date.)
               :simmis.audit/request (pr-str (into (sorted-map) (dissoc request :password-hash)))}])))
 
@@ -308,7 +324,9 @@
   (d/transact conn
     [[:db.fn/call (fn [db]
                     (check (nil? (d/q '[:find ?p . :where [?p :party/type :human]] db)) :initialized)
-                    (:tx (new-person db (assoc request :role :admin))))]])
+                    (cons {:simmis.organization/key :self :simmis.organization/id (random-uuid)
+                           :simmis.organization/version 1}
+                          (:tx (new-person db (assoc request :role :admin)))))]])
   (:id request))
 
 (defn open!
@@ -349,7 +367,7 @@
                               :members (vec (sort (members r)))
                               :memory (:system/id (:simmis.room/memory r))
                               :memories (->> (room-grants db id)
-                                             (mapv (fn [g] {:id (:system/id (:grant/system g)) :generation (:grant/id g)
+                                             (mapv (fn [g] {:id (:system/id (:grant/system g)) :generation (:simmis.grant/generation g)
                                                             :rights (grant-rights g actor)}))
                                              (sort-by :id) vec)})))
                    (sort-by (juxt (complement :personal?) :title :id)) vec)
@@ -357,3 +375,40 @@
                       (mapv (fn [id] {:id id :title (:system/name (memory db id))
                                       :rights (memory-rights db actor id)}))
                       (sort-by (juxt :title :id)) vec)})))
+
+(defn view
+  "The catalog and scope `is.simm.memory` admits work against, for one person.
+   Ids are strings there. The catalog holds only rooms this person can read, so
+   nothing else can leak through it. A room's own Memory is its default."
+  [db actor]
+  (when (can? db actor :signed-in :organization)
+    (let [{:simmis.organization/keys [id version]} (d/entity db self)
+          rooms (:rooms (directory db actor))
+          epoch (:simmis.party/epoch (person db actor))
+          paths (for [{room-id :id :keys [memories]} rooms, m memories]
+                  (assoc m :room (str room-id) :target [(str (:id m)) :main]))]
+      {:catalog
+       (reduce (fn [c {:keys [room target generation] :as path}]
+                 (let [g (attachment db (parse-uuid room) (:id path))]
+                   (assoc-in c [:rooms room :links target]
+                             {:generation generation
+                              :ceiling (if (= :owner (:grant/permission g)) memory/actions
+                                           (levels (permission->level (:grant/permission g))))})))
+               {:organization (str id) :version version
+                :rooms (into {} (map (fn [r] [(str (:id r)) {:title (:title r) :native (str (:memory r))
+                                                             :personal? (:personal? r)
+                                                             :default [(str (:memory r)) :main]}])) rooms)
+                :memories (into {} (map (fn [m]
+                                          (let [e (memory db (:id m))
+                                                source (some #(when (= :owner (:grant/permission %)) (:room/id (:grant/room %)))
+                                                             (memory-grants db (:id m)))]
+                                            ;; The source room of a shared Memory
+                                            ;; may be private to its owner.
+                                            [(str (:id m)) (cond-> {:title (:title m)}
+                                                             (owns? e :system/owner actor) (assoc :owner (str actor))
+                                                             (and source (can? db actor :read [:room source])) (assoc :source (str source)))])))
+                                (:memories (directory db actor)))}
+               paths)
+       :scope {:organization (str id) :actor (str actor)
+               :grants (into {} (map (fn [{:keys [room target rights]}]
+                                       [[room target] {:epoch epoch :revision 1 :rights rights}])) paths)}})))
