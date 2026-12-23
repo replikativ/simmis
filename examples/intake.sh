@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 case "${1:-test}" in
   test)  args=(is.simm.intake.room-test) ;;
   restart) args=(is.simm.intake.process-test) ;;
@@ -19,8 +19,7 @@ if [[ ${1:-} == restart ]]; then
   exit 0
 fi
 case "${1:-test}" in
-  smc)    aliases=-M ;;
-  demo)   aliases=-M:examples ;;
+  smc|demo) aliases=-M ;;
   *)      aliases=-M:test ;;
 esac
 clojure -J-Djdk.virtualThreadScheduler.parallelism=32 "$aliases" -m "${args[@]}"

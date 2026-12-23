@@ -2,7 +2,7 @@
 // joined by invitation, a room they share and a room only the admin can open.
 // It creates whatever is missing, so a restarted instance keeps its data.
 const fs = require('node:fs');
-const {execFileSync} = require('node:child_process');
+const {batch} = require('../../examples/mcp.cjs');
 const {randomUUID, randomBytes} = require('node:crypto');
 const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295');
 const profile = (process.env.XDG_STATE_HOME || process.env.HOME + '/.local/state') + '/simmis/desktop/';
@@ -15,17 +15,7 @@ const colleague = '0c011ea6-0000-4000-8000-000000000003';
 
 // Calls the desktop over MCP as the colleague, or as the admin.
 function mcp(calls, admin = false) {
-  const messages = [
-    {id:1, method:'initialize', params:{protocolVersion:'2025-11-25', capabilities:{}, clientInfo:{name:'desktop-test',version:'1'}}},
-    {method:'notifications/initialized'},
-    ...calls.map(([name, args], i) => ({id:i+2, method:'tools/call', params:{name:'simmis_' + name, arguments:args}}))
-  ];
-  const input = messages.map(m => JSON.stringify({jsonrpc:'2.0', ...m})).join('\n') + '\n';
-  const output = execFileSync('./scripts/desktop-mcp.py', ['--account', profile + (admin ? 'account.edn' : 'colleague.edn')],
-                              {input, encoding:'utf8'});
-  const replies = output.trim().split('\n').map(line => JSON.parse(line));
-  if (replies.length !== calls.length + 1) throw Error('Missing MCP replies');
-  return replies.slice(1).map(r => r.result ? JSON.parse(r.result.content[0].text) : {error:r.error.message});
+  return batch(calls, profile + (admin ? 'account.edn' : 'colleague.edn'));
 }
 
 async function join(invitation, password) {

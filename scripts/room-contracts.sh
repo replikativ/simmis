@@ -33,8 +33,8 @@ run() (
         exit 1
       fi
       wait "$first" ;;
-    evaluations) cd runtime; clojure -M:test -m is.simm.suite ;;
-    memory|schemas|simulation|experiments) cd runtime; clojure -M:test -m is.simm.suite "$1" ;;
+    evaluations) cd examples; clojure -M:test -m is.simm.suite ;;
+    memory|schemas|simulation|experiments) cd examples; clojure -M:test -m is.simm.suite "$1" ;;
     coding)
       cd runtime/coding
       clojure -M:test -e "(require 'clojure.test 'is.simm.simulation.coding.rss-test)
@@ -43,9 +43,9 @@ run() (
     formal) cd formal; clojure -M:check ;;
     resident) cd runtime; clojure -M:test -m is.simm.desktop.suite ;;
     resident-browser) ./scripts/test-desktop.sh ;;
-    programs) cd runtime; ./resident/run.sh programs ;;
-    restart) cd runtime; ./resident/intake.sh restart ;;
-    team) cd runtime; ./resident/run.sh team ;;
+    programs) ./examples/run.sh programs ;;
+    restart) ./examples/intake.sh restart ;;
+    team) ./examples/run.sh team ;;
     *) echo "Unknown contract group: $1" >&2; exit 2 ;;
   esac
 )

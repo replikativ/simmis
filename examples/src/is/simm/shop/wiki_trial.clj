@@ -1,7 +1,7 @@
 (ns is.simm.shop.wiki-trial
   "One change to the synthetic wiki task. Keep the grader and evidence fixed."
   (:require [clojure.string :as str]
-            [clojure.java.io :as io]
+            [is.simm.shop.dataset :as dataset]
             [hasch.core :as hasch]
             [dvergr.catalog.room :as room]
             [is.simm.shop.company :as company]
@@ -64,7 +64,7 @@
    lookup resolves an attempt UUID in the original experiment room."
   [proof lookup]
   (original-recording proof)
-  (let [source (slurp (io/resource "is/simm/evals/wiki-maintenance/checker.clj"))
+  (let [source (:checker (dataset/wiki-bundle))
         cases (:cases (room/bundle "shop-wiki" (:original proof)))
         grade (fn [[id case-id workflow content]]
                 (let [a (lookup id)

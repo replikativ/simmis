@@ -37,7 +37,7 @@
     (is (not (re-find #"hidden|private" (pr-str report))))))
 
 (defn- wiki-bundle []
-  (room/read-dir "resident/is/simm/evals/wiki-maintenance"))
+  (shop/wiki-bundle))
 
 (deftest explicit-splits-before-any-dispatch
   (let [wiki (wiki-bundle)
@@ -80,7 +80,7 @@
         (is (zero? (:reward grade)))))))
 
 (deftest calibrated-journal-rollups
-  (let [pack (room/read-dir "resident/is/simm/evals/room-journal")]
+  (let [pack (room/read-dir "evals/room-journal")]
     (is (:ok? (room/calibrate pack)))
     (doseq [[split id] [["development" "correction"] ["validation" "dispute"]]]
       (is (= [id] (:cases (eval/selection pack {:split split}))))
@@ -94,7 +94,7 @@
           (is (zero? (:reward (grade damage)))))))))
 
 (deftest recursive-wiki-evidence
-  (let [pack (room/read-dir "resident/is/simm/evals/wiki-rollup")]
+  (let [pack (room/read-dir "evals/wiki-rollup")]
     (is (:ok? (room/calibrate pack)))
     (doseq [[split id] [["development" "correction"] ["validation" "dispute"]]]
       (is (= [id] (:cases (eval/selection pack {:split split}))))

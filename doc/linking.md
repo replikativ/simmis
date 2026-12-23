@@ -1,7 +1,7 @@
 # Querying links and revisions
 
-From `runtime/` run `clojure -M:examples -m is.simm.desktop.link-probe`.
-The [example](../runtime/examples/is/simm/desktop/link_probe.clj) uses
+From `examples/` run `clojure -M -m is.simm.desktop.link-probe`.
+The [example](../examples/src/is/simm/desktop/link_probe.clj) uses
 a disposable Memory. The Clojure excerpts below assume its connection
 and identifiers. For the host operations see [MCP and Clojure](mcp.md).
 
