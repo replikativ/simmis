@@ -70,6 +70,11 @@
                                 [["inherit" (str "Room default · " (models/route-label (or (:route model) "Off")))]
                                  ["off" "Off"]] waiting
                                 #(dispatch! [:act (assoc base :op :set-agent :agent id :policy policy :route %)])))
+                (when (= id (get-in model [:active :agent]))
+                  (let [{:keys [provider model adapter]} (get-in model [:active :model-spec])]
+                    (el/element :small {} (str "Current Run · " provider " · " model " · " adapter))))
+                (when (= id (get-in model [:pending :agent]))
+                  (el/element :small {} (str "After this Run · " (models/route-label (get-in model [:pending :route])))))
                 (if manage?
                   (el/element :label {:class "assignment-setting"}
                     (el/span {} "Participation")
@@ -170,6 +175,17 @@
                   (icons/tool :back "Back to conversation" #(dispatch! [:layout :open (layout/pane :room id)])))
       (when (= "team" id) (settings/access-list memberships true waiting dispatch!))
       (navigation/links state dispatch!)
+      (let [info (navigation/room-info directory id)]
+        (when (and (:captions? info) (ui/allowed? state :set-call-default))
+          (el/div {:class "memory-links"}
+            (el/h3 {} "Calls")
+            (el/element :label {}
+              (el/input {:type "checkbox" :disabled (boolean waiting)
+                         :checked (boolean (:offer-captions? info))
+                         :on-change #(dispatch! [:act {:op :set-call-default :room id
+                                                       :enabled (.. % -target -checked)
+                                                       :basis (:call-version info)}])})
+              " Offer transcription on join · asks for consent each time"))))
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}
           (el/h3 {} "Agents")

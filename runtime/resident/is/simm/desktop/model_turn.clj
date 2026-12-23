@@ -92,6 +92,10 @@
        :routes (into (cond-> ["rehearsal"] *live?* (conj "luna")) *extra-models*)
        :listeners (atom {}) :active active :blocked? (atom false)})))
 
+(defn route-spec [models route]
+  (when (some #{route} (:routes models))
+    (context/resolve-model {:route route :model (get (:aliases models) route route)})))
+
 (defn fold [s {:keys [op run command result position] :as row}]
   (let [s (assoc s :position position)]
     (case op
@@ -112,7 +116,13 @@
       :stop-model (-> s (assoc-in [:receipts command] row)
                       (assoc-in [:turns run :status] :stopping))
       :model-result
-      (let [proposals (or (:workspace-proposals result)
+      (let [pending (:pending-route s)
+            ;; The assignment revision also fences workspace access. Advance it
+            ;; only after the old Run has finished its tools and archived edits.
+            s (if (and pending (= run (:after-run pending)))
+                (agents/change (dissoc s :pending-route) (assoc pending :position position))
+                s)
+            proposals (or (:workspace-proposals result)
                           (when-let [p (:workspace-proposal result)] [p]))
             s (if (seq proposals) s
                 (reduce #(update %1 :wiki-runs dissoc (:id %2)) s (get-in s [:turns run :maintenance :posts])))]
@@ -133,7 +143,7 @@
 (defn receipt [{:keys [state models] :as host} id]
   (when-let [turn (get-in @state [:turns id])]
     (let [{:keys [run recent-tools preview step]} @(:active models)]
-      (cond-> (select-keys turn [:run :command :agent :handle :route :model :status :started :ended
+      (cond-> (select-keys turn [:run :command :agent :handle :route :model :model-spec :status :started :ended
                                  :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation :proposal])
         (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview preview :step step)
         (and (= run id) (seq recent-tools)) (assoc :recent-tools recent-tools)
@@ -166,6 +176,9 @@
                                 w (ws/workspaces control (:actor a)) :when (:workspace/default? w)]
                             [id (str (:workspace/id w))]))
      :position (:position @state)
+     :active (when-let [run (:run @(:active models))]
+               (select-keys (get-in @state [:turns run]) [:agent :run :route :model-spec]))
+     :pending (some-> (:pending-route @state) (select-keys [:agent :route :after-run]))
      :routes (:routes models) :personal? (:personal? models)
      :route (:room-route @state) :version (:model-version @state 0)
      :funded (long (allowance/funded control))
@@ -527,6 +540,8 @@
                    (select-keys a [:persona :handle :proposals])
                    {:assignment-version (:agent-version @state)
                     :prompt (agents/prompt a) :model (get (:aliases models) route route)
+                    :model-spec (or (route-spec models route)
+                                    (throw (ex-info "Model unavailable" {:reason :unavailable})))
                     :endpoint (:actor a) :text (or text (:content post))})))))
 
 (defn preview [host actor cmd]

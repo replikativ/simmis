@@ -7,6 +7,7 @@
 | I want to… | Guide |
 |---|---|
 | Open a room, manage access or change settings | [Desktop](desktop.md) |
+| Capture meeting evidence or record a screen | [Meetings](desktop.md#meeting-notes-and-screen-recordings) |
 | Choose an agent, understand its access or inspect a Run | [Agents](room-agents.md) |
 | Organize files, wiki pages and typed records | [Memory](memory.md) |
 | Refer to a page, block, message or revision | [Links](linking.md) |

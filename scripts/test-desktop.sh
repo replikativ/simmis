@@ -8,8 +8,10 @@ unset SIMMIS_DIRECTORY_REPLICAS SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_M
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
 # A stale forwarded X display can stall animation frames even in headless Chromium.
-unset DISPLAY SIMMIS_JITSI_URL SIMMIS_JITSI_APP_ID SIMMIS_JITSI_JWT_SECRET
+unset DISPLAY SIMMIS_TRANSCRIPTS_DIR DVERGR_WHISPER_SCRIPT SIMMIS_JITSI_URL SIMMIS_JITSI_APP_ID SIMMIS_JITSI_JWT_SECRET
 if [[ ${2:-} == --composer ]]; then
+  export SIMMIS_TRANSCRIPTS_DIR="$profile/finished"
+  mkdir -p "$SIMMIS_TRANSCRIPTS_DIR"
   export SIMMIS_JITSI_URL=https://meet.example.invalid
   export SIMMIS_JITSI_JWT_SECRET="$(openssl rand -hex 32)"
 fi

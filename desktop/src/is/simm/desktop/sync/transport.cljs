@@ -7,6 +7,7 @@
   (let [timer (js/setTimeout #(.abort abort) 30000)]
     (-> (js/fetch path
                   #js {:method "POST" :body (pr-str data) :signal (.-signal abort)
+                       :keepalive (and (= path "/meeting") (= "left" (:event data)))
                        :headers (clj->js (cond-> {"Content-Type" "application/edn"}
                                            token (assoc "Authorization" (str "Bearer " token))))})
         (.then (fn [r]
@@ -96,7 +97,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (= path "/command") abort path)
+                    key (if (#{"/command" "/meeting"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (if (and (= "/observe" path) @replicate? (seq (:rail data)))
@@ -142,7 +143,12 @@
                                   :else (observe! token interest {:cursor cursor :after (:position result) :heads heads}
                                                   apply! (:browsers result)))))))))]
       {:stop! clear!
-       :meeting! (fn [token room reply!] (request! token "/meeting" {:room room} reply!))
+       :meeting! (fn [token data reply!]
+                   ;; Page teardown aborts ordinary requests. A final leave
+                   ;; carries no UI callback and may outlive this window.
+                   (if (= "left" (:event data))
+                     (post! token "/meeting" data (js/AbortController.))
+                     (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
        :login! (fn [credentials reply!] (request! nil "/login" credentials reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))

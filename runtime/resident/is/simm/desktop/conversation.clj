@@ -13,13 +13,16 @@
             [is.simm.room-query :as room-query]
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.speaker :as speaker]
+            [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.proposal :as proposal]))
 
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
+(defn- post-id [command] (hasch/uuid [:is.simm.desktop.operations/post command]))
+
 (defn message [control command]
-  (speaker/lookup-message control (hasch/uuid [:is.simm.desktop.operations/post command])))
+  (speaker/lookup-message control (post-id command)))
 
 (defn- pinned-checklist [state id]
   (let [install (get-in state [:receipts (str id)])]
@@ -61,7 +64,7 @@
 (defn comment!
   "A room-visible review comment never dispatches an agent, even with @mentions."
   [{:keys [control notify!]} actor command review text]
-  (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
+  (let [id (post-id command)
         thread (proposal/discuss! control review)
         parent (speaker/lookup-message control (parse-uuid thread))]
     (speaker/ensure-post! control
@@ -71,8 +74,44 @@
     (notify!)
     {:receipt {:command command :message (str id) :thread thread}}))
 
+(defn- evidence! [{:keys [control notify!]} actor command identity body root]
+  ;; Never pass quoted commands, mentions or questions through attention.
+  (let [id (post-id command)
+        object {:kind ::transcript :id identity}
+        metadata {:role :user :object object}]
+    (when-let [prior (message control command)]
+      (require! (= object (get-in prior [:metadata :object])) :conflict))
+    (speaker/ensure-post! control
+      (assoc (if root
+               (d/reply (keyword actor) :team body root metadata)
+               (assoc (d/message (keyword actor) :team body nil metadata) :thread-root-id id))
+             :id id))
+    (notify!)
+    {:receipt {:command command :message (str id)}}))
+
+(defn import-transcript! [host actor {:keys [command title text format]}]
+  (evidence! host actor command (hasch/uuid [title text format]) (transcript/post-text title text format) nil))
+
+(defn start-call! [{:keys [control]} call]
+  (speaker/ensure-post! control
+    (assoc (d/message ::meeting :team "Room call" nil
+                      {:role :user :object {:kind ::call :id (parse-uuid call)}})
+           :id (post-id call) :thread-root-id (post-id call))))
+
+(defn meeting! [desk id parts call]
+  ;; One visible thread, independently citable and replayable sections.
+  (let [command #(str (hasch/uuid [id %]))
+        post #(evidence! desk ::meeting (command %1) id %2 %3)
+        parent (when call (or (message (:control desk) call)
+                              (throw (ex-info "Call not yet published" {:reason :pending}))))
+        first-post (post 0 (first parts) parent)]
+    (if (next parts)
+      (let [root (or parent (message (:control desk) (command 0)))]
+        (into [first-post] (map-indexed #(post (inc %1) %2 root) (next parts))))
+      [first-post])))
+
 (defn post! [{:keys [control notify! guide state people owner decide-attention]} actor {:keys [command text reply share]}]
-  (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
+  (let [id (post-id command)
         prior (message control command)
         sender (keyword actor)
         to (speaker/address text)
@@ -119,6 +158,7 @@
 
 (defn- author [people from]
   (cond
+    (= ::meeting from) {:author "Room meeting"}
     (= :automation from) {:author "Room automation" :author-kind :automation}
     (= :guide from) {:author speaker/label :author-kind :agent :handle "@guide"}
     (contains? people from) (get people from)
@@ -201,6 +241,7 @@
                              {:activation activation :run (get-in state [:activities activation :plan :run])}))
       (and (:wiki-cursor turn) (:published? turn) (= (str id) (:response turn)))
       (assoc :schedule-ref (select-keys turn [:run :activation]))
+      (= ::transcript (get-in msg [:metadata :object :kind])) (assoc :transcript? true :meeting (str (get-in msg [:metadata :object :id])))
       (seq (get-in msg [:metadata :audience]))
       (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
                              (sort (get-in msg [:metadata :audience]))))
@@ -291,7 +332,7 @@
        :author (:author (author people (:message/from last-post)))
        :time (some-> (:message/created-at last-post) inst-ms)})))
 
-(defn window [{:keys [control conn people state]} {:keys [before thread anchor limit actor] :or {limit 50}}]
+(defn window [{:keys [control conn people state]} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
   (let [db @conn
@@ -331,6 +372,10 @@
                                    (thread-summary db chat people id))]
                      (cond-> (project control people snapshot visible loaded msg)
                        summary (assoc :discussion summary)
+                       (= ::call (get-in msg [:metadata :object :kind]))
+                       (assoc :call (get-in snapshot [:calls (str (get-in msg [:metadata :object :id]))]))
+                       (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))
+                       (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
                        (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) ids)}))
 

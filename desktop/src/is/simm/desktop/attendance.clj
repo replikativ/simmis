@@ -1,0 +1,46 @@
+(ns is.simm.desktop.attendance
+  "Session-bound room call attendance. The server holds the admission lock.")
+
+(defn- join [issue rooms actor display {:keys [room] :as request}]
+  (if (and issue (= request {:room room}) (string? room) (some #{room} rooms))
+    (issue room actor display)
+    {:error :denied}))
+
+;; Only an invitation issued to this session can report its own attendance.
+;; The embedded client reports presence, not an authoritative Jitsi audit.
+(defn- leave! [leases signal! ticket]
+  (let [{:keys [room actor joined?]} (get @leases ticket)]
+    (when (and joined? (not-any? #(and (:joined? %) (= room (:room %)))
+                                (vals (dissoc @leases ticket))))
+      (signal! room actor :finished))
+    (swap! leases dissoc ticket)))
+
+(defn presence! [leases signal! session actor rooms issue display {:keys [room ticket event] :as data}]
+  (let [now (System/currentTimeMillis)
+        lease (get @leases ticket)
+        denied {:error :denied}]
+    (cond
+      (= data {:room room})
+      (let [invite (join issue rooms actor display data)]
+        (if (:src invite)
+          (let [id (str (random-uuid))]
+            (swap! leases assoc id {:room room :actor actor :session session :until (+ now 300000)})
+            (assoc invite :ticket id))
+          denied))
+      (not (and lease (= session (:session lease)) (= actor (:actor lease))
+                (= room (:room lease)) (some #{room} rooms) (< now (:until lease)))) denied
+      (= event "left") (do (leave! leases signal! ticket) {:ok true})
+      (and (= event "joined") (not (:joined? lease)))
+      (if (signal! room actor :joined)
+        (do (swap! leases update ticket assoc :joined? true :until (+ now 150000)) {:ok true})
+        denied)
+      (and (:joined? lease) (#{"joined" "heartbeat" "captions"} event))
+      (do (when (= event "captions") (signal! room actor :captions))
+          (swap! leases assoc-in [ticket :until] (+ now 150000))
+          {:ok true})
+      :else denied)))
+
+(defn expire! [leases signal! active?]
+  (doseq [[id {:keys [until session]}] @leases
+          :when (or (<= until (System/currentTimeMillis)) (not (active? session)))]
+    (leave! leases signal! id)))

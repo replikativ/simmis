@@ -6,6 +6,8 @@
             [dvergr.agent.roster :as roster]
             [dvergr.agent.workspace :as ws]
             [dvergr.model.registry :as registry]
+            [dvergr.model.providers :as providers]
+            [dvergr.model.provider :as provider]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-query :as memory-query]
             [is.simm.desktop.maintenance :as maintenance]
@@ -29,13 +31,24 @@
     "luna" {:provider :codex-subscription :model (registry/resolve-candidate model "low")}
     {:provider (:provider (registry/get-model model)) :model model}))
 
+(defn resolve-model [turn]
+  (try
+    (let [{:keys [provider model]} (model-policy turn)
+          registered (registry/get-model! model)
+          implementation (providers/get-provider! provider)]
+      (when (= provider (:provider registered))
+        {:provider provider :model model :adapter (provider/api-type implementation)}))
+    (catch Exception _ nil)))
+
 (defn agent-def
   "The assignment as a Dvergr AgentDef for this one Run: the projected
    system message and workspace status as its prompt, tools and model.
    The room balance replaces the draw-only program default. Dvergr
    still authorizes each reservation against the live funding chain."
   [{:keys [endpoint proposals] :as turn} prompt]
-  (let [policy (model-policy turn)]
+  (let [policy (if-let [spec (:model-spec turn)]
+                 (select-keys spec [:provider :model])
+                 (model-policy turn))]
     (roster/make-agent
      (roster/make-roster)
      {:id endpoint :prompt prompt
