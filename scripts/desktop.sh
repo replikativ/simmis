@@ -17,8 +17,10 @@ if [[ ! -f "$root/account.edn" ]]; then
   printf '{:email "%s" :name "%s" :password "%s"}\n' "$email" "$name" "$(openssl rand -hex 16)" >"$tmp"
   mv "$tmp" "$root/account.edn"
 fi
-# Ten dollars per room, for models you enable. The rehearsal model is free.
-export SIMMIS_ROOM_BUDGETS="${SIMMIS_ROOM_BUDGETS-{:home 10000000 :project 10000000\}}"
+# What a new organization starts with, for models you enable, in US dollars.
+# Admins change it under People. The rehearsal model is free.
+export SIMMIS_START_CREDIT="${SIMMIS_START_CREDIT-100}"
+export SIMMIS_START_ALLOWANCE="${SIMMIS_START_ALLOWANCE-10}"
 export DVERGR_HOME="$root/home"
 unset DVERGR_CONFIG
 if [[ ${1:-} == --repl ]]; then

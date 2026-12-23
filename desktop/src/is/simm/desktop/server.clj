@@ -337,20 +337,21 @@
     (when-not (valid? value) (throw (ex-info (str name " must be " expected) {})))
     value))
 
+(defn- dollars [name]
+  (some-> (setting name #(and (number? %) (<= 0 % 1000000)) "an amount in US dollars, such as 100")
+          (* 1000000) long))
+
 (defn- options
-  "What this instance may spend and with which models. Rooms start without
-   money unless a budget is configured."
+  "Which models this instance offers, and the credit a new one starts with.
+   Nobody can use a paid model without credit."
   []
   {:luna? (= "1" (System/getenv "SIMMIS_LUNA"))
    :models (turn/configured-models)
    :preferences (setting "SIMMIS_AGENT_MODELS"
                          #(and (map? %) (every? (set agents/personas) (keys %)) (every? string? (vals %)))
                          "a map from persona to model")
-   :budgets (setting "SIMMIS_ROOM_BUDGETS"
-                     #(and (map? %) (every? #{:home :project} (keys %)) (every? nat-int? (vals %)))
-                     "a map like {:home 1000000 :project 5000000}, in microdollars")
-   :grants (setting "SIMMIS_ROOM_GRANTS" #(and (map? %) (every? string? (keys %)))
-                    "a map from room id to grants")})
+   :credit (dollars "SIMMIS_START_CREDIT")
+   :allowance (dollars "SIMMIS_START_ALLOWANCE")})
 
 (defn- address
   "The public address, when a proxy serves this instance under another name."

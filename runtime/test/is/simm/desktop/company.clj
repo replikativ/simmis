@@ -4,13 +4,16 @@
   (:require [clojure.java.io :as io]
             [datahike.api :as d]
             [dvergr.system.db :as system]
+            [is.simm.desktop.books :as books]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.credit :as credit]
             [is.simm.desktop.directory :as directory]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.ledger :as ledger]
             [is.simm.desktop.operations :as ops]
-            [is.simm.desktop.organization :as organization]))
+            [is.simm.desktop.organization :as organization]
+            [kontor.governance :as governance]))
 
 (defn id [] (str (random-uuid)))
 
@@ -20,8 +23,16 @@
     (try (f root)
          (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
+(def allowance "What everyone here may spend a month, in microdollars." 10000000)
+
+(defn allow!
+  "Change what everyone may spend a month."
+  [{:keys [organization]} microdollars]
+  (d/transact organization [{:simmis.organization/key :self :simmis.organization/allowance microdollars}]))
+
 (defn with-organization
-  "An organization in memory with its first admin, whose id is `admin`."
+  "An organization in memory with its first admin, whose id is `admin`, and
+   credit."
   [admin name f]
   (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
     (d/create-database config)
@@ -31,8 +42,9 @@
         (organization/install! conn)
         (organization/bootstrap! conn {:id (parse-uuid admin) :home (random-uuid) :memory (random-uuid)
                                        :name name :email "ada@example.invalid" :password-hash "set"})
+        (credit/start! conn {:credit 1000000000 :allowance allowance})
         (f conn)
-        (finally (d/release conn) (d/delete-database config))))))
+        (finally (governance/ungovern! conn) (d/release conn) (d/delete-database config))))))
 
 (defn call!
   "Run a command that must succeed."
@@ -74,7 +86,7 @@
        (let [admin (id)]
          (with-organization admin "Ada Admin"
            (fn [conn]
-             (let [open (fn [g] (instance/with-instance root (merge {:organization conn :budgets {:home 1000000 :project 1000000}} options) g))]
+             (let [open (fn [g] (instance/with-instance root (merge {:organization conn} options) g))]
                (f {:admin admin :organization conn :root root :open open})))))))))
 
 ;; Tests of one part of a room need no private rooms, assistants or starter
@@ -94,10 +106,10 @@
                    (and (not (:room args)) (or (contract/room-required op) (#{:receipt :recover} op)))
                    (assoc :room (:room-id host))))))
 
-(defn- open-desk [root conn {:keys [id title] :as room} serve]
+(defn- open-desk [root conn books {:keys [id title] :as room} serve]
   (ledger/with-room root id title
     (fn [control]
-      (ops/with-workspace control {:organization conn :room room :notify! (constantly nil)} serve))))
+      (ops/with-workspace control {:organization conn :books books :room room :notify! (constantly nil)} serve))))
 
 (defn with-rooms
   "Call `(f {:owner :peers :organization :root :open})`. `(open g)` opens the
@@ -119,12 +131,12 @@
               (doseq [p peers] (change! {:op :add-member :room (parse-uuid (first rooms)) :person (parse-uuid p)}))
               (f {:owner owner :peers peers :organization conn :root root
                   :open (fn [g]
-                          (files/with-stores root
+                          (books/with-books root (fn [books] (files/with-stores root
                             (fn [lookup]
                               ((fn step [[r & more] desks]
                                  (if r
-                                   (open-desk root conn r #(step more (assoc desks (:id r) %)))
+                                   (open-desk root conn books r #(step more (assoc desks (:id r) %)))
                                    (let [host (merge (desks (first rooms))
                                                      {:fence (Object.) :file-conn lookup :lookup desks :desks (constantly desks)})]
                                      (ops/with-memory-tools host #(g host)))))
-                               stored {}))))}))))))))
+                               stored {}))))))}))))))))

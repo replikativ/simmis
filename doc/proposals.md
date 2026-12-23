@@ -47,7 +47,7 @@ A reply count above 50 is displayed as 50+.
 
 For a review you can access, **Comment** posts feedback without hiring an
 agent, even if you mention one. **Request changes** sends the feedback to
-the selected assignment and spends from the room budget. A model marked
+the selected assignment and spends the room owner’s credit. A model marked
 “once” applies only to that Run. In the open thread an initial address
 such as `@mira cite the original invoice` has the same revision semantics
 when the composer says **Request changes**. Ordinary replies are discussion.

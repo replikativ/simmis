@@ -70,7 +70,6 @@
 (defn open! [control notify! personal?]
   (do
     (install!)
-    (allowance/provision! control)
     ;; Seed the guide at boot so a passive preview sees the same parent as a hire.
     (memory-fs/select-scratch! control)
     (let [active (atom nil)]
@@ -181,8 +180,7 @@
      :pending (some-> (:pending-route @state) (select-keys [:agent :route :after-run]))
      :routes (:routes models) :personal? (:personal? models)
      :route (:room-route @state) :version (:model-version @state 0)
-     :funded (long (allowance/funded control))
-     :microdollars (long (allowance/balance control))
+     :microdollars (:available (allowance/statement host))
      :blocked? @(:blocked? models)
      :runs (mapv #(receipt host %) (take 12 (:run-order @state)))}))
 
@@ -242,7 +240,9 @@
     (case (:status turn)
       (:running :stopping) (result! host id {:status :interrupted :usage-incomplete? true})
       :completed (publish! host turn)
-      nil)))
+      nil))
+  ;; The ledger has closed the wallets of Runs that a restart interrupted.
+  (allowance/settle! host))
 
 (defonce ^:private proposals (atom {}))
 
@@ -367,7 +367,11 @@
                                      a)))]
       (when (not= (:notice old) (:notice new)) (notify!)))))
 
-(defn- take-guidance! [{:keys [models state notify!] :as host} run step]
+(defn- next-step!
+  "Between two model calls: fetch more credit if needed and return what the
+   person has added meanwhile."
+  [{:keys [models state notify!] :as host} run step]
+  (allowance/refill! host)
   (locking state
     (let [turn (get-in @state [:turns run])
           note (peek (:guidance turn))]
@@ -400,7 +404,7 @@
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
                         nil nil {:id id :allocation (allowance/draw-policy control)
                                  :on-text (operation/named ::preview (partial preview! host (:run turn)))
-                                 :take-guidance! (operation/named ::guidance (partial take-guidance! host (:run turn)))}))]
+                                 :take-guidance! (operation/named ::guidance (partial next-step! host (:run turn)))}))]
           ;; An operation replay is a durable view, never a new handle.
           ;; Without the journaled answer we cannot reconstruct a proposal.
           (if (map? handle)
@@ -450,6 +454,7 @@
                  (when (= :interrupted (:status outcome)) (reset! (:blocked? models) true))
                  (try
                    (result! host run outcome)
+                   (when (get-in @state [:turns run :settled?]) (allowance/try-settle! host))
                    (catch Throwable failure
                      ;; A lost settlement or publication acknowledgement needs
                      ;; recovery under the next desk owner before another hire.
@@ -580,8 +585,8 @@
           (check (not @(:blocked? models)) :busy)
           (let [plan (request-context host request)
                 id (random-uuid)
-                balance (long (allowance/balance control))
-                _ (check (pos? balance) :limit)
+                balance (:available (allowance/statement host))
+                _ (check (pos? balance) :no-credit)
                 plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
                 row (assoc plan :run (str id) :budget-at-start balance :intent request
                            :trigger (or message (when (:wiki-cursor plan)
@@ -591,7 +596,9 @@
                            :started (System/currentTimeMillis))]
             (when (:review row)
               (proposal/discuss! control (get-in @state [:review-cuts (:review row)])))
-            (launch! host (journal/record! host fold row))))
+            (allowance/open! host)
+            (launch! host (try (journal/record! host fold row)
+                               (catch Throwable e (allowance/try-settle! host) (throw e))))))
         :steer-model
         (let [turn (get-in @state [:turns run])
               notes (:guidance turn)]

@@ -46,9 +46,9 @@
   (let [model (:models workspace)]
     (when-let [left (:microdollars model)]
         (el/details {:class "room-allowance"}
-          (el/summary {} (str "Room budget · " (models/usd left) " left"))
-          (el/p {} (str (models/usd (:funded model)) " funded by the supervisor."))
-          (el/p {} "All agents share this budget. Each request reserves its largest possible cost before it is sent and returns what it did not use. Subscription models are charged at their list price. Local rehearsal is free.")
+          (el/summary {} (str "Your credit · " (models/usd left) " left"))
+          (el/p {} "Agents in the rooms you own spend your monthly allowance first, then credit of your own. Personal settings show both.")
+          (el/p {} "Each request reserves its largest possible cost before it is sent and returns what it did not use. Subscription models are charged at their list price. Local rehearsal is free.")
           (el/p {} "Direct replies include up to eight prior exchanges. Agents can query all room records, including earlier messages and internal Run traces.")))))
 
 (defn view [{:keys [workspace pane context? directory] :as state} dispatch!]

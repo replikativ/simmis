@@ -6,6 +6,8 @@
             [dvergr.model.chat :as chat]
             [dvergr.model.registry :as models]
             [is.simm.desktop.company :as c]
+            [dvergr.resource :as resource]
+            [hasch.core :as hasch]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.ledger :as ledger]
             [dvergr.catalog.room :as catalog]
@@ -141,8 +143,8 @@
   (ledger/with-room root (str (random-uuid)) "Shipping model"
     (fn [room]
       (registry/register! room)
-      (binding [allowance/*grants* [{:id :initial :microdollars 100000}]]
-        (allowance/provision! room))
+      (resource/pay-in! room {:id (hasch/uuid [::funding (:id room)]) :who "Test" :why "Experiment budget"
+                              :microdollars 100000})
       (files/with-store root c/memory
         (fn [conn]
           (seed! conn)

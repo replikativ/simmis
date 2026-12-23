@@ -87,6 +87,7 @@
    (fn [{:keys [host endpoint actor] :as f}]
      (let [control (:control host)
            id (start-run! f endpoint actor)
+           _ (r/pay-in! control {:who "Test" :why "This Run" :microdollars 1000})
            _ (r/allocate-run! control id nil {r/microdollars 1000M} allowance/policy)
            ops (caps/operations {:control control :run id :roster (roster/make-roster)
                                  :delegation-policy {:tools memory-tools/tool-keys :providers #{} :sandboxes #{#{}}}}
