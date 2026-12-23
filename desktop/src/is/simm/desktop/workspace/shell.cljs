@@ -115,9 +115,9 @@
           (el/span {:class "nav-status-dot"})
           (el/span {:class "nav-status-text"} label))
         (when (management :organization)
-          (preview/control :organization "Organization settings" "Manage organization access and policy." #(dispatch! [:layout :open :organization])))
+          (preview/control :organization "People" "Invite people and manage their accounts." #(dispatch! [:layout :open :organization])))
         (when (management :system)
-          (preview/control :system "System settings" "Inspect system policy and room defaults." #(dispatch! [:layout :open :system])))
+          (preview/control :system "System settings" "Inspect what new rooms start with." #(dispatch! [:layout :open :system])))
         (el/button {:class "shell-theme" :aria-label "Change theme" :data-peek (preview/tip "Change theme" "Cycle between light, dark and system appearance.")
                     :on-click (fn [_] (dispatch! [:layout :theme]))}
           (icon :theme)

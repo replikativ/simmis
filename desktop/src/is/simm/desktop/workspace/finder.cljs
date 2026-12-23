@@ -40,8 +40,8 @@
       (el/div {:class "activity-view search-results"}
         (el/h2 {} (if query (str "Search · " query) "Search"))
         (el/p {:class "team-note"}
-          "Word prefixes in published files, team and Memory names, public messages, recent proposals and the last 30 Run summaries per team.")
-        (el/p {:class "team-note"} "Narrow with in:studio, type:file or from:@mira.")
+          "Word prefixes in published files, room and Memory names, messages, recent proposals and the last 30 Run summaries per room.")
+        (el/p {:class "team-note"} "Narrow with in:launch, type:file or from:@mira.")
         (when (seq pages)
           (el/div {:class "activity-links"}
             (mapv #(el/span {:key %} (jump dispatch! % (layout/titles %))) pages)))

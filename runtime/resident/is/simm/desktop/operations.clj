@@ -216,6 +216,18 @@
     {:name (str "simmis_" (name op)) :description description
      :inputSchema (contract/object props required)}))
 
+(def ^:private managing
+  "What only the owner of a room does there."
+  #{:admin :decide :assess :manage-agents :manage-policy})
+
+(defn actions
+  "Command names a desktop may offer this person: everywhere, and additionally
+   in rooms they own. A hint for the display. Every call is checked again."
+  [host actor]
+  (let [names (fn [wanted?] (into [] (for [[op [_ action]] (catalog) :when (wanted? action)] (str "simmis_" (name op)))))]
+    {:actions (names #(and (not (managing %)) (or (not= :manage-people %) (can? host actor %))))
+     :manage-actions (names managing)}))
+
 (defn- room-host
   "The open room with its current people, or nil."
   [host id]
@@ -243,7 +255,7 @@
             :joined
             (when (can? desk actor :read)
               (let [id (or live (str (random-uuid)))
-                    name (get (:people host) actor)]
+                    name (get (:people desk) actor)]
                 (when-not live (conversation/start-call! desk id))
                 (when-not (contains? (get-in s [:calls id :participants]) name)
                   (call-event! desk id :joined {:participant name}))
@@ -285,22 +297,22 @@
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
-    (cond-> {:personal (select-keys (some #(when (= actor (:id %)) %) people) [:name :handle])
-             :people (mapv #(select-keys % [:id :name :handle]) people)}
+    (cond-> {:personal (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+             :people (into [] (comp (filter #(organization/active? db (access/id (:id %))))
+                                    (map #(select-keys % [:id :name :handle]))) people)}
       (organization/can? db id :manage-people :organization)
       (assoc :organization {:people people} :system {:template template}))))
 
 (defn- describe [host actor]
   (let [view (directory-view host actor)
         reviews (review-index host actor (:visible view))
-        permissions (fn [{:keys [id personal?] :as room}]
+        permissions (fn [{:keys [id] :as room}]
                       (let [desk (room-host host id) s @(:state desk) owner? (can? desk actor :admin)]
                         (assoc room
                                :offer-captions? (:offer-captions? s) :call-version (:call-version s 0)
                                :book (books/visible desk actor)
                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
-                               :run-history? owner? :manage-room? owner?
-                               :manage-links? (and owner? (not personal?)))))]
+                               :run-history? owner? :manage-room? owner?)))]
     (cond-> (-> (directory/describe view)
                 (update :directory #(mapv permissions %))
                 (assoc :settings (settings host actor)))
@@ -1006,7 +1018,9 @@
 
 (def ^:private invitation-days 7)
 
-(defn- secret []
+(defn secret
+  "A new one-time token to give to one person."
+  []
   (let [bytes (byte-array 32)]
     (.nextBytes (java.security.SecureRandom.) bytes)
     (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder)) bytes)))
@@ -1018,6 +1032,12 @@
   (when (string? text)
     (.formatHex (java.util.HexFormat/of)
                 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes ^String text "UTF-8")))))
+
+(defn invitation
+  "What the organization keeps of a one-time token."
+  [token]
+  {:secret-hash (digest token)
+   :until (java.util.Date. (+ (System/currentTimeMillis) (* invitation-days 86400000)))})
 
 (defn open-room! [{:keys [organization open!]} id]
   (when-let [room (some #(when (= id (:id %)) %) (organization/rooms @organization))]
@@ -1034,8 +1054,7 @@
       (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
       (let [cmd (assoc args :op op)
             known? (organization/receipt? @organization (access/id (:command args)))
-            token (when (and (#{:add-person :invite} op) (not known?)) (secret))
-            until (java.util.Date. (+ (System/currentTimeMillis) (* invitation-days 86400000)))]
+            token (when (and (#{:add-person :invite} op) (not known?)) (secret))]
         ;; A fork keeps its interpreter and mounts. Finish or refresh it before
         ;; changing which Memories the room reaches.
         (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?))
@@ -1043,7 +1062,7 @@
             (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
         (let [id (organization/change! organization (access/id actor)
                    (cond-> (directory/request cmd)
-                     token (assoc :invite {:secret-hash (digest token) :until until})))]
+                     token (assoc :invite (invitation token))))]
           (try
             (case op
               :create-room (open-room! host id)

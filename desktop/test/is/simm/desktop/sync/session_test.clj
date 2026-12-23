@@ -52,7 +52,10 @@
     (is (= {(layout/route room) {:room "studio" :thread "first"}} (:windows (session/interests state))))
     (is (nil? (get-in (session/change-layout state layout/step [:close room]) [:enquiries :windows room])))
     (is (not= (layout/route room) (layout/route copy)))
-    (is (= {:op :recover :room "team" :command "same"} (session/interrupted cmd)))
+    (is (= {:op :recover :command "same"} (session/interrupted cmd)))
+    (is (= {:op :recover :command "same"} (session/interrupted {:op :create-room :command "same" :title "A"})))
+    (is (= {:op :receipt :command "same"} (session/interrupted {:op :add-member :command "same" :room "team" :person "p"})))
+    (is (= {:op :receipt :room "team" :command "same"} (session/interrupted {:op :set-call-default :command "same" :room "team"})))
     (is (= {:op :file-receipt :memory "m" :generation 2 :command "same"}
            (session/interrupted (assoc cmd :op :save-file :memory "m" :generation 2))))))
 
@@ -223,19 +226,21 @@
   (let [directory [{:id "studio" :memories [{:id "studio" :native? true :generation 1}]}]
         state {:status :online
                :enquiries {:directory directory :loaded {"studio" {:chat ["room"]}}
-                           :settings {:personal {:name "Actor"} :memberships [{:subject "peer"}]
+                           :settings {:personal {:id "me" :name "Actor"} :people [{:id "peer"}]
+                                      :organization {:people [{:id "peer" :email "peer@example.invalid"}]}
                                       :system {:template {:commit "pin"}}}}}
         open #(assoc state :layout (layout/step (layout/initial) [:open %]))
         data #(-> (session/render-items [] (open %)) first :data)
         memory (layout/settings-tab (layout/pane :memory "studio"))]
     (is (= {} (:browsers (session/interests (open memory)))))
     (is (= directory (:directory (data memory))))
-    (is (not-any? (data memory) [:workspace :files :memberships :system]))
-    (is (not-any? (data :settings) [:directory :system :memberships]))
+    (is (not-any? (data memory) [:workspace :files :people :system]))
+    (is (not-any? (data :settings) [:directory :system :people]))
     (is (= "Actor" (get-in (data :settings) [:personal :name])))
-    (is (= [{:subject "peer"}] (:memberships (data :organization))))
+    (is (= [{:id "peer" :email "peer@example.invalid"}] (:people (data :organization))))
+    (is (= [{:id "peer"}] (:people (data (layout/settings-tab (layout/pane :room "studio"))))))
     (is (nil? (:system (data :organization))))
-    (is (nil? (:memberships (data :system))))))
+    (is (nil? (:people (data :system))))))
 
 (deftest history-is-visible-and-path-scoped
   (let [desk {:id "team" :memories [{:id "notes" :generation 3}]}
@@ -357,3 +362,14 @@
     (is (nil? (get-in (finish {:receipt {:revision "saved"}}) [:editors pane])))
     (is (= picker (get-in (finish {:error :conflict}) [:editors pane])))
     (is (= :file-exists (:issue (finish {:error :conflict}))))))
+
+(deftest offered-commands-follow-the-room
+  (let [q {:actions ["simmis_post"] :manage-actions ["simmis_save-file" "simmis_set-agent"]
+           :directory [{:id "mine" :manage-room? true}
+                       {:id "theirs" :memories [{:id "shared" :generation 1 :permission "write"}
+                                                {:id "read" :generation 1 :permission "read"}]}]}
+        offered #(set (session/actions q %))]
+    (is (= #{"simmis_post" "simmis_save-file" "simmis_set-agent"} (offered (layout/pane :room "mine"))))
+    (is (= #{"simmis_post"} (offered (layout/pane :room "theirs"))))
+    (is (= #{"simmis_post"} (offered [:memory "theirs" 0 "read" 1])))
+    (is (= #{"simmis_post" "simmis_save-file"} (offered [:memory "theirs" 0 "shared" 1])))))

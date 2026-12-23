@@ -38,7 +38,7 @@ Unknown models are refused. Registration alone does not verify credentials.
 ## Enable a provider
 
 The optional external route is enabled at server launch with
-`SIMMIS_STUDIO_LUNA=1 ./scripts/desktop.sh --built`. Use an authorized
+`SIMMIS_LUNA=1 ./scripts/desktop.sh --built`. Use an authorized
 Dvergr native Codex subscription on the server and fictional data only.
 Prefer signed-in sessions. Enabling development auto-login alongside Luna
 lets any local client use the reviewer’s grant. Direct mentions use the saved selection.

@@ -393,25 +393,34 @@
           (d/transact conn [[:db.fn/call (fn [db] (if (receipt db actor request) [] (command db actor request)))]])
           (receipt @conn actor request))))
 
+(defn people?
+  "Whether this organization has been set up."
+  [db]
+  (some? (d/q '[:find ?p . :where [?p :party/type :human]] db)))
+
 (defn bootstrap!
   "Create the first admin. Refused as soon as any person exists."
   [conn request]
   (d/transact conn
     [[:db.fn/call (fn [db]
-                    (check (nil? (d/q '[:find ?p . :where [?p :party/type :human]] db)) :initialized)
+                    (check (not (people? db)) :initialized)
                     (cons {:simmis.organization/key :self :simmis.organization/id (random-uuid)
                            :simmis.organization/version 1}
                           (:tx (new-person db (assoc request :role :admin)))))]])
   (:id request))
 
+(defn invited?
+  "The person this unused, unexpired invitation is for, or nil."
+  [db secret-hash]
+  (when-let [p (when (string? secret-hash) (d/entity db [:simmis.party/invite secret-hash]))]
+    (when (and (active? db (:party/id p))
+               (.after ^java.util.Date (:simmis.party/invite-until p) (java.util.Date.)))
+      p)))
+
 (defn join!
   "Set the first password of the person holding this invitation, once."
   [conn secret-hash password-hash]
-  (let [invited (fn [db]
-                  (let [p (when (string? secret-hash) (d/entity db [:simmis.party/invite secret-hash]))]
-                    (check (and p (active? db (:party/id p))
-                                (.after ^java.util.Date (:simmis.party/invite-until p) (java.util.Date.))) :denied)
-                    p))
+  (let [invited (fn [db] (let [p (invited? db secret-hash)] (check p :denied) p))
         id (:party/id (invited @conn))]
     (d/transact conn
       [[:db.fn/call (fn [db]
@@ -428,6 +437,17 @@
   (when-let [p (when (string? address) (d/entity db [:party/email (str/lower-case (str/trim address))]))]
     (when (active? db (:party/id p))
       {:id (:party/id p) :name (:party/display-name p) :password-hash (:party/password-hash p)})))
+
+(defn password-hash [db id] (:party/password-hash (person db id)))
+
+(defn set-password!
+  "Replace a password. `prior` is the hash the person just proved to know."
+  [conn id prior password-hash]
+  (d/transact conn [[:db.fn/call (fn [db]
+                                   (check (and (active? db id) (some? prior)
+                                               (= prior (:party/password-hash (person db id)))) :denied)
+                                   [{:party/id id :party/password-hash password-hash}])]])
+  id)
 
 (defn epoch [db id] (:simmis.party/epoch (person db id) 0))
 

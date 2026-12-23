@@ -1,6 +1,6 @@
 (ns is.simm.desktop.workspace.layout-test
   (:require [clojure.edn :as edn]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.workspace.layout :as layout]))
 
 (defn run [& events] (reduce layout/step (layout/initial) events))
@@ -126,9 +126,9 @@
 
 (deftest settings-follow-the-room
   (let [settings (layout/address room {:settings true})
-        opened (layout/from-url (layout/initial) "room!settings")]
+        opened (layout/from-url (layout/initial) "room.team!settings")]
     (is (= settings (layout/focused opened)))
-    (is (= "room!settings" (layout/route settings)))
+    (is (= "room.team!settings" (layout/route settings)))
     (is (= ["team"] (:rooms (layout/interests opened))))
     (is (= opened (layout/reconcile opened directory)))
     (is (not (some #{settings} (layout/tabs (layout/reconcile opened [])))))))
@@ -137,7 +137,7 @@
   (let [shared (layout/settings-tab (layout/attachment "studio" {:id "team" :generation 8}))
         opened (layout/from-url (layout/initial) "memory.studio.team.8!settings")
         all (reduce layout/step opened [[:pin shared] [:open :organization] [:open :system] [:open :settings]])
-        permissions {:memberships [] :system {:grant-policy {}}}]
+        permissions {:organization {:people []} :system {:template {}}}]
     (is (= shared (layout/focused opened)))
     (is (= "memory.studio.team.8!settings" (layout/route shared)))
     (is (= {:rooms []} (layout/interests opened)))
@@ -146,8 +146,10 @@
     (let [revoked (layout/reconcile all (assoc-in directory [1 :memories 1 :generation] 9))]
       (is (empty? (:pins revoked)))
       (is (= #{:inbox :settings} (set (layout/tabs revoked)))))
-    (is (= [:inbox] (vec (layout/tabs (layout/reconcile (run [:open (layout/settings-tab room)])
-                                                         (assoc-in directory [0 :manage-room?] false))))))))
+    (testing "Members see who is in a room, whoever owns it"
+      (is (some #{(layout/settings-tab room)}
+                (layout/tabs (layout/reconcile (run [:open (layout/settings-tab room)])
+                                               (assoc-in directory [0 :manage-room?] false))))))))
 
 (deftest historical-tree-has-a-distinct-address
   (let [ref {:revision (str (random-uuid))}

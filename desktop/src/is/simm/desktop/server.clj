@@ -1,25 +1,24 @@
 (ns is.simm.desktop.server
-  "Loopback host for one fictional team. Credentials, grants and
-   application effects belong to the host. The browser submits commands."
+  "HTTP host of one organization. It listens on loopback only; put a TLS proxy
+   in front to serve it elsewhere. Identity comes from the session, never from a
+   request, and every answer is cut and checked under the host's fence."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [dvergr.model.providers :as providers]
             [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
-            [is.simm.desktop.bootstrap :as bootstrap]
+            [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.sync.directory-replica :as replica]
-            [is.simm.desktop.ledger :as ledger]
-            [is.simm.desktop.rooms :as rooms]
-            [is.simm.desktop.files :as files]
+            [is.simm.desktop.instance :as instance]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.agents :as agents]
-            [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.organization :as organization]
             [is.simm.desktop.sync.excerpt :as excerpt]
             [jsonista.core :as json])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
@@ -79,28 +78,47 @@
                (edn/read-string (String. body StandardCharsets/UTF_8)))
            (catch Exception _ nil)))))
 
-(defn- generation [{:keys [state]} actor]
-  (access/epoch @state actor))
+(defn- epoch [{:keys [organization]} actor]
+  (organization/epoch @organization (parse-uuid actor)))
 
 (defn- active [{:keys [sessions] :as host} token]
-  (let [{:keys [actor until epoch] :as session} (get @sessions token)]
+  (let [{:keys [actor until] :as session} (get @sessions token)]
     (when (and session (< (System/currentTimeMillis) until)
-               (= epoch (generation host actor)) (ops/can? host actor :signed-in))
+               (= (:epoch session) (epoch host actor)) (ops/can? host actor :signed-in))
       session)))
 
-(defn- login! [{:keys [accounts sessions dev-reviewer] :as host} data]
-  (when-let [{:keys [actor name]}
-             (if (and dev-reviewer (= data {:dev-reviewer dev-reviewer}))
-               (first accounts)
-               (some #(when (= data (select-keys % [:email :password])) %) accounts))]
-    (when (ops/can? host actor :signed-in)
-      (let [id (str (random-uuid))
-            now (System/currentTimeMillis)]
-        (swap! sessions (fn [m] (assoc (into {} (filter #(> (:until (val %)) now) m))
-                                       (str "Bearer " id)
-                                       {:actor actor :until (+ now 28800000) :epoch (generation host actor)
-                                        :mcp (mcp/session host actor)})))
-        {:token id :actor actor :name name}))))
+(defn- stream-of [{:keys [streams]} actor]
+  (get (swap! streams update actor #(or % (channel/stream))) actor))
+
+(def ^:private session-ms 28800000)
+
+(defn- open-session!
+  "Call under the fence with someone whose password was just checked."
+  [{:keys [sessions] :as host} {:keys [id name]}]
+  (let [actor (str id) token (str (random-uuid)) now (System/currentTimeMillis)]
+    (if (ops/can? host actor :signed-in)
+      (do (swap! sessions (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
+                                         (str "Bearer " token)
+                                         {:actor actor :until (+ now session-ms) :epoch (epoch host actor)
+                                          :mcp (mcp/session host actor)})))
+          {:token token :actor actor :name name})
+      {:error :login})))
+
+(defn- login! [{:keys [organization limiter dev-login fence] :as host} uri data]
+  ;; Hash before taking the fence.
+  (let [person (cond (= uri "/join") (accounts/join! organization data)
+                     (and dev-login (= data {:dev-login (:token dev-login)}))
+                     (organization/account @organization (:email dev-login))
+                     :else (accounts/sign-in organization limiter data))]
+    (if (:id person) (locking fence (open-session! host person)) person)))
+
+(defn- change-password! [{:keys [organization sessions fence]} token actor data]
+  (let [reply (accounts/change-password! organization (parse-uuid actor) data)]
+    ;; Whoever else is signed in with the old password is signed out.
+    (when (:changed reply)
+      (locking fence
+        (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %))))
+    reply))
 
 (defn- snapshot [host actor data cursor]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
@@ -137,8 +155,8 @@
                           [room (ops/invoke! host actor :workspace {:room room})]))]
     (cond-> (merge roster
                    (hash-map :documents documents :browsers browsers :pages pages
-                   :cursor cursor :loaded loaded :membership-revision (access/revision @(:state host) actor)
-                   :actions (mapv :name (ops/available-tools host actor))))
+                   :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
+                   (ops/actions host actor))
       (map? (:accounting data))
       (assoc :accounting {:request (:accounting data) :data (ops/invoke! host actor :book-report (:accounting data))})
       (map? (:briefing data))
@@ -150,18 +168,18 @@
       (assoc :activity (let [{:keys [op] :as request} (:activity data)]
                          {:request request :data (ops/invoke! host actor op (dissoc request :op))})))))
 
-(defn- api! [{:keys [state sessions streams] :as host} ^HttpExchange exchange uri]
+(defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
-        stream (get streams (:actor (get @sessions token)))
+        signed-in (:actor (get @sessions token))
         data (payload exchange)
         version #(vector (ops/directory-version host)
-                         (access/revision @state (:actor (get @sessions token))))
+                         (some->> signed-in parse-uuid (organization/access-revision @organization)))
         cut (volatile! nil)
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
                   (let [[mime body] (encode exchange result)]
-                    (case (locking state
+                    (case (locking fence
                             (cond (not (active host token)) :expired
                                   (and @cut (not= @cut (version))) :changed
                                   :else :ok))
@@ -174,31 +192,33 @@
                       :expired (reply! exchange 401 {:error :signed-out}))))]
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
-      (= uri "/login")
-      (if-let [result (locking state (login! host data))]
-        (reply! exchange 200 result)
-        (reply! exchange 401 {:error :login}))
+      (#{"/login" "/join"} uri)
+      (let [{:keys [error] :as result} (login! host uri data)]
+        (reply! exchange (case error nil 200 :limit 429 :password 400 401) result))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
       (= uri "/logout")
-      (do (locking state (swap! sessions dissoc token))
-          (channel/invalidate! stream)
+      (do (locking fence (swap! sessions dissoc token))
+          (channel/invalidate! (stream-of host signed-in))
           (reply! exchange 200 {}))
+      (= uri "/password")
+      (let [{:keys [error] :as result} (change-password! host token signed-in data)]
+        (reply! exchange (if error 400 200) result))
       (= uri "/observe")
       ;; Wait outside admission. Only observe after reacquiring current rights.
-      (let [cursor (:cursor (channel/observe! stream (:cursor data) 20000 (constantly {})))]
+      (let [cursor (:cursor (channel/observe! (stream-of host signed-in) (:cursor data) 20000 (constantly {})))]
         (respond
-          (locking state
+          (locking fence
             (when-let [{:keys [actor]} (active host token)]
               (vreset! cut (version))
               (snapshot host actor data cursor)))))
       :else
       (respond
-        (locking state
+        (locking fence
           (when-let [{:keys [actor mcp]} (active host token)]
             (let [result (case uri
                            "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
                                                          (:rooms (ops/invoke! host actor :rooms {}))
-                                                         (:meeting host) (get (:people host) actor) data)
+                                                         (:meeting host) (get (access/people host) actor) data)
                            "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                            "/directory" (replica/read! host actor data)
                            "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
@@ -227,25 +247,29 @@
   (let [uri (.getPath (.getRequestURI exchange))
         method (.getRequestMethod exchange)
         headers (.getRequestHeaders exchange)
-        authority (str "127.0.0.1:" (.getPort (.getLocalAddress exchange)))]
+        local (str "127.0.0.1:" (.getPort (.getLocalAddress exchange)))
+        ;; Any other name is refused, so a hostile page cannot reach this
+        ;; server by rebinding its own.
+        origin (get {local (str "http://" local) (:authority host) (:origin host)}
+                    (.getFirst headers "Host"))]
     (try
       (cond
-        (not= authority (.getFirst headers "Host")) (reply! exchange 403 {})
+        (nil? origin) (reply! exchange 403 {})
         (= method "GET")
         (if-let [[mime path] (asset uri)]
           (let [file (io/file path)]
             (if (.isFile file)
-              (if (and (= uri "/") (:dev-reviewer host))
+              (if (and (= uri "/") (:dev-login host))
                 (respond! exchange 200 mime
                           (.getBytes (str/replace-first (slurp file :encoding "UTF-8") "<head>"
-                                                        (str "<head><meta name=\"dev-reviewer\" content=\""
-                                                             (:dev-reviewer host) "\">"))
+                                                        (str "<head><meta name=\"dev-login\" content=\""
+                                                             (:token (:dev-login host)) "\">"))
                                      StandardCharsets/UTF_8))
                 (respond! exchange 200 mime (Files/readAllBytes (.toPath file))))
               (reply! exchange 404 {})))
           (reply! exchange 404 {}))
         (and (= method "POST") (= uri "/narration") (:narrate host)
-             (= (str "http://" authority) (.getFirst headers "Origin"))
+             (= origin (.getFirst headers "Origin"))
              (= "audio/webm" (.getFirst headers "Content-Type")))
         (let [token (.getFirst headers "Authorization")]
           (if-not (active host token)
@@ -253,7 +277,7 @@
             (let [result ((:narrate host) (.getRequestBody exchange))]
               (if (active host token) (reply! exchange 200 result) (reply! exchange 401 {})))))
         (and (= method "POST")
-             (= (str "http://" authority) (.getFirst headers "Origin"))
+             (= origin (.getFirst headers "Origin"))
              (if (json? exchange) (contains? #{"/login" "/logout" "/mcp"} uri)
                (and (not= uri "/mcp") (= "application/edn" (.getFirst headers "Content-Type")))))
         (api! host exchange uri)
@@ -277,123 +301,89 @@
         (ready! (.getPort (.getAddress server)))
         (finally
           (reset! (:sessions host) {})
-          (run! channel/invalidate! (vals (:streams host)))
+          (run! channel/invalidate! (vals @(:streams host)))
           (.stop server 0)
           (.shutdownNow executor))))))
 
-(defn- with-team [path accounts streams serve]
-  (let [owner (:actor (first accounts))
-        people (into {} (map (juxt :actor :name) accounts))
-        luna? (= "1" (System/getenv "SIMMIS_STUDIO_LUNA"))
-        model-ids (turn/configured-models)
-        preferences (some-> (System/getenv "SIMMIS_AGENT_MODELS") edn/read-string)
-        _ (when-not (or (nil? preferences)
-                        (and (map? preferences)
-                             (every? (set agents/personas) (keys preferences))
-                             (every? string? (vals preferences))))
-            (throw (ex-info "Expected persona to model map" {})))
-        grants (some-> (System/getenv "SIMMIS_ROOM_GRANTS") edn/read-string)
-        ;; Bind on the opening thread, including registry virtual threads.
-        ;; Only the two demo rooms receive an implicit initial allowance.
-        runtime (atom nil)
-        drive! (fn [desk id clock] (when-let [root @runtime] (ops/drive-wiki! root desk id clock)))
-        with-desk (fn [key control run owner people dispatch! notify! ready! & [policy]]
-                    (binding [turn/*preferences* preferences
-                              allowance/*grants* (when key
-                                                   (get grants key (when-not (#{:studio :personal} key) [])))
-                              turn/*extra-models* (if key model-ids [])
-                              turn/*personal?* (= :personal key)
-                              turn/*live?* (and key luna?)]
-                      (ops/with-workspace control run owner people dispatch! notify! ready!
-                                          (assoc policy :drive-wiki! drive!))))
-        personal (into {} (map (fn [actor] [actor (agents/personal actor)])) (keys people))
-        notify! #(run! channel/invalidate! (vals streams))
-        private! #(channel/invalidate! (get streams owner))]
-    ;; Dvergr treats a manually populated registry as complete. Discover
-    ;; native providers before the first desk registers its rehearsal model.
-    (when (or luna? (seq model-ids))
-      (providers/ensure-initialized!))
-    (ledger/with-profile path
-      (fn [control run]
-            (with-desk :team control nil owner people nil notify!
-              (fn [team]
-                (ledger/with-studio path
-                  (fn [studio]
-                    (let [private-desk (fn [control ready!]
-                                         (let [key (if (= (:id control) :desktop-studio) :studio
-                                                     (subs (name (:id control)) (count "private-")))]
-                                           (with-desk key control nil owner (select-keys people [owner])
-                                                      nil private! ready!)))]
-                      (private-desk studio
-                        (fn [desk]
-                          (when (zero? (:agent-version @(:state desk)))
-                            (when-not (:receipt (ops/invoke! desk owner :add-agent agents/studio-agent))
-                              (throw (ex-info "Studio assistant initialization failed" {}))))
-                          (files/with-stores path
-                            (fn [file-conn]
-                              (let [notes (into {} (map (fn [[actor id]] [id (agents/notes actor)])) personal)
-                                    initialize (fn [id room]
-                                                 (let [s @(:state desk)
-                                                       native (or (notes id) (get-in s [:catalog :rooms id :native]))
-                                                       pin (get-in s [:receipts id :starter])]
-                                                   (rooms/sourced file-conn id native pin room)))]
-                                (rooms/with-registry path private-desk initialize
-                                  (fn [registry]
-                                    (doseq [[actor id] personal]
-                                      ((:install-for! registry) id "My assistants"
-                                       (fn [control ready!]
-                                         (with-desk (when (= actor owner) :personal)
-                                           control nil actor (select-keys people [actor]) nil
-                                           #(channel/invalidate! (get streams actor))
-                                           (fn [personal-desk]
-                                             (when (zero? (:agent-version @(:state personal-desk)))
-                                               (when-not (:receipt (ops/invoke! personal-desk actor :add-agent (agents/default-agent actor)))
-                                                 (throw (ex-info "Personal assistant initialization failed" {}))))
-                                             (ready! personal-desk))
-                                           {:limited? (not= actor owner)}))))
-                                    (let [catalog (:catalog @(:state desk))]
-                                      (doseq [id (:created catalog)]
-                                        ((:install! registry) id (get-in catalog [:rooms id :title]))))
-                                    (let [host (merge (initialize "team" team) registry
-                                                      {:personal personal :studio (initialize "studio" desk)
-                                                       :operator owner :template (bootstrap/prepare!)
-                                                       :file-conn file-conn})]
-                                      (ops/with-memory-tools host
-                                        (fn []
-                                          (reset! runtime host)
-                                          (try (serve host) (finally (reset! runtime nil))))))))))))))))))))))
+(defn- setting
+  "An EDN environment variable, checked."
+  [name valid? expected]
+  (when-let [value (some-> (System/getenv name) edn/read-string)]
+    (when-not (valid? value) (throw (ex-info (str name " must be " expected) {})))
+    value))
+
+(defn- options
+  "What this instance may spend and with which models. Rooms start without
+   money unless a budget is configured."
+  []
+  {:luna? (= "1" (System/getenv "SIMMIS_LUNA"))
+   :models (turn/configured-models)
+   :preferences (setting "SIMMIS_AGENT_MODELS"
+                         #(and (map? %) (every? (set agents/personas) (keys %)) (every? string? (vals %)))
+                         "a map from persona to model")
+   :budgets (setting "SIMMIS_ROOM_BUDGETS"
+                     #(and (map? %) (every? #{:home :project} (keys %)) (every? nat-int? (vals %)))
+                     "a map like {:home 1000000 :project 5000000}, in microdollars")
+   :grants (setting "SIMMIS_ROOM_GRANTS" #(and (map? %) (every? string? (keys %)))
+                    "a map from room id to grants")})
+
+(defn- address
+  "The public address, when a proxy serves this instance under another name."
+  []
+  (when-let [url (System/getenv "SIMMIS_URL")]
+    (let [uri (java.net.URI. url)]
+      (when-not (and (= "https" (.getScheme uri)) (.getHost uri) (#{"" "/"} (.getPath uri))
+                     (nil? (.getQuery uri)) (nil? (.getUserInfo uri)))
+        (throw (ex-info "SIMMIS_URL must be an https address without a path" {})))
+      {:authority (.getAuthority uri) :origin (str "https://" (.getAuthority uri))})))
+
+(defn- dev-login [{:keys [email]}]
+  (when (= "1" (System/getenv "SIMMIS_DEV_AUTOLOGIN"))
+    (when-not (and email (str/ends-with? email ".invalid"))
+      (throw (ex-info "Auto-login requires a fictional local account" {})))
+    (println "Development auto-login enabled. Anyone on this computer can use the local admin account.")
+    {:email email :token (str (random-uuid))}))
 
 (defn -main [path port]
-  (let [account (edn/read-string (slurp (io/file path "account.edn")))
-        dev-reviewer (when (= "reviewer" (System/getenv "SIMMIS_DEV_AUTOLOGIN"))
-                       (when-not (and (= "intake@example.invalid" (:email account))
-                                      (= (:actor account) (str (parse-uuid (:actor account)))))
-                         (throw (ex-info "Auto-login requires the fictional reviewer profile" {})))
-                       (println "Development auto-login enabled. Local clients have reviewer access.")
-                       (:actor account))
-        issue (meeting/issuer #(System/getenv %) (:actor account))
-        accounts [account (edn/read-string (slurp (io/file path "colleague.edn")))]
-        streams (into {} (map (fn [{:keys [actor]}] [actor (channel/stream)]) accounts))
+  (let [file (io/file path "account.edn")
+        account (when (.isFile file) (edn/read-string (slurp file)))
+        organization (organization/open!)
+        invitation (accounts/ensure-admin! organization account)
+        id (str (organization/id @organization))
+        issue (meeting/issuer #(System/getenv %) id)
+        {:keys [luna? models] :as options} (options)
+        address (address)
+        streams (atom {})
         stop (promise)
         closed (promise)]
     (.addShutdownHook (Runtime/getRuntime)
                       (Thread. ^Runnable (fn [] (deliver stop true) @closed)))
+    ;; Dvergr treats a manually populated registry as complete. Discover native
+    ;; providers before the first room registers its rehearsal model.
+    (when (or luna? (seq models)) (providers/ensure-initialized!))
     (try
-      (with-team path accounts streams
-        (fn [workspace]
+      (instance/with-instance path
+        (assoc options :organization organization
+               :wake! (fn [actor] (some-> (get @streams actor) channel/invalidate!)))
+        (fn [instance]
           (let [inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
                 leases (atom {})
                 sessions (atom {})
-                signal! (partial ops/call-presence! workspace)
-                expire! (when issue #(locking (:state workspace)
+                signal! (partial ops/call-presence! instance)
+                expire! (when issue #(locking (:fence instance)
                                        (attendance/expire! leases signal! (fn [token] (get @sessions token)))))
-                receive! (partial ops/receive-meeting! workspace (partial meeting/conference-id (:actor account)))]
+                receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
             (with-open [watcher (meeting/watch! inbox receive! expire!)]
-              (serve! (assoc workspace :meeting issue :narrate (local-narrator) :captions? (some? inbox)
-                             :accounts accounts :dev-reviewer dev-reviewer :leases leases :signal! signal! :sessions sessions :streams streams)
+              (serve! (merge instance address
+                             {:meeting issue :narrate (local-narrator) :captions? (some? inbox)
+                              :limiter (accounts/limiter) :dev-login (dev-login account)
+                              :leases leases :signal! signal! :sessions sessions :streams streams})
                       (parse-long port)
                       (fn [bound]
-                        (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))
+                        (let [local (str "http://127.0.0.1:" bound)]
+                          (when invitation
+                            (println (str "Set the admin's password at " (or (:origin address) local) "/#join=" invitation)))
+                          (println (str "Simmis desktop ready at " local "/")))
                         (flush)
                         @stop))))))
       (println "Simmis desktop closed")
