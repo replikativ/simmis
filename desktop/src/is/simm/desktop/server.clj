@@ -15,6 +15,7 @@
             [is.simm.desktop.rooms :as rooms]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
+            [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.model-turn :as turn]
@@ -97,6 +98,9 @@
 
 (defn- snapshot [host actor data cursor]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
+        roster (if (:meeting host)
+                 (update roster :directory #(mapv (fn [entry] (assoc entry :meeting? true)) %))
+                 roster)
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
                                  {:keys [id generation native?]} memories
@@ -192,6 +196,8 @@
         (locking state
           (when-let [{:keys [actor mcp]} (active host token)]
             (let [result (case uri
+                           "/meeting" (meeting/join (:meeting host) (:rooms (ops/invoke! host actor :rooms {}))
+                                                    actor (get (:people host) actor) data)
                            "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                            "/directory" (replica/read! host actor data)
                            "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
@@ -353,6 +359,7 @@
                          (throw (ex-info "Auto-login requires the fictional reviewer profile" {})))
                        (println "Development auto-login enabled. Local clients have reviewer access.")
                        (:actor account))
+        issue (meeting/issuer #(System/getenv %) (:actor account))
         accounts [account (edn/read-string (slurp (io/file path "colleague.edn")))]
         streams (into {} (map (fn [{:keys [actor]}] [actor (channel/stream)]) accounts))
         stop (promise)
@@ -362,7 +369,7 @@
     (try
       (with-team path accounts streams
         (fn [workspace]
-          (serve! (assoc workspace :accounts accounts :dev-reviewer dev-reviewer :sessions (atom {}) :streams streams)
+          (serve! (assoc workspace :meeting issue :accounts accounts :dev-reviewer dev-reviewer :sessions (atom {}) :streams streams)
                   (parse-long port)
                   (fn [bound]
                     (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))

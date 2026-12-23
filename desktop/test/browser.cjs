@@ -192,6 +192,52 @@ async function composerTest(page) {
   console.log('Completion, reply, immediate send, delayed acknowledgement and room switching passed');
 }
 
+async function roomCall(page) {
+  // Exercise the host and Spindel lifecycle offline. No media permissions.
+  const crypto = require('node:crypto');
+  const peer = fs.readFileSync(home + '/simmis/team-desktop/colleague.edn','utf8');
+  const session = await page.request.post(origin+'/login', {
+    headers:{Origin:origin}, data:{email:'colleague@example.invalid',password:peer.match(/:password "([^"]+)"/)[1]}
+  });
+  const headers = {Origin:origin,Authorization:'Bearer '+(await session.json()).token,'Content-Type':'application/edn'};
+  const denied = await page.request.post(origin+'/meeting',{headers,data:'{:room "studio"}'});
+  assert.equal((await denied.text()).includes(':error :denied'),true);
+  await page.request.post(origin+'/logout',{headers,data:'{}'});
+  const invitations = [];
+  await page.route('https://meet.example.invalid/**', async route => {
+    const url = new URL(route.request().url());
+    const [header, payload, signature] = url.searchParams.get('jwt').split('.');
+    const mac = crypto.createHmac('sha256', process.env.SIMMIS_JITSI_JWT_SECRET);
+    const claims = JSON.parse(Buffer.from(payload, 'base64url'));
+    invitations.push({valid:mac.update(header+'.'+payload).digest('base64url') === signature,
+                      claims, path:url.pathname});
+    await route.fulfill({contentType:'text/html',body:'<p>Conference</p>'});
+  });
+  const button = name => page.getByRole('button',{name,exact:true});
+  const frame = page.frameLocator('.room-call iframe');
+  await button('Join room call').click();
+  await frame.getByText('Conference').waitFor();
+  const first = invitations[0];
+  assert.ok(first.valid);
+  assert.equal(first.path,'/'+first.claims.room);
+  assert.equal(first.claims.context.user.id,config.match(/:actor "([^"]+)"/)[1]);
+  assert.equal(first.claims.exp-first.claims.nbf,310);
+  await button('Minimize call').click();
+  await page.getByRole('link',{name:'Team room',exact:true}).click();
+  await button('Restore call').click();
+  await frame.getByText('Conference').waitFor();
+  assert.equal(invitations.length,1);
+  await button('Leave call').click();
+  await page.locator('.room-call iframe').waitFor({state:'detached'});
+  await button('Join room call').click();
+  await frame.getByText('Conference').waitFor();
+  assert.notEqual(invitations[1].path,first.path);
+  await button('Minimize call').click();
+  await button('Sign out').click();
+  await page.locator('.room-call iframe').waitFor({state:'detached'});
+  console.log('Room-bound Jitsi invitations, minimize, tab switch and sign-out passed');
+}
+
 async function wikiActivity(page) {
   await page.getByRole('button',{name:'Participants',exact:true}).click();
   await page.locator('.context-jumps').getByRole('button',{name:'Activity'}).click();
@@ -1790,6 +1836,7 @@ async function team(context, page, button, restored) {
       await composerTest(page);
       await listeningTest(page);
       await wikiActivity(page);
+      await roomCall(page);
       assert.deepEqual(errors, []);
       return;
     }

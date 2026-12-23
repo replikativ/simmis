@@ -40,6 +40,35 @@ Removing direct access leaves other paths such as organization membership
 in place. Check the effective access after changing a grant. Revocation
 can't retract messages, exported files or data already sent to a provider.
 
+## Room calls
+
+If your operator has enabled Jitsi, choose the camera icon **Join room
+call** in the room header. Use the Jitsi preview to choose devices.
+**Minimize call** keeps audio and video connected while you work in
+other tabs. **Leave call** removes the embedded meeting. Switching to
+another call asks before leaving the current one.
+
+For a local rehearsal, configure a [Jitsi deployment](https://jitsi.github.io/handbook/docs/devops-guide/devops-guide-docker/)
+with JWT authentication, room verification and no guest or empty-token
+access. Before starting the desktop, set these server environment variables.
+
+| Variable | Value |
+|---|---|
+| `SIMMIS_JITSI_URL` | HTTPS origin of the trusted meeting server. HTTP is accepted only on localhost or 127.0.0.1. |
+| `SIMMIS_JITSI_APP_ID` | Issuer and audience matching Jitsi's app ID. Defaults to `simmis`. |
+| `SIMMIS_JITSI_JWT_SECRET` | Dedicated shared signing secret of at least 32 characters. Supply it through the host environment. |
+
+Leave the URL and secret unset to disable calls. Joining sends the
+account ID and display name to Jitsi. The invitation contains a bearer
+token in the frame URL. Keep query strings out of proxy and server logs.
+Each join requires current room access. The invitation expires after five
+minutes. Jitsi controls moderators and the lifetime of connected calls.
+The desktop removes the frame on sign-out or when it observes loss of
+room access. This cannot invalidate a token already issued or disconnect
+a participant on another client.
+
+Joining does not start a Simmis recording, transcription or agent Run.
+
 ## Calendar
 
 Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.
