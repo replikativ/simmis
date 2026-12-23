@@ -10,7 +10,7 @@
   (or (contains? #{:team :guide} to) (and (nil? to) (contains? (set recipients) :team))))
 
 (def post-clauses
-  "Inline for ordered timeline windows. Bind ?chat to the room entity."
+  "Datalog equivalent of post?. Bind ?chat to the room entity."
   '[[?m :message/chat ?chat]
     (or [?m :message/to :team]
         [?m :message/to :guide]
@@ -19,8 +19,8 @@
 
 (def rules
   "Datahike % input on an authorized room snapshot. Arguments are entity
-   IDs, so callers can join or pull any attributes. The timeline uses the
-   same clauses inline to preserve bounded, ordered window queries."
+   IDs, so callers can join or pull any attributes. The timeline uses post?
+   while walking the ordered room or thread index."
   (into [(into '[(post ?m) [?chat :room/slug _]] post-clauses)]
         '[[(reply ?child ?parent)
             (post ?child) (post ?parent)

@@ -4,6 +4,7 @@
             [is.simm.room-query :as room-query]
             [dvergr.discourse :as d]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.speaker :as speaker]))
 
 (defn- with-desk [open owner f]
@@ -279,3 +280,30 @@
             (is (= expected (set (dh/q '[:find [?text ...] :in $ %
                                           :where (post ?m) [?m :message/content ?text]]
                                         db room-query/rules))))))))))))
+
+(deftest paging-agrees-with-the-room-relation
+  ;; Many hidden envelopes between posts, two rooms and an absent cursor.
+  ;; Compare against the complete Datalog result, outside the timed UI path.
+  (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+    (dh/create-database config)
+    (let [conn (dh/connect config)]
+      (try
+        (dh/transact conn
+          (mapv (fn [[a t]] {:db/ident a :db/valueType t :db/cardinality :db.cardinality/one})
+                [[:message/chat :db.type/ref] [:message/id :db.type/uuid]
+                 [:message/to :db.type/keyword] [:message/recipients :db.type/keyword]]))
+        (dh/transact conn
+          (into [{:db/id -1 :message/id (random-uuid)} {:db/id -2 :message/id (random-uuid)}]
+                (for [i (range 1024)]
+                  {:message/chat (if (zero? (mod i 5)) -1 -2)
+                   :message/to (if (< 300 i 700) :_runs :team) :message/id (random-uuid)})))
+        (let [db @conn
+              room (apply min (map first (dh/q '[:find ?r :where [_ :message/chat ?r]] db)))
+              rows (sort-by first (dh/q (into '[:find ?m ?id :in $ ?chat :where] room-query/post-clauses) db room))
+              cursor (first (nth rows (quot (count rows) 2)))
+              page (partial #'conversation/page db room nil)]
+          (is (= (take 51 (reverse rows)) (page Long/MAX_VALUE :older 51)))
+          (is (= (take 51 (reverse (take-while #(< (first %) cursor) rows))) (page cursor :older 51)))
+          (is (= (take 51 (drop-while #(<= (first %) cursor) rows)) (page cursor :newer 51)))
+          (is (= rows (page 0 :newer 1025))))
+        (finally (dh/release conn) (dh/delete-database config))))))
