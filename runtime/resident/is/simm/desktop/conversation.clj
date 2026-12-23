@@ -292,23 +292,31 @@
        :limited? (> (count hits) index/page-size)}
       {:unavailable? true})))
 
-(defn- page [db chat thread cursor direction limit]
-  (let [forward? (= direction :newer)]
-    (dh/q {:query (cond-> (into '[:find ?m ?id :in $ ?chat ?bound :where] room-query/post-clauses)
-                    true (conj (if forward? '[(> ?m ?bound)] '[(< ?m ?bound)]))
-                    thread (conj ['?m :message/thread-root-id thread] [(list 'not= '?id thread)]))
-           :args [db chat cursor]
-           :order-by (if forward? '[?m :asc] '[?m :desc]) :limit limit})))
+(defn- posts
+  "Walk one AVET prefix in entity order. Seeks include their cursor.
+   Count only visible messages, even across a long run of internal envelopes."
+  [db chat thread cursor direction]
+  (when chat
+    (let [attr (if thread :message/thread-root-id :message/chat)
+          value (or thread chat)
+          ;; Zero is the workflow cursor for a previously empty room.
+          entries (cond
+                    (zero? cursor) (dh/seek-datoms db :avet attr value)
+                    (= direction :newer) (dh/seek-datoms db :avet attr value cursor)
+                    :else (dh/rseek-datoms db :avet attr value cursor))]
+      (->> entries
+           (take-while #(and (= attr (:a %)) (= value (:v %))))
+           (remove #(= cursor (:e %)))
+           (keep (fn [datom]
+                   (let [row (dh/entity db (:e datom))]
+                     (when (and (timeline-row? chat row) (not= thread (:message/id row)))
+                       row))))))))
 
-(defn- thread-tail
-  "Bounded AVET walk. Hidden envelopes never contribute a count or preview."
-  [db chat root n]
-  (->> (dh/rseek-datoms db :avet :message/thread-root-id root Long/MAX_VALUE)
-       (take-while #(and (= :message/thread-root-id (:a %)) (= root (:v %))))
-       (keep (fn [datom]
-               (let [row (dh/entity db (:e datom))]
-                 (when (and (not= root (:message/id row)) (timeline-row? chat row)) row))))
-       (take n)))
+(defn- page [db chat thread cursor direction limit]
+  (mapv (juxt :db/id :message/id) (take limit (posts db chat thread cursor direction))))
+
+(defn- thread-tail [db chat root n]
+  (take n (posts db chat root Long/MAX_VALUE :older)))
 
 (defn thread-posts
   "Pin a public root and recent replies before the request itself is posted."

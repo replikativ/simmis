@@ -53,7 +53,7 @@
                           turn/*live?* luna? turn/*extra-models* (vec models)
                           turn/*preferences* (or preferences {})]
                   (ops/with-workspace control
-                    {:organization organization :room room :drive-wiki! drive!
+                    {:organization organization :room room :drive-wiki! drive! :fence (:fence base)
                      :notify! #(run! (comp wake! :actor) (access/members {:organization organization :room-id id}))}
                     (fn [desk]
                       (let [desk (assoc desk :source (bootstrap/ensure! (file-conn memory) id nil))]

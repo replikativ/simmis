@@ -218,7 +218,13 @@ Stop the server and wait for `Simmis desktop closed`. Copy the entire
 permissions. Protect the backup like the live instance. It includes the
 initial admin account, private room content and Memory history.
 
-Restore the copy under a fresh state root at `simmis/desktop`. Set
+For recovery on a new host, prefer the same absolute state path. The
+full-text index stores its segments in Datahike, but its disposable cache
+can still be recreated at the old path. If you move the profile, keep that
+location private and writable and verify search in both chat and Memory.
+Run restore rehearsals in isolation from the original instance.
+
+Restore the copy under the chosen state root at `simmis/desktop`. Set
 `XDG_STATE_HOME` to that root before starting the same release. Supply
 external configuration separately, including the public URL, Git remote
 configuration and provider settings. For a rehearsal keep the copy isolated
