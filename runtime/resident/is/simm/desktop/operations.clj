@@ -60,7 +60,9 @@
       :refresh-workspace (assoc-in s [:roster (:agent row) :session] command)
       :set-room-model (cond-> (assoc (room-model s row) :model-version position)
                         (:program row) (automation/project (assoc row :action "wiki")))
-      (:add-agent :set-agent) (agents/change s row)
+      (:add-agent :set-agent) (if (:after-run row)
+                                 (assoc s :pending-route row)
+                                 (agents/change s row))
       (:create-room :create-memory :rename-memory :link-memory) (update s :catalog directory/change row)
       :install-checklist (assoc s :guide-version position
                                 :checklist {:command command :fields (str/split text #" ")})
@@ -128,7 +130,7 @@
         suggestion (when (= op :propose-file) ((:prepare-suggestion host) request))
         prior (get-in s [:receipts command])]
     (if prior
-      (do (require! (= request (dissoc prior :position :evidence :native :starter :program :identity :submission)) :conflict)
+      (do (require! (= request (dissoc prior :position :evidence :native :starter :program :identity :submission :after-run)) :conflict)
           (own/transact! (:conn host) (:ticket host) [])
           {:receipt prior})
       (do
@@ -157,11 +159,15 @@
           (let [models (:models host)]
             (require! (and models (or (= "off" (:route cmd)) (some #{(:route cmd)} (:routes models)))) :denied)
             (require! (= basis (:model-version s 0)) :stale)
-            (require! (nil? @(:active models)) :busy))
+            (when-not (= "off" (:route cmd))
+              (require! (turn/route-spec models (:route cmd)) :unavailable))
+            (when (:agent cmd) (require! (nil? @(:active models)) :busy)))
           :set-agent (when-let [route (:route cmd)]
                        (require! (and (= "contextual" (:policy cmd))
                                       (or (#{"off" "inherit"} route)
-                                          (some #{route} (get-in host [:models :routes])))) :denied))
+                                          (some #{route} (get-in host [:models :routes])))) :denied)
+                       (when-not (#{"off" "inherit"} route)
+                         (require! (turn/route-spec (:models host) route) :unavailable)))
           :link-memory
           (let [desk (:mount-destination host)]
             ;; A fork retains its original interpreter and mounts. Require the
@@ -199,7 +205,16 @@
                                                      (assoc request :basis (:monitor-basis request) :action "wiki"))))
                       request)
                     :set-monitor (assoc request :program (automation/configure host request))
-                    (:add-agent :set-agent) (agents/prepare s request)
+                    (:add-agent :set-agent)
+                    (let [prepared (agents/prepare s request)
+                          run (some-> host :models :active deref :run)]
+                      (if (and run (= op :set-agent) (= (:agent cmd) (get-in s [:turns run :agent])))
+                        (do (require! (and (:route cmd) (= "contextual" (:policy cmd))
+                                           (= "contextual" (get-in s [:roster (:agent cmd) :policy]))
+                                           (not-any? #(contains? cmd %) [:listen :compact :instructions :questions :proposals])
+                                           (nil? (:pending-route s))) :busy)
+                            (assoc prepared :after-run run))
+                        prepared))
                     :create-room (assoc request :native (str (random-uuid)) :starter (bootstrap/prepare!))
                     :wiki-note (assoc request :submission ((:submit-note host) request (automation/wiki-note host (assoc request :room (:wiki-room host)))))
                     :propose-file (assoc request :submission (suggestion))
@@ -651,9 +666,7 @@
               :study @campaign/study
               (:decide-workflow :refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-guide :install-checklist :experiment :propose :wiki-note :propose-file :resolve :membership :grant-policy :create-room :create-memory :rename-memory :link-memory)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
-                    (let [active (:run @(:active (:models host)))]
-                      (require! (not= (:agent cmd) (get-in @state [:turns active :agent])) :busy)
-                      (require! (nil? (:endpoint @(:notebook host))) :busy)))
+                    (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (let [result (record! host actor cmd)]
                     (when (or (= op :set-monitor) (and (= op :set-room-model) (:agent cmd)))

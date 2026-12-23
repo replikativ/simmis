@@ -583,13 +583,13 @@
          (open
           (fn [host call]
             (let [session (uuid)]
-              (is (:receipt (call :set-agent {:command session :basis 1 :agent agent :policy "contextual"
-                                              :instructions "Always give units." :route "luna"})))
               (with-model (fn [{:keys [system]}]
                             (reset! seen [(some? (resource/current-payer)) system])
                             {:content "3 miles" :usage {:input-tokens 0 :output-tokens 1500}})
-                (do (is (:receipt (call :ask-model (assoc req :direct session :route "luna"))))
-                     (join! host)))
+                (is (:receipt (call :set-agent {:command session :basis 1 :agent agent :policy "contextual"
+                                                :instructions "Always give units." :route "luna"})))
+                (is (:receipt (call :ask-model (assoc req :direct session :route "luna"))))
+                (join! host))
               (is (true? (first @seen)))
               (is (re-find #"Always give units" (or (second @seen) "")))
               (is (= :completed (-> host turn/view :runs first :status)))
@@ -2234,3 +2234,45 @@
               (is (= ["Use October" "Check draft" "Checked"] (mapv :text chat)))
               (is (every? #(= root (:thread %)) chat))
               (is (= 3 (get-in (call :workspace {}) [:chat 0 :discussion :replies])))))))))))
+
+(deftest switch-after-tool-continuation
+  (binding [turn/*extra-models* ["next" "unregistered"]]
+    (fixture
+     (fn [open {:keys [agent] :as req}]
+       (let [first-session (uuid)
+             config {:command first-session :agent agent :basis 1 :policy "contextual" :route "rehearsal"}
+             queued (atom nil)
+             seen (atom [])]
+         (open
+          (fn [host call]
+            (is (= :unavailable (:error (call :set-agent (assoc config :route "unregistered")))))
+            (is (:receipt (call :set-agent config)))
+            (let [entered (promise) resume (promise)]
+              (with-model (fn [{:keys [route step]}]
+                            (swap! seen conj route)
+                            (if (zero? step)
+                              (do (deliver entered true) (deref resume 10000 nil)
+                                  (tool-call "clojure_eval" {:code "(+ 3 4)"} 1))
+                              "seven"))
+                (let [id (get-in (call :ask-model (assoc req :direct first-session)) [:receipt :run])
+                      change (assoc config :route "next" :command (uuid)
+                                    :basis (:agent-version @(:state host)))]
+                  (reset! queued change)
+                  (try
+                    (is (= true (deref entered 8000 nil)))
+                    (is (= :busy (:error (call :set-agent (assoc change :instructions "mixed")))))
+                    (is (= id (get-in (call :set-agent change) [:receipt :after-run])))
+                    (is (= "next" (get-in (turn/view host) [:pending :route])))
+                    (is (= "scripted/rehearsal" (get-in (turn/view host) [:active :model-spec :model])))
+                    (finally (deliver resume true) (join! host)))
+                  (is (= ["rehearsal" "rehearsal"] @seen))
+                  (is (= :completed (:status (turn/receipt host id))))
+                  (is (nil? (:pending (turn/view host)))))))))
+         (open
+          (fn [host call]
+            (is (:receipt (call :set-agent @queued)))
+            (is (= "next" (get-in @(:state host) [:roster agent :route])))
+            (with-model (constantly "new")
+              (let [id (get-in (call :ask-model (assoc (dissoc req :route) :command (uuid))) [:receipt :run])]
+                (join! host)
+                (is (= "scripted/next" (get-in (turn/receipt host id) [:model-spec :model]))))))))))))
