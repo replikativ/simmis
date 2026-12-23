@@ -1,8 +1,9 @@
 (ns is.simm.desktop.draft
-  "Markdown proposals from an operator-delegated note or an assignment workspace.
+  "File proposals from an operator-delegated note or an assignment workspace.
    Archive the reviewed bytes with the execution. No live child is needed
    for review, retry or restart."
-  (:require [datahike.api :as d]
+  (:require [is.simm.desktop.office :as office]
+            [datahike.api :as d]
             [dvergr.discourse :as discourse]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
@@ -98,6 +99,11 @@
                     (or (managed/record-id path) (not (re-find #"^(Entities|Collections|Schema|Types)/" path)))) :invalid)
         text))))
 
+(defn- version [snapshot revision path]
+  (if (office/office? path)
+    (files/review-value snapshot path revision)
+    (note snapshot revision path)))
+
 (defn comparison
   "Only paths from the authorized cut. Identical text need not cross the
    wire again. A missing or oversized note cannot prevent archived review."
@@ -106,12 +112,12 @@
     {:revision revision
      :files (into {} (for [{:keys [path before after]} notes]
                        [path (try
-                               (let [text (note snapshot revision path)]
+                               (let [text (version snapshot revision path)]
                                  (cond
                                    (nil? text) {:state :absent}
                                    (= text after) {:state :submitted}
                                    (= text before) {:state :base}
-                                   :else {:state :changed :text text}))
+                                   :else (cond-> {:state :changed} (string? text) (assoc :text text))))
                                (catch clojure.lang.ExceptionInfo _ {:state :unavailable}))]))}))
 
 (defn- record-facts [snapshot basis notes]
@@ -124,22 +130,30 @@
 (defn archive
   "Archive a complete change per Memory. Revalidate typed pages against
    the destination schema at adoption."
-  [run workspace authority [{:keys [memory parent before after basis revision unadopted behind? wiki?]} & more]]
+  [run workspace authority [{:keys [memory parent before after basis revision unadopted behind? wiki? lookup]} & more]]
   (when memory
     (check (and (not more) (<= (count unadopted) 8)) :limit)
     (let [access (some #(when (= memory (:id %)) %) (:memories authority))
           _ (check (contains? (:rights access) :propose) :denied)
+          capture (fn [snapshot rev path]
+                    (if (office/office? path)
+                      (do (check (not wiki?) :invalid)
+                          (files/binary-path! path)
+                          (when-not (= "empty" rev)
+                            (office/retain! (files/archive-store lookup) path (repo/read-at snapshot (parse-uuid rev) path))))
+                      (note snapshot rev path)))
           notes (mapv (fn [path]
-                        (let [prior (note before basis path)
-                              text (note after revision path)]
+                        (let [prior (capture before basis path)
+                              text (capture after revision path)]
                           (check (or prior text) :invalid)
                           {:path path :before prior :after text})) unadopted)
-          _ (check (<= (reduce + (map #(+ (count (:before %)) (count (:after %))) notes)) 65536) :limit)
+          text-notes (remove (comp office/office? :path) notes)
+          _ (check (<= (reduce + (map #(+ (count (:before %)) (count (:after %))) text-notes)) 65536) :limit)
           ;; Tools commit ordinary files. Compute the graph the reviewed
           ;; bytes would produce, without changing either repository.
           _ (record-facts before basis notes)
           stage (files/revision-db after revision)
-          docs (into {} (for [{:keys [path after]} notes]
+          docs (into {} (for [{:keys [path after]} text-notes]
                           [path [after (:content (files/revision-entry stage path))]]))
           projection (d/db-with @before (kg/changes @before docs))
           cut {:graph (kg/projection-id projection unadopted)
@@ -224,31 +238,35 @@
   (submit! parent actor grant {:command command :memory memory :basis (files/head parent)
                                :path (str "Notes/" message ".md") :text text} true))
 
-(defn publish-workspace! [conn actor {:keys [id cut notes]} onto]
+(defn publish-workspace! [conn actor {:keys [id cut notes lookup]} onto]
   (check (= (:digest cut) (hasch/uuid notes)) :stale)
   (check (= (:parent cut) (gy/workspace-id (gy/create conn))) :stale)
   (files/publish-adoption!
    conn actor id cut
    (fn [snapshot]
      (let [basis (files/head snapshot)
-           sources (into {} (map (juxt :path :after)) notes)
+           sources (into {} (for [{:keys [path before after]} notes]
+                              (do
+                                (check (= before (version snapshot basis path)) :stale)
+                                [path (if (office/office? path)
+                                        (office/load! (files/archive-store lookup) after)
+                                        after)])))
            source (partial files/source snapshot)
-           forms (for [{:keys [path before after]} notes]
-                   (do
-                     (check (= before (note snapshot basis path)) :stale)
-                     (if after
-                       (let [form (when (kg/markdown? path) (forms/admit! path after basis source))]
-                         ;; Never validate a reference against a path this
-                         ;; same publication is about to remove.
-                         (doseq [{:keys [id type] :as field} (:fields form)
-                                 :when (= "ref" type)
-                                 ref (forms/items field (get (:values form) id))]
-                           (check (some? (get sources ref true)) :invalid))
-                         [path form])
-                       (do
-                         (ordinary! path before)
-                         (check (empty? (properties/incoming @snapshot (repo/tree-at snapshot (parse-uuid basis)) path)) :conflict)
-                         [path nil]))))
+           forms (for [{:keys [path before after]} notes
+                       :when (not (office/office? path))]
+                   (if after
+                     (let [form (when (kg/markdown? path) (forms/admit! path after basis source))]
+                       ;; Never validate a reference against a path this
+                       ;; same publication is about to remove.
+                       (doseq [{:keys [id type] :as field} (:fields form)
+                               :when (= "ref" type)
+                               ref (forms/items field (get (:values form) id))]
+                         (check (some? (get sources ref true)) :invalid))
+                       [path form])
+                     (do
+                       (ordinary! path before)
+                       (check (empty? (properties/incoming @snapshot (repo/tree-at snapshot (parse-uuid basis)) path)) :conflict)
+                       [path nil])))
            validated (vec forms)
            records (record-facts snapshot basis notes)]
        [sources (fn [docs]

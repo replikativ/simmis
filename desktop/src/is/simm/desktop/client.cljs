@@ -1,5 +1,6 @@
 (ns is.simm.desktop.client
-  (:require [is.simm.desktop.workspace.tab-drag :as drag]
+  (:require [is.simm.desktop.memory.transfer :as transfer]
+            [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.capture :as capture]
             [is.simm.desktop.workspace.preview :as preview]
@@ -174,7 +175,7 @@
                              (when-not (get-in @state [:enquiries :pending])
                                (save! js/sessionStorage k nil))
                              (when (:error result) (refresh!)))))))))))
-            (act! [action source]
+            (act! [action source & [done!]]
               (let [{:keys [waiting working? origin]} (:enquiries @state)
                     pane (or source origin
                              (when (#{:create-room :create-memory} (:op action))
@@ -184,8 +185,8 @@
                     cmd (or waiting (cond-> action
                                       (and (not= :import (:op action)) (nil? (:command action))) (assoc :command (str (random-uuid)))))]
                 (when (and (not working?) (if waiting (= action :retry) (map? action)))
-                  (if-not (save! js/sessionStorage k cmd)
-                    (swap! state assoc-in [:enquiries :issue] :storage)
+                  (if-not (save! js/sessionStorage k (if (:base64 cmd) (session/interrupted cmd) cmd))
+                    (do (swap! state assoc-in [:enquiries :issue] :storage) (when done! (done! {:error :storage})))
                     (do
                       (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane
                             :submitted-draft (if waiting (get-in @state [:enquiries :submitted-draft])
@@ -205,12 +206,34 @@
                                (swap! state assoc-in [:capture :shared?] true))
                              (when (and attached (not error) (session/file-writes (:op cmd))
                                         (not= (:path cmd) (:path (layout/resource attached))))
-                               (when (and (not (get-in @state [:enquiries :editors attached]))
-                                          (= attached (layout/focused (:layout @state))))
-                                 (dispatch! [:follow attached {:path (:path cmd)}]))))
+                               (if (and (:base64 cmd) (= :room (layout/kind attached)))
+                                 (when-let [revision (get-in reply [:receipt :revision])]
+                                   (let [target (layout/attachment (:room cmd) {:id (:memory cmd) :generation (:generation cmd)})]
+                                     (dispatch! [:append-file attached
+                                                 (session/reference (get-in @state [:enquiries :directory])
+                                                                    target (:path cmd) revision)])))
+                                 (when (and (not (get-in @state [:enquiries :batch?]))
+                                            (not (get-in @state [:enquiries :editors attached]))
+                                            (= attached (layout/focused (:layout @state))))
+                                   (dispatch! [:follow attached {:path (:path cmd)}])))))
                            (when (and (not error) (#{:create-room :create-memory} (:op cmd)))
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
-                           (refresh!)))))))))
+                           (refresh!)
+                           (when done! (done! reply))))))))))
+            (upload! [pane batch]
+              (let [token (:token @link)
+                    current? #(and token (= token (:token @link)))
+                    update! (fn [f & args] (when (current?) (apply swap! state update :enquiries f args)))]
+                (when-not (or (get-in @state [:enquiries :waiting]) (get-in @state [:enquiries :upload]))
+                  (update! assoc :upload "Preparing files…" :batch? (> (count (:files batch)) 1))
+                  (transfer/batch! batch
+                    #((:send! transport) token %1 %2)
+                    #(act! %1 pane %2)
+                    #(and (current?) (some #{pane} (layout/tabs (:layout @state)))
+                          (not (get-in @state [:enquiries :waiting])))
+                    #(update! assoc :upload %)
+                    (fn [error]
+                      (update! (fn [q] (cond-> (dissoc q :upload :batch?) error (assoc :issue error)))))))))
             (dispatch! [[op x y :as event]]
               (case op
                 :login (do (swap! state assoc :busy? true :notice nil)
@@ -239,7 +262,8 @@
                 :create (swap! state assoc :creating x)
                 :tree (swap! state update :enquiries session/change-tree x y)
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
-                :act (act! x y)
+                :upload (upload! x y)
+                :act (when-not (get-in @state [:enquiries :upload]) (act! x y))
                 ;; Text may be newer than the last visible change of controls.
                 :send-chat (when-let [text (get-in @state [:enquiries :drafts y :text])]
                              (act! (assoc x :text text) y))
@@ -251,13 +275,22 @@
                     (swap! state update-in [:enquiries :cell-runs x]
                            #(vec (take 5 (cons [command (:cell y)] %))))
                     (act! {:op :repl :command command :room (layout/room x) :text (:code y)} x)))
-                :cite (let [draft (get-in @state [:enquiries :drafts x])
-                            text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]
-                        (if (> (count text) 4000)
-                          (swap! state assoc-in [:enquiries :issue] :limit)
-                          (do (dispatch! [:draft x (assoc draft :text text)])
-                              (dispatch! [:window x {}])
-                              (dispatch! [:layout :open x]))))
+                :download
+                ((:send! transport) (:token @link) (assoc x :op :files :download true)
+                 (fn [{:keys [document error]}]
+                   (if (and (:base64 document) (= (:path x) (:path document))
+                            (= (:revision x) (:revision document)))
+                     (transfer/download! document)
+                     (swap! state assoc-in [:enquiries :issue] (or error :unavailable)))))
+                (:cite :append-file)
+                (let [draft (get-in @state [:enquiries :drafts x])
+                      text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]
+                  (if (> (count text) 4000)
+                    (swap! state assoc-in [:enquiries :issue] (if (= :cite op) :limit :attachment-limit))
+                    (do (dispatch! [:draft x (assoc draft :text text)])
+                        (when (= :cite op)
+                          (dispatch! [:window x {}])
+                          (dispatch! [:layout :open x])))))
                 :follow (dispatch! [:layout :visit (layout/address x y)])
                 :window (swap! state assoc-in [:enquiries :windows x] y)
                 :editor (swap! state assoc-in [:enquiries :editors x] y)

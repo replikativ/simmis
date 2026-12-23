@@ -223,7 +223,7 @@
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
                           (and (seq cards) (= :automation author-kind) (str/starts-with? text "Proposal · ")) nil
                           (= :automation author-kind) (el/p {:class "schedule-post"} text)
-                          :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view text chat-links)))
+                          :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) chat-links)))
                         (mapv #(reviews/card dispatch! nil %) cards)
                         (when (and summary (not root))
                           (discussion-link pane dispatch! discussion-id summary))
@@ -260,7 +260,7 @@
             (el/strong {} (str (:author root) (when (:assignment root) (str " " (:handle root)))))
             (el/p {} (if (and (:thread-review workspace) (= :automation (:author-kind root)))
                        (first (get-in workspace [:thread-review :paths]))
-                       (:text root)))
+                       (library/message-body info (:text root))))
             (when-let [review (:thread-review workspace)]
               (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (reviews/destination review)])}
                 "Open proposal"))

@@ -1,5 +1,7 @@
 (ns is.simm.desktop.chat.composer
-  (:require [is.simm.desktop.ui.controls :as ui]
+  (:require [is.simm.desktop.memory.transfer :as transfer]
+            [is.simm.desktop.ui.icons :as icons]
+            [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.chat.timeline :as timeline]
@@ -22,15 +24,24 @@
         open! #(select! {:memory (:id %) :generation (:generation %) :folder "/"})]
     (when (seq attachments)
       (if-not request
-        (el/button {:class "thread-action" :on-click #(open! (or (some (fn [m] (when (:default? m) m)) attachments)
-                                                                 (first attachments)))}
-          "Cite file")
+        (icons/tool :attach "Attach file"
+                    #(open! (or (some (fn [m] (when (:default? m) m)) attachments) (first attachments))))
         (el/div {:class "revision-picker"}
           (el/div {:class "file-toolbar"}
             (mapv (fn [m]
                     (el/button {:key (:id m) :disabled (= (:memory request) (:id m))
                                 :on-click #(open! m)} (:title m))) attachments)
             (el/button {:on-click #(select! nil)} "Close"))
+          (let [target (some #(when (= (:memory request) (:id %)) %) attachments)
+                folder (:folder request)]
+            (when (and folder (:revision files) (= "write" (:permission target))
+                       (some #{"simmis_save-file"} (:actions state)))
+              (el/div {:class "file-toolbar"}
+                (transfer/upload "Upload and attach" (:waiting state)
+                  #(dispatch! [:upload pane {:files % :folder folder :basis (:revision files)
+                                             :target (assoc base :room room)}]))
+                (el/span {} (str "Saves to " (:title target) (when-not (= "/" folder) (str "/" folder))
+                                 " immediately. Send the message when ready.")))))
           (el/input {:placeholder "Search paths and press Enter" :aria-label "Search files to cite"
                      :on-keydown (fn [e]
                                    (when (and (= "Enter" (.-key e)) (not (.-isComposing e)))
@@ -79,9 +90,25 @@
      ;; A paste can change the prefix while keeping the same mention.
      :prefix (when token (subs text 0 (- (count text) (count token))))}))
 
+(defn- attachments [{:keys [pane directory citation actions waiting]} dispatch!]
+  (let [room (layout/room pane)
+        memories (:memories (navigation/room-info directory room))
+        target (some #(when (if citation (= (:memory citation) (:id %)) (:default? %)) %) memories)]
+    (transfer/drop-target
+      (when (and (not waiting) (= "write" (:permission target)) (some #{"simmis_save-file"} actions))
+        (fn [local]
+          (when (js/confirm (str "Save to " (:title target) " now and attach to your draft?"))
+            (dispatch! [:upload pane {:files local :folder (:folder citation)
+                                      :target {:room room :memory (:id target) :generation (:generation target)}}]))))
+      (fn [{:keys [memory path revision]}]
+        (if-let [m (some #(when (= memory (:id %)) %) memories)]
+          (dispatch! [:append-file pane (session/reference directory (layout/attachment room m) path revision)])
+          (js/alert "Attach this Memory to the room before sharing its files."))))))
+
 (defn view [{:keys [workspace drafts waiting pane] :as state} dispatch! op]
   (let [memory? (= op :propose)
         {:keys [basis page agents chat root]} workspace
+        drop (when-not memory? (attachments state dispatch!))
         draft (or (get drafts pane) (when memory? {:basis basis :text page}))
         text (or (:text draft) "")
         replying (session/reply-to pane draft)
@@ -117,7 +144,8 @@
         complete! #(if (seq suggestions)
                      (complete-handle! (:handle (first suggestions)))
                      (edit! (:value (first shortcuts))))]
-    (el/div {:class (if memory? "team-stack" "team-stack message-composer")}
+    (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
+             :class (if memory? "team-stack" "team-stack message-composer")}
       (when (and (not memory?) (:models workspace) (not replying))
         (models/controls state dispatch!))
       (when (:reply draft)

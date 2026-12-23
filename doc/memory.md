@@ -11,6 +11,76 @@ Ordinary Markdown and wiki links are portable. Obsidian won't enforce
 the Simmis schema or perform a Simmis move. There is no automatic GitHub
 vault sync. See [link queries and revisions](linking.md).
 
+## Share files
+
+Use **All files → Upload file** to save a revision in a writable Memory.
+Open a file and choose **Download file** to get that exact revision.
+Text files can be up to 32 KiB. Supported binary files include Excel and
+Word documents, PDFs, images and ZIP archives up to 1 MiB.
+
+Drop files onto **All files** or a folder in the listing. Hover or focus
+a row to download it. Multiple uploads save one revision at a time and
+stop at the first refusal. Earlier saves remain available.
+
+Drop local files on the composer to save them in the default or selected
+Memory after confirmation. Drag an existing file from the sidebar or
+another pane to reference its revision in a room that shares that Memory.
+
+In chat, use the paperclip to select an existing file or **Upload and attach**
+to save a new one. Uploads are immediately visible to readers of the selected
+Memory, even if you discard the draft. Chat never replaces an existing file.
+Sending shares a reference to the saved revision. Opening or downloading it
+requires access to the Memory.
+
+Through MCP use `simmis_save-file` with `base64` instead of `text`, and
+`simmis_files` with `download: true` for the bytes.
+
+## Review an Excel or Word change
+
+For `.xlsx` and `.docx` the preview shows up to 100 entries, with long text shortened.
+For example, upload `Budget.xlsx` into a room's project Memory. Ask an
+agent to change the numeric value in `Budget!B1` from 0.19 to 0.21. The
+agent works in its fork. **Proposals** shows the old and new values and
+which indexed formulas refer to changed cells. Check the changed package
+parts too. Approval adopts the entire binary, including content outside
+the semantic comparison. Review files from trusted sources only.
+
+In the agent REPL, query the published snapshot and write to the mounted
+file in the Run. Replace the example Memory ID with the attached ID.
+
+```clojure
+(require '[simmis.memory :as mem] '[datahike.api :as d]
+         '[babashka.fs :as fs] '[simmis.office :as office])
+
+(let [db (:db (mem/open "team"))]
+  (d/q '[:find ?name ?value ?dependent
+         :where [?file :code.file/path "Budget.xlsx"]
+                [?file :code.file/forms ?cell]
+                [?cell :code.form/name ?name]
+                [?cell :code.form/text ?value]
+                [?cell :code.form/defines ?key]
+                [?file :code.file/forms ?other]
+                [?other :code.form/uses ?key]
+                [?other :code.form/name ?dependent]] db))
+
+(let [path "/memories/team/Budget.xlsx"]
+  (fs/write-bytes path (office/set-number (fs/read-all-bytes path)
+                                         "Budget" "B1" 0.21))
+  :ready-for-review)
+```
+
+For Word, `(office/replace-text bytes old new)` replaces one unique,
+exact text run in a body paragraph. A sentence split across styles may
+span several runs. Excel edits require an existing numeric cell. Simmis
+does not evaluate formulas or render Office layouts. Open the downloaded
+workbook in a spreadsheet application to recalculate it.
+
+The index and file revision publish together. Unadopted changes never
+appear in this query. The reader rejects incomplete indexes, more than
+5,000 entries or over 1,048,576 characters of indexed names and text.
+The preview and review describe indexed content. They do not assess
+embedded objects or external connections.
+
 ## Edit and run a notebook
 
 Open a Markdown file in a room's own Memory as the reviewer. Click directly
@@ -151,7 +221,7 @@ stays text.
 
 For a manual rehearsal, create a fictional Customer with a name, email and
 status. Expand **Chat preview**, select Status and save. In the room use
-**Cite file**, choose the saved Markdown page under Entities and post.
+**Attach file**, choose the saved Markdown page under Entities and post.
 **Preview record** shows the selected properties inline. **Open revision**
 opens the complete record at the same revision. Change the current status
 and reopen that message to compare. Field selection is presentation only.

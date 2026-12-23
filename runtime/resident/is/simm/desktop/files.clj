@@ -7,6 +7,8 @@
             [datahike.api :as d]
             [datahike.experimental.diff :as delta]
             [geschichte.repo :as repo]
+            [geschichte.code :as code]
+            [is.simm.desktop.office :as office]
             [hasch.core :as hasch]
             [is.simm.desktop.search-index :as finder]
             [is.simm.desktop.forms :as forms]
@@ -57,18 +59,24 @@
     (d/transact conn kg/schema))
   (when-not (d/entity @conn [:db/ident :property/id])
     (d/transact conn properties/schema))
-  (install-search! conn))
+  (install-search! conn)
+  (code/install! conn)
+  ;; Rebuild only when introducing the index to an existing Memory.
+  (when (not= (:geschichte.commit/id (repo/head-commit conn))
+              (get-in (d/entity @conn [:code.ref/name repo/default-branch])
+                      [:code.ref/commit :geschichte.commit/id]))
+    (code/index! conn office/options)))
 
 (defn- open! [root id]
-  (check (or (#{"team" "studio"} id) (uuid-text? id)) :invalid)
-  (let [folder (io/file (.getCanonicalFile (io/file root)) (str "memory-" id))
+  (check (or (= id ::review) (#{"team" "studio"} id) (uuid-text? id)) :invalid)
+  (let [folder (io/file (.getCanonicalFile (io/file root)) (if (= id ::review) "review-blobs" (str "memory-" id)))
         _ (check (= folder (.getCanonicalFile folder)) :invalid)
         path (.getPath folder)
         config {:schema-flexibility :write :keep-history? true
                 :store {:backend :file :path path :id (hasch/uuid [::store path])}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
-      (try (install! conn) conn
+      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (install! conn)) conn
            (catch Throwable e (d/release conn) (throw e))))))
 
 (defn with-stores
@@ -83,11 +91,15 @@
                        (let [conn (open! root id)]
                          (swap! stores assoc id conn)
                          conn))))]
+    ;; Unadopted bytes must never enter a queryable Memory or the room journal.
     (try (serve lookup)
          (finally
            (let [all (locking stores (vals (first (reset-vals! stores nil))))
                  failures (doall (keep #(try (d/release %) nil (catch Throwable e e)) all))]
              (when (seq failures) (throw (first failures))))))))
+
+(defn archive-store [lookup]
+  (lookup ::review))
 
 (defn with-store [root id f]
   (with-stores root #(f (% id))))
@@ -198,28 +210,47 @@
 (defn- utf8? [^String s]
   (and (string? s) (.canEncode (.newEncoder StandardCharsets/UTF_8) s)))
 
+(defn binary? [path]
+  (or (office/office? path)
+      (boolean (re-find #"(?i)\.(pdf|png|jpe?g|gif|webp|zip|pptx|doc|xls)$" path))))
+
 (defn- path! [path]
   ;; Require exact paths. Geschichte normalizes several aliases on input.
   (check (and (utf8? path) (<= (count path) 512)
-              (or (= "LICENSE" path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup)$" path))
+              (or (binary? path) (= "LICENSE" path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup|csv|tsv|yaml|yml|log)$" path))
               (not (re-find #"[\\:\p{Cntrl}]" path))
               (every? #(and (not (str/blank? %)) (not (#{"." ".." ".git"} (str/lower-case %))))
                       (str/split path #"/" -1)))
          :invalid))
 
+(defn binary-path! [path]
+  (path! path)
+  (check (not (re-find #"^(Entities|Collections|Schema|Types)/" path)) :invalid))
+
+(defn- binary-bytes [path value]
+  (check (bytes? value) :invalid)
+  (check (<= (alength ^bytes value) office/max-bytes) :limit)
+  (if (office/office? path) (office/validate! path value) value))
+
 (defn write-bytes
   "The same path, encoding and size limits for a template and a user edit."
   [path text]
   (path! path)
-  (check (utf8? text) :invalid)
+  (check (and (not (binary? path)) (utf8? text)) :invalid)
   (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
     (check (<= (alength bytes) 32768) :limit)
     bytes))
 
 (defn source [snapshot path revision]
-  (when (and (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
+  (when (and (not (binary? path)) (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
     (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
       (String. ^bytes raw StandardCharsets/UTF_8))))
+
+(defn review-value [snapshot path revision]
+  (if (office/office? path)
+    (when-not (= revision "empty")
+      (office/descriptor (repo/read-at snapshot (parse-uuid revision) path)))
+    (source snapshot path revision)))
 
 (defn- install-search! [conn]
   ;; Existing published trees are indexed once under the exclusive store
@@ -319,29 +350,52 @@
       parsed (assoc :sections (outline/sections parsed) :body-from (:body-from parsed))
       (seq units) (assoc :units (vec (take 24 units))))))
 
+(defn- file-bytes [snapshot path revision]
+  (let [raw (when-not (= revision "empty") (repo/read-at snapshot (parse-uuid revision) path))]
+    (check raw :missing)
+    raw))
+
+(defn download [snapshot {:keys [path revision]}]
+  (path! path)
+  (let [r (revision! snapshot revision)
+        raw (file-bytes snapshot path r)]
+    (check (<= (alength ^bytes raw) office/max-bytes) :limit)
+    {:path path :revision r :base64 (.encodeToString (java.util.Base64/getEncoder) raw)}))
+
+(defn- binary-document [snapshot path revision]
+  (let [raw (file-bytes snapshot path revision)]
+    (cond-> {:path path :revision revision :binary true :size (alength ^bytes raw)}
+      (office/office? path) (assoc :office (office/preview path raw)))))
+
 (defn compact-document
   "One published file, without directory, backlinks, history or form expansion."
   [snapshot {:keys [path revision]}]
   (path! path)
   (let [r (revision! snapshot revision)
         text (source snapshot path r)]
-    (check text :missing)
-    (cond-> {:path path :revision r :text text}
-      (kg/markdown? path)
-      (merge (let [parsed (outline/parse text)]
-               {:sections (outline/sections parsed) :body-from (:body-from parsed)
-                :fragments (when-let [db (projection snapshot r)] (kg/fragments db path))})))))
+    (if (binary? path)
+      (binary-document snapshot path r)
+      (do
+        (check text :missing)
+        (cond-> {:path path :revision r :text text}
+          (kg/markdown? path)
+          (merge (let [parsed (outline/parse text)]
+                   {:sections (outline/sections parsed) :body-from (:body-from parsed)
+                    :fragments (when-let [db (projection snapshot r)] (kg/fragments db path))})))))))
 
 (defn document [conn {:keys [path revision]}]
   (path! path)
   (let [snapshot (atom @conn)
         r (revision! snapshot revision)
         text (source snapshot path r)]
-    (check text :missing)
-    (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
-      {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
-      (merge {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
-             (preview path text)))))
+    (if (binary? path)
+      (binary-document snapshot path r)
+      (do
+        (check text :missing)
+        (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
+          {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
+          (merge {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
+                 (preview path text)))))))
 
 (defn- enrich [snapshot doc cmd]
   (let [{:keys [revision path form text]} doc
@@ -349,7 +403,7 @@
         type? (forms/schema-path? path)
         definition (:as-type cmd)
         _ (when definition
-            (check (and (nil? form) (forms/schema-path? definition) (contains? entries definition)) :invalid))
+            (check (and (not (:binary doc)) (nil? form) (forms/schema-path? definition) (contains? entries definition)) :invalid))
         shape (if definition
                 (assoc (:form (document snapshot {:revision revision :path definition}))
                        :body text :record path :assigning? true)
@@ -423,20 +477,27 @@
         id (parse-uuid command)
         digest (hasch/uuid (if (or cut (= :edit-block (:op cmd)))
                              [actor cmd]
-                             [actor (:room cmd) (:memory cmd) (:generation cmd) basis path (:text cmd)]))]
+                             [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
+                              (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
     (locking conn
       (let [revision
             (if-let [prior (d/entity @conn [:file-save/id id])]
               (do (check (= digest (:file-save/digest prior)) :conflict)
                   (:file-save/revision prior))
               (do (check (= basis (head conn)) :stale)
+                  (when (:create-only cmd)
+                    (check (or (= basis "empty") (nil? (get (repo/tree-at conn (parse-uuid basis)) path))) :conflict))
                   (let [snapshot (atom @conn)
                         [sources additions] (plan! snapshot)
-                        writes (into {} (for [[p text] sources]
-                                          (if (or (and cut (nil? text))
-                                                  (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
-                                            (do (path! p) (check (nil? text) :invalid) [p nil])
-                                            [p (write-bytes p text)])))
+                        writes (into {}
+                                     (for [[p value] sources]
+                                       [p (cond
+                                            (or (and cut (nil? value))
+                                                (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
+                                            (do (path! p) (check (nil? value) :invalid) nil)
+                                            (binary? p)
+                                            (do (binary-path! p) (binary-bytes p value))
+                                            :else (write-bytes p value))]))
                         message (if cut (str "Adopt Memory revision " (:revision cut)) (str "Save " path))
                         plan (prepare! conn actor message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
@@ -446,14 +507,18 @@
                               cut (assoc :file-save/adoption (binding [*print-length* nil *print-level* nil]
                                                                   (pr-str cut))))
                         index (repo/index-tree conn)
+                        semantic (when (:commit plan)
+                                   (or (code/commit-tx @conn plan writes office/options)
+                                       (throw (ex-info "Memory index needs repair" {:reason :unavailable}))))
                         docs (into {} (for [[p text] sources
                                            :let [content (get-in index [p :content])]]
                                        (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
-                        facts (into (into (vec (additions docs)) (kg/changes @snapshot docs))
-                                    (finder/changes @snapshot sources))]
+                        text-only #(into {} (remove (comp binary? key)) %)
+                        facts (into (into (vec (additions docs)) (kg/changes @snapshot (text-only docs)))
+                                    (finder/changes @snapshot (text-only sources)))]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
                     (d/transact conn [[:db.fn/call publish plan row
-                                       (cond-> facts
+                                       (cond-> (into facts semantic)
                                          cut (conj [:db.fn/call kg/verify-projection-tx
                                                     (vec (keys (:changes cut))) (:graph cut)])
                                          (not= target (:head plan)) (conj {:kg/cut (str target)}))]])
@@ -511,16 +576,31 @@
   (check (utf8? text) :invalid)
   (publish-files! conn actor cmd (fn [snapshot] [{path text} (admit snapshot)])))
 
-(defn save! [conn actor {:keys [path text basis] :as cmd}]
+(defn- decode-upload [encoded]
+  (check (string? encoded) :invalid)
+  (check (<= (count encoded) 1398104) :limit)
+  (try (.decode (java.util.Base64/getDecoder) ^String encoded)
+       (catch IllegalArgumentException _ (check false :invalid))))
+
+(defn save! [conn actor {:keys [path basis] :as cmd}]
   (path! path)
   (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
-  (commit-source!
-   conn actor cmd
-   (fn [snapshot]
-     (when (:inline cmd)
-       (check (kg/markdown? path) :invalid)
-       (outline/check-inline! (source snapshot path basis) text))
-     (let [form (when (kg/markdown? path)
-                  (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
-       (fn [content]
-         (properties/facts content form))))))
+  (let [upload? (contains? cmd :base64)
+        _ (check (and (not= upload? (contains? cmd :text))
+                      (or upload? (not (:create-only cmd)))
+                      (not (and upload? (:inline cmd)))) :invalid)
+        raw (when upload? (decode-upload (:base64 cmd)))]
+    (if (binary? path)
+      (do (check upload? :invalid)
+          (publish-files! conn actor cmd (fn [_] [{path raw} (constantly [])])))
+      (let [text (if raw (String. ^bytes raw StandardCharsets/UTF_8) (:text cmd))]
+        (when raw (check (java.util.Arrays/equals ^bytes raw ^bytes (write-bytes path text)) :invalid))
+        (commit-source!
+         conn actor (assoc cmd :text text)
+         (fn [snapshot]
+           (when (:inline cmd)
+             (check (kg/markdown? path) :invalid)
+             (outline/check-inline! (source snapshot path basis) text))
+           (let [form (when (kg/markdown? path)
+                        (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
+             (fn [content] (properties/facts content form)))))))))

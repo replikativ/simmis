@@ -398,3 +398,18 @@
     (is (false? (:study? scope)))
     (is (= :experiments (:section scope)))
     (is (= {:op :experiment-history} (:request scope)))))
+
+(deftest uploading-from-chat-keeps-the-message-draft
+  (let [pane (layout/pane :room "studio")
+        cmd {:op :save-file :command "id" :room "studio" :memory "studio"
+             :generation 2 :path "Plan.txt" :base64 "QQ==" :create-only true}
+        picker {:picker {:memory "studio" :generation 2 :folder "/"}}
+        q {:origin pane :waiting cmd :submitted-editor picker :editors {pane picker}
+           :drafts {pane {:text "Discuss this"}}}
+        finish #(session/finish-command q cmd % false)]
+    (is (= {:op :file-receipt :command "id" :room "studio" :memory "studio" :generation 2}
+           (session/interrupted cmd)))
+    (is (= (:drafts q) (:drafts (finish {:receipt {:revision "saved"}}))))
+    (is (nil? (get-in (finish {:receipt {:revision "saved"}}) [:editors pane])))
+    (is (= picker (get-in (finish {:error :conflict}) [:editors pane])))
+    (is (= :file-exists (:issue (finish {:error :conflict}))))))

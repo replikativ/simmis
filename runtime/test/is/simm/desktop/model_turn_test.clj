@@ -32,6 +32,7 @@
             [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.office-test :as office]
             [is.simm.rooms.journal :as journal]
             [is.simm.room-query :as room-query]
             [is.simm.memory :as memory]))
@@ -810,6 +811,60 @@
                       (is (not (re-find #"Check the contract" refused)))
                       (is (re-find #"refused" refused))
                       (is (re-find #"Memory team is not readable by this Run" evaluated))))))))))))))
+
+(deftest office-proposal-survives-restart
+  (fixture
+   (fn [open request]
+     (let [decision (atom nil)
+           base (atom nil)
+           call-for (fn [host] (partial ops/invoke! (assoc host :studio host) (:owner host)))
+           path "Budget.xlsx"
+           edit "(do (require '[simmis.memory :as mem] '[datahike.api :as d]
+                              '[simmis.office :as office] '[babashka.fs :as fs])
+                     (let [db (:db (mem/open \"team\"))
+                           previous (d/q '[:find ?v . :where [?c :code.form/name \"Budget!B1\"] [?c :code.form/text ?v]] db)
+                           path \"/memories/team/Budget.xlsx\"]
+                       (fs/write-bytes path (office/set-number (fs/read-all-bytes path) \"Budget\" \"B1\" 0.21))
+                       (str \"Prior value \" previous)))"]
+       (open
+        (fn [host _]
+          (let [call (call-for host)
+                conn ((:file-conn host) "team")
+                result (atom nil)]
+            (files/save! conn (:owner host) (office/upload conn path (office/workbook)))
+            (reset! base (files/head conn))
+            (with-model
+              (fn [{:keys [step results]}]
+                (if (zero? step) (tool-call "clojure_eval" {:code edit} 7)
+                    (do (reset! result (last results)) "Review Budget!B1")))
+              (let [run (get-in (call :ask-model request) [:receipt :run])]
+                (join! host 60000)
+                (is (= :completed (:status (turn/receipt host run))) (pr-str (select-keys (get-in @(:state host) [:turns run]) [:run :reason :status :review-unavailable])))
+                (is (str/includes? (str @result) "Prior value 0.19") (subs (str @result) 0 (min 320 (count (str @result)))))
+                (let [review (call :workspace-review {:run run})
+                      report (get-in review [:comparisons 0 :office])]
+                  (is (= [path] (mapv :path (:notes review))) (pr-str (select-keys review [:error])))
+                  (is (= #{:size :content} (set (keys (get-in review [:notes 0 :after])))))
+                  (is (= ["Budget!B1" "0.19" "0.21"] ((juxt :name :before :after) (first (:changes report)))))
+                  (is (= ["Budget!B5"] (mapv :name (:affected report))))
+                  (is (= @base (files/head conn)))
+                  (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (office/dependencies @conn)))
+                  (reset! decision {:command (:id review) :run run :decision :approved})))))))
+       (open
+        (fn [host _]
+          (let [call (call-for host)
+                conn ((:file-conn host) "team")
+                snapshot @conn
+                report (call :workspace-review (select-keys @decision [:run]))]
+            (is (= "0.21" (get-in report [:comparisons 0 :office :changes 0 :after])))
+            (is (:receipt (call :decide-workspace @decision)))
+            (let [head (files/head conn)]
+              (is (not= @base head))
+              (is (= #{["Budget!B1" "0.21" "Budget!B5"]} (office/dependencies @conn)))
+              (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (office/dependencies snapshot)))
+              (is (= (:command @decision) (files/publishing-review conn head)))
+              (is (:receipt (call :decide-workspace @decision)))
+              (is (= head (files/head conn)))))))))))
 
 (deftest workspace-review-survives-restart
   (doseq [decision [:approved :rejected]]

@@ -1,6 +1,7 @@
 (ns is.simm.desktop.review.reviews
   "One destination for an authorized workspace cut, wherever it appears."
   (:require [clojure.string :as str]
+            [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.review.comparison :as comparison]
             [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.workspace.preview :as preview]
@@ -256,9 +257,11 @@
                         (icons/tool :memory "Open adopted revision" #(open! path adopted-revision)))
                       (icons/tool :thread "Discuss file"
                         #(dispatch! [:cite (layout/base pane) (str "simmis:proposal/" id "/" i)])))
-                    (comparison/view note (get comparisons i) (get-in main [:files path]) live stale?
-                                     (get-in editor [:modes path])
-                                     #(dispatch! [:editor pane (assoc-in editor [:modes path] %)]))))
+                    (if-let [report (:office (get comparisons i))]
+                      (office/review report (get-in main [:files path]))
+                      (comparison/view note (get comparisons i) (get-in main [:files path]) live stale?
+                                       (get-in editor [:modes path])
+                                       #(dispatch! [:editor pane (assoc-in editor [:modes path] %)])))))
                 (range) notes)
           (discussion state row dispatch!)
           (when-not (or decision (:superseded? row))

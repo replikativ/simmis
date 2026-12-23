@@ -66,9 +66,8 @@
     (respond! exchange code mime body)))
 
 (defn- payload [^HttpExchange exchange]
-  ;; JSON may escape a single byte as six characters. Reserve envelope
-  ;; space in addition to the file writer's decoded UTF-8 limit.
-  (let [limit (+ 16384 (* 6 32768))
+  ;; Reserve envelope space for a 1 MiB base64 file upload.
+  (let [limit (+ 16384 1398104)
         body (.readNBytes (.getRequestBody exchange) (inc limit))]
     (when (<= (alength body) limit)
       (try (if (json? exchange) (json/read-value body mapper)

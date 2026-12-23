@@ -18,9 +18,13 @@
                                        :else v)))]
     {:title title :detail (str/join "\n" (cons (str/join ", " roles) (take 3 rows)))}))
 
-(defn- page [{:keys [path sections body-from fragments text domain]} {:keys [block fragment]}]
+(defn- page [{:keys [path sections body-from fragments text domain binary size office]} {:keys [block fragment]}]
   (cond
     (and (:record domain) (not (or block fragment))) (entity domain)
+    (and binary (not (or block fragment)))
+    {:title path :detail (if (seq (:rows office))
+                           (str/join " · " (map :text (take 3 (:rows office))))
+                           (str size " bytes"))}
     text
     (let [start (cond block (:from (first (filter #(some #{block} (:groups %)) sections)))
                       fragment (get fragments fragment)

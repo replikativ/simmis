@@ -588,13 +588,34 @@ async function transcript(p) {
   await box.locator('.jump-live').click();
   await rows.getByText(label+' live',{exact:true}).waitFor();
   const composer=p.locator('.message-composer').first();
-  await composer.getByRole('button',{name:'Cite file'}).click();
+  await composer.getByRole('button',{name:'Attach file'}).click();
   const search=composer.getByLabel('Search files to cite');
   await search.fill('Calculation');await search.press('Enter');
   await composer.getByRole('button',{name:'Experiments/Calculation.md',exact:true}).click();
   assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/studio\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
+  await composer.getByRole('button',{name:'Attach file'}).click();
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'),
+    composer.getByRole('button',{name:'Upload and attach'}).click()]);
+  await chooser.setFiles({name:'Plan.txt',mimeType:'text/plain',buffer:Buffer.from('One small step')});
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
+  assert.match(await composer.locator('textarea').inputValue(),/Calculation.md\nsimmis:memory\/studio\//);
   assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
-  console.log('Pinned history, arrival during reading, Markdown and draft-only citation passed');
+  const dropped=await p.evaluateHandle(()=>{
+    const transfer=new DataTransfer();
+    for(const name of ['First.txt','Second.txt']) transfer.items.add(new File(['Demo'],name,{type:'text/plain'}));
+    return transfer;
+  });
+  p.once('dialog',d=>d.accept());
+  await composer.dispatchEvent('dragover',{dataTransfer:dropped});
+  await composer.dispatchEvent('drop',{dataTransfer:dropped});
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Second.txt'));
+  assert.match(await composer.locator('textarea').inputValue(),/First.txt\nsimmis:memory\/studio\//);
+  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
+  const browse=p.getByLabel('Browse Research studio',{exact:true});
+  if ((await browse.getAttribute('aria-expanded'))!=='true') await browse.click();
+  await p.locator('.directory [data-file="Plan.txt"]').dragTo(composer.locator('textarea'));
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
+  console.log('Pinned history, arrival during reading, Markdown and draft-only attachments passed');
 
   const [comparison]=mcp([['scorecard',{room:'studio'}]],true);
   const id=comparison.report.id;
@@ -872,6 +893,29 @@ async function blocks(p,ref) {
   console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
 }
 
+async function officeImport(page, call, ref) {
+  const bytes = execFileSync('python3', ['-c', `
+import io, sys, zipfile
+out = io.BytesIO()
+with zipfile.ZipFile(out, 'w') as z:
+    z.writestr('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    z.writestr('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    z.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Juniper shop forecast</w:t></w:r></w:p></w:body></w:document>')
+sys.stdout.buffer.write(out.getvalue())`]);
+  const name = 'Forecast.docx';
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
+    page.getByRole('button',{name:'Upload file',exact:true}).click()]);
+  await chooser.setFiles({name, mimeType:'application/octet-stream', buffer:bytes});
+  await page.locator('.office-table').getByText('Juniper shop forecast',{exact:true}).waitFor();
+  assert.equal(call('files',{...ref,path:name}).document.base64, undefined);
+  assert.equal(mcp([['files',{...ref,path:name,download:true}]])[0].error, 'denied');
+  const save = page.getByRole('button',{name:'Download file',exact:true});
+  const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  assert.deepEqual(fs.readFileSync(await download.path()), bytes);
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  console.log('Office import, preview, access and exact download passed');
+}
+
 async function collaboration(page, restored) {
   const uuid = require('node:crypto').randomUUID;
   const call = (name,args={}) => mcp([[name,args]],true)[0];
@@ -892,11 +936,13 @@ async function collaboration(page, restored) {
   assert.equal(mcp([['files',ref]])[0].error,'denied');
   if (restored) {
     const {files} = call('files',ref);
+    assert.ok(files.some(f => f.path === 'Forecast.docx'));
+    assert.equal(call('files',{...ref,path:'Forecast.docx'}).document.office.rows[0].text,'Juniper shop forecast');
     const record = files.find(f => f.path.startsWith('Records/'));
     assert.equal(call('files',{...ref,path:record.path}).document.form.values.client,'Priya Example');
     assert.equal(call('files',{...ref,path:'Types/project.md'}).document.table.rows[0].values.name[0],'Initial contact');
     assert.equal(call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain.table.rows[0].title,'Elena Example');
-    await page.locator('.file-tree').getByRole('button',{name:'Welcome.md'}).click();
+    await page.locator('.file-tree').getByRole('button',{name:'Welcome.md',exact:true}).click();
     await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
     assert.equal(call('workspace',{room:'studio'}).chat.filter(m=>m.text.includes('Research plan')).length,1);
     console.log('Recovered standalone files, typed record and Guide turn');
@@ -908,6 +954,7 @@ async function collaboration(page, restored) {
   assert.deepEqual(put,call('save-file',first));
   assert.deepEqual(call('files',{...ref,'if-head':put.receipt.revision}),{'unchanged?':true});
   await ready('Notes.md');
+  await officeImport(page, call, ref);
   await click('New file');
   await page.getByLabel('File path').fill('Procedures/Welcome.md');
   await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes|Team notes]] and `[[Notes]]`');
@@ -1035,6 +1082,11 @@ async function collaboration(page, restored) {
   assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
   await click('Post message');
   const citation=page.getByRole('button',{name:'Open revision · Notes.md',exact:true}).first();
+  const [note] = await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Download Notes.md',exact:true}).first().click()]);
+  const savedNote = call('files',{...via,path:'Notes.md'}).document.text;
+  assert.match(savedNote,/^```simmis[\s\S]*Call back tomorrow\.$/);
+  assert.equal(fs.readFileSync(await note.path(),'utf8'),savedNote);
   await citation.hover();
   await page.locator('.directory .related-resource').first().waitFor();
   await page.mouse.move(0,0);
@@ -1046,7 +1098,9 @@ async function collaboration(page, restored) {
   assert.ok(attach('detach').receipt);
   await link(title+' · Research studio').waitFor({state:'detached'});
   assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
-  assert.equal(call('files',ref).files.length,9);
+  const remaining = call('files',ref).files;
+  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,9);
+  assert.equal(remaining.filter(f => f.path === 'Forecast.docx').length,1);
   console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
   await link('Research studio').click();
   const studioPane = page.locator('.pane-frame').filter({has:page.getByRole('heading',{name:'Research studio',exact:true})});

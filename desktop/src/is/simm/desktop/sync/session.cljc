@@ -55,7 +55,14 @@
   [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt]} unknown?]
   (if (not= cmd (:waiting q))
     q
-    (cond-> (assoc q :issue error :working? false)
+    (cond-> (assoc q :issue (if (:base64 cmd)
+                              (case error
+                                :conflict (if (:create-only cmd) :file-exists error)
+                                :invalid :invalid-file
+                                :limit :file-limit
+                                error)
+                              error)
+                   :working? false)
       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) origin (:review cmd) (#{:post :ask-model} (:op cmd)))
@@ -298,7 +305,7 @@
                  (merge scope (select-keys q [:cases :position :pending :directory :workspace-reviews :names])
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
-      (cond-> (select-keys q [:actions :waiting :working? :issue :recovered])
+      (cond-> (select-keys q [:actions :waiting :working? :issue :recovered :upload])
         (and (= :room kind) (= "team" room) (:settings (panes/resource pane))) (assoc :memberships (get-in q [:settings :memberships]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :workspace-reviews])
                                  {:drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))

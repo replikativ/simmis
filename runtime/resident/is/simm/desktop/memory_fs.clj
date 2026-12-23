@@ -12,7 +12,8 @@
    now, any write the propose right, both for the same live Run. Writes land
    in the Run's branch of the Memory and move into the workspace when the
    Run completes; the Memory itself changes only through reviewed adoption."
-  (:require [clojure.string :as str]
+  (:require [is.simm.desktop.office :as office]
+            [clojure.string :as str]
             [dvergr.agent.checkpoint :as checkpoint]
             [dvergr.agent.workspace :as ws]
             [dvergr.resource.world :as resource-world]
@@ -245,11 +246,13 @@
           (let [{:keys [notes access]} (get-in state [:review-cuts id])
                 basis (files/head conn)]
             (when-not (and (= memory (:id access)) (seq notes)
-                           (every? #(= (:before %) (files/source conn (:path %) basis)) notes))
+                           (every? #(= (:before %) (files/review-value conn (:path %) basis)) notes))
               (throw (ex-info "Review base changed" {:reason :stale})))
             (doseq [{:keys [path after]} notes]
               (if after
-                (repo/write! conn path (.getBytes ^String after java.nio.charset.StandardCharsets/UTF_8))
+                (repo/write! conn path (if (office/office? path)
+                                         (office/load! (files/archive-store lookup) after)
+                                         (.getBytes ^String after java.nio.charset.StandardCharsets/UTF_8)))
                 (repo/remove! conn path)))
             (repo/stage! conn (mapv :path notes))
             (repo/commit! conn {:message (str "Resume proposal " id) :author "simmis"})))]

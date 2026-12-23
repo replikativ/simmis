@@ -12,7 +12,7 @@ Use synthetic data throughout.
    thread. **Research studio** is private to the reviewer. Each account
    also has its own **My assistants**.
 2. Open the project's Memory from the room header. Create a Markdown file,
-   then use **Cite file** in chat. The citation keeps the reviewed revision
+   then use **Attach file** in chat. The citation keeps the reviewed revision
    even after you edit the file again. See [editing Memory](memory.md).
 3. Use the search at the top of the sidebar to filter names. Press Enter
    for content matches. Opening a message result loads the surrounding

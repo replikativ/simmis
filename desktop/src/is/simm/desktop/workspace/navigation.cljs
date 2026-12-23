@@ -3,6 +3,7 @@
    through several rooms, with a different ceiling at each attachment."
   (:require [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.memory.collections :as collections]
+            [is.simm.desktop.ui.command-status :as status]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.memory.explorer :as explorer]
@@ -129,7 +130,7 @@
       (when (and waiting (not working?) (#{:create-room :create-memory :rename-memory :link-memory} (:op waiting)))
         (el/button {:on-click #(dispatch! [:act :retry])} "Retry directory change"))
       (when (and issue (not waiting))
-        (el/p {:role "alert"} (str "Action refused · " (name issue))))
+        (el/p {:role "alert"} (status/issue-label issue)))
       (section "Teams" :create-room directory)
       (section "Memory" :create-memory roots)
       (let [other (filterv (complement (set (map :id roots))) (keys shares))]

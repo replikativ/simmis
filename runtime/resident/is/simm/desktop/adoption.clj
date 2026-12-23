@@ -58,7 +58,10 @@
         _ (check (= cut actual) :stale)
         {:keys [basis revision changes]} cut
         paths (set (keys changes))
-        sources (into {} (for [path paths] [path (files/source child path revision)]))
+        sources (into {} (for [path paths]
+                           [path (if (files/binary? path)
+                                   (repo/read-at child (parse-uuid revision) path)
+                                   (files/source child path revision))]))
         ;; Historical pins must already resolve in the parent. A private
         ;; schema revision would disappear when the fork is released.
         read-at (fn [path r]

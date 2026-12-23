@@ -322,7 +322,7 @@
                                              change))
                                            change)
                                   {:keys [cut] :as p}
-                                  (draft/archive (:run turn) (:workspace/id w) (:memory-authority turn) [(assoc change :wiki? (boolean (:maintenance turn)))])]
+                                  (draft/archive (:run turn) (:workspace/id w) (:memory-authority turn) [(assoc change :lookup (:file-conn host) :wiki? (boolean (:maintenance turn)))])]
                             :when (not= (:digest cut)
                                         (get-in @(:state host) [:review-latest [(:workspace cut) (:parent cut)]]))]
                         (if seed

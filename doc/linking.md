@@ -7,7 +7,7 @@ and identifiers. For the host operations see [MCP and Clojure](mcp.md).
 
 ## Share a link
 
-Use **Cite file** in chat to pin a Memory revision. A message’s copy
+Use **Attach file** in chat to pin a Memory revision. A message’s copy
 action produces Markdown such as
 `[Message](simmis:message/team/00000000-0000-0000-0000-000000000001)`.
 Use the actual message ID from the room. Copying a link grants no access.

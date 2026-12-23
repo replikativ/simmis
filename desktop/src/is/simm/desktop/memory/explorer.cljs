@@ -1,6 +1,7 @@
 (ns is.simm.desktop.memory.explorer
   "One navigational state per access route. Only expanded branches subscribe."
-  (:require [clojure.string :as str]
+  (:require [is.simm.desktop.memory.transfer :as transfer]
+            [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.sync.session :as session]
@@ -61,7 +62,9 @@
                                     (el/button {:class "add-child" :aria-label (str "Focus " path)
                                                 :on-click #(focus! path)} "↳"))
                                   (when open? (branch path)))
-                                (el/button {:key path :data-file path :class (when (= target path) "related-resource")
+                                (el/button {:draggable "true" :on-dragstart (transfer/drag-start (assoc (session/file-request (:directory q) pane)
+                                                                           :revision (:revision data) :path path))
+                                            :on-dragend transfer/end! :key path :data-file path :class (when (= target path) "related-resource")
                                             :on-click #(dispatch! [:layout (if (.-shiftKey %) :alongside :visit)
                                                                    (layout/address pane {:path path})])}
                                   label)))) (:files data)))

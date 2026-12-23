@@ -14,6 +14,7 @@
             [is.simm.desktop.block-editor :as block]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.office-test :as office]
             [is.simm.desktop.knowledge :as kg]
             [jsonista.core :as json]
             [muschel.fs]
@@ -374,3 +375,27 @@
                      (publish!)
                      (is (= [{:path record :values {"name" ["Ada"]}}]
                             (get-in (files/browse parent {:path schema}) [:document :table :rows]))))))))))))
+
+(deftest mixed-office-and-markdown-cut
+  (rehearsal
+   (fn [root]
+     (files/with-store root "team"
+       (fn [parent]
+         (save parent "Plan.md" "Old plan")
+         (fork parent
+               (fn [overlay child]
+                 (let [before (files/head parent)
+                       bytes (office/workbook)]
+                   (files/save! child "author" (office/upload child "Budget.xlsx" bytes))
+                   (save child "Plan.md" "Use Budget.xlsx")
+                   (let [cut (adopt/review parent overlay)
+                         cmd (id)]
+                     (is (empty? (office/dependencies @parent)))
+                     (is (:receipt (adopt/adopt! parent "editor" cmd cut overlay)))
+                     (let [revision (files/head parent)]
+                       (is (not= before revision))
+                       (is (= "Use Budget.xlsx" (files/source parent "Plan.md" revision)))
+                       (is (java.util.Arrays/equals ^bytes bytes ^bytes (repo/read-at parent (parse-uuid revision) "Budget.xlsx")))
+                       (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (office/dependencies @parent)))
+                       (is (= (:tx (first (d/datoms @parent :avet :kg/cut revision)))
+                              (:tx (first (d/datoms @parent :avet :code.file/path "Budget.xlsx")))))))))))))))

@@ -1,6 +1,9 @@
 (ns is.simm.desktop.memory.library
   "A file editor belongs to one pane and one admitted Memory path."
-  (:require [clojure.string :as str]
+  (:require [is.simm.desktop.memory.transfer :as transfer]
+            [is.simm.desktop.ui.icons :as icons]
+            [clojure.string :as str]
+            [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.review.reviews :as reviews]
@@ -12,20 +15,27 @@
             [is.simm.desktop.memory.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn- file-tree [entries open! selected disabled?]
-  (letfn [(render [nodes]
+(defn- file-tree [entries open! selected disabled? scope upload! dispatch!]
+  (letfn [(render [nodes folder]
             (mapv (fn [[label xs]]
                     (let [leaf (some #(when (empty? (next (:parts %))) (:path %)) xs)
                           children (keep #(when (next (:parts %)) (update % :parts next)) xs)]
                       (if leaf
-                        (el/button {:key leaf :data-file leaf :class (if (= selected leaf) "selected" "")
-                                    :disabled disabled? :on-click #(open! leaf)} label)
-                        (el/details {:key label :open true}
-                          (el/summary {} label)
-                          (el/div {:class "file-tree"} (render children))))))
+                        (let [ref (assoc scope :path leaf)]
+                          (el/div {:key leaf :class "file-row"}
+                            (el/button {:draggable "true" :on-dragstart (transfer/drag-start ref)
+                                        :on-dragend transfer/end! :data-file leaf :class (if (= selected leaf) "selected" "")
+                                          :disabled disabled? :on-click #(open! leaf)} label)
+                            (icons/tool :download (str "Download " leaf) #(dispatch! [:download ref]))))
+                        (let [dir (str folder label)
+                              drop (transfer/drop-target (when upload! #(upload! dir %)) nil)]
+                          (el/details {:key label :open true :on-dragover (:on-dragover drop)
+                                       :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)}
+                            (el/summary {} label)
+                            (el/div {:class "file-tree"} (render children (str dir "/"))))))))
                   (sort-by first (group-by (comp first :parts) nodes))))]
     (el/div {:class "file-tree" :data-preview-rail "files"}
-      (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries)))))
+      (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries) ""))))
 
 (defn- record-preview [{:keys [editor pane files]} dispatch! target reference message]
   (let [selection (assoc reference :message message)
@@ -47,11 +57,28 @@
             (collections/summary-card domain visit!))
           :else (el/span {:role "status"} "Record unavailable"))))))
 
+(def ^:private memory-link #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)")
+
+(defn- admitted [room id gen]
+  (some #(when (and (= id (:id %)) (= gen (str (:generation %)))) %) (:memories room)))
+
+(defn message-body [room text]
+  ;; Only standalone, trailing attachment lines have a corresponding card.
+  (if (str/includes? text "simmis:memory/")
+    (->> (str/split-lines text)
+         reverse
+         (drop-while (fn [line]
+                       (when-let [[_ id gen _ path] (re-matches memory-link line)]
+                         (and (admitted room id gen)
+                              (try (js/decodeURIComponent path) (catch :default _ nil))))))
+         reverse (str/join "\n"))
+    text))
+
 (defn citation [state room message text dispatch!]
   ;; Resolve each reference only through an admitted attachment.
   (into []
         (keep (fn [[token id gen revision encoded]]
-                (let [attachment (some #(when (and (= id (:id %)) (= gen (str (:generation %)))) %) (:memories room))
+                (let [attachment (admitted room id gen)
                       path (try (js/decodeURIComponent encoded) (catch :default _ nil))]
                   (when (and attachment path)
                     (if (re-matches #"Entities/[0-9a-f-]{36}\.md" path)
@@ -59,17 +86,21 @@
                         (record-preview state dispatch! (layout/attachment (:id room) attachment)
                                         {:memory id :generation (:generation attachment)
                                          :path path :revision revision} message))
-                      (el/button {:class "thread-action" :key token
-                                :data-peek (pr-str {:room (:id room) :memory id :generation (:generation attachment)
-                                                    :revision revision :path path})
+                      (let [ref {:room (:id room) :memory id :generation (:generation attachment)
+                                 :revision revision :path path}]
+                        (el/span {:key token :class "file-attachment"}
+                          (icons/icon :attach)
+                          (el/button {:class "thread-action"
+                                :data-peek (pr-str ref)
                                 :on-pointerenter #(dispatch! [:related :hover [id path]])
                                 :on-pointerleave #(dispatch! [:related :hover nil])
                                 :on-focus #(dispatch! [:related :focus [id path]])
                                 :on-blur #(dispatch! [:related :focus nil])
                                 :on-click #(dispatch! [:follow (layout/attachment (:id room) attachment)
                                                        {:path path :revision revision}])}
-                      (str "Open revision · " path)))))))
-        (distinct (re-seq #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" text))))
+                          (str "Open revision · " path))
+                          (icons/tool :download (str "Download " path) #(dispatch! [:download ref])))))))))
+        (distinct (re-seq memory-link text))))
 
 (defn references [{:keys [pane files editor directory]} dispatch!]
   (when-let [document (:document files)]
@@ -161,7 +192,13 @@
                          :selection (when offset {:anchor offset :head offset})}))
         ready? (and revision (or (not path) (= path (:path document)))
                     (or (not selected) (= selected revision)))]
-    (el/div {:class (if addressed? "file-browser open-document" "file-browser")
+    (let [upload! (when (and ready? (not readonly?) (not addressed?) (not locked?))
+                    (fn [folder local]
+                      (dispatch! [:upload pane {:files local :basis revision :folder folder :paths paths
+                                                :target (session/file-request directory pane)}])))
+          drop (transfer/drop-target (when upload! #(upload! "/" %)) nil)]
+    (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
+             :class (if addressed? "file-browser open-document" "file-browser")
              :data-memory-scope (pr-str (merge (session/file-request directory pane) (select-keys editor [:revision])))
              :data-wiki-scope (when (:inline? draft) (pr-str (dissoc wiki :open!)))}
       (el/div {:class (if addressed? "file-toolbar document-heading" "file-toolbar")}
@@ -187,6 +224,10 @@
                 (el/button {:disabled locked? :on-click latest!}
                   "Open main"))
               (reviews/listing proposals (:names state) dispatch! false))))
+        (when (and addressed? document (not draft))
+          (icons/tool :download "Download file"
+                      #(dispatch! [:download (assoc (session/file-request directory pane)
+                                                    :path path :revision revision)])))
         (revision-history history locked? (if addressed?
                                             #(visit! (assoc location :revision % :path path))
                                             #(visit! {:revision %})))
@@ -199,7 +240,7 @@
             (el/summary {:aria-label "Document actions" :title "Document actions"} "•••")
             (el/div {:class "file-tree"
                      :on-click #(set! (.-open (.closest (.-currentTarget %) "details")) false)}
-              (when-not readonly?
+              (when-not (or readonly? (:binary document))
                 (el/button {:disabled locked? :on-click #(begin! false)} "Edit file"))
               (when suggest?
                 (el/button {:disabled locked? :on-click #(begin! false)} "Propose edit"))
@@ -225,6 +266,8 @@
         (when (and (not addressed?) ready? (not readonly?))
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
+        (when (and (not addressed?) ready? (not readonly?))
+          (transfer/upload "Upload file" locked? #(upload! "/" %)))
         (when (or selected error)
           (el/button {:disabled locked? :on-click latest!} "Return to latest")))
       (when (and error (some editor [:as-type :property :after-path]))
@@ -236,7 +279,8 @@
       (when (or ready? draft)
         (el/div {:class (if addressed? "document-pane" "file-panes")}
           (when-not addressed?
-            (file-tree (:files files) open! path locked?))
+            (file-tree (:files files) open! path locked?
+                       (assoc (session/file-request directory pane) :revision revision) upload! dispatch!))
           (cond
             draft
             (el/div {:class "file-editor"}
@@ -315,6 +359,11 @@
                                                   (render! (subs (:text original) 0 start)
                                                            (subs (:text original) end) evaluate!))}))
                       :else (render! "" "" nil))))))
+            (:office document)
+            (office/preview document)
+
+            (:binary document)
+            (el/p {} (str (:size document) " bytes · Download to open this file."))
             (:domain document)
             (el/div {:class "file-editor"}
               (if (and (:source? editor) (:record-source document))
@@ -351,4 +400,4 @@
                                     :label "Source preview" :read-only? true})))))
               (when executable?
                 (notebook/file-control state dispatch! document)))
-            :else (el/p {} (if (seq paths) "Select a file." "This Memory has no files yet."))))))))
+            :else (el/p {} (if (seq paths) "Select a file." "This Memory has no files yet.")))))))))
