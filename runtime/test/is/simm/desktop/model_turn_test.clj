@@ -8,7 +8,6 @@
             [dvergr.model.registry :as registry]
             [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.office-test :as office]
             [is.simm.desktop.bootstrap :as bootstrap]
             [dvergr.discourse :as d]
             [dvergr.sandbox.ns.io :as sandbox-io]
@@ -32,6 +31,7 @@
             [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.office-test :as office]
             [is.simm.rooms.journal :as journal]
             [is.simm.room-query :as room-query]
             [is.simm.memory :as memory]))
