@@ -77,7 +77,7 @@
         _ (check (= folder (.getCanonicalFile folder)) :invalid)
         path (.getPath folder)
         config {:schema-flexibility :write :keep-history? true
-                :store {:backend :file :path path :id (hasch/uuid [::store path])}}]
+                :store {:backend :file :path path :id (hasch/uuid [::store (str id)])}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
       (try (if (= id ::review) (repo/init! conn {:name "Review"}) (install! conn)) conn

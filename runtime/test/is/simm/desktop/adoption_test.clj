@@ -6,6 +6,7 @@
             [dvergr.runtime.ctx :as ctx]
             [dvergr.substrate.geschichte :as workspace]
             [dvergr.substrate.systems :as systems]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.memory-mount :as mount]
             [is.simm.memory :as memory]
             [org.replikativ.spindel.core :as sp]
@@ -43,7 +44,7 @@
    (fn [root]
      (let [cmd (id)
            result
-           (files/with-store root "studio"
+           (files/with-store root c/other-memory
              (fn [parent]
                (save parent "A.md" "# One")
                (save parent "Index.md" "[[A]]")
@@ -77,7 +78,7 @@
                                        (:file-save/adoption (d/entity @parent [:file-save/id (parse-uuid cmd)])))))
                            (save parent "Later.md" "Later")
                            ack))))))]
-       (files/with-store root "studio"
+       (files/with-store root c/other-memory
          (fn [parent]
            (let [cut (get-in result [:receipt :adoption])
                  later (files/head parent)]
@@ -113,7 +114,7 @@
   (doseq [parent-edit? [false true] source-edit [:none :file :facts]]
     (rehearsal
      (fn [root]
-       (files/with-store root "team"
+       (files/with-store root c/memory
          (fn [parent]
            (save parent "A.md" "base")
            (fork parent
@@ -138,7 +139,7 @@
 (deftest managed-schema-rows-and-annotations
   (rehearsal
    (fn [root]
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [parent]
          (fork parent
                (fn [overlay child]
@@ -186,8 +187,8 @@
      (files/with-stores root
        (fn [lookup]
          (let [w (ctx/world)
-               parent (lookup "team")
-               target ["team" :main]
+               parent (lookup c/memory)
+               target [c/memory :main]
                catalog (atom (memory/attach (memory/catalog :org) "desk" target memory/actions))
                permissions (atom {"assistant" #{:read :propose} "editor" #{:read :decide}})
                scope (fn [actor] {:organization :org :actor actor
@@ -200,9 +201,9 @@
            (try
              (sp/with-world w
                (save parent "A.md" "base")
-               (save (lookup "studio") "A.md" "code")
+               (save (lookup c/other-memory) "A.md" "code")
                (is (= :denied (reason #(mount/register! w lookup config))))
-               (systems/register! w (gy/create (lookup "studio") {:system-name "code"}) :repo)
+               (systems/register! w (gy/create (lookup c/other-memory) {:system-name "code"}) :repo)
                (workspace/select-workspace! w "code")
                (let [m (mount/register! w lookup config)
                      sid (:sid m)
@@ -272,8 +273,8 @@
      (files/with-stores root
        (fn [lookup]
          (let [w (ctx/world)
-               parent (lookup "team")
-               target ["team" :main]
+               parent (lookup c/memory)
+               target [c/memory :main]
                catalog (atom (memory/attach (memory/catalog :org) "desk" target memory/actions))
                scope (fn [actor] {:organization :org :actor actor
                                   :grants {["desk" target] {:rights #{:read :propose :decide} :epoch 1 :revision 1}}})
@@ -290,7 +291,7 @@
            (try
              (sp/with-world w
                (save parent "A.md" "base")
-               (systems/register! w (gy/create (lookup "studio") {:system-name "code"}) :repo)
+               (systems/register! w (gy/create (lookup c/other-memory) {:system-name "code"}) :repo)
                (workspace/select-workspace! w "code")
                (let [{:keys [sid]} (mount/register! w lookup config)
                      held (systems/fork! w {})
@@ -340,7 +341,7 @@
 (deftest classic-form-pins-and-failed-publication
   (rehearsal
    (fn [root]
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [parent]
          (let [schema "Types/customer.md"
                record (str "Records/" (id) ".md")
@@ -379,7 +380,7 @@
 (deftest mixed-office-and-markdown-cut
   (rehearsal
    (fn [root]
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [parent]
          (save parent "Plan.md" "Old plan")
          (fork parent

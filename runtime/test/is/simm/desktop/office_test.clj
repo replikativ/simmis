@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [datahike.api :as d]
             [geschichte.code :as code]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.package :as package]
             [is.simm.desktop.sheet :as sheet]
@@ -48,7 +49,7 @@
   (let [root (.toFile (java.nio.file.Files/createTempDirectory
                        "office-test-" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [file "Plan.docx"
                 original (document)
@@ -81,7 +82,7 @@
   (let [root (.toFile (java.nio.file.Files/createTempDirectory
                        "office-fault-" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [file "Budget.xlsx"
                 cmd (upload conn file (workbook))
@@ -109,9 +110,9 @@
                        "office-readers-" (make-array java.nio.file.attribute.FileAttribute 0)))
         save! (fn [conn path] (files/save! conn "owner" (upload conn path (workbook))))]
     (try
-      (files/with-store root "team" #(save! % "Budget.xlsx"))
+      (files/with-store root c/memory #(save! % "Budget.xlsx"))
       (with-redefs [office/options (update-in office/options [:readers 0 :version] inc)]
-        (files/with-store root "team"
+        (files/with-store root c/memory
           (fn [conn]
             (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (dependencies @conn)))
             (is (:receipt (save! conn "Other.xlsx")))
@@ -122,7 +123,7 @@
   (let [root (.toFile (java.nio.file.Files/createTempDirectory
                        "transfer-" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [save #(files/save! conn "owner" %)
                 cmd (assoc (upload conn "Note.md" (.getBytes "# Heading" "UTF-8")) :create-only true)
@@ -214,7 +215,7 @@
   (let [root (.toFile (java.nio.file.Files/createTempDirectory
                        "correct-" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [save #(files/save! conn "owner" %)
                 file "Plan.docx"

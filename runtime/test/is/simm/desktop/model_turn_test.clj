@@ -23,7 +23,7 @@
             [dvergr.agent.run :as native-run]
             [dvergr.room.store :as store]
             [dvergr.room.operation :as operation]
-            [is.simm.desktop.ledger :as ledger]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.conversation :as conversation]
@@ -107,25 +107,21 @@
   "The default room budget in microdollars. Rehearsal and admissions charge nothing."
   (long allowance/default-microdollars))
 
-(defn- fixture [exercise]
-  (let [path (.toFile (java.nio.file.Files/createTempDirectory "simmis-run-" (make-array java.nio.file.attribute.FileAttribute 0)))
-        actor (uuid) agent (uuid)
-        open (fn [f]
-               (ledger/with-studio path
-                 (fn [room]
-                   (ops/with-workspace room nil actor {actor "Owner"} nil (constantly nil)
-                     (fn [desk]
-                       (files/with-stores path
-                         (fn [lookup]
-                           (let [host (assoc desk :file-conn lookup)
-                                 call (partial ops/invoke! host actor)]
-                             (ops/with-memory-tools host
-                               (fn []
-                                 (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
-                                                                 :persona "reviewer" :policy "manual"})))
-                                 (f host call)))))))))))]
-    (try (exercise open {:command (uuid) :agent agent :route "rehearsal" :text "Check draft"})
-         (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))
+(defn- fixture
+  "One room with one assignment. `open` calls back with the host and the
+   owner's commands."
+  [exercise]
+  (c/with-rooms {}
+    (fn [{actor :owner reopen :open}]
+      (let [agent (uuid)
+            open (fn [f]
+                   (reopen
+                    (fn [host]
+                      (let [call (c/as host actor)]
+                        (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
+                                                        :persona "reviewer" :policy "manual"})))
+                        (f host call)))))]
+        (exercise open {:command (uuid) :agent agent :route "rehearsal" :text "Check draft"})))))
 
 (defn- join!
   ([host] (join! host 15000))
@@ -177,7 +173,7 @@
           (join! host)
           (let [id (get-in @ack [:receipt :run])
                 result (:run (call :model-run {:run id}))]
-            (let [row (first (:rows (call :run-history {:room "team"})))]
+            (let [row (first (:rows (call :run-history {:room c/room})))]
               (is (= [id (:trigger result) (:message result)] ((juxt :run :trigger :response) row)))
               (is (not-any? row [:harness :text :context :preview])))
             (is (= [:completed true 0 true] ((juxt :status :settled? :charged :published?) result)))
@@ -592,7 +588,7 @@
       (fn [host call]
         (let [other (uuid)
               evaluate (fn [id code]
-                         (let [cmd {:room "team" :text code :command (uuid) :agent id}]
+                         (let [cmd {:room c/room :text code :command (uuid) :agent id}]
                            (is (:receipt (call :repl cmd)))
                            (deref (:worker @(:notebook host)) 10000 :timeout)
                            (is (:receipt (call :repl cmd)))
@@ -612,9 +608,9 @@
                                                           :output-limit 4000 :realize? true}))))
               (is (= "2" (:value (evaluate agent "@counter"))))
               (finally (d/discard child))))
-          (is (= :denied (:error (call :repl {:room "team" :agent (uuid) :command (uuid) :text "0"}))))
+          (is (= :denied (:error (call :repl {:room c/room :agent (uuid) :command (uuid) :text "0"}))))
           (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis (:agent-version (call :workspace {})) :policy "pause"})))
-          (is (= :denied (:error (call :repl {:room "team" :agent agent :command (uuid) :text "0"}))))
+          (is (= :denied (:error (call :repl {:room c/room :agent agent :command (uuid) :text "0"}))))
           (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 3 :policy "manual"})))
           (is (= :failed (:status (evaluate agent "@counter"))))))))))
 
@@ -654,7 +650,7 @@
                             (join! host)
                             (is (= code (get-in (call :model-run {:run run}) [:run :proposal])))
                             (is (false? (:recorded (call :execution {:command run}))))
-                            {:room "team" :command run :text code :agent agent :decision "approved"}))]
+                            {:room c/room :command run :text code :agent agent :decision "approved"}))]
             (is (:receipt (call :set-agent {:agent agent :command (uuid) :basis 1 :policy "contextual" :proposals true})))
             (with-model (fn [{:keys [step]}]
                           (if (zero? step) (tool-call "propose_sci" {:code code} 0) "Proposed."))
@@ -685,14 +681,14 @@
               (files/with-stores root
                 (fn [lookup]
                   (let [host (assoc host :file-conn lookup)
-                        call (partial ops/invoke! host (:owner host))
+                        call (c/as host (:owner host))
                         save! (fn [path]
-                                (let [conn (lookup "team")]
-                                  (is (:receipt (files/save! conn "owner" {:memory "team" :generation 1 :command (uuid)
+                                (let [conn (lookup c/memory)]
+                                  (is (:receipt (files/save! conn "owner" {:memory c/memory :generation 1 :command (uuid)
                                                                            :basis (files/head conn) :path path :text "# Draft"})))))]
                     (save! "Procedures/Intake.md")
                     (let [{:keys [memories]} (call :agent-memories {:agent agent})]
-                      (is (= [{:id "team" :rights #{:read :propose} :default? true :native? true
+                      (is (= [{:id c/memory :rights #{:read :propose} :default? true :native? true
                                :operations ["simmis_memory_files" "simmis_memory_knowledge"] :files 1 :pages 1
                                :folders [{:path "Procedures" :files 1}]}]
                              (mapv #(select-keys % [:id :rights :default? :native? :operations :files :pages :folders])
@@ -704,7 +700,7 @@
                         (save! "Procedures/Review.md")
                         (let [run (get-in (call :ask-model pinned) [:receipt :run])]
                           (join! host)
-                          (is (= "Memories attached to this room:\n- memory team (project, default, read): 2 files, 2 pages, 0 Clojure sources"
+                          (is (= (str "Memories attached to this room:\n- memory " c/memory " (project, default, read): 2 files, 2 pages, 0 Clojure sources")
                                  (re-find #"Memories attached to this room:\n[^\n]*" @seen)))
                           (is (= :completed (:status (turn/receipt host run))))
                           (is (string? (:presented (turn/receipt host run))))))
@@ -721,17 +717,17 @@
    (fn [open req]
      (open
       (fn [host call]
-        (let [conn ((:file-conn host) "team")
+        (let [conn ((:file-conn host) c/memory)
               seen (atom [])]
-          (is (:receipt (files/save! conn "owner" {:memory "team" :generation 1 :command (uuid)
+          (is (:receipt (files/save! conn "owner" {:memory c/memory :generation 1 :command (uuid)
                                                    :basis (files/head conn) :path "Procedures/Intake.md"
                                                    :text "# Intake\nCheck the contract."})))
           (with-model
             (fn [{:keys [step system results]}]
               (swap! seen conj system)
               (case step
-                0 (tool-call "read_file" {:path "/memories/team/Procedures/Intake.md"} 0)
-                1 (tool-call "write_file" {:path "/memories/team/Procedures/Intake.md"
+                0 (tool-call "read_file" {:path (str "/memories/" c/memory "/Procedures/Intake.md")} 0)
+                1 (tool-call "write_file" {:path (str "/memories/" c/memory "/Procedures/Intake.md")
                                            :content "# Intake\nCheck the contract twice."} 0)
                 2 (tool-call "shell" {:command "ls /memories; cat /notes.md; echo kept > /notes.md"} 0)
                 (pr-str results)))
@@ -743,7 +739,7 @@
                 (testing "the Run reads the Memory the assignment may read, and only it"
                   (is (re-find #"Check the contract\." read))
                   (is (re-find #"Wrote" wrote))
-                  (is (re-find #"^team\n" listed))))
+                  (is (re-find (re-pattern (str "^" c/memory "\n")) listed))))
               (testing "the room's Memory is unchanged: the edit stays in the workspace"
                 (is (= "# Intake\nCheck the contract." (:text (files/document conn {:path "Procedures/Intake.md"})))))
               (testing "the first Run starts a new session"
@@ -755,7 +751,7 @@
               (join! host)
               (testing "the next Run continues the workspace and is told what is not adopted"
                 (is (re-find #"continues from your last completed Run" (first @seen)))
-                (is (re-find #"Not yet adopted into the room: /memories/team \(1 changed: Procedures/Intake.md\)"
+                (is (re-find (re-pattern (str "Not yet adopted into the room: /memories/" c/memory " \\(1 changed: Procedures/Intake.md\\)"))
                              (first @seen)))
                 (let [[read _ listed] (read-string (get-in @(:state host) [:turns run :answer]))]
                   (is (re-find #"Check the contract twice" read))
@@ -774,15 +770,15 @@
        (fn [open req]
          (open
           (fn [host call]
-            (let [conn ((:file-conn host) "team")
-                  path "/memories/team/Procedures/Intake.md"]
-              (is (:receipt (files/save! conn "owner" {:memory "team" :generation 1 :command (uuid)
+            (let [conn ((:file-conn host) c/memory)
+                  path (str "/memories/" c/memory "/Procedures/Intake.md")]
+              (is (:receipt (files/save! conn "owner" {:memory c/memory :generation 1 :command (uuid)
                                                        :basis (files/head conn) :path "Procedures/Intake.md"
                                                        :text "# Intake\nCheck the contract."})))
               (with-model
                 (fn [{:keys [step results]}]
                   (case step
-                    0 (tool-call "clojure_eval" {:code "(do (require '[simmis.memory :as mem] '[datahike.api :as d]) (def held (:db (mem/open \"team\"))) (d/commit-id held))"} 0)
+                    0 (tool-call "clojure_eval" {:code (str "(do (require '[simmis.memory :as mem] '[datahike.api :as d]) (def held (:db (mem/open \"" c/memory "\"))) (d/commit-id held))")} 0)
                     1 (tool-call "read_file" {:path path} 0)
                     2 (do (reset! withdrawn #{:propose})
                           (tool-call "write_file" {:path path :content "changed"} 0))
@@ -791,7 +787,7 @@
                           (tool-call "shell" {:command (str "cat " path " || echo refused")} 0))
                     5 (tool-call "clojure_eval" {:code (str "(try (slurp \"" path "\") (catch Exception e (ex-message e)))")} 0)
                     6 (tool-call "clojure_eval" {:code "(d/schema held)"} 0)
-                    7 (tool-call "simmis_memory_knowledge" {:memory "team" :query "contract"} 0)
+                    7 (tool-call "simmis_memory_knowledge" {:memory c/memory :query "contract"} 0)
                     8 (tool-call "clojure_eval" {:code "(dvergr.search.secondary/search held :finder/fulltext \"contract\")"} 0)
                     (pr-str results)))
                 (let [run (get-in (call :ask-model req) [:receipt :run])]
@@ -805,42 +801,42 @@
                     (is (re-find #"(?i)denied|refused|error" hits))
                     (is (re-find #"Check the contract\." read) "the Run reads the Memory while it may")
                     (testing "without the propose right the next write is refused, a read is not"
-                      (is (re-find #"Memory team is read-only for this Run" wrote))
+                      (is (re-find (re-pattern (str "Memory " c/memory " is read-only for this Run")) wrote))
                       (is (re-find #"Check the contract\." shell)))
                     (testing "without the read right the next read is refused: shell and SCI"
                       (is (not (re-find #"Check the contract" refused)))
                       (is (re-find #"refused" refused))
-                      (is (re-find #"Memory team is not readable by this Run" evaluated))))))))))))))
+                      (is (re-find (re-pattern (str "Memory " c/memory " is not readable by this Run")) evaluated))))))))))))))
 
 (deftest office-proposal-survives-restart
   (fixture
    (fn [open request]
      (let [decision (atom nil)
            base (atom nil)
-           call-for (fn [host] (partial ops/invoke! (assoc host :studio host) (:owner host)))
+           call-for (fn [host] (c/as host (:owner host)))
            path "Budget.xlsx"
            documents (office/documents)
-           edit "(do (require '[simmis.memory :as mem] '[datahike.api :as d]
+           edit (str "(do (require '[simmis.memory :as mem] '[datahike.api :as d]
                               '[simmis.office :as office] '[babashka.fs :as fs])
-                     (let [db (:db (mem/open \"team\"))
+                     (let [db (:db (mem/open \"" c/memory "\"))
                            previous (d/q '[:find ?v . :where [?c :code.form/name \"Budget!B1\"] [?c :code.form/text ?v]] db)
-                           path \"/memories/team/Budget.xlsx\"
+                           path \"/memories/" c/memory "/Budget.xlsx\"
                            bytes (fs/read-all-bytes path)
                            wb (office/workbook bytes)
                            study (office/analyze wb {:ranges [\"Budget!B5\"] :inputs {\"Budget!B1\" 0.21}})]
                        (assert (= 21.0 (get-in study [:cells 1 :value :v])))
                        (fs/write-bytes path (office/set-number bytes \"Budget\" \"B1\" 0.21))
                        (doseq [name [\"Brief.docx\" \"Slides.pptx\" \"Brief.odt\" \"Slides.odp\" \"Data.ods\"]]
-                         (let [p (str \"/memories/team/\" name)
+                         (let [p (str \"/memories/" c/memory "/\" name)
                                raw (fs/read-all-bytes p)
                                edited (office/correct raw (first (office/runs raw)) \"New plan\")]
                            (assert (= \"New plan\" (get-in (office/inspect p edited) [:entries 0 :text])))
                            (fs/write-bytes p edited)))
-                       (str \"Prior value \" previous)))"]
+                       (str \"Prior value \" previous)))")]
        (open
         (fn [host _]
           (let [call (call-for host)
-                conn ((:file-conn host) "team")
+                conn ((:file-conn host) c/memory)
                 result (atom nil)]
             (doseq [[file raw] (cons [path (office/workbook)] documents)]
               (files/save! conn (:owner host) (office/upload conn file raw)))
@@ -865,7 +861,7 @@
        (open
         (fn [host _]
           (let [call (call-for host)
-                conn ((:file-conn host) "team")
+                conn ((:file-conn host) c/memory)
                 snapshot @conn
                 report (call :workspace-review (select-keys @decision [:run]))]
             (is (= "0.21" (get-in report [:comparisons (.indexOf (mapv :path (:notes report)) path) :office :changes 0 :after])))
@@ -892,7 +888,7 @@
     (fixture
      (fn [open request]
        (let [saved (atom nil)
-             actor-call (fn [host] (partial ops/invoke! (assoc host :studio host) (:owner host)))
+             actor-call (fn [host] (c/as host (:owner host)))
              text "# A proposal\nKeep this private until adoption."
              path "Notes/Proposal.md"]
          (open
@@ -918,13 +914,13 @@
                     (let [entry (first (:workspace-reviews (call :rooms {})))]
                       (is (= [id [path] nil] ((juxt :run :paths :decision) entry)))
                       (is (not (contains? entry :notes))))
-                    (is (= "empty" (files/head ((:file-conn host) "team"))))
+                    (is (= "empty" (files/head ((:file-conn host) c/memory))))
                     (reset! saved {:run id :decision decision :command (:id review)})))))))
          (open
           (fn [host _]
             (let [call (actor-call host)
                   cmd @saved
-                  conn ((:file-conn host) "team")]
+                  conn ((:file-conn host) c/memory)]
               (is (= :closed (get-in (call :workspace-review {:run (:run cmd)}) [:live :status])))
               (is (= text (get-in (call :workspace {:review (:run cmd)}) [:selected-review :notes 0 :after])))
               (is (= :conflict (:error (call :decide-workspace (assoc cmd :command (uuid))))))
@@ -944,10 +940,10 @@
               (is (= decision (get-in (call :rooms {}) [:workspace-reviews 0 :decision])))
               (let [view (call :workspace-review {:run (:run @saved)})
                     receipt (:run (call :model-run {:run (:run @saved)}))
-                    history (call :run-history {:room "team"})
+                    history (call :run-history {:room c/room})
                     refs (:changes receipt)
                     change (first refs)
-                    graph (call :file-history {:room "team" :memory "team" :generation 1})
+                    graph (call :file-history {:room c/room :memory c/memory :generation 1})
                     commits (:history graph)]
                 (is (= 17 (:charged receipt)))
                 (is (= (- budget 17) (:microdollars (turn/view host))))
@@ -959,7 +955,7 @@
                        ((juxt :review :run :decision :paths) change)))
                 (is (not-any? change [:notes :answer :text :live :main]))
                 (is (= refs (get-in history [:rows 0 :changes])))
-                (let [messages (:rows (call :message-history {:room "team"}))
+                (let [messages (:rows (call :message-history {:room c/room}))
                       linked (filter #(= (:run @saved) (get-in % [:model-run :run])) messages)]
                   (is (= #{(:trigger view) (:response view)} (set (map :id linked))))
                   (is (every? #(= refs (:changes %)) linked)))
@@ -976,16 +972,16 @@
    (fn [open request]
      (open
       (fn [host _]
-        (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-              conn ((:file-conn host) "team")
+        (let [call (c/as host (:owner host))
+              conn ((:file-conn host) c/memory)
               path "Example.md"
-              save #(files/save! conn (:owner host) {:command (uuid) :memory "team" :generation 1
+              save #(files/save! conn (:owner host) {:command (uuid) :memory c/memory :generation 1
                                                      :basis (files/head conn) :path path :text %})]
           (save "Original")
           (with-model
             (fn [{:keys [step]}]
               (if (zero? step)
-                (tool-call "write_file" {:path (str "/memories/team/" path) :content "Proposed"} 0)
+                (tool-call "write_file" {:path (str (str "/memories/" c/memory "/") path) :content "Proposed"} 0)
                 "Ready"))
             (let [run (get-in (call :ask-model request) [:receipt :run])]
               (join! host 60000)
@@ -1003,7 +999,7 @@
                 (is (:receipt (call :set-agent {:agent (:agent request) :basis 1 :command (uuid) :policy "pause"})))
                 (is (= :denied (:error (call :workspace-review {:run run}))))
                 (is (empty? (:workspace-reviews (call :rooms {}))))
-                (is (nil? (:forks (call :file-history {:room "team" :memory "team" :generation 1}))))
+                (is (nil? (:forks (call :file-history {:room c/room :memory c/memory :generation 1}))))
                 (is (nil? (get-in (call :run-history {}) [:rows 0 :changes])))
                 (is (nil? (get-in (call :model-run {:run run}) [:run :changes])))
                 (is (nil? (get-in (call :model-run {:run run}) [:run :reviews])))
@@ -1085,15 +1081,15 @@
      (fn [open request]
        (open
         (fn [host _]
-          (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-                conn ((:file-conn host) "team")
+          (let [call (c/as host (:owner host))
+                conn ((:file-conn host) c/memory)
                 agent (:agent request)
                 ask (fn []
                       (let [id (get-in (call :ask-model (assoc request :command (uuid))) [:receipt :run])]
                         (join! host 60000) id))
                 run (with-model (fn [{:keys [step]}]
                                   (if (zero? step)
-                                    (tool-call "write_file" {:path "/memories/team/Story.md" :content "draft"} 0)
+                                    (tool-call "write_file" {:path (str "/memories/" c/memory "/Story.md") :content "draft"} 0)
                                     "Ready"))
                       (ask))
                 review (call :workspace-review {:run run})
@@ -1101,7 +1097,7 @@
                                    {:command (uuid) :agent agent :workspace (workspaces agent) :basis position}))
                 old (reset-cmd)]
             (is (:id review))
-            (files/save! conn (:owner host) {:command (uuid) :memory "team" :generation 1
+            (files/save! conn (:owner host) {:command (uuid) :memory c/memory :generation 1
                                            :basis (files/head conn) :path "Other.md" :text "human"})
             (let [cmd {:run run :review (:id review) :command (:id review) :decision decision :onto (files/head conn)}]
               (is (:receipt (call :decide-workspace cmd)))
@@ -1171,8 +1167,8 @@
    (fn [open request]
      (open
       (fn [host _]
-        (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-              conn ((:file-conn host) "team")
+        (let [call (c/as host (:owner host))
+              conn ((:file-conn host) c/memory)
               save (fn [path text]
                      (files/save! conn "owner" {:command (uuid) :basis (files/head conn) :path path :text text}))
               _ (save "Outdated.md" "old")
@@ -1184,21 +1180,21 @@
               code "(defn main [_] false)"
               run (with-model (fn [{:keys [step]}]
                                 (case step
-                                  0 (tool-call "write_file" {:path "/memories/team/worker.clj" :content code} 0)
-                                  1 (tool-call "write_file" {:path (str "/memories/team/" path) :content text} 0)
-                                  2 (tool-call "shell" {:command "rm /memories/team/Outdated.md"} 0)
+                                  0 (tool-call "write_file" {:path (str "/memories/" c/memory "/worker.clj") :content code} 0)
+                                  1 (tool-call "write_file" {:path (str (str "/memories/" c/memory "/") path) :content text} 0)
+                                  2 (tool-call "shell" {:command (str "rm /memories/" c/memory "/Outdated.md")} 0)
                                   "Ready"))
-                    (let [id (get-in (call :ask-model (assoc request :room "team")) [:receipt :run])]
+                    (let [id (get-in (call :ask-model (assoc request :room c/room)) [:receipt :run])]
                       (join! host 60000)
                       id))]
-          (let [review (call :workspace-review {:room "team" :run run})]
+          (let [review (call :workspace-review {:room c/room :run run})]
             (is (= pin (files/head conn)))
             (let [table (some :properties (:comparisons review))]
               (is (= "Task" (:title table)))
               (is (= [nil nil "Follow up"] (get-in table [:rows 0 :values])))
               (is (= [nil nil pin] (:pins table))))
             (is (= #{"worker.clj" "Outdated.md" path} (set (map :path (:notes review)))) (pr-str [review (turn/receipt host run)]))
-            (let [ack (call :decide-workspace {:room "team" :run run :decision :approved :command (:id review)})]
+            (let [ack (call :decide-workspace {:room c/room :run run :decision :approved :command (:id review)})]
               (is (:receipt ack) (pr-str ack)))
             (is (nil? (files/source conn "Outdated.md" (files/head conn))))
             (is (= code (files/source conn "worker.clj" (files/head conn))))
@@ -1210,11 +1206,11 @@
    (fn [open request]
      (open
       (fn [host _]
-        (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-              conn ((:file-conn host) "team")
-              seed (bootstrap/ensure! conn "team" nil)
+        (let [call (c/as host (:owner host))
+              conn ((:file-conn host) c/memory)
+              seed (bootstrap/ensure! conn c/memory nil)
               bob (uuid)
-              path "/memories/team/src/shared.clj"
+              path (str "/memories/" c/memory "/src/shared.clj")
               code "(defn shared-score [x] (+ x 37))"
               evaluate (fn [expr] (tool-call "clojure_eval" {:code expr} 0))
               activate (evaluate (str "(do (load-string (slurp " (pr-str path) ")) (shared-score 5))"))
@@ -1228,7 +1224,7 @@
                         (get-in @(:state host) [:turns run]))))]
           (is (:receipt (call :add-agent {:command bob :basis 1 :handle "bob" :name "Bob"
                                           :policy "manual" :persona "reviewer"})))
-          (let [initial (ask bob [(tool-call "read_file" {:path "/memories/team/user.clj"} 0)])
+          (let [initial (ask bob [(tool-call "read_file" {:path (str "/memories/" c/memory "/user.clj")} 0)])
                 work (ask (:agent request) [(tool-call "write_file" {:path path :content code} 0) activate])
                 run (:run work)
                 review (call :workspace-review {:run run})]
@@ -1253,37 +1249,21 @@
             (is (str/includes? (:answer (ask bob [(evaluate "(shared-score 6)")])) "43")))))))))
 
 (defn- with-composite [exercise]
-  (let [root (.toFile (java.nio.file.Files/createTempDirectory "two-memories-" (make-array java.nio.file.attribute.FileAttribute 0)))
-        actor (uuid) people {actor "Owner"} agent (uuid)
-        open (fn [f]
-               (ledger/with-profile root
-                 (fn [control run]
-                   (ledger/with-studio root
-                     (fn [studio]
-                       (ops/with-workspace studio nil actor people nil (constantly nil)
-                         (fn [other]
-                           (ops/with-workspace control run actor people nil (constantly nil)
-                             (fn [desk]
-                               (files/with-stores root
-                                 (fn [lookup]
-                                   (let [host (assoc desk :studio other :file-conn lookup)]
-                                     (ops/with-memory-tools host
-                                       #(f host (partial ops/invoke! host actor)))))))))))))))]
-    (try
+  (c/with-rooms {:rooms [c/room c/other-room]}
+    (fn [{actor :owner reopen :open}]
       (binding [allowance/*grants* [{:id :initial :microdollars 1000000}]]
-        (exercise open agent))
-      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+        (exercise (fn [f] (reopen (fn [host] (f host (c/as host actor))))) (uuid))))))
 
 (defn- write-both! [host call agent finish]
   (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
                                    :persona "reviewer" :policy "manual"})))
-  (is (:receipt (call :link-memory {:command (uuid) :destination "team" :memory "studio"
-                                     :mode "attach" :permission "propose" :basis 0})))
+  (is (:receipt (call :link-memory {:command (uuid) :destination c/room :memory c/other-memory
+                                     :mode "attach" :permission "propose"})))
   (with-model
     (fn [{:keys [step]}]
       (case step
-        0 (tool-call "write_file" {:path "/memories/team/Plan.md" :content "First"} 0)
-        1 (tool-call "write_file" {:path "/memories/studio/Study.md" :content "Second"} 0)
+        0 (tool-call "write_file" {:path (str "/memories/" c/memory "/Plan.md") :content "First"} 0)
+        1 (tool-call "write_file" {:path (str "/memories/" c/other-memory "/Study.md") :content "Second"} 0)
         (finish)))
     (let [run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Plan"})
                       [:receipt :run])]
@@ -1304,15 +1284,15 @@
                   {:keys [record messages]} (store/-load-run-checkpoint st cid (parse-uuid run))
                   bases (:checkpoint/bases record)]
               (is (seq messages))
-              (is (= #{"simmis-memory-team" "simmis-memory-studio" "simmis-scratch-desktop-intake"}
+              (is (= #{(str "simmis-memory-" c/memory) (str "simmis-memory-" c/other-memory) (str "simmis-scratch-private-" c/room)}
                      (set (keys bases))))
               (is (= :dvergr.agent.checkpoint/checkpoint-systems-changed
                      (try (checkpoint/preflight! control control record) nil
                           (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
-              (#'ops/agent-workspace host "team" (get-in @(:state host) [:turns run :endpoint]) nil)
+              (#'ops/agent-workspace host c/room (get-in @(:state host) [:turns run :endpoint]) nil)
               (is (nil? (checkpoint/preflight! control control record)))
               (is (empty? (:deleted (checkpoint/sweep-embedded! control))))
-              (doseq [[id path content] [["team" "Plan.md" "First"] ["studio" "Study.md" "Second"]]]
+              (doseq [[id path content] [[c/memory "Plan.md" "First"] [c/other-memory "Study.md" "Second"]]]
                 (let [conn (file-conn id)
                       origin (get-in bases [(str "simmis-memory-" id) :checkpoint])]
                   (is (= "empty" (files/head conn)))
@@ -1328,12 +1308,12 @@
             summary (fn [call] (get-in (call :model-run {:run run}) [:run :changes]))
             decide (fn [call {:keys [review memory]}]
                      (call :decide-workspace {:run run :command review :review review
-                                              :decision (if (= "team" memory) :approved :rejected)}))
+                                              :decision (if (= c/memory memory) :approved :rejected)}))
             saved
             (open
               (fn [{:keys [file-conn]} call]
                 (let [rows (summary call)]
-                  (is (= #{"team" "studio"} (set (map :memory rows))))
+                  (is (= #{c/memory c/other-memory} (set (map :memory rows))))
                   (is (= [run] (distinct (map :run rows))))
                   (is (string? (:workspace (first rows))))
                   (is (apply = (map :workspace rows)))
@@ -1346,12 +1326,12 @@
         (open
           (fn [{:keys [file-conn]} call]
             (doseq [row saved] (is (:receipt (decide call row))))
-            (is (= saved (summary call) (get-in (call :run-history {:room "team"}) [:rows 0 :changes])))
+            (is (= saved (summary call) (get-in (call :run-history {:room c/room}) [:rows 0 :changes])))
             (doseq [{:keys [memory generation decision adopted-revision stale?] :as row} saved]
-              (let [history (call :file-history {:room "team" :memory memory :generation generation})]
+              (let [history (call :file-history {:room c/room :memory memory :generation generation})]
                 (is (= [row] (:forks history)))
                 (is (false? stale?))
-                (if (= "team" memory)
+                (if (= c/memory memory)
                   (do (is (= :approved decision))
                       (is (= adopted-revision (files/head (file-conn memory))))
                       (is (= [[row]] (mapv :changes (:history history)))))
@@ -1369,24 +1349,24 @@
                 changes (into {} (map (juxt :memory :review)) (:changes (receipt)))
                 approve #(call :decide-workspace {:run run :review (changes %) :command (changes %)
                                                   :decision :approved})
-                studio (file-conn "studio")]
+                studio (file-conn c/other-memory)]
             (is (:receipt (files/save! studio owner {:command (uuid) :basis "empty" :generation 1
-                                                     :memory "studio" :path "Study.md" :text "Concurrent"})))
-            (is (= :stale (:error (approve "studio"))))
-            (is (:receipt (approve "team")))
-            (is (= "First" (files/source (file-conn "team") "Plan.md" (files/head (file-conn "team")))))
+                                                     :memory c/other-memory :path "Study.md" :text "Concurrent"})))
+            (is (= :stale (:error (approve c/other-memory))))
+            (is (:receipt (approve c/memory)))
+            (is (= "First" (files/source (file-conn c/memory) "Plan.md" (files/head (file-conn c/memory)))))
             (is (= "Concurrent" (files/source studio "Study.md" (files/head studio))))
-            (let [change {:command (uuid) :destination "team" :memory "studio"
-                          :mode "permission" :permission "read" :basis 1}
+            (let [change {:command (uuid) :destination c/room :memory c/other-memory
+                          :mode "attach" :permission "read"}
                   {:keys [workspaces position]} (turn/view host)]
               (is (= :busy (:error (call :link-memory change))))
               (is (:receipt (call :refresh-workspace {:agent agent :basis position
                                                        :workspace (workspaces agent) :command (uuid)})))
               (is (:receipt (call :link-memory change))))
-            (is (= ["team"] (mapv :memory (:changes (receipt)))))
-            (is (= [(changes "team")] (:reviews (receipt))
+            (is (= [c/memory] (mapv :memory (:changes (receipt)))))
+            (is (= [(changes c/memory)] (:reviews (receipt))
                    (get-in (call :workspace {}) [:models :runs 0 :reviews])))
-            (is (nil? (:receipt (approve "studio"))))))))))
+            (is (nil? (:receipt (approve c/other-memory))))))))))
 
 (deftest research-proposal-and-public-read
   (binding [turn/*live?* true]
@@ -1460,9 +1440,9 @@
    (fn [open request]
      (open
       (fn [host _]
-        (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-              conn ((:file-conn host) "team")
-              ref {:room "team" :memory "team" :generation 1}
+        (let [call (c/as host (:owner host))
+              conn ((:file-conn host) c/memory)
+              ref {:room c/room :memory c/memory :generation 1}
               path (str "Entities/" (uuid) ".md")
               _ (is (:receipt (call :install-crm (assoc ref :command (uuid) :basis (files/head conn)
                                                        :path "Schema/managed.edn"))))
@@ -1473,7 +1453,7 @@
             (fn [{:keys [step results]}]
               (reset! seen results)
               (case step
-                0 (tool-call "simmis_wiki" {:memory "team" :path path :kind "create" :revision rev :text edit} 0)
+                0 (tool-call "simmis_wiki" {:memory c/memory :path path :kind "create" :revision rev :text edit} 0)
                 1 (let [{:keys [destination text]} (clojure.edn/read-string (first results))]
                     (tool-call "write_file" {:path destination :content text} 0))
                 "Review the new contact."))
@@ -1489,7 +1469,7 @@
                 (is (= ["Elena"] (mapv :title (:rows (call :wiki ref)))))
                 (let [record (call :wiki (assoc ref :path path))]
                   (is (= ["customer/status"] (:card record)))
-                  (is (= (str "simmis:memory/team/1/" (:revision record) "/Entities%2F" (subs path 9))
+                  (is (= (str (str "simmis:memory/" c/memory "/1/") (:revision record) "/Entities%2F" (subs path 9))
                          (:citation record))))
                 (let [change (assoc ref :command (uuid) :basis (files/head conn) :path path
                                     :kind "patch" :text "{\"append\":\"Do not keep this\"}")
@@ -1502,20 +1482,20 @@
                   (is (= "" (:body (call :wiki (assoc ref :path path)))))))))))))))
 
 (defn- publish-evidence! [host id]
-  (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-        conn ((:file-conn host) "team")
-        cmd #(hash-map :room "team" :memory "team" :generation 1
+  (let [call (c/as host (:owner host))
+        conn ((:file-conn host) c/memory)
+        cmd #(hash-map :room c/room :memory c/memory :generation 1
                        :command (uuid) :path % :basis (files/head conn))]
     (doseq [op [:install-crm :install-evidence]]
       (is (:receipt (call op (cmd "Schema/managed.edn")))))
     (let [input (assoc (cmd (str "Entities/" (uuid) ".md")) :kind "create"
                        :text (json/write-value-as-string
                               {:roles ["evidence"]
-                               :set {"evidence/locator" (str "simmis:message/team/" id)
+                               :set {"evidence/locator" (str (str "simmis:message/" c/room "/") id)
                                      "evidence/revision" "fixture-v1"}}))
           review (get-in (call :propose-file input) [:receipt :review])]
       (is review)
-      (is (:receipt (call :decide-workspace {:room "team" :run (:command input) :review review
+      (is (:receipt (call :decide-workspace {:room c/room :run (:command input) :review review
                                              :command review :decision :approved}))))))
 
 (deftest automatic-excerpts-and-explicit-room-queries
@@ -1531,17 +1511,17 @@
             (swap! seen conj [task results])
             (case step
               0 (tool-call "clojure_eval"
-                           {:code "(do (require '[is.simm.room-query :as chat] '[datahike.api :as d]
+                           {:code (str "(do (require '[is.simm.room-query :as chat] '[datahike.api :as d]
                                                '[simmis.memory :as mem] '[is.simm.memory-query :as wiki])
                                        (def conversation (chat/db))
-                                       (let [{:keys [db fields]} (mem/open \"team\")]
+                                       (let [{:keys [db fields]} (mem/open \"" c/memory "\")]
                                          (d/q '[:find ?text ?rev :in $ $room % ?fields
                                                 :where ($room post ?m)
                                                        [$room ?m :message/id ?id] [$room ?m :message/content ?text]
-                                                       [(str \"simmis:message/team/\" ?id) ?link]
+                                                       [(str \"simmis:message/" c/room "/\" ?id) ?link]
                                                        (property ?e ?fields :evidence/locator ?link)
                                                        (property ?e ?fields :evidence/revision ?rev)]
-                                              db conversation (into wiki/rules chat/rules) fields)))"} 0)
+                                              db conversation (into wiki/rules chat/rules) fields)))")} 0)
               1 (do
                   (d/post! @control (d/message :owner :team "Later post"))
                   (tool-call "clojure_eval"
@@ -1628,11 +1608,11 @@
      (let [wiki (uuid) timer (uuid) saved (atom nil)]
        (open
         (fn [host _]
-          (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
+          (let [call (c/as host (:owner host))
                 configure (fn [id action & [activation]]
                             (call :set-monitor (cond-> {:command id :basis (:basis (automation/view host)) :action action}
                                                  activation (assoc :activation activation))))
-                conn ((:file-conn host) "team")
+                conn ((:file-conn host) c/memory)
                 before (files/head conn)]
             (is (:receipt (configure timer "start")))
             (is (:receipt (configure wiki "wiki")))
@@ -1653,12 +1633,12 @@
                 (is (= :conflict (:error (call :wiki-note (assoc request :command (uuid))))))
                 (is (= before (files/head conn)))
                 (is (= (str "Notes/" msg ".md") (get-in review [:notes 0 :path])) (pr-str review))
-                (is (str/includes? (str (:notes review)) (str "simmis:message/team/" msg)))
+                (is (str/includes? (str (:notes review)) (str (str "simmis:message/" c/room "/") msg)))
                 (is (= id (:wiki-review (last (:chat (call :workspace {}))))))
                 (reset! saved [request ack]))))))
        (open
         (fn [host _]
-          (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
+          (let [call (c/as host (:owner host))
                 [request ack] @saved]
             (is (= #{timer wiki} (set (map #(get-in % [:plan :id]) (:activities (automation/view host))))))
             (is (= ack (call :wiki-note request)))
@@ -1671,9 +1651,9 @@
     (fn [open request]
       (open
         (fn [host _]
-          (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-                conn ((:file-conn host) "team")
-                route {:room "team" :memory "team" :generation 1}
+          (let [call (c/as host (:owner host))
+                conn ((:file-conn host) c/memory)
+                route {:room c/room :memory c/memory :generation 1}
                 install #(call % (assoc route :command (uuid) :basis (files/head conn)
                                         :path "Schema/managed.edn"))
                 _ (is (:receipt (install :install-crm)))
@@ -1692,7 +1672,7 @@
             (with-model
               (fn [{:keys [step results]}]
                 (case step
-                  0 (tool-call "simmis_wiki" {:memory "team" :kind "batch" :revision before
+                  0 (tool-call "simmis_wiki" {:memory c/memory :kind "batch" :revision before
                                               :text (json/write-value-as-string batch)} 0)
                   (1 2) (do
                           (when (= 1 step)
@@ -1713,8 +1693,8 @@
     (fn [open {:keys [agent route]}]
       (open
         (fn [host _]
-          (let [call (partial ops/invoke! (assoc host :studio host) (:owner host))
-                conn ((:file-conn host) "team")
+          (let [call (c/as host (:owner host))
+                conn ((:file-conn host) c/memory)
                 before (files/head conn)
                 activation (uuid)
                 _ (is (:receipt (call :set-agent {:agent agent :basis 1 :command (uuid)
@@ -1725,8 +1705,8 @@
                 _ (post "Out of scope")
                 request {:activation activation :agent agent :route route :messages (str/join " " ids)}
                 ask #(call :ask-model (assoc request :command (uuid) :messages %))
-                write #(tool-call "write_file" {:path "/memories/team/Notes/Dispute.md" :content %} 0)
-                linked (str "# Disputed\n[[Missing page|Matter overview]]\n" (str/join "\n" (map #(str "[Source](simmis:message/team/" % ")") ids)))]
+                write #(tool-call "write_file" {:path (str "/memories/" c/memory "/Notes/Dispute.md") :content %} 0)
+                linked (str "# Disputed\n[[Missing page|Matter overview]]\n" (str/join "\n" (map #(str (str "[Source](simmis:message/" c/room "/") % ")") ids)))]
             (is (= :invalid (:error (ask (str (first ids) " " (first ids))))))
             (is (= :denied (:error (ask (uuid)))))
             (is (= :invalid (:error (call :model-context (assoc request :text "extra")))))
@@ -1761,7 +1741,7 @@
             ;; deliberately try a different revision, then leave the page alone.
             (let [head (files/head conn)
                   message (post "Reminder: the interview still says May")
-                  read-page {:memory "team" :path "Notes/Dispute.md"}
+                  read-page {:memory c/memory :path "Notes/Dispute.md"}
                   seen (atom nil)]
               (with-model
                 (fn [{:keys [step results]}]
@@ -1777,9 +1757,9 @@
                   (is (empty? (:reviews (turn/receipt host run)))))))))))))
 
 (deftest wiki-citation-and-identity-contract
-  (let [batch {:memory "project" :basis "old" :posts [{:link "simmis:message/team/1"}]}
-        source "[Report](simmis:message/team/1)"
-        old (str "---\nsimmis-id: " (uuid) "\n---\n# Original\n\n[Earlier](simmis:message/team/2)\n")
+  (let [batch {:memory "project" :basis "old" :posts [{:link (str "simmis:message/" c/room "/1")}]}
+        source (str "[Report](simmis:message/" c/room "/1)")
+        old (str "---\nsimmis-id: " (uuid) (str "\n---\n# Original\n\n[Earlier](simmis:message/" c/room "/2)\n"))
         assess (fn [text]
                  (try
                    (maintenance/assess batch [{:access {:id "project"} :cut {:basis "old"}
@@ -1788,7 +1768,7 @@
     (is (= :preservation (assess source)))
     (is (= :preservation (assess (str (first (str/split old #"\[Earlier")) source))))
     (is (= :missing-source (assess (str old "!" source))))
-    (is (= :missing-source (assess (str old source "\n[Other](simmis:message/team/3)"))))
+    (is (= :missing-source (assess (str old source (str "\n[Other](simmis:message/" c/room "/3)")))))
     (is (:workspace-proposals (assess (str old source))))))
 
 (deftest authored-room-requests-remain-selectable
@@ -1806,7 +1786,7 @@
     (let [child (if (zero? step) subject (nth pages (dec step)))
           content (str "# " summary "\n\n" summary " · [[" (str/replace child #"\.md$" "") "]]\n"
                        (when (zero? step) citations))]
-      (tool-call "write_file" {:path (str "/memories/team/" (nth pages step)) :content content} 0))
+      (tool-call "write_file" {:path (str (str "/memories/" c/memory "/") (nth pages step)) :content content} 0))
     "ready"))
 
 (deftest hourly-wiki-room-default
@@ -1814,8 +1794,8 @@
    (fn [open {:keys [agent route]}]
      (open
       (fn [desk _]
-        (let [root (assoc desk :studio desk)
-              call (partial ops/invoke! root (:owner desk))
+        (let [root desk
+              call (c/as desk (:owner desk))
               id (uuid)
               cmd {:command id :basis 0 :agent agent :route route :coverage "room" :monitor-basis 0}
               plan #(get-in @(:state desk) [:activities id :plan])
@@ -1851,7 +1831,7 @@
             (is (= :stopped (:state (plan)))))))))))
 
 (defn- meeting []
-  {:command (uuid) :room "team" :title "Juniper House"
+  {:command (uuid) :room c/room :title "Juniper House"
    :text (slurp (io/resource "meetings/juniper.vtt"))})
 
 (deftest jigasi-delivery
@@ -1864,7 +1844,7 @@
                   :start_time "2024-01-01T00:00:00Z" :end_time "2024-01-01T00:02:12Z"
                   :events [(assoc event :is_interim true) event]}
            parsed (transcript/jigasi final)
-           route #(when (= % "team") conference)
+           route #(when (= % c/room) conference)
            deliver #(ops/receive-meeting! % route parsed)]
        (is (= 1 (count (:parts parsed))))
        (is (= 1 (count (re-seq #"@guide" (first (:parts parsed))))))
@@ -1906,7 +1886,7 @@
                          "WEBVTT\n\n00:02.000 --> 00:01.000\nx" "WEBVTT\n\n00:00.000 --> 00:01.000\nx\n00:02.000 --> 00:03.000\ny"]]
               (is (= :invalid (:error (submit (assoc cmd :text bad))))))
             (is (= :denied (:error (ops/invoke! desk (uuid) :import-transcript cmd))))
-            (is (= :invalid (:error (submit (dissoc cmd :room)))))
+            (is (= :denied (:error (ops/invoke! desk (:owner desk) :import-transcript (dissoc cmd :room)))))
             (is (= :limit (:error (submit (assoc cmd :text (str "WEBVTT\n\n00:01.000 --> 00:02.000\n"
                                                                 (apply str (repeat 11960 "x"))))))))
             (is (empty? (filter :transcript? (:chat (call :workspace {})))))
@@ -1931,8 +1911,8 @@
      (let [id (uuid) original (atom nil)]
        (open
         (fn [desk _]
-          (let [root (assoc desk :studio desk)
-                call (partial ops/invoke! root (:owner desk))
+          (let [root desk
+                call (c/as desk (:owner desk))
                 monitor #(call :set-monitor (merge {:command (uuid) :basis (:basis (automation/view desk))
                                                     :activation id :action %1} %2))
                 share #(get-in (call :post {:command (uuid) :text %})
@@ -1949,8 +1929,8 @@
             (let [msg (get-in (call :import-transcript (meeting)) [:receipt :message])
                   colleague (d/message :colleague :team "Other participant")
                   other (str (:id colleague))
-                  pages (digest/paths "team" (:ts colleague))
-                  citations (str "[Source](simmis:message/team/" msg ")\n[Source](simmis:message/team/" other ")")]
+                  pages (digest/paths c/room (:ts colleague))
+                  citations (str (str "[Source](simmis:message/" c/room "/") msg (str ")\n[Source](simmis:message/" c/room "/") other ")")]
               (d/post! (:control desk) colleague)
               (with-model
                 (fn [{:keys [task step]}]
@@ -1961,10 +1941,10 @@
                         (is (not (re-find #"Old report|Internal traffic" task)))
                         (is (str/includes? task "Other participant"))
                         (is (str/includes? task (pr-str pages)))
-                        (tool-call "write_file" {:path "/memories/team/Report.md"
+                        (tool-call "write_file" {:path (str "/memories/" c/memory "/Report.md")
                                                  :content (str "# Report\n" citations)} 0))
                     (if (<= step 3)
-                      (tool-call "write_file" {:path (str "/memories/team/" (nth pages (dec step)))
+                      (tool-call "write_file" {:path (str (str "/memories/" c/memory "/") (nth pages (dec step)))
                                                :content (if (= step 1) "# Evidence\n[[Report]]" "# Overview")} 0)
                       "ready")))
                 (let [host (assoc desk :drive-wiki! (partial ops/drive-wiki! root))]
@@ -1977,7 +1957,7 @@
                     review (call :workspace-review {:run run})]
                 (reset! original plan)
                 (let [texts (into {} (map (juxt :path :after) (:notes review)))]
-                  (is (str/includes? (str (texts (first pages))) (str "simmis:message/team/" other)))
+                  (is (str/includes? (str (texts (first pages))) (str (str "simmis:message/" c/room "/") other)))
                   (doseq [[child parent] (partition 2 1 pages)]
                     (is (str/includes? (str (texts parent)) (str "[[" (str/replace child #"\.md$" "") "]]")))))
                 (is (some #(= {:activation id :run run} (:schedule-ref %)) (:chat (call :workspace {}))))
@@ -1985,7 +1965,7 @@
                 (is (= [msg other] (:wiki-sources (turn/receipt desk run))))
                 (is (= [true 0] ((juxt :settled? :charged) (turn/receipt desk run))))
                 (let [swapped (assoc-in desk [:models :aliases route] "different-model")]
-                  (is (= :configuration (ops/drive-wiki! (assoc root :studio swapped) swapped id
+                  (is (= :configuration (ops/drive-wiki! (assoc root :lookup {c/room swapped}) swapped id
                                                          (:clock @(:monitor-service desk))))))
                 (is (= :review (drive)))
                 (is (:receipt (call :decide-workspace {:run run :decision :rejected :command (:id review)})))
@@ -2029,8 +2009,8 @@
     (fn [open agent]
       (open
         (fn [host call]
-          (let [team ((:file-conn host) "team")
-                studio ((:file-conn host) "studio")
+          (let [team ((:file-conn host) c/memory)
+                studio ((:file-conn host) c/other-memory)
                 customer (random-uuid)
                 write! #(files/save! %1 "owner" {:command (uuid) :path %2 :text %3 :basis (files/head %1)})
                 ask (fn [respond!]
@@ -2045,21 +2025,21 @@
                 lookup "(d/q '[:find ?path :where [_ :kg/page ?path]] (:db t))"]
             (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
                                             :persona "reviewer" :policy "manual"})))
-            (is (:receipt (call :link-memory {:command (uuid) :destination "team" :memory "studio"
-                                              :mode "attach" :permission "read" :basis 0})))
-            (is (:receipt (call :install-crm {:room "team" :memory "team" :generation 1
+            (is (:receipt (call :link-memory {:command (uuid) :destination c/room :memory c/other-memory
+                                              :mode "attach" :permission "read"})))
+            (is (:receipt (call :install-crm {:room c/room :memory c/memory :generation 1
                                               :command (uuid) :basis (files/head team) :path "Schema/managed.edn"})))
-            (let [cmd {:room "team" :memory "team" :generation 1 :basis (files/head team)
+            (let [cmd {:room c/room :memory c/memory :generation 1 :basis (files/head team)
                        :path (str "Entities/" customer ".md") :kind "create" :command (uuid)
                        :text (json/write-value-as-string
                               {:roles ["customer"] :set {"party/name" "Ada" "customer/status" "Active"}})}
                   id (get-in (call :propose-file cmd) [:receipt :review])]
               (is id)
-              (is (:receipt (call :decide-workspace {:room "team" :review id :run (:command cmd)
+              (is (:receipt (call :decide-workspace {:room c/room :review id :run (:command cmd)
                                                      :decision :approved :command id})))
               ;; A room agent can recover the review from the published
               ;; page in one query, without a separate history tool.
-              (let [code (str "(do (require '[simmis.memory :as mem] '[datahike.api :as d])
+              (let [code (str (str "(do (require '[simmis.memory :as mem] '[datahike.api :as d])
                                    (d/q '[:find ?commit ?review ?actor :in $ ?path
                                           :where [?page :kg/page ?path]
                                                  [?page :kg/content _ ?tx]
@@ -2067,7 +2047,7 @@
                                                  [?r :file-save/id ?review]
                                                  [?r :file-save/actor ?actor]
                                                  [_ :geschichte.commit/id ?commit ?tx]]
-                                        (:db (mem/open \"team\")) " (pr-str (:path cmd)) "))")
+                                        (:db (mem/open \"" c/memory "\")) ") (pr-str (:path cmd)) "))")
                     answer (ask (fn [{:keys [step results]}]
                                   (if (zero? step) (evaluate code) (first results))))]
                 (is (str/includes? (str answer) id) answer)
@@ -2080,17 +2060,17 @@
                                   :db/cardinality :db.cardinality/one}])
             (dh/transact studio [{:lab/owner "studio-reader" :lab/customer customer}
                                  {:lab/owner "other-reader" :lab/customer (random-uuid)}])
-            (d/post! (get-in host [:studio :control]) (d/message :owner :team "Elsewhere"))
+            (d/post! (:control ((:lookup host) c/other-room)) (d/message :owner :team "Elsewhere"))
             (ask (fn [{:keys [system step results]}]
                    (case step
                      0 (do (is (str/includes? system "mem/open is not a subscription"))
-                           (evaluate "(do (require '[simmis.memory :as mem] '[datahike.api :as d])
+                           (evaluate (str "(do (require '[simmis.memory :as mem] '[datahike.api :as d])
                                          (require '[is.simm.memory-query :as wiki] '[is.simm.room-query :as room])
-                                         (def t (mem/open \"team\")) (def s (mem/open \"studio\"))
+                                         (def t (mem/open \"" c/memory "\")) (def s (mem/open \"" c/other-memory "\"))
                                          (d/q '[:find ?name ?path :in $ % ?fields ?type
                                                 :where [?p :simmis.row/type ?type] (property ?p ?fields :party/name ?name)
                                                        (record-page ?p ?page) [?page :kg/page ?path]]
-                                              (:db t) wiki/rules (:fields t) (get-in t [:types :customer])))"))
+                                              (:db t) wiki/rules (:fields t) (get-in t [:types :customer])))")))
                      1 (evaluate "(d/q '[:find ?a ?b :in $a $b :where [$a ?x :kg/name ?n] [$b ?y :kg/name ?n]
                                                     [$a ?x :kg/page ?a] [$b ?y :kg/page ?b]] (:db t) (:db s))")
                      2 (evaluate "(do (require '[dvergr.search.secondary :as ft])
@@ -2107,7 +2087,7 @@
                            (evaluate (str "[" lookup " (matched (:db t) \"plan\") (matched (:db t) \"changed\")]")))
                      4 (let [example (second (re-find #"Example: (\(defn pages .*?\)\)\)) \(pages " system))]
                          (is (some? example))
-                         (evaluate (str "(do " example " [(pages \"team\") (matched (:db (mem/open \"team\")) \"changed\")])")))
+                         (evaluate (str "(do " example (str " [(pages \"" c/memory "\") (matched (:db (mem/open \"" c/memory "\")) \"changed\")])"))))
                      5 (evaluate "(mem/open \"unattached\")")
                      6 (evaluate "(do (def log-db (room/db))
                                       [(empty? (d/q '[:find ?m :where [?m :message/content \"Elsewhere\"]] log-db))
@@ -2145,16 +2125,16 @@
                                 (if (zero? step) (evaluate lookup) (first results))))]
               (is (str/includes? (str result) "current Run") result))
             (let [result (ask (fn [{:keys [step results]}]
-                                (if (zero? step) (evaluate "(pages \"team\")") (first results))))]
+                                (if (zero? step) (evaluate (str "(pages \"" c/memory "\")")) (first results))))]
               (is (str/includes? (str result) "New.md") result))))))))
 
 (defn- exercise-wiki-recovery [open {:keys [agent route]}]
    (let [saved (atom nil)]
      (open
       (fn [desk _]
-        (let [root (assoc desk :studio desk)
-              call (partial ops/invoke! root (:owner desk))
-              conn ((:file-conn desk) "team")
+        (let [root desk
+              call (c/as desk (:owner desk))
+              conn ((:file-conn desk) c/memory)
               save! #(files/save! conn "owner" {:command (uuid) :path %1 :text %2 :basis (files/head conn)})
               activation (uuid)
               start {:command activation :basis 0 :action "wiki" :coverage "room" :agent agent :route route}
@@ -2174,9 +2154,9 @@
             (is (= :waiting (drive)))
             (let [ids [(share "R-017 has 120 samples") (share "R-017 actually has 210 samples")]
                   timestamp (:ts (first (d/messages (:control desk) {:message-ids [(parse-uuid (first ids))] :limit 1})))
-                  pages (digest/paths "team" timestamp)
-                  calendar #(call :calendar {:date (digest/day timestamp) :level % :memory "team" :generation 1})
-                  link #(str "[Source](simmis:message/team/" % ")")
+                  pages (digest/paths c/room timestamp)
+                  calendar #(call :calendar {:date (digest/day timestamp) :level % :memory c/memory :generation 1})
+                  link #(str (str "[Source](simmis:message/" c/room "/") % ")")
                   result (str "---\naliases: [R-017]\n---\n# Atlas\nDisputed.\n120 " (link (first ids))
                               "\n210 " (link (second ids)) "\n")]
               (with-model
@@ -2186,11 +2166,11 @@
                         (doseq [fragment ["Cases/Atlas.md" "Research.md" "120 samples" "210 samples"]]
                           (is (str/includes? task fragment)))
                         (is (not (re-find #"Prior discussion|Unrelated|Confidential draft" task)))
-                        (tool-call "simmis_memory_knowledge" {:memory "team" :query "cohort recr"} 17))
+                        (tool-call "simmis_memory_knowledge" {:memory c/memory :query "cohort recr"} 17))
                     1 (do (is (str/includes? (str results) "Methods.md"))
                           (is (not (str/includes? (str results) "Unrelated.md")))
-                          (tool-call "write_file" {:path "/memories/team/Cases/Atlas.md" :content result} 0))
-                    2 (tool-call "write_file" {:path "/memories/team/Research.md"
+                          (tool-call "write_file" {:path (str "/memories/" c/memory "/Cases/Atlas.md") :content result} 0))
+                    2 (tool-call "write_file" {:path (str "/memories/" c/memory "/Research.md")
                                                :content "See [[Cases/Atlas]]. Cohort size disputed."} 0)
                     6 "1 | R-017 disputed cohort: 120 or 210 samples."
                     (journal-step pages (- step 3) "Disputed cohort" "Cases/Atlas.md" (str/join "\n" (map link ids)))))
@@ -2212,7 +2192,7 @@
                 (is (= :review (drive)))
                 (is (= basis (files/head conn)))
                 (is (nil? (get-in (calendar "day") [:journal :page])))
-                (is (= :stale (:error (call :calendar {:memory "team" :generation 2}))))
+                (is (= :stale (:error (call :calendar {:memory c/memory :generation 2}))))
                 (is (:receipt (call :decide-workspace {:run run :decision :approved :command (:id review)})))
                 (is (= "R-017 disputed cohort: 120 or 210 samples." (get-in (call :wiki-history {}) [:rows 0 :summary])))
                 (doseq [[level page child] (map vector ["year" "month" "day"] (reverse pages) [(second pages) (first pages) nil])]
@@ -2238,7 +2218,7 @@
                       (if (zero? step)
                         (do (is (str/includes? task "Another observation"))
                             (is (str/includes? task "R-017 disputed cohort: 120 or 210 samples."))
-                            (tool-call "write_file" {:path (str "/memories/team/" path) :content text} 0))
+                            (tool-call "write_file" {:path (str (str "/memories/" c/memory "/") path) :content text} 0))
                         "1 | Another observation.\n2 | R-017 remains disputed."))
                     (is (= :running (drive)))
                     (join! desk 60000))
@@ -2261,9 +2241,9 @@
      (open
       (fn [desk _]
         (let [{:keys [activation run review revision ids result journal history]} @saved
-              root (assoc desk :studio desk)
-              call (partial ops/invoke! root (:owner desk))
-              conn ((:file-conn desk) "team")
+              root desk
+              call (c/as desk (:owner desk))
+              conn ((:file-conn desk) c/memory)
               retry {:run run :decision :approved :command review}]
           (is (= revision (files/head conn)))
           (is (:receipt (call :decide-workspace retry)))
@@ -2282,24 +2262,24 @@
 
 (deftest calendar-journal-contract
   (let [midnight (inst-ms #inst "2027-01-01T00:00:00Z")
-        [day month year :as paths] (digest/paths "team" (dec midnight))
-        source (str "simmis:message/team/" (uuid))
+        [day month year :as paths] (digest/paths c/room (dec midnight))
+        source (str (str "simmis:message/" c/room "/") (uuid))
         citation (str "[Source](" source ")")
-        batch {:memory "team" :basis "cut" :posts [{:id "m" :link source}] :journal paths}
+        batch {:memory c/memory :basis "cut" :posts [{:id "m" :link source}] :journal paths}
         docs {day (str "# Review\n[[Cases/Atlas]] " citation)
-              month "# December\n[[Journal/team/2026/12/31]] [[Journal/team/2026/12/22]]"
-              year "# Year\n[[Journal/team/2026/12]]"
+              month (str "# December\n[[Journal/" c/room "/2026/12/31]] [[Journal/" c/room "/2026/12/22]]")
+              year (str "# Year\n[[Journal/" c/room "/2026/12]]")
               "Cases/Atlas.md" (str "# Atlas\n" citation)}
         assess (fn [docs]
                  (try
-                   (maintenance/assess batch [{:access {:id "team"} :cut {:basis "cut"}
+                   (maintenance/assess batch [{:access {:id c/memory} :cut {:basis "cut"}
                                                :notes (for [[path text] docs]
                                                         {:path path :after text
                                                          :before (when (= path month)
-                                                                   "[[Journal/team/2026/12/22]]")})}])
+                                                                   (str "[[Journal/" c/room "/2026/12/22]]"))})}])
                    (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))]
-    (is (= ["Journal/team/2026/12/31.md" "Journal/team/2026/12.md" "Journal/team/2026.md"] paths))
-    (is (= "Journal/team/2027/01/01.md" (first (digest/paths "team" midnight))))
+    (is (= [(str "Journal/" c/room "/2026/12/31.md") (str "Journal/" c/room "/2026/12.md") (str "Journal/" c/room "/2026.md")] paths))
+    (is (= (str "Journal/" c/room "/2027/01/01.md") (first (digest/paths c/room midnight))))
     (is (= {:cursor 1 :ids ["a"]}
            (maintenance/next-batch {} [{:cursor 1 :id "a" :size 1 :day (digest/day (dec midnight))}
                                        {:cursor 2 :id "b" :size 1 :day (digest/day midnight)}])))
@@ -2307,8 +2287,8 @@
     (doseq [bad [(dissoc docs year)
                  (assoc docs day "[[Cases/Atlas]]")
                  (assoc docs day (str "No subject " citation))
-                 (assoc docs year "`[[Journal/team/2026/12]]`")
-                 (assoc docs month "[[Journal/team/2026/12/31]]")
+                 (assoc docs year (str "`[[Journal/" c/room "/2026/12]]`"))
+                 (assoc docs month (str "[[Journal/" c/room "/2026/12/31]]"))
                  (assoc docs "Journal/other/2026.md" "extra")]]
       (is (= :journal (assess bad)) (keys bad)))))
 
@@ -2334,7 +2314,7 @@
 (deftest proposal-thread-revision-and-stack
   (fixture
    (fn [open req]
-     (let [actor-call #(partial ops/invoke! (assoc % :studio %) (:owner %))
+     (let [actor-call #(c/as % (:owner %))
            path "Notes/Plan.md"
            saved (atom nil)
            write! (fn [host call request prior content]
@@ -2374,7 +2354,7 @@
                      request #(assoc req :command (uuid) :text "Revise" :review (:id %))
                      b (write! host call (request a) "Original" "# Revised")
                      c (write! host call (assoc (request b) :stack true) "Revised" "# Dependent")
-                     conn ((:file-conn host) "team")]
+                     conn ((:file-conn host) c/memory)]
                  (is (= (:id a) (:proposal b) (:previous b)))
                  (is (= (:id b) (:parent-review c)))
                  (is (= "# Revised" (get-in c [:notes 0 :before])))
@@ -2438,8 +2418,8 @@
      (let [root (atom nil)]
        (open
         (fn [host call]
-          (let [join #(ops/call-presence! host "team" % :joined)
-                settings {:command (uuid) :room "team" :enabled true :basis 0}]
+          (let [join #(ops/call-presence! host c/room % :joined)
+                settings {:command (uuid) :room c/room :enabled true :basis 0}]
             (is (nil? (join (uuid))))
             (is (:receipt (call :set-call-default settings)))
             (is (= :stale (:error (call :set-call-default (assoc settings :command (uuid))))))
@@ -2451,8 +2431,8 @@
               (reset! root (:id card))
               (is (= #{"Owner"} (get-in card [:call :participants])))
               (is (nil? (get-in card [:call :end])))
-              (ops/call-presence! host "team" (:owner host) :captions)
-              (ops/call-presence! host "team" (:owner host) :finished)
+              (ops/call-presence! host c/room (:owner host) :captions)
+              (ops/call-presence! host c/room (:owner host) :finished)
               (dotimes [_ 2] (ops/receive-meeting! host (constantly "sample") event))
               (is (= ["One" "Two"] (mapv :text (filter :reply (:chat (call :workspace {:thread @root}))))))))))
        (open

@@ -3,10 +3,9 @@
    normally installed by trusted Kabel ingress. No public listener or token."
   (:require [clojure.core.async :as a]
             [clojure.test :as test :refer [deftest is]]
-            [is.simm.desktop.access :as access]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.operations :as ops]
-            [is.simm.intake.host :as intake]
-            [is.simm.intake.room-test :as fixture]
+            [is.simm.desktop.organization :as organization]
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.distributed.core :as dist]
             [superv.async :refer [S]]))
@@ -18,10 +17,13 @@
 
 (def endpoint 'is.simm.desktop.distributed-test/workspace)
 
-(defn- read-at [desk actor revision]
-  (locking (:state desk)
-    (if (= revision (access/revision @(:state desk) actor))
-      (ops/invoke! desk actor :workspace {})
+(defn- revision [{:keys [organization]} actor]
+  (organization/access-revision @organization (parse-uuid actor)))
+
+(defn- read-at [desk actor admitted]
+  (locking (:fence desk)
+    (if (= admitted (revision desk actor))
+      (ops/invoke! desk actor :workspace {:room c/room})
       {:error :stale})))
 
 (defn- install! []
@@ -30,17 +32,16 @@
     (fn [_]
       (let [{:keys [desk entered resume]} (sp/get-in-world (sp/current-world) [::fixture])
             actor (get-in (dist/current-session) [:principal :sub])
-            revision (access/revision @(:state desk) actor)]
+            admitted (revision desk actor)]
         (sp/task
           (a/put! entered true)
           (sp/await-op (dist/channel-op resume))
-          (read-at desk actor revision))))))
+          (read-at desk actor admitted))))))
 
 (deftest distributed-access
-  (fixture/funded! {intake/unit 1M}
-    (fn [control run]
-      (let [owner (str (random-uuid)) actor (str (random-uuid))]
-        (ops/with-workspace control run owner {owner "Reviewer" actor "Reader"} nil (constantly nil)
+  (c/with-rooms {:peers ["Reader"]}
+    (fn [{owner :owner [actor] :peers :keys [open]}]
+        (open
           (fn [desk]
             (let [world (sp/world) client (sp/world) id (random-uuid)
                   principal {:sub actor} in (a/chan 4) out (a/chan 4)
@@ -50,10 +51,9 @@
                                   (= {} (:arg-map ctx))
                                   (ops/can? desk (get-in ctx [:principal :sub])
                                             (second (:workspace (ops/catalog))))))
-                  grant! (fn [basis enabled]
-                           (ops/invoke! desk owner :membership
-                                        {:command (str (random-uuid)) :basis basis :subject actor
-                                         :relation "direct" :enabled enabled}))]
+                  grant! (fn [enabled]
+                           (ops/invoke! desk owner (if enabled :add-member :remove-member)
+                                        {:command (c/id) :room c/room :person actor}))]
               (try
                 (install!)
                 (sp/assoc-in-world! world [::fixture] {:desk desk :entered entered :resume resume})
@@ -77,16 +77,16 @@
                                  (receive reply)
                                  (finally (sp/release! task)))))]
                   (is (contains? (call (constantly nil)) :members))
-                  (is (= {:error :stale} (call #(is (:receipt (grant! 0 false))))))
+                  (is (= {:error :stale} (call #(is (:receipt (grant! false))))))
                   (is (= ::dist/not-authorized (:refused (call nil))))
                   (is (nil? (a/poll! entered)))
-                  (is (:receipt (grant! 1 true)))
+                  (is (:receipt (grant! true)))
                   (is (contains? (call (constantly nil)) :members))
                   (receive (dist/stop-session! session)))
                 (finally
                   (dist/unregister-world! id)
                   (run! a/close! [in out entered resume])
-                  (run! sp/release-world! [world client]))))))))))
+                  (run! sp/release-world! [world client])))))))))
 
 (defn -main []
   (System/exit (if (test/successful? (test/run-tests 'is.simm.desktop.distributed-test)) 0 1)))

@@ -4,6 +4,7 @@
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.mcp :as mcp]
+            [is.simm.desktop.instance :as instance]
             [is.simm.desktop.operations :as ops]))
 
 (defn- texts [host actor room] (mapv :text (:chat (ops/invoke! host actor :workspace {:room room}))))
@@ -125,3 +126,26 @@
              (is (= #{home hidden} (set (map :id (c/directory host sam))))))
            (testing "their private room cannot be shared even by them"
              (is (= :private (refused host sam :add-member {:room home :person kim}))))))))))
+
+(deftest moving-an-instance
+  ;; Datahike still recreates its disposable search cache at the old path.
+  (c/with-directory
+    (fn [elsewhere]
+      (c/with-company
+        (fn [{:keys [admin organization root open]}]
+          (let [seen (atom nil)]
+            (open (fn [host]
+                    (let [home (c/home host admin) wiki (c/native host admin home)]
+                      (do! host admin :post {:room home :text "Before the move"})
+                      (do! host admin :save-file (assoc wiki :path "Plan.md" :basis (:revision (ops/invoke! host admin :files wiki)) :text "# Orchard"))
+                      (reset! seen [home wiki]))))
+            (doseq [f (.listFiles root)]
+              (java.nio.file.Files/move (.toPath f) (.toPath (clojure.java.io/file elsewhere (.getName f)))
+                                        (make-array java.nio.file.CopyOption 0)))
+            (instance/with-instance elsewhere {:organization organization}
+              (fn [host]
+                (let [[home wiki] @seen]
+                  (is (= ["Before the move"] (texts host admin home)))
+                  (is (re-find #"Orchard" (get-in (ops/invoke! host admin :files (assoc wiki :path "Plan.md")) [:document :text])))
+                  (is (re-find (re-pattern home) (pr-str (:groups (ops/invoke! host admin :search {:query "move"})))))
+                  (is (re-find #"Plan\.md" (pr-str (:groups (ops/invoke! host admin :search {:query "orchard"}))))))))))))))

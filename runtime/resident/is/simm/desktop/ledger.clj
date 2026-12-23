@@ -35,7 +35,8 @@
    separate provisioning marker, including after an interrupted first boot."
   [path folder room-id title serve]
   (let [directory (.getCanonicalPath (io/file path folder))
-        profile (hasch/uuid [::profile directory])
+        ;; From the room, not its place on disk, so an instance can be moved.
+        profile (hasch/uuid [::profile (name room-id)])
         config {:schema-flexibility :write :keep-history? true
                 ;; The profile lease excludes other writers. Existing messages
                 ;; need a local backfill journal when Scriptum is installed.

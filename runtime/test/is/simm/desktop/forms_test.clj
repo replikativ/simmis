@@ -1,6 +1,7 @@
 (ns is.simm.desktop.forms-test
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.forms :as forms]
             [jsonista.core :as json])
@@ -42,7 +43,7 @@
         record (str "Records/" id ".md")]
     (try
       (let [original
-            (files/with-store root "team"
+            (files/with-store root c/memory
               (fn [c]
                 (doseq [[name value] [[path "ordinary text"]
                                       [path "```json\n{\"title\":\"x\",\"title\":\"y\"}\n```"]
@@ -65,7 +66,7 @@
                                                          :values {"client" "C"}})))))
                     (is (= created (files/save! c "reviewer" request)))
                     revision))))]
-        (files/with-store root "team"
+        (files/with-store root c/memory
           (fn [c]
             (let [old (:form (files/document c {:path record :revision original}))
                   current (:form (files/document c {:path record}))]
@@ -89,7 +90,7 @@
                        {"id" "done" "type" "boolean" "label" "Done"}
                        {"id" "items" "type" "integer" "label" "Items"}])]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [c]
           (let [put #(save c (files/head c) %1 %2)
                 pin (put t (fenced shape))
