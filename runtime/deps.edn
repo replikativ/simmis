@@ -10,7 +10,7 @@
         org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
                                 :git/sha "29422be7b93ce647b131a33e6423bf8bb236a155"}
         org.replikativ/datahike {:mvn/version "0.8.2046"}
-        org.replikativ/geschichte {:mvn/version "0.1.76" :exclusions [org.replikativ/datahike]}
+        org.replikativ/geschichte {:mvn/version "0.1.77" :exclusions [org.replikativ/datahike]}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}
         org.replikativ/rechentafel {:mvn/version "0.1.11"}
