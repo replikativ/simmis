@@ -1,7 +1,8 @@
 (ns is.simm.desktop.operations
   "One local workspace. The supervisor binds subjects and the intake owner.
    Clients cannot select a tenant, wallet, interpreter, source or writer."
-  (:require [is.simm.desktop.office :as office]
+  (:require [is.simm.desktop.git-sync :as git-sync]
+            [is.simm.desktop.office :as office]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
@@ -432,6 +433,29 @@
              :older-proposals (remember! (assoc position :reviews
                                                (drop-while #(not= % (:review (nth forks 100))) reviews)))))))
 
+(defn- git-operation! [host actor {:keys [room memory generation path] :as cmd}]
+  ;; A writable attachment does not confer management of its source.
+  (let [authorize! (fn []
+                     (let [{:keys [catalog scope admin?]} (directory-view host actor)
+                           entry (get-in catalog [:memories memory])]
+                       (require! (and admin? entry (can? host actor :signed-in)) :denied)
+                       (if room
+                         (do (require! (and (= room (:source entry))
+                                            (not (get-in catalog [:rooms room :personal?]))
+                                            (can? (room-host host room) actor :admin)) :denied)
+                             (let [grant (memory/admit catalog scope room [memory :main] :decide)]
+                               (require! (= generation (:generation grant)) :stale)
+                               (assoc grant :actor actor)))
+                         (do (require! (= actor (:owner entry)) :denied)
+                             (require! (= generation (:generation entry)) :stale)
+                             {:actor actor :memory memory :generation generation}))))
+        service (:git-sync host)]
+    (if (= :git-status (:op cmd))
+      {:git (git-sync/view service memory (authorize!) path)}
+      (git-sync/submit! service (assoc cmd :actor actor)
+                        {:lock (:state host) :authorize! authorize!
+                         :lookup (:file-conn host) :notify! (:notify! host)}))))
+
 (defn- file-operation! [host actor {:keys [op room memory generation revision path command] :as cmd}]
   (let [{:keys [catalog scope admin?]} (directory-view host actor)
         entry (get-in catalog [:memories memory])
@@ -553,6 +577,7 @@
                             (:memory cmd) (assoc :journal ((:calendar-journal host) cmd interval))))
               :search (find-visible host actor cmd)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
+              (:git-status :git-sync) (git-operation! host actor cmd)
               (:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
               :execution (let [result (notebook/lookup host actor (:command cmd))
                                row (draft/projection (:file-conn host) actor (:execution result))]

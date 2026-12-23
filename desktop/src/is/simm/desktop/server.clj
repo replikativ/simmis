@@ -13,6 +13,7 @@
             [is.simm.desktop.ledger :as ledger]
             [is.simm.desktop.rooms :as rooms]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -126,9 +127,12 @@
                                          (:path request) (assoc :focused true)
                                          (get (:heads data) pane) (assoc :if-head (get (:heads data) pane)))]
                                [pane {:request request
-                                      :data (if (and (:replicate? data) (contains? (:rail data) pane))
+                                      :data (cond
+                                              (:git? request)
+                                              (ops/invoke! host actor :git-status (dissoc request :git?))
+                                              (and (:replicate? data) (contains? (:rail data) pane))
                                               (replica/observe host actor cmd)
-                                              (ops/invoke! host actor :files cmd))}])))
+                                              :else (ops/invoke! host actor :files cmd))}])))
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
                          [pane {:request request :data (ops/invoke! host actor :workspace request)}]))
@@ -358,10 +362,13 @@
                                                       {:personal personal :studio (initialize "studio" desk)
                                                        :operator owner :template (bootstrap/prepare!)
                                                        :file-conn file-conn})]
-                                      (ops/with-memory-tools host
-                                        (fn []
-                                          (reset! runtime host)
-                                          (try (serve host) (finally (reset! runtime nil))))))))))))))))))))))
+                                      (git-sync/with-service (git-sync/configured)
+                                        (fn [service]
+                                          (let [host (assoc host :git-sync service)]
+                                            (ops/with-memory-tools host
+                                              (fn []
+                                                (reset! runtime host)
+                                                (try (serve host) (finally (reset! runtime nil)))))))))))))))))))))))))
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))

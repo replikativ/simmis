@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_DIRECTORY_REPLICAS SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_MODELS SIMMIS_ROOM_GRANTS SIMMIS_AGENT_MODELS
+unset SIMMIS_GIT_REMOTES SIMMIS_DIRECTORY_REPLICAS SIMMIS_DEV_AUTOLOGIN SIMMIS_STUDIO_LUNA SIMMIS_MODELS SIMMIS_ROOM_GRANTS SIMMIS_AGENT_MODELS
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
 # A stale forwarded X display can stall animation frames even in headless Chromium.
@@ -57,6 +57,10 @@ fi
 # The focused composer pass reuses the full run's build and unit checks.
 if [[ ${2:-} != --composer ]]; then
   (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+fi
+if [[ ${2:-} == --wiki ]]; then
+  export SIMMIS_GIT_REMOTES="$profile/git.edn"
+  echo '{"team" {:url "https://example.invalid/notes.git" :branch "notes"}}' >"$SIMMIS_GIT_REMOTES"
 fi
 if [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then
   start
