@@ -1,5 +1,6 @@
 (ns is.simm.desktop.client
-  (:require [is.simm.desktop.workspace.tab-drag :as drag]
+  (:require [is.simm.desktop.memory.transfer :as transfer]
+            [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.capture :as capture]
             [is.simm.desktop.workspace.preview :as preview]
@@ -205,9 +206,15 @@
                                (swap! state assoc-in [:capture :shared?] true))
                              (when (and attached (not error) (session/file-writes (:op cmd))
                                         (not= (:path cmd) (:path (layout/resource attached))))
-                               (when (and (not (get-in @state [:enquiries :editors attached]))
-                                          (= attached (layout/focused (:layout @state))))
-                                 (dispatch! [:follow attached {:path (:path cmd)}]))))
+                               (if (and (:base64 cmd) (= :room (layout/kind attached)))
+                                 (when-let [revision (get-in reply [:receipt :revision])]
+                                   (let [target (layout/attachment (:room cmd) {:id (:memory cmd) :generation (:generation cmd)})]
+                                     (dispatch! [:append-file attached
+                                                 (session/reference (get-in @state [:enquiries :directory])
+                                                                    target (:path cmd) revision)])))
+                                 (when (and (not (get-in @state [:enquiries :editors attached]))
+                                            (= attached (layout/focused (:layout @state))))
+                                   (dispatch! [:follow attached {:path (:path cmd)}])))))
                            (when (and (not error) (#{:create-room :create-memory} (:op cmd)))
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
                            (refresh!)))))))))
@@ -251,13 +258,22 @@
                     (swap! state update-in [:enquiries :cell-runs x]
                            #(vec (take 5 (cons [command (:cell y)] %))))
                     (act! {:op :repl :command command :room (layout/room x) :text (:code y)} x)))
-                :cite (let [draft (get-in @state [:enquiries :drafts x])
-                            text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]
-                        (if (> (count text) 4000)
-                          (swap! state assoc-in [:enquiries :issue] :limit)
-                          (do (dispatch! [:draft x (assoc draft :text text)])
-                              (dispatch! [:window x {}])
-                              (dispatch! [:layout :open x]))))
+                :download
+                ((:send! transport) (:token @link) (assoc x :op :files :download true)
+                 (fn [{:keys [document error]}]
+                   (if (and (:base64 document) (= (:path x) (:path document))
+                            (= (:revision x) (:revision document)))
+                     (transfer/download! document)
+                     (swap! state assoc-in [:enquiries :issue] (or error :unavailable)))))
+                (:cite :append-file)
+                (let [draft (get-in @state [:enquiries :drafts x])
+                      text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]
+                  (if (> (count text) 4000)
+                    (swap! state assoc-in [:enquiries :issue] (if (= :cite op) :limit :attachment-limit))
+                    (do (dispatch! [:draft x (assoc draft :text text)])
+                        (when (= :cite op)
+                          (dispatch! [:window x {}])
+                          (dispatch! [:layout :open x])))))
                 :follow (dispatch! [:layout :visit (layout/address x y)])
                 :window (swap! state assoc-in [:enquiries :windows x] y)
                 :editor (swap! state assoc-in [:enquiries :editors x] y)

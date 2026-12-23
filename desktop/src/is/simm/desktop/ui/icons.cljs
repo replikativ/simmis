@@ -8,6 +8,9 @@
            :stroke-linecap "round" :stroke-linejoin "round"}
     (el/element :path
       {:d (case kind
+            :upload "M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5"
+            :download "M4 16v5h16v-5M12 3v13m-5-5 5 5 5-5"
+            :attach "M20 11 10 21a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L8 19a2 2 0 0 1-3-3L15 6"
             :search "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6"
             :intake "M4 4h16v16H4z M4 13h5l1 3h4l1-3h5 M12 7v5m-3-3 3 3 3-3"
             :accounting "M4 3h16v18H4zM4 9h16M10 9v12M4 15h16"

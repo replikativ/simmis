@@ -66,7 +66,7 @@
     (respond! exchange code mime body)))
 
 (defn- payload [^HttpExchange exchange]
-  ;; Reserve envelope space for a 1 MiB base64 Office upload.
+  ;; Reserve envelope space for a 1 MiB base64 file upload.
   (let [limit (+ 16384 1398104)
         body (.readNBytes (.getRequestBody exchange) (inc limit))]
     (when (<= (alength body) limit)

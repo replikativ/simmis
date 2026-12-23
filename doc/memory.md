@@ -11,16 +11,26 @@ Ordinary Markdown and wiki links are portable. Obsidian won't enforce
 the Simmis schema or perform a Simmis move. There is no automatic GitHub
 vault sync. See [link queries and revisions](linking.md).
 
-## Review an Excel or Word change
+## Share files
 
-Open **All files → Import Office file** in a writable Memory. Choose an
-`.xlsx` or `.docx` up to 1 MiB. Import saves a revision under the original
-filename. The preview shows up to 100 entries, with long text shortened.
-Choose **Prepare download → Save original** for the exact file at that revision.
+Use **All files → Upload file** to save a revision in a writable Memory.
+Open a file and choose **Download file** to get that exact revision.
+Text files can be up to 32 KiB. Supported binary files include Excel and
+Word documents, PDFs, images and ZIP archives up to 1 MiB.
+
+In chat, use the paperclip to select an existing file or **Upload and attach**
+to save a new one. Uploads are immediately visible to readers of the selected
+Memory, even if you discard the draft. Chat never replaces an existing file.
+Sending shares a reference to the saved revision. Opening or downloading it
+requires access to the Memory.
+
 Through MCP use `simmis_save-file` with `base64` instead of `text`, and
 `simmis_files` with `download: true` for the bytes.
 
-For example, import `Budget.xlsx` into a room's project Memory. Ask an
+## Review an Excel or Word change
+
+For `.xlsx` and `.docx` the preview shows up to 100 entries, with long text shortened.
+For example, upload `Budget.xlsx` into a room's project Memory. Ask an
 agent to change the numeric value in `Budget!B1` from 0.19 to 0.21. The
 agent works in its fork. **Proposals** shows the old and new values and
 which indexed formulas refer to changed cells. Check the changed package
@@ -203,7 +213,7 @@ stays text.
 
 For a manual rehearsal, create a fictional Customer with a name, email and
 status. Expand **Chat preview**, select Status and save. In the room use
-**Cite file**, choose the saved Markdown page under Entities and post.
+**Attach file**, choose the saved Markdown page under Entities and post.
 **Preview record** shows the selected properties inline. **Open revision**
 opens the complete record at the same revision. Change the current status
 and reopen that message to compare. Field selection is presentation only.

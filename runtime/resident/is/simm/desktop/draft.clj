@@ -138,7 +138,7 @@
           capture (fn [snapshot rev path]
                     (if (office/office? path)
                       (do (check (not wiki?) :invalid)
-                          (files/office-path! path)
+                          (files/binary-path! path)
                           (when-not (= "empty" rev)
                             (office/retain! (files/archive-store lookup) path (repo/read-at snapshot (parse-uuid rev) path))))
                       (note snapshot rev path)))

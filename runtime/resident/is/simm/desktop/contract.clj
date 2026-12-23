@@ -36,7 +36,7 @@
                (assoc file-selector :path text-field :identity id-field :query (assoc text-field :maxLength 128) :alias {:type "string" :maxLength 256}) [:memory :generation]]
    :file-history ["Page through Memory ancestry and room proposals without file bodies. Pass older-commits or older-proposals as page. Omit page to return to latest." :read
                   (assoc file-fields :page id-field) [:memory :generation]]
-   :files ["Read a Memory tree, optional document and revision history. Request download for original Office bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read
+   :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read
            (assoc file-selector :path text-field :if-head text-field :download {:type "boolean"}
                   :as-type text-field :property text-field :equals text-field
                   :locate id-field :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
@@ -73,9 +73,9 @@
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field :text (assoc text-field :maxLength 32768))
                 [:memory :generation :path :kind :command :basis]]
-   :save-file ["Save text or an XLSX/DOCX file (base64, up to 1 MiB) at the observed Memory revision." :admin
+   :save-file ["Supply text or base64 at the observed revision. Text up to 32 KiB, documents, images and archives up to 1 MiB. Use create-only to prevent replacement." :admin
                (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 32768 :minLength 0)
-                      :base64 (assoc text-field :maxLength 1398104)
+                      :base64 (assoc text-field :maxLength 1398104 :minLength 0) :create-only {:type "boolean"}
                       :command id-field :basis text-field) [:memory :generation :path :command :basis]]
    :file-receipt ["Check a file command after interruption." :admin
                   (assoc file-fields :command id-field) [:memory :generation :command]]

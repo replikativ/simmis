@@ -1,5 +1,7 @@
 (ns is.simm.desktop.chat.composer
-  (:require [is.simm.desktop.ui.controls :as ui]
+  (:require [is.simm.desktop.memory.transfer :as transfer]
+            [is.simm.desktop.ui.icons :as icons]
+            [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.chat.timeline :as timeline]
@@ -22,15 +24,25 @@
         open! #(select! {:memory (:id %) :generation (:generation %) :folder "/"})]
     (when (seq attachments)
       (if-not request
-        (el/button {:class "thread-action" :on-click #(open! (or (some (fn [m] (when (:default? m) m)) attachments)
-                                                                 (first attachments)))}
-          "Cite file")
+        (icons/tool :attach "Attach file"
+                    #(open! (or (some (fn [m] (when (:default? m) m)) attachments) (first attachments))))
         (el/div {:class "revision-picker"}
           (el/div {:class "file-toolbar"}
             (mapv (fn [m]
                     (el/button {:key (:id m) :disabled (= (:memory request) (:id m))
                                 :on-click #(open! m)} (:title m))) attachments)
             (el/button {:on-click #(select! nil)} "Close"))
+          (let [target (some #(when (= (:memory request) (:id %)) %) attachments)
+                folder (:folder request)]
+            (when (and folder (:revision files) (= "write" (:permission target))
+                       (some #{"simmis_save-file"} (:actions state)))
+              (el/div {:class "file-toolbar"}
+                (transfer/upload "Upload and attach" (:waiting state)
+                  (fn [cmd]
+                    (let [path (if (= "/" folder) (:path cmd) (str folder "/" (:path cmd)))]
+                      (dispatch! [:act (merge cmd base {:room room :basis (:revision files) :path path}) pane]))))
+                (el/span {} (str "Saves to " (:title target) (when-not (= "/" folder) (str "/" folder))
+                                 " immediately. Send the message when ready.")))))
           (el/input {:placeholder "Search paths and press Enter" :aria-label "Search files to cite"
                      :on-keydown (fn [e]
                                    (when (and (= "Enter" (.-key e)) (not (.-isComposing e)))

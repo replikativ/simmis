@@ -3,32 +3,6 @@
   (:require [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn upload [revision paths locked? write!]
-  (el/details {:class "property-designer"}
-    (el/summary {} "Import Office file")
-    (el/element :label {}
-      "Excel or Word · up to 1 MiB"
-      (el/element :input
-        {:type "file" :accept ".xlsx,.docx" :disabled locked?
-         :on-change
-         (fn [event]
-           (let [input (.-target event)
-                 file (aget (.-files input) 0)]
-             (set! (.-value input) "")
-             (when file
-               (let [path (.-name file)]
-                 (cond
-                   (or (> (.-size file) 1048576) (not (re-find #"\.(xlsx|docx)$" (str/lower-case path))))
-                   (js/alert "Choose an .xlsx or .docx file up to 1 MiB.")
-                   (or (not (paths path)) (js/confirm (str "Replace " path " with a new revision?")))
-                   (let [reader (js/FileReader.)]
-                     (set! (.-onerror reader) #(js/alert "Could not read the file."))
-                     (set! (.-onload reader)
-                           #(when (.-isConnected input)
-                              (write! {:op :save-file :path path :basis revision
-                                       :base64 (last (str/split (.-result reader) #","))})))
-                     (.readAsDataURL reader file)))))))}))))
-
 (defn- grid [columns rows]
   (el/element :table {:class "office-table"}
     (el/element :thead {}
@@ -39,15 +13,10 @@
                 (mapv (fn [column value] (el/element :td {:key column} (or value "—"))) columns row)))
             (range) rows))))
 
-(defn preview [{:keys [path office base64]} prepare!]
+(defn preview [{:keys [office]}]
   (let [{:keys [rows total]} office]
     (el/div {:class "file-editor"}
-      (el/div {:class "file-toolbar"}
-        (el/span {} (str "Preview · " (count rows) " of " total " entries · formulas shown as written"))
-        (if base64
-          (el/element :a {:download (last (str/split path #"/"))
-                          :href (str "data:application/octet-stream;base64," base64)} "Save original")
-          (el/button {:on-click prepare!} "Prepare download")))
+      (el/span {} (str "Preview · " (count rows) " of " total " entries · formulas shown as written"))
       (grid ["Location" "Content"] (map (juxt :name :text) rows)))))
 
 (defn review [{:keys [changes affected moves parts]} current]

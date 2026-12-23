@@ -91,11 +91,38 @@
             (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (dependencies @conn)))
             (let [snapshot @conn
                   head (files/head conn)
-                  archive (files/document conn {:path file :download true})]
+                  archive (files/download conn {:path file})]
               (is (= (:base64 cmd) (:base64 archive)))
               (is (not (contains? (files/document conn {:path file}) :base64)))
               (is (thrown? clojure.lang.ExceptionInfo
                            (files/save! conn "owner" (assoc cmd :command (str (random-uuid))))))
               (is (= head (files/head conn)))
               (is (= (d/commit-id snapshot) (d/commit-id @conn)))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest memory-file-transfers
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "transfer-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try
+      (files/with-store root "team"
+        (fn [conn]
+          (let [save #(files/save! conn "owner" %)
+                cmd (assoc (upload conn "Note.md" (.getBytes "# Heading" "UTF-8")) :create-only true)
+                result (save cmd)
+                revision (get-in result [:receipt :revision])
+                reason #(try (save %) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))]
+            (is (= result (save cmd)))
+            (is (= "# Heading" (:text (files/document conn {:path "Note.md"}))))
+            (is (= :conflict (reason (assoc cmd :basis revision :command (str (random-uuid))))))
+            (is (= :invalid (reason (upload conn "Bad.md" (byte-array [-1])))))
+            (is (= :invalid (reason (assoc (upload conn "Bad.txt" (byte-array 1)) :text "also text"))))
+            (is (= :limit (reason (upload conn "Big.txt" (byte-array 32769)))))
+            (is (= :limit (reason (upload conn "Big.pdf" (byte-array 1048577)))))
+            (is (= revision (files/head conn)))
+            (is (:receipt (save (upload conn "Note.md" (.getBytes "Changed" "UTF-8")))))
+            (is (= (:base64 cmd) (:base64 (files/download conn {:path "Note.md" :revision revision}))))
+            (let [pdf (upload conn "File.pdf" (byte-array [-1 0 5]))]
+              (is (:receipt (save pdf)))
+              (is (:binary (files/document conn {:path "File.pdf"})))
+              (is (= (:base64 pdf) (:base64 (files/download conn {:path "File.pdf"}))))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

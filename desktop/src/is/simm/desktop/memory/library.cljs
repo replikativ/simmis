@@ -1,6 +1,8 @@
 (ns is.simm.desktop.memory.library
   "A file editor belongs to one pane and one admitted Memory path."
-  (:require [clojure.string :as str]
+  (:require [is.simm.desktop.memory.transfer :as transfer]
+            [is.simm.desktop.ui.icons :as icons]
+            [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
@@ -48,11 +50,28 @@
             (collections/summary-card domain visit!))
           :else (el/span {:role "status"} "Record unavailable"))))))
 
+(def ^:private memory-link #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)")
+
+(defn- admitted [room id gen]
+  (some #(when (and (= id (:id %)) (= gen (str (:generation %)))) %) (:memories room)))
+
+(defn message-body [room text]
+  ;; Only standalone, trailing attachment lines have a corresponding card.
+  (if (str/includes? text "simmis:memory/")
+    (->> (str/split-lines text)
+         reverse
+         (drop-while (fn [line]
+                       (when-let [[_ id gen _ path] (re-matches memory-link line)]
+                         (and (admitted room id gen)
+                              (try (js/decodeURIComponent path) (catch :default _ nil))))))
+         reverse (str/join "\n"))
+    text))
+
 (defn citation [state room message text dispatch!]
   ;; Resolve each reference only through an admitted attachment.
   (into []
         (keep (fn [[token id gen revision encoded]]
-                (let [attachment (some #(when (and (= id (:id %)) (= gen (str (:generation %)))) %) (:memories room))
+                (let [attachment (admitted room id gen)
                       path (try (js/decodeURIComponent encoded) (catch :default _ nil))]
                   (when (and attachment path)
                     (if (re-matches #"Entities/[0-9a-f-]{36}\.md" path)
@@ -60,17 +79,21 @@
                         (record-preview state dispatch! (layout/attachment (:id room) attachment)
                                         {:memory id :generation (:generation attachment)
                                          :path path :revision revision} message))
-                      (el/button {:class "thread-action" :key token
-                                :data-peek (pr-str {:room (:id room) :memory id :generation (:generation attachment)
-                                                    :revision revision :path path})
+                      (let [ref {:room (:id room) :memory id :generation (:generation attachment)
+                                 :revision revision :path path}]
+                        (el/span {:key token :class "file-attachment"}
+                          (icons/icon :attach)
+                          (el/button {:class "thread-action"
+                                :data-peek (pr-str ref)
                                 :on-pointerenter #(dispatch! [:related :hover [id path]])
                                 :on-pointerleave #(dispatch! [:related :hover nil])
                                 :on-focus #(dispatch! [:related :focus [id path]])
                                 :on-blur #(dispatch! [:related :focus nil])
                                 :on-click #(dispatch! [:follow (layout/attachment (:id room) attachment)
                                                        {:path path :revision revision}])}
-                      (str "Open revision · " path)))))))
-        (distinct (re-seq #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" text))))
+                          (str "Open revision · " path))
+                          (icons/tool :download (str "Download " path) #(dispatch! [:download ref])))))))))
+        (distinct (re-seq memory-link text))))
 
 (defn references [{:keys [pane files editor directory]} dispatch!]
   (when-let [document (:document files)]
@@ -188,6 +211,10 @@
                 (el/button {:disabled locked? :on-click latest!}
                   "Open main"))
               (reviews/listing proposals (:names state) dispatch! false))))
+        (when (and addressed? document (not draft))
+          (icons/tool :download "Download file"
+                      #(dispatch! [:download (assoc (session/file-request directory pane)
+                                                    :path path :revision revision)])))
         (revision-history history locked? (if addressed?
                                             #(visit! (assoc location :revision % :path path))
                                             #(visit! {:revision %})))
@@ -200,7 +227,7 @@
             (el/summary {:aria-label "Document actions" :title "Document actions"} "•••")
             (el/div {:class "file-tree"
                      :on-click #(set! (.-open (.closest (.-currentTarget %) "details")) false)}
-              (when-not (or readonly? (:office document))
+              (when-not (or readonly? (:binary document))
                 (el/button {:disabled locked? :on-click #(begin! false)} "Edit file"))
               (when suggest?
                 (el/button {:disabled locked? :on-click #(begin! false)} "Propose edit"))
@@ -227,7 +254,11 @@
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
         (when (and (not addressed?) ready? (not readonly?))
-          (office/upload revision paths locked? write!))
+          (transfer/upload "Upload file" locked?
+            (fn [{:keys [path] :as cmd}]
+              (let [replace? (paths path)]
+                (when (or (not replace?) (js/confirm (str "Replace " path " with a new revision?")))
+                  (write! (cond-> (assoc cmd :basis revision) replace? (dissoc :create-only))))))))
         (when (or selected error)
           (el/button {:disabled locked? :on-click latest!} "Return to latest")))
       (when (and error (some editor [:as-type :property :after-path]))
@@ -319,7 +350,10 @@
                                                            (subs (:text original) end) evaluate!))}))
                       :else (render! "" "" nil))))))
             (:office document)
-            (office/preview document #(select! (assoc editor :download true)))
+            (office/preview document)
+
+            (:binary document)
+            (el/p {} (str (:size document) " bytes · Download to open this file."))
             (:domain document)
             (el/div {:class "file-editor"}
               (if (and (:source? editor) (:record-source document))

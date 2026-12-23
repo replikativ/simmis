@@ -2,8 +2,7 @@
   "Host settlement of a single Simmis-owned Memory overlay. The caller owns
    the review decision, access fence and overlay lifetime. Never also call
    merge-down! for this component."
-  (:require [is.simm.desktop.office :as office]
-            [datahike.api :as d]
+  (:require [datahike.api :as d]
             [geschichte.repo :as repo]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.forms :as forms]
@@ -60,7 +59,7 @@
         {:keys [basis revision changes]} cut
         paths (set (keys changes))
         sources (into {} (for [path paths]
-                           [path (if (office/office? path)
+                           [path (if (files/binary? path)
                                    (repo/read-at child (parse-uuid revision) path)
                                    (files/source child path revision))]))
         ;; Historical pins must already resolve in the parent. A private

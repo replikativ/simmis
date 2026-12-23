@@ -588,11 +588,17 @@ async function transcript(p) {
   await box.locator('.jump-live').click();
   await rows.getByText(label+' live',{exact:true}).waitFor();
   const composer=p.locator('.message-composer').first();
-  await composer.getByRole('button',{name:'Cite file'}).click();
+  await composer.getByRole('button',{name:'Attach file'}).click();
   const search=composer.getByLabel('Search files to cite');
   await search.fill('Calculation');await search.press('Enter');
   await composer.getByRole('button',{name:'Experiments/Calculation.md',exact:true}).click();
   assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/studio\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
+  await composer.getByRole('button',{name:'Attach file'}).click();
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'),
+    composer.getByRole('button',{name:'Upload and attach'}).click()]);
+  await chooser.setFiles({name:'Plan.txt',mimeType:'text/plain',buffer:Buffer.from('One small step')});
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
+  assert.match(await composer.locator('textarea').inputValue(),/Calculation.md\nsimmis:memory\/studio\//);
   assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
   console.log('Pinned history, arrival during reading, Markdown and draft-only citation passed');
 
@@ -882,13 +888,13 @@ with zipfile.ZipFile(out, 'w') as z:
     z.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Juniper shop forecast</w:t></w:r></w:p></w:body></w:document>')
 sys.stdout.buffer.write(out.getvalue())`]);
   const name = 'Forecast.docx';
-  await page.getByText('Import Office file', {exact:true}).click();
-  await page.locator('.file-browser input[type=file]').setInputFiles({name, mimeType:'application/octet-stream', buffer:bytes});
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
+    page.getByRole('button',{name:'Upload file',exact:true}).click()]);
+  await chooser.setFiles({name, mimeType:'application/octet-stream', buffer:bytes});
   await page.locator('.office-table').getByText('Juniper shop forecast',{exact:true}).waitFor();
   assert.equal(call('files',{...ref,path:name}).document.base64, undefined);
   assert.equal(mcp([['files',{...ref,path:name,download:true}]])[0].error, 'denied');
-  await page.getByRole('button',{name:'Prepare download'}).click();
-  const save = page.getByRole('link',{name:'Save original'});
+  const save = page.getByRole('button',{name:'Download file',exact:true});
   const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
   assert.deepEqual(fs.readFileSync(await download.path()), bytes);
   await page.getByRole('button',{name:'All files',exact:true}).first().click();
@@ -1061,6 +1067,11 @@ async function collaboration(page, restored) {
   assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
   await click('Post message');
   const citation=page.getByRole('button',{name:'Open revision · Notes.md',exact:true}).first();
+  const [note] = await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Download Notes.md',exact:true}).first().click()]);
+  const savedNote = call('files',{...via,path:'Notes.md'}).document.text;
+  assert.match(savedNote,/^```simmis[\s\S]*Call back tomorrow\.$/);
+  assert.equal(fs.readFileSync(await note.path(),'utf8'),savedNote);
   await citation.hover();
   await page.locator('.directory .related-resource').first().waitFor();
   await page.mouse.move(0,0);

@@ -210,30 +210,39 @@
 (defn- utf8? [^String s]
   (and (string? s) (.canEncode (.newEncoder StandardCharsets/UTF_8) s)))
 
+(defn binary? [path]
+  (or (office/office? path)
+      (boolean (re-find #"(?i)\.(pdf|png|jpe?g|gif|webp|zip|pptx|doc|xls)$" path))))
+
 (defn- path! [path]
   ;; Require exact paths. Geschichte normalizes several aliases on input.
   (check (and (utf8? path) (<= (count path) 512)
-              (or (office/office? path) (= "LICENSE" path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup)$" path))
+              (or (binary? path) (= "LICENSE" path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup|csv|tsv|yaml|yml|log)$" path))
               (not (re-find #"[\\:\p{Cntrl}]" path))
               (every? #(and (not (str/blank? %)) (not (#{"." ".." ".git"} (str/lower-case %))))
                       (str/split path #"/" -1)))
          :invalid))
 
-(defn office-path! [path]
+(defn binary-path! [path]
   (path! path)
   (check (not (re-find #"^(Entities|Collections|Schema|Types)/" path)) :invalid))
+
+(defn- binary-bytes [path value]
+  (check (bytes? value) :invalid)
+  (check (<= (alength ^bytes value) office/max-bytes) :limit)
+  (if (office/office? path) (office/validate! path value) value))
 
 (defn write-bytes
   "The same path, encoding and size limits for a template and a user edit."
   [path text]
   (path! path)
-  (check (and (not (office/office? path)) (utf8? text)) :invalid)
+  (check (and (not (binary? path)) (utf8? text)) :invalid)
   (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
     (check (<= (alength bytes) 32768) :limit)
     bytes))
 
 (defn source [snapshot path revision]
-  (when (and (not (office/office? path)) (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
+  (when (and (not (binary? path)) (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
     (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
       (String. ^bytes raw StandardCharsets/UTF_8))))
 
@@ -341,20 +350,31 @@
       parsed (assoc :sections (outline/sections parsed) :body-from (:body-from parsed))
       (seq units) (assoc :units (vec (take 24 units))))))
 
-(defn- office-document [snapshot path revision download]
+(defn- file-bytes [snapshot path revision]
   (let [raw (when-not (= revision "empty") (repo/read-at snapshot (parse-uuid revision) path))]
     (check raw :missing)
-    (cond-> {:path path :revision revision :office (office/preview path raw)}
-      download (assoc :base64 (.encodeToString (java.util.Base64/getEncoder) raw)))))
+    raw))
+
+(defn download [snapshot {:keys [path revision]}]
+  (path! path)
+  (let [r (revision! snapshot revision)
+        raw (file-bytes snapshot path r)]
+    (check (<= (alength ^bytes raw) office/max-bytes) :limit)
+    {:path path :revision r :base64 (.encodeToString (java.util.Base64/getEncoder) raw)}))
+
+(defn- binary-document [snapshot path revision]
+  (let [raw (file-bytes snapshot path revision)]
+    (cond-> {:path path :revision revision :binary true :size (alength ^bytes raw)}
+      (office/office? path) (assoc :office (office/preview path raw)))))
 
 (defn compact-document
   "One published file, without directory, backlinks, history or form expansion."
-  [snapshot {:keys [path revision download]}]
+  [snapshot {:keys [path revision]}]
   (path! path)
   (let [r (revision! snapshot revision)
         text (source snapshot path r)]
-    (if (office/office? path)
-      (office-document snapshot path r download)
+    (if (binary? path)
+      (binary-document snapshot path r)
       (do
         (check text :missing)
         (cond-> {:path path :revision r :text text}
@@ -363,13 +383,13 @@
                    {:sections (outline/sections parsed) :body-from (:body-from parsed)
                     :fragments (when-let [db (projection snapshot r)] (kg/fragments db path))})))))))
 
-(defn document [conn {:keys [path revision download]}]
+(defn document [conn {:keys [path revision]}]
   (path! path)
   (let [snapshot (atom @conn)
         r (revision! snapshot revision)
         text (source snapshot path r)]
-    (if (office/office? path)
-      (office-document snapshot path r download)
+    (if (binary? path)
+      (binary-document snapshot path r)
       (do
         (check text :missing)
         (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
@@ -383,7 +403,7 @@
         type? (forms/schema-path? path)
         definition (:as-type cmd)
         _ (when definition
-            (check (and (not (:office doc)) (nil? form) (forms/schema-path? definition) (contains? entries definition)) :invalid))
+            (check (and (not (:binary doc)) (nil? form) (forms/schema-path? definition) (contains? entries definition)) :invalid))
         shape (if definition
                 (assoc (:form (document snapshot {:revision revision :path definition}))
                        :body text :record path :assigning? true)
@@ -458,13 +478,15 @@
         digest (hasch/uuid (if (or cut (= :edit-block (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
-                              (if (:base64 cmd) [:office (:base64 cmd)] (:text cmd))]))]
+                              (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
     (locking conn
       (let [revision
             (if-let [prior (d/entity @conn [:file-save/id id])]
               (do (check (= digest (:file-save/digest prior)) :conflict)
                   (:file-save/revision prior))
               (do (check (= basis (head conn)) :stale)
+                  (when (:create-only cmd)
+                    (check (or (= basis "empty") (nil? (get (repo/tree-at conn (parse-uuid basis)) path))) :conflict))
                   (let [snapshot (atom @conn)
                         [sources additions] (plan! snapshot)
                         writes (into {}
@@ -473,8 +495,8 @@
                                             (or (and cut (nil? value))
                                                 (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
                                             (do (path! p) (check (nil? value) :invalid) nil)
-                                            (office/office? p)
-                                            (do (office-path! p) (office/validate! p value))
+                                            (binary? p)
+                                            (do (binary-path! p) (binary-bytes p value))
                                             :else (write-bytes p value))]))
                         message (if cut (str "Adopt Memory revision " (:revision cut)) (str "Save " path))
                         plan (prepare! conn actor message writes)
@@ -491,7 +513,7 @@
                         docs (into {} (for [[p text] sources
                                            :let [content (get-in index [p :content])]]
                                        (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
-                        text-only #(into {} (remove (comp office/office? key)) %)
+                        text-only #(into {} (remove (comp binary? key)) %)
                         facts (into (into (vec (additions docs)) (kg/changes @snapshot (text-only docs)))
                                     (finder/changes @snapshot (text-only sources)))]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
@@ -554,25 +576,31 @@
   (check (utf8? text) :invalid)
   (publish-files! conn actor cmd (fn [snapshot] [{path text} (admit snapshot)])))
 
-(defn save! [conn actor {:keys [path text basis] :as cmd}]
+(defn- decode-upload [encoded]
+  (check (string? encoded) :invalid)
+  (check (<= (count encoded) 1398104) :limit)
+  (try (.decode (java.util.Base64/getDecoder) ^String encoded)
+       (catch IllegalArgumentException _ (check false :invalid))))
+
+(defn save! [conn actor {:keys [path basis] :as cmd}]
   (path! path)
   (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
-  (if (office/office? path)
-    (do
-      (check (and (string? (:base64 cmd)) (not (contains? cmd :text)) (not (:inline cmd))) :invalid)
-      (check (<= (count (:base64 cmd)) 1398104) :limit)
-      (let [raw (try (.decode (java.util.Base64/getDecoder) ^String (:base64 cmd))
-                     (catch IllegalArgumentException _ (check false :invalid)))]
-        (publish-files! conn actor cmd (fn [_] [{path raw} (constantly [])]))))
-    (do
-      (check (not (contains? cmd :base64)) :invalid)
-      (commit-source!
-       conn actor cmd
-       (fn [snapshot]
-         (when (:inline cmd)
-           (check (kg/markdown? path) :invalid)
-           (outline/check-inline! (source snapshot path basis) text))
-         (let [form (when (kg/markdown? path)
-                      (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
-           (fn [content]
-             (properties/facts content form))))))))
+  (let [upload? (contains? cmd :base64)
+        _ (check (and (not= upload? (contains? cmd :text))
+                      (or upload? (not (:create-only cmd)))
+                      (not (and upload? (:inline cmd)))) :invalid)
+        raw (when upload? (decode-upload (:base64 cmd)))]
+    (if (binary? path)
+      (do (check upload? :invalid)
+          (publish-files! conn actor cmd (fn [_] [{path raw} (constantly [])])))
+      (let [text (if raw (String. ^bytes raw StandardCharsets/UTF_8) (:text cmd))]
+        (when raw (check (java.util.Arrays/equals ^bytes raw ^bytes (write-bytes path text)) :invalid))
+        (commit-source!
+         conn actor (assoc cmd :text text)
+         (fn [snapshot]
+           (when (:inline cmd)
+             (check (kg/markdown? path) :invalid)
+             (outline/check-inline! (source snapshot path basis) text))
+           (let [form (when (kg/markdown? path)
+                        (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
+             (fn [content] (properties/facts content form)))))))))

@@ -947,3 +947,13 @@
   padding: 10px; border: 1px solid var(--mono-border); border-radius: 8px; background: var(--mono-bg-base);
   box-shadow: 0 2px 12px #0002; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .capture-bar p { width: 100%; max-height: 25vh; overflow: auto; }
+
+.file-upload button, .file-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.file-upload input[hidden] { display: none; }
+.file-attachment { max-width: 100%; padding: 2px 6px; border: 1px solid var(--mono-border); border-radius: 6px; }
+.file-attachment .thread-action { overflow-wrap: anywhere; text-align: left; }
+.file-attachment svg { flex-shrink: 0; }

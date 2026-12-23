@@ -55,7 +55,14 @@
   [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt]} unknown?]
   (if (not= cmd (:waiting q))
     q
-    (cond-> (assoc q :issue error :working? false)
+    (cond-> (assoc q :issue (if (:base64 cmd)
+                              (case error
+                                :conflict (if (:create-only cmd) :file-exists error)
+                                :invalid :invalid-file
+                                :limit :file-limit
+                                error)
+                              error)
+                   :working? false)
       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) origin (:review cmd) (#{:post :ask-model} (:op cmd)))
@@ -173,7 +180,7 @@
       (record-request q pane)
       (when-let [request (when-not (panes/memory-settings? pane) (file-request (:directory q) pane))]
         (let [{:keys [entity] :as editor} (editor-for q pane)]
-          (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path :download]))
+          (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
             (:block (panes/resource pane)) (assoc :locate (:block (panes/resource pane)))
             (and (not (:revision editor)) (get-in editor [:block :id])) (assoc :block-id (get-in editor [:block :id]))
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
