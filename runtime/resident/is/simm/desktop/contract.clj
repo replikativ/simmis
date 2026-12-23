@@ -106,13 +106,6 @@
                   :basis {:type "integer" :minimum 0}} [:command :destination :memory :mode :basis]]
    :document ["Read a checklist via a current room attachment." :read
               {:memory text-field :generation {:type "integer" :minimum 1}} [:room :memory :generation]]
-   :list ["Observe enquiries and their history." :read {:after {:type "integer" :minimum 0}} []]
-   :assess ["Submit a fictional enquiry or a correction for metered assessment." :assess
-            {:event id-field :case id-field :revision id-field
-             :fields (object (zipmap [:name :contact :summary] (repeat (assoc text-field :minLength 0))) [])} [:event :fields]]
-   :decide ["Record a human intake decision. No mail is sent." :decide
-            {:command id-field :case id-field :revision id-field
-             :decision {:type "string" :enum ["approved" "rejected"]}} [:command :case :revision :decision]]
    :briefing ["Recent public conversation highlights and direct replies from accessible rooms, five per room. Pass next as offset." :signed-in
               {:offset {:type "integer" :minimum 0 :maximum 1000000}} []]
    :calendar ["UTC year, month or day containing date (YYYY-MM-DD, defaults to today). Page public messages with after. Supply native memory and generation for published journal summaries." :read
@@ -178,27 +171,14 @@
                   [:room :memory :generation :path :command :basis :text]]
    :propose ["Propose a complete replacement for the current checklist." :contribute
              {:command id-field :text text-field :basis {:type "integer" :minimum 0}} [:command :text :basis]]
-   :benchmark ["Test a Studio screening worker. Supply SCI source or a pinned native Memory .clj citation. Optional parent scorecard. Omit both inputs to reuse parent or installed code. Resume with command alone." :admin
-               {:command id-field :source (assoc text-field :maxLength 12000) :citation text-field :parent id-field} [:command]]
-   :decide-workflow ["Install a passing Studio worker for future simulations or retain a rejection. Use scorecard.version as basis." :admin
-                     {:command id-field :scorecard id-field :basis {:type "integer" :minimum 0}
-                      :decision {:type "string" :enum ["approved" "rejected"]}}
-                     [:command :scorecard :basis :decision]]
    :book-report ["Read a granted business book. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  {:view {:type "string" :enum ["statements" "trial" "journal" "accounts" "ledger"]}
                   :from text-field :through text-field :account text-field
                   :as-of-tx {:type "integer" :minimum 0 :maximum 253402300799999}
                   :offset {:type "integer" :minimum 0 :maximum 100000000}} []]
-   :shop-study ["Inspect the recorded shop decision, evidence and scenario outcomes." :admin {:report id-field} []]
-   :evaluation-report ["Read a retained paired evaluation. Omit report for the default and available IDs." :admin {:report id-field} []]
-   :scorecard ["Read a retained Studio comparison and nested evidence. Omit id for latest." :admin {:id id-field} []]
-   :benchmark-receipt ["Resolve an exact Studio benchmark command without executing it." :admin {:command id-field} [:command]]
-   :experiment-history ["Page through saved Team scenarios and their decisions without running a study." :read
-                        {:before {:type "integer" :minimum 1}} []]
-   :resolve ["Approve or reject a pending proposal. No campaign is launched." :decide
+   :resolve ["Approve or reject a pending proposal." :decide
              {:command id-field :proposal id-field :decision {:type "string" :enum ["approved" "rejected"]}}
              [:command :proposal :decision]]
-   :import ["Assess the pinned synthetic email once." :assess {} []]
    :grant-policy ["Pause or resume new membership grants and account restorations in the local installation." :manage-policy
                   {:command id-field :frozen {:type "boolean"} :basis {:type "integer" :minimum 0}}
                   [:command :frozen :basis]]
@@ -207,18 +187,11 @@
                  :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
                 [:command :subject :relation :enabled :basis]]})
 
-(def room-ops (into file-ops #{:book-report :shop-study :evaluation-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :benchmark :decide-workflow :scorecard :benchmark-receipt :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:book-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
 
-(defn- campaign-operations [study]
-  {:study ["Read the recorded synthetic warehouse study." :read {} []]
-   :experiment ["Save a candidate from the study, optionally branching from a prior candidate." :contribute
-                {:command id-field :study-id text-field :parent id-field
-                 :scenario {:type "string" :enum (mapv :name (:states study))}
-                 :budget {:type "integer" :minimum 0}} [:command :study-id :scenario :budget]]})
-
-(defn catalog [study]
+(def catalog
   (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
-          (assoc (cond-> operations study (merge (campaign-operations study)))
+          (assoc operations
                  :rooms ["List accessible rooms and reviewable workspace proposals, including recent decisions." :signed-in {} []]) room-ops))
 
 (defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength]} v]

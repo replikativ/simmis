@@ -7,8 +7,6 @@
             [dvergr.model.registry :as models]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.ledger :as ledger]
-            [is.simm.desktop.rooms :as rooms]
-            [is.simm.shop.installation :as installation]
             [dvergr.catalog.room :as catalog]
             [dvergr.discourse :as d]
             [dvergr.room.registry :as registry]
@@ -17,7 +15,6 @@
             [dvergr.runtime.ctx :as ctx]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.draft :as draft]
-            [is.simm.desktop.operations :as ops]
             [is.simm.shop.dataset :as dataset]
             [is.simm.shop.autonomous :as auto]
             [is.simm.shop.workflow :as workflow]
@@ -136,21 +133,6 @@
       (is (= :request-model-review (:action (observe 4 650))))
       (is (= :held (predict 5)))
       (finally (resident/close! program)))))
-
-(deftest authorized-comparisons
-  (let [data {:format :simmis/paired-v1 :title "First" :rows [{}]}
-        second-report (assoc data :title "Second")
-        catalog (ops/comparisons [data second-report])
-        desk {:owner "owner" :people {"owner" "Owner" "member" "Member"}
-              :state (atom {}) :delivery {:closed? (atom false)} :comparisons catalog}
-        call #(ops/invoke! desk %1 :evaluation-report %2)
-        id (:id (second catalog))]
-    (is (= :denied (:error (call "member" {}))))
-    (is (= data (:comparison (call "owner" {}))))
-    (is (= second-report (:comparison (call "owner" {:report id}))))
-    (is (= id (:id (first (ops/comparisons [second-report data])))))
-    (is (= :missing (:error (call "owner" {:report (str (random-uuid))}))))
-    (is (every? #(= #{:title :id} (set (keys %))) (:reports (call "owner" {}))))))
 
 (defn with-shop! [root f]
   (when-not (.mkdir (io/file root))
@@ -281,59 +263,6 @@
     (is (= "insufficient" (:category (company/diagnosis "dispatch"))))
     (is (= "insufficient" (:category (company/diagnosis "publish\nquestion\nreason"))))))
 
-(defn- with-demo [root owner f]
-  (let [open! #(ops/with-workspace %1 nil owner {owner "Owner"} nil (constantly nil) %2)]
-    (ledger/with-studio root
-      (fn [control]
-        (open! control
-          (fn [studio]
-            (files/with-stores root
-              (fn [lookup]
-                (rooms/with-registry root open!
-                  (fn [id desk]
-                    (rooms/sourced lookup id (get-in @(:state studio) [:catalog :rooms id :native]) nil desk))
-                  (fn [registry]
-                    (doseq [id (:created (:catalog @(:state studio)))]
-                      ((:install! registry) id "Juniper House"))
-                    (f (merge studio registry {:studio studio :file-conn lookup}))))))))))))
-
-(defn- check-installation! [root report]
-  (let [owner (str (random-uuid))
-        inspect (fn [host]
-                  (let [room (first (:created (:catalog @(:state (:studio host)))))
-                        desk ((:lookup host) room)
-                        conn ((:file-conn host) (:native-id desk))
-                        {:keys [review message source]} (get-in desk [:shop-study :card])
-                        args {:room room :review review}
-                        page (ops/invoke! host owner :workspace args)
-                        cut (:selected-review page)]
-                    (is (= :denied (:error (ops/invoke! host "outsider" :workspace args))))
-                    (is (= 1 (count (:review-cuts @(:state desk)))))
-                    (is (= [message] (mapv :id (:chat page))))
-                    (is (= source (get-in cut [:notes 0 :after])))
-                    (is (= 2 (count (:comparisons cut))))
-                    {:room room :conn conn :cut cut}))
-        boot #(installation/install! % report)
-        pending (with-demo root owner
-                  (fn [base]
-                    (let [{:keys [conn cut]} (inspect (boot base))]
-                      (is (nil? (:decision cut)))
-                      (is (= (:basis cut) (files/head conn)))
-                      (is (= shop/starter (files/source conn shop/path (files/head conn))))
-                      (is (nil? (files/source conn (get-in cut [:notes 1 :path]) (files/head conn))))
-                      (:id cut))))]
-    (with-demo root owner
-      (fn [base]
-        (let [host (boot base)
-              {:keys [room conn cut]} (inspect host)]
-          (is (= pending (:id cut)))
-          (is (= :approved (get-in (ops/invoke! host owner :decide-workspace
-                                     {:room room :command pending :run (:run cut) :decision "approved"})
-                                   [:receipt :decision])))
-          (is (= :approved (get-in (inspect (boot base)) [:cut :decision])))
-          (doseq [{:keys [path after]} (:notes cut)]
-            (is (= after (files/source conn path (files/head conn))))))))))
-
 (deftest shop-decision
   (let [root (io/file (System/getProperty "java.io.tmpdir") (str (random-uuid)))
         calls (atom 0)]
@@ -352,9 +281,7 @@
         (models/register-model! {:id "shop-test-author" :provider :test
                                  :pricing {:input 1.0 :output 2.0}})
         (let [study (company-pilot! root "shop-test-author")
-              report (company/display-report study)
-              desk {:owner "owner" :people {"owner" "Owner" "member" "Member"}
-                    :state (atom {}) :delivery {:closed? (atom false)} :shop-study report}]
+              report (company/display-report study)]
           (is (= 5 @calls))
           (is (= "Two shifts help." (get-in report [:card :answer])))
           (is (.contains (get-in report [:card :markdown]) "```clojure"))
@@ -362,14 +289,10 @@
           (is (= 5 @calls))
           (is (thrown? Exception (company/display-report (assoc-in study [:report :simulation] (random-uuid)))))
           (is (thrown? Exception (company/display-report (assoc-in study [:report :proposal :notes 0 :after] "changed"))))
-          (is (= :missing (:error (ops/invoke! desk "owner" :shop-study {:report (str (random-uuid))}))))
           (is (= "demand" (get-in report [:quiet :category])))
           (is (= "dispatch" (get-in report [:baseline :category])))
           (is (= 18 (count (get-in report [:projection :plans]))))
           (is (= 99000M (:balance report)))
-          (check-installation! (io/file root "desktop") report)
-          (is (= :denied (:error (ops/invoke! desk "member" :shop-study {}))))
-          (is (= report (ops/invoke! desk "owner" :shop-study {})))
           (is (thrown? Exception (company/display-report (assoc study :revision "moved"))))
           (is (thrown? Exception (company/display-report (assoc-in study [:projection :plans 0 :path 0] [1 0]))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))

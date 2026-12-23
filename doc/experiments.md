@@ -1,10 +1,7 @@
-# Simulations and evaluations
+# Experiments and evaluations
 
-Open **Simulations** and choose an experiment by name and room. For Team
-room, **Results** shows the comparison and **Scenarios** shows retained
-alternatives. Access depends on the room. Inspect the source revision,
-inputs and verifier before interpreting a result. A passing result does
-not deploy a change.
+Experiments run beside the desktop, in their own process and home. A passing
+result does not deploy a change.
 
 ## Replay a collaborative experiment
 
@@ -94,42 +91,3 @@ The [builder](../runtime/examples/is/simm/shop/repair.sci) tries changes
 to capacity and backlog handling. Passing candidates face a second set
 of cases before the host stages a proposed edit. This example adopts
 that edit explicitly.
-
-## Campaigns
-
-Use the [optional examples](desktop.md#optional-examples) as the reviewer.
-
-In **Campaigns**, **Run comparison** starts an offline Studio experiment.
-Open a case to inspect its Attempt, parent Run, worker and settlement.
-Select an earlier comparison by date, download the summary or start a
-Research studio draft. Review the draft before posting. Three cases
-cannot establish a winner. The recorded warehouse study is independent.
-
-### Review a workflow in Campaigns
-
-The editable part of this simulation is a nested screening worker. Its SCI
-entry point receives a synthetic contact and returns a boolean.
-
-```clojure
-(defn main [{:keys [signed-up withdrawn]}]
-  (and signed-up (not withdrawn)))
-```
-
-**Test a variation** forks the selected comparison. Edit the worker, or
-supply a revision citation for a `.clj` file from Studio's native Memory.
-For agent-authored code, first review the file proposal. Publishing the
-file neither runs it nor changes the installed worker. A citation pins the
-published bytes, revision, access generation and digest at admission.
-
-The separate Kettle & Pine example compares weekly budgets in EUR under
-different warehouse conditions. Saving a candidate doesn't buy ads.
-
-The [study fixture](../runtime/examples/campaign/warehouse.json)
-extracts scenarios and demand draw count from
-[Foerster Marketing's recorded report](https://github.com/replikativ/foerster-marketing/blob/6214db991e8e29512cb7fe85174d25f1eddef5c2/results/kettle-and-pine/warehouse/report.json)
-under the [Apache 2.0 license](../LICENSE). Simmis adds
-the source commit and report digest. Run `python3 runtime/examples/campaign/warehouse-fixture.py`
-with that repository adjacent to verify the projection. The comparison uses
-four weeks of spending and five of carryover. The upstream study pairs the
-1,000 demand draws with capacity samples in 4,000 simulations per state
-(seed 101). This desktop does not refit the model.

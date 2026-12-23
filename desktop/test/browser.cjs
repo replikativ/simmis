@@ -311,16 +311,6 @@ async function wikiActivity(page) {
   await page.locator('.context-jumps').getByRole('button',{name:'Activity'}).click();
   const panel=page.locator('.room-activity-panel');
   await panel.getByRole('button',{name:'Automations'}).click();
-  if(process.env.SIMMIS_STUDIO_COMPARISON){
-    await panel.getByRole('button',{name:'View workflow evaluation'}).click();
-    const report=page.locator('.workflow-comparison');
-    await report.waitFor();
-    const expected=mcp([['evaluation-report',{room:'studio'}]],true)[0].comparison;
-    assert.equal(await report.locator('tbody tr').count(),expected.rows.length);
-    await report.locator('tbody summary').first().click();
-    await report.getByText(expected.rows[0].left.attempt,{exact:true}).waitFor();
-    await page.goBack();
-  }
   await panel.getByRole('button',{name:'Review earlier posts'}).click();
   const card=panel.locator('.schedule').filter({hasText:'Wiki maintenance'});
   await card.getByText('Manual only').waitFor();
@@ -616,19 +606,6 @@ async function transcript(p) {
   await p.locator('.directory [data-file="Plan.txt"]').dragTo(composer.locator('textarea'));
   await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
   console.log('Pinned history, arrival during reading, Markdown and draft-only attachments passed');
-
-  const [comparison]=mcp([['scorecard',{room:'studio'}]],true);
-  const id=comparison.report.id;
-  await p.goto(origin+'/?workspace=campaigns');
-  await p.getByRole('button',{name:'Discuss in Research studio'}).click();
-  const body=p.getByLabel('Team message').first();
-  assert.ok((await body.inputValue()).includes('Scorecard '+id));
-  await p.getByRole('button',{name:'Post message',exact:true}).first().click();
-  await p.getByRole('button',{name:'Inspect comparison'}).click();
-  await p.getByText('Scorecard '+id,{exact:true}).waitFor();
-  assert.equal(await p.getByLabel('Retained comparison').inputValue(),id);
-  assert.equal(mcp([['scorecard',{room:'studio'}]],true)[0].report.id,id);
-  console.log('Chat opened the retained comparison without another run');
 }
 
 async function notebook(p,restored,open) {
@@ -1146,7 +1123,6 @@ async function collaboration(page, restored) {
   }
   await studioPane.locator('.context-body').waitFor();
   const inspect=page.getByRole('button',{name:'Inspect Guide',exact:true});
-  await studioPane.locator('.room-activity').getByText(/rejected a simulation worker/).waitFor();
   await studioPane.getByRole('button',{name:'Room settings',exact:true}).click();
   await inspect.click();
   await page.locator('.room-source pre').filter({hasText:'room/commit'}).waitFor();
@@ -1259,7 +1235,7 @@ async function sharedMemory(page, restored) {
     const [document] = mcp([['document',{room:'studio',memory:shared.id,generation:shared.generation}]],true);
     assert.match(document.page,/working notes/);
     await link('Team room · Case review').click();
-    await page.getByText('Checklist is read only in this room').waitFor();
+    await page.getByText('Working notes are read only in this room').waitFor();
     return;
   }
   const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',parent:'team',basis:before.version}],
@@ -1332,8 +1308,8 @@ async function sharedMemory(page, restored) {
   await page.locator('.path-row').filter({hasText:'Team room'}).getByText('Default',{exact:true}).waitFor();
   await click('Back to conversation');
   await click('Open Team room');
-  await page.getByText('Checklist is read only in this room').waitFor();
-  assert.equal(await page.getByLabel('Checklist revision').count(),0);
+  await page.getByText('Working notes are read only in this room').waitFor();
+  assert.equal(await page.getByLabel('Working notes revision').count(),0);
   const [current] = mcp([['rooms',{}]],true);
   const path = current.directory.find(r=>r.id===room).memories.find(m=>m.id==='team');
   const args = {room,memory:'team',generation:path.generation};
@@ -1357,7 +1333,7 @@ async function sharedMemory(page, restored) {
   await link('Team room · Case review').waitFor();
   assert.equal(mcp([['document',args]],true)[0].error,'stale');
   await link('Team room · Memory').click();
-  await page.getByLabel('Checklist revision').waitFor();
+  await page.getByLabel('Working notes revision').waitFor();
   await tabAction(page, 'Team room · Memory', 'Duplicate');
   await tabAction(page, 'Team room · Memory · 2', 'Duplicate');
   assert.equal(await page.locator('section.column').count(),3);
@@ -1595,7 +1571,7 @@ async function team(context, page, button, restored) {
     await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
     await button('Open Research studio').click();
     await tabAction(page, 'Research studio · Memory', 'Duplicate');
-    const drafts = page.getByLabel('Checklist revision');
+    const drafts = page.getByLabel('Working notes revision');
     await page.locator('section.column[aria-label="Research studio · Memory · 2"]').waitFor();
     await drafts.nth(1).waitFor();
     await drafts.first().fill('First draft');
@@ -1629,7 +1605,7 @@ async function team(context, page, button, restored) {
     assert.equal(await heights.last().getAttribute('aria-valuenow'),'36');
     await page.setViewportSize({width:390,height:800});
     await button('Menu').click();
-    await page.getByRole('link',{name:'Intake',exact:true}).waitFor();
+    await page.getByRole('link',{name:'Inbox',exact:true}).waitFor();
     await button('Close menu').press('Escape');
     await button('Menu').waitFor();
     assert.ok(await page.locator('.column .team-view').evaluateAll(nodes =>
@@ -1678,8 +1654,8 @@ async function team(context, page, button, restored) {
     await peer.getByLabel('Team message').waitFor();
     assert.equal(await peer.getByRole('button',{name:'Room settings',exact:true}).count(),0);
     await peer.getByRole('button',{name:'Close Settings',exact:true}).click();
-    await peer.getByRole("button",{name:"Close Intake",exact:true}).click();
-    await peer.getByRole("button",{name:"Close Intake",exact:true}).waitFor({state:"detached"});
+    await peer.getByRole("button",{name:"Close Inbox",exact:true}).click();
+    await peer.getByRole("button",{name:"Close Inbox",exact:true}).waitFor({state:"detached"});
     // Restore an unauthorized deep link over a saved team tab. Reconciliation
     // must retire the old subscription and resume the surviving room.
     await peer.goto(origin + '/?workspace=room.studio');
@@ -1702,7 +1678,7 @@ async function team(context, page, button, restored) {
     await peer.getByText('Check interrupted command', {exact:true}).click();
     await peer.getByText('The interrupted command was recorded.').waitFor();
     await nav(peer, 'Team room · Memory');
-    await peer.getByLabel('Checklist revision').fill(checklist);
+    await peer.getByLabel('Working notes revision').fill(checklist);
     await peer.getByText('Propose revision', {exact:true}).click();
     await nav(page, 'Team room · Memory');
     // The colleague can see the commit even when the reviewer loses its reply.
@@ -1852,103 +1828,27 @@ async function team(context, page, button, restored) {
     await button('Close System').click();
     await peer.close();
     console.log('Colleague chat, Memory proposal, approval and pinned withdrawal passed');
-    await nav(page, 'Campaigns');
-    assert.equal(mcp([['scorecard',{room:'studio'}]],true)[0].report,null);
-    await button('Run comparison').click();
-    await page.getByText(/^Scorecard /).waitFor({timeout:60000});
-    await page.locator('summary').filter({hasText:'screened /'}).first().click();
-    await page.getByText(/^Child Run /).first().waitFor();
-    await page.locator('summary').filter({hasText:'Review tested worker'}).click();
-    await button('Install for simulations').click();
-    await page.getByRole('button',{name:/Installed simulation/}).waitFor();
-    await page.locator('summary').filter({hasText:'Test a variation'}).click();
-    await page.getByLabel('Screening worker source').fill('(defn main [_] false)');
-    const [installed] = mcp([['scorecard',{room:'studio'}]],true);
-    assert.equal(installed.installed,installed.report.id);
-    assert.equal(installed.review.decision,'approved');
-    assert.ok(installed.report.ranking.population.screened>0);
-    await page.getByText('Sampled policies · '+installed.report.ranking.population.screened+' of 32 screened',{exact:true}).waitFor();
-    await button('Fork and test').click();
-    await page.getByText('Screening checks failed.',{exact:true}).waitFor({state:'attached',timeout:60000});
-    const [fork] = mcp([['scorecard',{room:'studio'}]],true);
-    assert.equal(fork.report.policy.parent,installed.installed);
-    assert.equal(fork.report.policy.source,'(defn main [_] false)');
-    if (!(await button('Reject worker').isVisible()))
-      await page.locator('summary').filter({hasText:'Review tested worker'}).click();
-    await button('Reject worker').click();
-    await page.locator('summary').filter({hasText:'Review tested worker · rejected'}).waitFor();
-    await button('Save €2,500').click();
-    await nav(page, 'Research');
-    await button('Reject proposal').click();
-    await page.getByText('rejected by Team reviewer').waitFor();
-    await button('Branch comparison').click();
-    await button('Save €3,750').click();
-    await nav(page, 'Research');
   } else {
     await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
     await nav(page, 'Team room · Memory');
     await page.getByText(checklist, {exact:true}).first().waitFor();
-    await nav(page, 'Research');
   }
-  const [{report}] = mcp([['scorecard',{room:'studio'}]],true);
-  assert.equal(report.attempts.length,6);
-  assert.ok(report.attempts.some(a=>!a.passed));
-  assert.equal(report.attempts.flatMap(a=>a.steps).filter(s=>s.id).length,3);
-  await page.getByText('Branched from', {exact:false}).waitFor();
   const [snapshot] = mcp([['workspace', {}]]);
   assert.equal(snapshot.page, checklist);
-  assert.equal(snapshot.experiments.length, 2);
-  assert.equal(snapshot.experiments[0].parent, snapshot.experiments[1].command);
-  assert.equal(snapshot.experiments[1].review.decision, 'rejected');
-  const [saved] = mcp([['experiment-history', {}]]);
-  assert.equal(saved.rows[0]['parent-position'], saved.rows[1].position);
-  assert.equal(saved.rows[1].decision, 'rejected');
-  await page.locator('a.nav-item').filter({hasText:'Simulations'}).click();
-  await page.getByLabel('Experiment', {exact:true}).selectOption('experiments/team');
-  await page.locator('.scenario-row').filter({hasText:'From #'+saved.rows[1].position}).waitFor();
-  await page.locator('.scenario-row').filter({hasText:'rejected at #'}).waitFor();
-  await page.getByLabel('Experiment', {exact:true}).selectOption('experiments/studio');
-  await page.getByLabel('Final particle').selectOption({label:'32'});
-  await page.locator('.trace-stages > div').last().getByText('Particle 32',{exact:true}).waitFor();
-  assert.ok(await page.locator('.particle-trace svg path').first().getAttribute('d'));
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.evaluate(() => ['IBM Plex Sans', 'Space Grotesk'].every(name =>
     Array.from(document.fonts).some(face => face.family.includes(name) && face.status === 'loaded'))), true);
-  await page.getByText('Test results and nested Runs',{exact:true}).click();
-  await page.getByText('Scorecard '+report.id,{exact:true}).waitFor();
-  await button('View parent comparison').click();
-  await page.getByText('Currently installed in simulation',{exact:false}).waitFor();
-  const [unchanged] = mcp([['scorecard',{room:'studio'}]],true);
-  assert.equal(unchanged.report.id, report.id);
-  assert.equal(unchanged.installed, report.policy.parent);
-  await nav(page, 'Research');
   if (restored) {
     await nav(page, 'Proposals');
     await page.getByRole('heading',{name:'Pending review',exact:true}).waitFor();
     assert.equal(new URL(page.url()).searchParams.get('workspace'),'proposals');
-    await nav(page, 'Inbox');
-    await button('Assess email').click();
-    await button('Open enquiry').waitFor();
-    const [duplicate, after] = mcp([['import', {}], ['workspace', {}]], true);
-    assert.equal(duplicate.cases.filter(c => c.case === after.mail.case).length, 1);
-    assert.equal(Number(after.units), Number(snapshot.units) - 1);
-    await button('Open enquiry').click();
-    await page.getByRole('button', {name:'Approve for follow-up',exact:true}).waitFor();
   }
-  console.log('Campaign evidence, branching and MCP state agree');
+  console.log('Working notes, fonts and MCP state agree');
 }
 
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
   const context = await browser.newContext({viewport: {width: 1420, height: 980}});
-  // This suite exercises both optional business examples across reloads.
-  await context.addInitScript(()=>{
-    const url=new URL(location.href);
-    if (url.protocol==='http:') {
-      url.searchParams.set('examples','1');
-      history.replaceState(null,'',url);
-    }
-  });
   const errors = [];
   context.on('page', p => {
     p.on('pageerror', e => errors.push(e.message));
@@ -1964,10 +1864,9 @@ async function team(context, page, button, restored) {
   await context.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort());
   const page = await context.newPage();
   const button = name => page.getByRole('button', {name, exact: true}).first();
-  const status = name => page.locator('.intake-assessment').getByText(name, {exact: true}).waitFor();
   let disconnected = true;
   async function open(p) {
-    await p.goto(origin + '/?workspace=intake');
+    await p.goto(origin + '/?workspace=inbox');
     assert.equal(await p.locator('meta[name=dev-reviewer]').count(),0);
     const actor = config.match(/:actor "([^"]+)"/)[1];
     const status = await p.evaluate(async id => (await fetch('/login', {
@@ -1982,7 +1881,7 @@ async function team(context, page, button, restored) {
       await p.getByText('Offline', {exact: true}).waitFor();
       disconnected = false;
     }
-    await p.locator('.intake-editor').waitFor();
+    await p.locator('.activity-view').waitFor();
   }
   try {
     await page.route('**/observe', route => disconnected ? route.abort() : route.continue());
@@ -2004,55 +1903,9 @@ async function team(context, page, button, restored) {
       assert.deepEqual(errors, []);
       return;
     }
-    if (!process.argv.includes('--restore')) {
-      const peer = await context.newPage();
-      await open(peer);
-      const count = await peer.locator('.intake-row').count();
-      await button('New enquiry').click();
-      await page.getByLabel('Name', {exact: true}).fill('Morgan Example');
-      await page.getByLabel('Reason for consultation').fill('Consultation about a Canadian work permit.');
-      await button('Check enquiry').click();
-      await status('Needs details');
-      await peer.locator('.intake-row').nth(count).waitFor();
-      console.log('Second signed-in desktop observed the submission without a refresh');
-      await peer.locator('.intake-row').first().click();
-      await peer.getByLabel('Name', {exact: true}).fill('Unsubmitted draft');
-      await page.getByLabel('Email or phone').fill('morgan@example.invalid');
-      await button('Check changes').click();
-      await status('Ready for review');
-      await peer.getByText('Use latest revision', {exact: true}).waitFor();
-      assert.equal(await peer.getByLabel('Name', {exact: true}).inputValue(), 'Unsubmitted draft');
-      await peer.close();
-      console.log('A newer revision preserved the other editor’s draft');
-      const commands = [];
-      await page.route('**/command', async route => {
-        commands.push(route.request().postData());
-        if (commands.length > 1) return route.continue();
-        const committed = await route.fetch();
-        assert.equal(committed.status(), 200);
-        await route.abort();
-      });
-      await button('Approve for follow-up').click();
-      await button('Retry submission').waitFor();
-      const args = Object.fromEntries([...commands[0].matchAll(/:(case|revision|command) "([^"]+)"/g)].map(m => [m[1], m[2]]));
-      const [retry, conflict] = mcp([['decide', {...args, decision:'approved'}],
-                                     ['decide', {...args, decision:'rejected'}]], true);
-      assert.equal(retry.receipt.command, args.command);
-      assert.equal(retry.receipt.decision, 'approved');
-      assert.ok(['invalid', 'conflict'].includes(conflict.error));
-      await page.reload();
-      await button('Retry submission').click();
-      await status('Approved for follow-up');
-      assert.equal(commands.length, 2);
-      assert.equal(commands[0] === commands[1], true, 'The retry changed command identity');
-      console.log('An interrupted approval reused the original command after reload');
-    }
-    await status('Approved for follow-up');
-    await page.locator('.intake-history summary').click();
-    assert.equal(await page.locator('.intake-history li').count(), 5);
     if (!await button('Join columns').count()) {
       await page.getByRole('link',{name:'Timelines',exact:true}).click();
-      await page.getByRole('link',{name:'Intake',exact:true}).click();
+      await page.getByRole('link',{name:'Inbox',exact:true}).click();
       await button('Split columns').click();
     }
     const divider = page.getByRole('separator', {name:'Left column width'});
@@ -2071,11 +1924,6 @@ async function team(context, page, button, restored) {
 
     await button('Join columns').click();
     await page.locator('a.nav-item').filter({hasText:'Timelines'}).click();
-    await page.getByLabel('History room').selectOption('team');
-    await page.getByLabel('Timeline source').selectOption('intake');
-    await page.getByRole('heading', {name:'Enquiry history'}).waitFor();
-    await page.goBack();
-    await status('Approved for follow-up');
     await team(context, page, button, process.argv.includes('--restore'));
     await sharedMemory(page, process.argv.includes('--restore'));
     await collaboration(page, process.argv.includes('--restore'));
@@ -2091,7 +1939,7 @@ async function team(context, page, button, restored) {
     if (process.argv.includes('--restore')) await assignmentDraft(page);
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
-    assert.equal(await page.locator('.intake-editor').count(), 0);
+    assert.equal(await page.locator('.activity-view').count(), 0);
     assert.deepEqual(errors, []);
     console.log('History, layout restoration, back navigation and sign-out passed');
   } finally {

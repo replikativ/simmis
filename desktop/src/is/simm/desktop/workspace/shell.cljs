@@ -29,7 +29,6 @@
                 "Personal Memory · Browse files and revisions")
       :proposals (str pending " awaiting review · Compare changes and see past decisions.")
       :history "Follow room events, branches and decisions over time."
-      :simulations "Compare experiments and inspect the evidence behind a result."
       :accounting "Review journals, account balances and reporting periods."
       :feed "Browse updates across your rooms."
       :inbox "See what needs your attention."

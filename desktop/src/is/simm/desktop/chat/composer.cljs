@@ -164,7 +164,7 @@
                     (el/span {} (str name (when (= policy "manual") " · use /ask to wake")))))
                 suggestions)))
       (el/element :textarea
-        {:aria-label (if memory? "Checklist revision" "Team message")
+        {:aria-label (if memory? "Working notes revision" "Team message")
          :placeholder (cond memory? "Write a revision…" replying "Reply in this thread…" (some #(and (:active %) (= "always" (:policy %))) agents)
                             (str "Message " (str/join ", " (map :name (filter #(and (:active %) (= "always" (:policy %))) agents))) "…")
                             :else "Message the room · @ to mention")
@@ -194,7 +194,7 @@
                                    (or (seq suggestions) (seq shortcuts)) (complete!)
                                    (not disabled?) (dispatch! send)))))))})
       (if stale?
-        (ui/action dispatch! "Checklist changed · reload latest" [:draft pane nil] waiting)
+        (ui/action dispatch! "Working notes changed · reload latest" [:draft pane nil] waiting)
         (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
           (when-not memory? (picker state dispatch!))
           (when-not memory?

@@ -217,11 +217,7 @@
               (ancestry-link dispatch! {:room (:id info) :memory memory
                                         :generation (:generation attachment)})))
           (when-let [reports (seq (:evaluations row))]
-            (el/button {:class "thread-action"
-                        :on-click #(do (dispatch! [:editor :simulations
-                                                   {:room (layout/room pane) :section :evaluations
-                                                    :report (:report (first reports))}])
-                                       (dispatch! [:layout :open :simulations]))}
+            (el/span {}
               (str "Evaluation · " (reduce + (map :passed reports)) " of "
                    (reduce + (map :total reports)) " passed")))
           (el/details {:class "review-source"}

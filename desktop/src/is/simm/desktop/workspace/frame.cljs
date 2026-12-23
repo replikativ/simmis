@@ -3,7 +3,6 @@
             [is.simm.desktop.chat.context :as context]
             [is.simm.desktop.chat.room-settings :as room-settings]
             [is.simm.desktop.chat.team :as team]
-            [is.simm.desktop.examples.business :as business]
             [is.simm.desktop.memory.library :as library]
             [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.ui.command-status :as command-status]
@@ -13,6 +12,13 @@
             [is.simm.desktop.workspace.navigation :as navigation]
             [org.replikativ.spindel.core :as sp :include-macros true]
             [org.replikativ.spindel.dom.elements :as el]))
+
+(defn- review-change [{:keys [waiting] :as state} dispatch! id stale?]
+  (when (ui/allowed? state :resolve)
+    (let [act #(vector :act {:op :resolve :room (layout/room (:pane state)) :proposal id :decision %})]
+      (el/div {:class "activity-links"}
+        (ui/action dispatch! "Approve proposal" (act :approved) (or waiting stale?))
+        (ui/action dispatch! "Reject proposal" (act :rejected) waiting)))))
 
 (defn- memory [{:keys [workspace] :as state} dispatch!]
   (let [{:keys [page basis pending people]} workspace
@@ -25,18 +31,17 @@
       (library/view state dispatch!)
       (when-not (or (:files-only? workspace) (layout/resource (:pane state)))
         (el/div {:class "team-stack"}
-      (el/h3 {} (str (if (= "team" (or (:memory workspace) (layout/room (:pane state)))) "Consultation checklist" "Working notes")
-                     " · revision " basis))
+      (el/h3 {} (str "Working notes · revision " basis))
       (el/p {:class "team-note"} page)
       (if shared?
-        (el/p {:class "read-only"} "Checklist is read only in this room")
+        (el/p {:class "read-only"} "Working notes are read only in this room")
         (composer/view state dispatch! :propose))
       (when-not shared? (el/h3 {} (str "Proposed revisions · " (count pending))))
       (mapv (fn [{:keys [command actor text] from :basis}]
               (el/div {:class "team-item" :key command}
                 (el/strong {} (str (people actor) " · from " from (when (not= from basis) " · superseded")))
                 (el/p {:class "team-note"} text)
-                (business/review-change state dispatch! command (not= from basis))))
+                (review-change state dispatch! command (not= from basis))))
             pending))))))
 
 (defn- briefing [{:keys [briefing names workspace-reviews pane offset]} dispatch!]
@@ -90,6 +95,6 @@
             review (reviews/workspace-review state (navigation/room-info (:directory state) (layout/room pane)) dispatch!)
             (and (= :room perspective) (not settings)) (sp/await (team/view state dispatch!))
             :else ((case perspective :room room-settings/view :memory memory
-                   :feed briefing :inbox (if layout/examples? business/inbox briefing) :campaigns business/campaigns :research business/research)
+                   :feed briefing :inbox briefing)
              state dispatch!)))
         (when (and (:workspace state) context-pane?) (sp/await (el/component (context/view state dispatch!))))))))

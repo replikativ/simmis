@@ -37,7 +37,6 @@
                        :set-call-default "changed the call transcription preference"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
                        :resolve (name decision)
-                       :experiment "saved a campaign"
                        :propose-file "submitted a note for review"
                        :propose "proposed a revision"
                        "updated the room"))))
