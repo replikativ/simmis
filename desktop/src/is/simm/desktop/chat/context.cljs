@@ -1,5 +1,6 @@
 (ns is.simm.desktop.chat.context
   (:require [is.simm.desktop.chat.activity :as activity-panel]
+            [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.room-settings :as room-settings]
             [is.simm.desktop.memory.block-panel :as block-panel]
@@ -33,6 +34,7 @@
                        :set-agent "changed an agent assignment"
                        :wiki-note "proposed a wiki note"
                        :set-monitor "changed a room activity"
+                       :set-call-default "changed the call transcription preference"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
                        :resolve (name decision)
                        :experiment "saved a campaign"
@@ -111,6 +113,7 @@
                                                  (get-in workspace [:models :runs])) "Working"
                                            :else "Agent"))))
                       (:agents workspace)))
+              (call/tools state dispatch!)
               (budget workspace)
               (when (:automations workspace)
                 (activity-panel/view state dispatch! room-settings/guide-controls))

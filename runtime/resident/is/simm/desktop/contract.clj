@@ -5,6 +5,7 @@
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.directory :as directory]))
 
+(def wiki-batch-chars 12000)
 (def text-field {:type "string" :minLength 1 :maxLength 4000})
 (def id-field {:type "string" :format "uuid"})
 (defn object [properties required]
@@ -85,6 +86,9 @@
                  {:command id-field :basis {:type "integer" :minimum 0}
                   :activation id-field :run id-field :agent id-field :route text-field :coverage {:type "string" :enum ["room"]} :action {:type "string" :enum ["now" "follow" "wiki" "approve" "reject" "start" "pause" "resume" "stop"]}}
                  [:command :basis :action]]
+   :set-call-default ["Offer transcription when joining. Participants must still confirm consent." :admin
+                      {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
+                      [:command :enabled :basis]]
    :set-guide ["Enable or pause the bundled Guide at its observed version." :admin
                {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
                [:command :enabled :basis]]
@@ -154,6 +158,10 @@
                 :proposals {:type "boolean"} :questions {:type "boolean"} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
                 :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
                [:command :basis :agent :policy]]
+   :import-transcript ["Share a short WebVTT meeting or plain screen narration (format narration) as one room post. Existing wiki automation may process it. No direct dispatch." :contribute
+                       {:command id-field :title (assoc text-field :maxLength 120) :format {:type "string" :enum ["narration"]}
+                        :text (assoc text-field :maxLength wiki-batch-chars)}
+                       [:room :command :title :text]]
    :post ["Supply review for a room-visible proposal comment. Post or reply. Mention @handle or use /ask @handle for a manual agent. Supply workspace.sharing.scope as share to make an ordinary post available to those models." :contribute {:review id-field :share id-field :command id-field :text text-field :reply id-field} [:command :text]]
    :wiki-note ["Propose your selected team message as a linked Markdown note in the native Memory." :admin
                {:command id-field :activation id-field :message id-field}
@@ -192,7 +200,7 @@
                  :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
                 [:command :subject :relation :enabled :basis]]})
 
-(def room-ops (into file-ops #{:book-report :shop-study :evaluation-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :benchmark :decide-workflow :scorecard :benchmark-receipt :program :install-checklist :set-monitor :set-guide :source :document :workspace :post :propose :wiki-note :propose-file :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:book-report :shop-study :evaluation-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :benchmark :decide-workflow :scorecard :benchmark-receipt :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
 
 (defn- campaign-operations [study]
   {:study ["Read the recorded synthetic warehouse study." :read {} []]

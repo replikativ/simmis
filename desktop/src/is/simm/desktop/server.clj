@@ -5,6 +5,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [dvergr.model.providers :as providers]
+            [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.books :as books]
@@ -16,6 +17,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.meeting :as meeting]
+            [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.model-turn :as turn]
@@ -98,9 +100,11 @@
 
 (defn- snapshot [host actor data cursor]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
-        roster (if (:meeting host)
-                 (update roster :directory #(mapv (fn [entry] (assoc entry :meeting? true)) %))
-                 roster)
+        roster (update roster :directory
+                       #(mapv (fn [entry] (cond-> entry
+                                            (:meeting host) (assoc :meeting? true)
+                                            (:captions? host) (assoc :captions? true)
+                                            (:narrate host) (assoc :narration? true))) %))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
                                  {:keys [id generation native?]} memories
@@ -196,8 +200,9 @@
         (locking state
           (when-let [{:keys [actor mcp]} (active host token)]
             (let [result (case uri
-                           "/meeting" (meeting/join (:meeting host) (:rooms (ops/invoke! host actor :rooms {}))
-                                                    actor (get (:people host) actor) data)
+                           "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
+                                                         (:rooms (ops/invoke! host actor :rooms {}))
+                                                         (:meeting host) (get (:people host) actor) data)
                            "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                            "/directory" (replica/read! host actor data)
                            "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
@@ -205,6 +210,22 @@
                            {:error :invalid})]
               (vreset! cut (version))
               result)))))))
+
+(defn- local-narrator []
+  ;; The Dvergr speech chain tries hosted services first. Do not offer
+  ;; local-only narration if the host could route microphone audio there.
+  (when (and (not (System/getenv "GROQ_API_KEY")) (not (System/getenv "OPENAI_API_KEY"))
+             (some-> (System/getenv "DVERGR_WHISPER_SCRIPT") io/file .isFile))
+    (let [slot (java.util.concurrent.Semaphore. 1)]
+      (fn [stream]
+        (if-not (.tryAcquire slot)
+          {:error :busy}
+          (try
+            (let [audio (.readNBytes ^java.io.InputStream stream 4194305)]
+              (if (<= 1 (alength audio) 4194304)
+                {:text (stt/transcribe {:mime "audio/webm" :bytes audio})}
+                {:error :limit}))
+            (finally (.release slot))))))))
 
 (defn- handle! [host ^HttpExchange exchange]
   (let [uri (.getPath (.getRequestURI exchange))
@@ -227,6 +248,14 @@
                 (respond! exchange 200 mime (Files/readAllBytes (.toPath file))))
               (reply! exchange 404 {})))
           (reply! exchange 404 {}))
+        (and (= method "POST") (= uri "/narration") (:narrate host)
+             (= (str "http://" authority) (.getFirst headers "Origin"))
+             (= "audio/webm" (.getFirst headers "Content-Type")))
+        (let [token (.getFirst headers "Authorization")]
+          (if-not (active host token)
+            (reply! exchange 401 {})
+            (let [result ((:narrate host) (.getRequestBody exchange))]
+              (if (active host token) (reply! exchange 200 result) (reply! exchange 401 {})))))
         (and (= method "POST")
              (= (str "http://" authority) (.getFirst headers "Origin"))
              (if (json? exchange) (contains? #{"/login" "/logout" "/mcp"} uri)
@@ -369,12 +398,21 @@
     (try
       (with-team path accounts streams
         (fn [workspace]
-          (serve! (assoc workspace :meeting issue :accounts accounts :dev-reviewer dev-reviewer :sessions (atom {}) :streams streams)
-                  (parse-long port)
-                  (fn [bound]
-                    (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))
-                    (flush)
-                    @stop))))
+          (let [inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
+                leases (atom {})
+                sessions (atom {})
+                signal! (partial ops/call-presence! workspace)
+                expire! (when issue #(locking (:state workspace)
+                                       (attendance/expire! leases signal! (fn [token] (get @sessions token)))))
+                receive! (partial ops/receive-meeting! workspace (partial meeting/conference-id (:actor account)))]
+            (with-open [watcher (meeting/watch! inbox receive! expire!)]
+              (serve! (assoc workspace :meeting issue :narrate (local-narrator) :captions? (some? inbox)
+                             :accounts accounts :dev-reviewer dev-reviewer :leases leases :signal! signal! :sessions sessions :streams streams)
+                      (parse-long port)
+                      (fn [bound]
+                        (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))
+                        (flush)
+                        @stop))))))
       (println "Simmis desktop closed")
       (flush)
       (finally (deliver closed true)))))

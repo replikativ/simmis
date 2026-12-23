@@ -27,6 +27,27 @@ are distinct observations. Use the [review operation](proposals.md) to
 publish an agent edit. See [recurring work](workflows.md) for delivery
 semantics and [linking](linking.md) for pinning source evidence.
 
+## Design for the activity
+
+Start with what a person is doing. A meeting begins in the room, stays
+connected while people navigate, and returns its evidence to that room.
+Keep the composer for conversation. Put recovery tools such as file import
+beside the activity they support. Give icons a keyboard-accessible name
+and a brief explanation before the user acts.
+
+* Let the operator connect a service once. Reuse the room’s current
+  authorizations. Keep capture, sharing with a room, sending to a model
+  and adopting changes separate. Make the audience visible before sharing.
+* Use a stable identity across retries, reloads and clients. Show outcomes
+  and interventions inline. Derive status and links from the underlying
+  Run and proposal. Keep discussion and longer evidence in the thread.
+* Keep recording indicators and stop controls reachable when the user
+  changes tabs. Release devices when the session or room access ends.
+  Never infer consent from opening a view.
+* Treat generated screens, transcript text and speaker labels as data.
+  Only host-authorized actions can dispatch work. Give the reader a path
+  from a proposed claim to its evidence, including uncertainties.
+
 ## Rendering
 
 Keep drafts and selection local. Make passive reads safe to repeat.

@@ -8,6 +8,7 @@
             [dvergr.model.registry :as registry]
             [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.bootstrap :as bootstrap]
             [dvergr.discourse :as d]
             [dvergr.sandbox.ns.io :as sandbox-io]
@@ -1773,6 +1774,81 @@
             (is (:receipt (monitor "stop")))
             (is (= :stopped (:state (plan)))))))))))
 
+(defn- meeting []
+  {:command (uuid) :room "team" :title "Juniper House"
+   :text (slurp (io/resource "meetings/juniper.vtt"))})
+
+(deftest jigasi-delivery
+  (fixture
+   (fn [open _]
+     (let [conference (uuid)
+           event {:event "SPEECH" :timestamp 1704067202000 :participant {:name "Jo"}
+                  :transcript [{:text "@guide is quoted here."}]}
+           final {:room_name (str conference "@muc.meet.jitsi")
+                  :start_time "2024-01-01T00:00:00Z" :end_time "2024-01-01T00:02:12Z"
+                  :events [(assoc event :is_interim true) event]}
+           parsed (transcript/jigasi final)
+           route #(when (= % "team") conference)
+           deliver #(ops/receive-meeting! % route parsed)]
+       (is (= 1 (count (:parts parsed))))
+       (is (= 1 (count (re-seq #"@guide" (first (:parts parsed))))))
+       (is (thrown? Exception (transcript/jigasi (dissoc final :end_time))))
+       (let [long (:parts (transcript/jigasi (assoc final :events (repeat 700 event))))]
+         (is (< 1 (count long)))
+         (is (every? #(<= (count %) 12000) long))
+         (is (= 700 (count (re-seq #"@guide" (apply str long))))))
+       (open
+        (fn [host call]
+          (is (thrown? Exception (ops/receive-meeting! host route (assoc parsed :conference (uuid)))))
+          (is (= (deliver host) (deliver host)))
+          (is (thrown? Exception (ops/receive-meeting! host route (assoc parsed :parts ["Changed"]))))))
+       (open
+        (fn [host call]
+          (deliver host)
+          (let [rows (filter :transcript? (:chat (call :workspace {})))]
+            (is (= 1 (count rows)))
+            (is (= "Room meeting" (:author (first rows))))
+            (is (str/includes? (:text (first rows)) "Jo: @guide")))
+          (let [batch (assoc parsed :start "2024-02-01T00:00:00Z" :parts ["Part one" "Part two"])
+                submit #(ops/receive-meeting! host route batch)
+                posts (submit)
+                root (get-in posts [0 :receipt :message])]
+            (is (= posts (submit)))
+            (let [view (call :workspace {:thread root})]
+              (is (= "Part one" (get-in view [:root :text])))
+              (is (= ["Part two"] (mapv :text (filter :reply (:chat view)))))))))))))
+
+(deftest meeting-transcript
+  (fixture
+   (fn [open _]
+     (let [cmd (meeting)
+           post (atom nil)]
+       (open
+        (fn [desk call]
+          (let [submit #(call :import-transcript %)]
+            (doseq [bad ["" "WEBVTT" "WEBVTT\n\nNOTE hello" "WEBVTT\n\n00:70.000 --> 00:80.000\nx"
+                         "WEBVTT\n\n00:02.000 --> 00:01.000\nx" "WEBVTT\n\n00:00.000 --> 00:01.000\nx\n00:02.000 --> 00:03.000\ny"]]
+              (is (= :invalid (:error (submit (assoc cmd :text bad))))))
+            (is (= :denied (:error (ops/invoke! desk (uuid) :import-transcript cmd))))
+            (is (= :invalid (:error (submit (dissoc cmd :room)))))
+            (is (= :limit (:error (submit (assoc cmd :text (str "WEBVTT\n\n00:01.000 --> 00:02.000\n"
+                                                                (apply str (repeat 11960 "x"))))))))
+            (is (empty? (filter :transcript? (:chat (call :workspace {})))))
+            (reset! post (submit cmd))
+            (is (get-in @post [:receipt :message]))
+            (is (= :conflict (:error (submit (assoc cmd :title "Other")))))
+            (is (= @post (submit cmd)))
+            (is (:recorded (call :receipt {:command (:command cmd)}))))))
+       (open
+        (fn [_ call]
+          (is (= @post (call :import-transcript cmd)))
+          (let [chat (:chat (call :workspace {}))
+                row (first (filter :transcript? chat))]
+            (is (= 1 (count (filter :transcript? chat))))
+            (is (= (get-in @post [:receipt :message]) (:id row)))
+            (is (str/includes? (str (:text row)) "00:00:08.000 – 00:00:12.000  Sam: I will place"))
+            (is (not-any? #(= (:id row) (:reply %)) chat)))))))))
+
 (deftest wiki-follows-room-after-activation
   (fixture
    (fn [open {:keys [agent route]}]
@@ -1794,7 +1870,7 @@
             (is (:receipt (monitor "follow" {:coverage "room" :agent agent :route route})))
             (d/post! (:control desk) (d/message :private :other "Internal traffic"))
             (is (= :waiting (drive)))
-            (let [msg (share "New evidence")
+            (let [msg (get-in (call :import-transcript (meeting)) [:receipt :message])
                   colleague (d/message :colleague :team "Other participant")
                   other (str (:id colleague))
                   pages (digest/paths "team" (:ts colleague))
@@ -1803,7 +1879,9 @@
               (with-model
                 (fn [{:keys [task step]}]
                   (if (zero? step)
-                    (do (is (str/includes? task "New evidence"))
+                    (do (is (str/includes? task "Juniper House approved ordering"))
+                        (is (str/includes? task "Speaker labels are unverified"))
+                        (is (str/includes? task "only a suggestion"))
                         (is (not (re-find #"Old report|Internal traffic" task)))
                         (is (str/includes? task "Other participant"))
                         (is (str/includes? task (pr-str pages)))
@@ -1827,6 +1905,7 @@
                   (doseq [[child parent] (partition 2 1 pages)]
                     (is (str/includes? (str (texts parent)) (str "[[" (str/replace child #"\.md$" "") "]]")))))
                 (is (some #(= {:activation id :run run} (:schedule-ref %)) (:chat (call :workspace {}))))
+                (is (= run (:wiki-run (first (filter :transcript? (:chat (call :workspace {})))))))
                 (is (= [msg other] (:wiki-sources (turn/receipt desk run))))
                 (is (= [true 0] ((juxt :settled? :charged) (turn/receipt desk run))))
                 (let [swapped (assoc-in desk [:models :aliases route] "different-model")]
@@ -2276,3 +2355,32 @@
               (is (= ["Use October" "Check draft" "Checked"] (mapv :text chat)))
               (is (every? #(= root (:thread %)) chat))
               (is (= 3 (get-in (call :workspace {}) [:chat 0 :discussion :replies])))))))))))
+
+(deftest room-call-history
+  (fixture
+   (fn [open _]
+     (let [root (atom nil)]
+       (open
+        (fn [host call]
+          (let [join #(ops/call-presence! host "team" % :joined)
+                settings {:command (uuid) :room "team" :enabled true :basis 0}]
+            (is (nil? (join (uuid))))
+            (is (:receipt (call :set-call-default settings)))
+            (is (= :stale (:error (call :set-call-default (assoc settings :command (uuid))))))
+            (is (= (join (:owner host)) (join (:owner host))))
+            (let [card (last (:chat (call :workspace {})))
+                  start (get-in card [:call :start])
+                  event {:conference "sample" :start (str (java.time.Instant/ofEpochMilli start))
+                         :parts ["One" "Two"]}]
+              (reset! root (:id card))
+              (is (= #{"Owner"} (get-in card [:call :participants])))
+              (is (nil? (get-in card [:call :end])))
+              (ops/call-presence! host "team" (:owner host) :captions)
+              (ops/call-presence! host "team" (:owner host) :finished)
+              (dotimes [_ 2] (ops/receive-meeting! host (constantly "sample") event))
+              (is (= ["One" "Two"] (mapv :text (filter :reply (:chat (call :workspace {:thread @root}))))))))))
+       (open
+        (fn [_ call]
+          (let [cards (keep :call (:chat (call :workspace {})))]
+            (is (= 1 (count cards)))
+            (is (every? (first cards) [:end :captioned? :transcript])))))))))

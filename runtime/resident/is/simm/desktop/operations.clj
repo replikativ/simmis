@@ -52,7 +52,7 @@
   (assoc s :model-session command :room-route (when-not (= "off" route) route)))
 
 (defn- fold [state {:keys [op command proposal decision enabled text position] :as row}]
-  (let [s (-> state (assoc :position position) (assoc-in [:receipts command] row))]
+  (let [s (cond-> (assoc state :position position) command (assoc-in [:receipts command] row))]
     (case op
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
       :decide-workflow (cond-> (assoc-in s [:workflow-decisions (:scorecard row)] row)
@@ -68,6 +68,15 @@
                                 :checklist {:command command :fields (str/split text #" ")})
       :wiki-skip (assoc-in s [:activities (:activation row) :plan :cursor] (:cursor row))
       (:set-monitor :monitor-tick :observation-result) (automation/project s row)
+      :call-event (let [{:keys [call event at participant transcript]} row]
+                    (case event
+                      :joined (-> s (assoc :live-call call)
+                                  (update-in [:calls call :start] #(or % at))
+                                  (update-in [:calls call :participants] (fnil conj #{}) participant))
+                      :captions (assoc-in s [:calls call :captioned?] true)
+                      :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
+                      :transcript (assoc-in s [:calls call :transcript] transcript)))
+      :set-call-default (assoc s :offer-captions? enabled :call-version position)
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
       :access (throw (ex-info "Unscoped access record requires a fresh demo" {:reason :unsupported}))
       :grant-policy (assoc s :grant-policy {:frozen (:frozen row) :basis position})
@@ -187,6 +196,7 @@
             (require! (= basis (:guide-version s)) :stale)
             (require! (and (<= 1 (count fields) 12) (apply distinct? fields)
                            (every? #(re-matches #"[a-z][a-z0-9-]{0,31}" %) fields)) :invalid))
+          :set-call-default (require! (= basis (:call-version s 0)) :stale)
           :set-guide (require! (= basis (:guide-version s)) :stale)
           :grant-policy (require! (= basis (:basis (access/grant-policy s))) :stale)
           :membership (access/validate! host s cmd)
@@ -327,6 +337,60 @@
                                (if admin? 0 (access/revision @(:state host) actor)) admin?)]
     {:catalog catalog :scope scope :visible rooms :admin? admin?}))
 
+(defn- call-event! [desk call event data]
+  (journal/record! desk fold (merge {:op :call-event :call call :event event
+                                     :at (System/currentTimeMillis)} data))
+  ((:notify! desk)))
+
+(defn call-presence!
+  "The desktop owns expiring device leases. Only transitions enter the room journal."
+  [host room actor event]
+  (locking (:state host)
+    (when-let [desk (room-host host room)]
+      (locking (:state desk)
+        (let [s @(:state desk)
+              live (:live-call s)]
+          (case event
+            :joined
+            (when (and (can? desk actor :read) (some #{room} (:visible (directory-view host actor))))
+              (let [id (or live (str (random-uuid)))
+                    name (get (:people host) actor)]
+                (when-not live (conversation/start-call! desk id))
+                (when-not (contains? (get-in s [:calls id :participants]) name)
+                  (call-event! desk id :joined {:participant name}))
+                id))
+            :captions (when (and live (not (get-in s [:calls live :captioned?])))
+                        (call-event! desk live :captions {}))
+            :finished (when live (call-event! desk live :finished {}))))))))
+
+(defn receive-meeting!
+  "Trusted completed-conference delivery only. No desktop command can
+   select the meeting author, destination, or provider event identity."
+  [host conference-id {:keys [conference start parts]}]
+  (locking (:state host)
+    (let [matches (for [actor (keys (:people host))
+                        :when (can? host actor :signed-in)
+                        room (:visible (directory-view host actor))
+                        :when (= conference (conference-id room))
+                        :let [desk (room-host host room)]
+                        :when (and (= actor (:owner desk)) (can? desk actor :contribute))]
+                    desk)]
+      (require! (= 1 (count matches)) :denied)
+      (let [desk (first matches)
+            id (hasch/uuid [::meeting conference start])]
+        (locking (:state desk)
+          (require! (seq parts) :invalid)
+          (let [at (.toEpochMilli (java.time.Instant/parse start))
+                ;; Jigasi starts when captions are requested, often well after join.
+                call (some (fn [[k {:keys [start end]}]]
+                             (when (<= start at (or end Long/MAX_VALUE)) k))
+                           (:calls @(:state desk)))
+                posts (conversation/meeting! desk id parts call)
+                first-id (get-in posts [0 :receipt :message])]
+            (when (and call (not= first-id (get-in @(:state desk) [:calls call :transcript])))
+              (call-event! desk call :transcript {:transcript first-id}))
+            posts))))))
+
 (defn stage-recording!
   "Boot only, before clients are admitted. Use the ordinary proposal journal
    and review permissions. No RPC accepts a recording or a prepared cut."
@@ -372,6 +436,8 @@
         reviews (review-index host actor visible)
         permissions (fn [{:keys [id personal?] :as room}]
                       (assoc room
+                             :offer-captions? (:offer-captions? @(:state (room-host host id)))
+                             :call-version (:call-version @(:state (room-host host id)) 0)
                              :book (books/visible (room-host host id) actor)
                              :shop-study? (boolean (and (:shop-study (room-host host id))
                                                          (some-> (room-host host id) (can? actor :admin))))
@@ -640,6 +706,9 @@
                                       (cond-> {:command (:command cmd) :text (:content post)}
                                         (:in-reply-to post) (assoc :reply (str (:in-reply-to post))))))
                 {:recorded mine?})
+              :import-transcript
+              (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
+                  (conversation/import-transcript! host actor cmd))
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                         (if-let [review (:review cmd)]
                           (do
@@ -664,7 +733,7 @@
                                         :review (get-in @state [:workflow-decisions (get-in result [:report :id])])))))
               :experiment-history (experiment-history @state (:before cmd))
               :study @campaign/study
-              (:decide-workflow :refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-guide :install-checklist :experiment :propose :wiki-note :propose-file :resolve :membership :grant-policy :create-room :create-memory :rename-memory :link-memory)
+              (:decide-workflow :refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :experiment :propose :wiki-note :propose-file :resolve :membership :grant-policy :create-room :create-memory :rename-memory :link-memory)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
@@ -1154,7 +1223,7 @@
                                  (draft/evaluate! (:control target)
                                                   (draft-config host target actor (:room args) source)
                                                   source opts))))
-              reply (execute! context actor op (if (or path-op? (#{:repl :adopt-draft :propose-file} op)) args (dissoc args :room)))
+              reply (execute! context actor op (if (or path-op? (#{:repl :adopt-draft :propose-file :import-transcript} op)) args (dissoc args :room)))
               result (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
                        (link-history host actor op args reply)
                        reply)]
@@ -1229,6 +1298,8 @@
                           :models models :state state :delivery delivery
                           :dispatch! dispatch! :notify! notify!)]
           (try
+            (when-let [live (:live-call @state)]
+              (call-event! host live :finished {}))
             (turn/recover! host)
             (automation/recover-posts! host)
             (automation/supervise! host fold)

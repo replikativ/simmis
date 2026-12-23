@@ -215,14 +215,75 @@ async function roomCall(page) {
   });
   const button = name => page.getByRole('button',{name,exact:true});
   const frame = page.frameLocator('.room-call iframe');
+  assert.equal(await page.locator('.message-composer').getByText('Import transcript').count(),0);
+  const recordings = page.getByText('Meetings and recordings', {exact:true});
+  if (!await recordings.isVisible()) await button('Participants').click();
+  await recordings.click();
+  const upload = async accept => {
+    const chooser = page.waitForEvent('filechooser');
+    await button('Import transcript').click();
+    const prompt = page.waitForEvent('dialog');
+    await (await chooser).setFiles('runtime/test/meetings/juniper.vtt');
+    const dialog = await prompt;
+    assert.equal(dialog.type(), 'confirm');
+    assert.match(dialog.message(), /provider/);
+    if (accept) await dialog.accept(); else await dialog.dismiss();
+  };
+  const transcript = page.getByText('Meeting transcript · juniper.vtt', {exact:true});
+  await upload(false);
+  await upload(true);
+  await transcript.click();
+  await page.getByText(/Sam: I will place the order by Friday/).waitFor();
+  assert.equal(await transcript.count(), 1);
+  console.log('Cancelled and confirmed meeting import, expandable speaker cues passed');
+  // Supply a synthetic screen track without touching the real display.
+  await page.evaluate(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas');
+      const stream = canvas.captureStream(4);
+      canvas.getContext('2d').fillRect(0,0,30,30);
+      window.testTrack = stream.getVideoTracks()[0];
+      return stream;
+    };
+  });
+  await button('Record screen').click();
+  await button('Stop recording').waitFor();
+  await page.evaluate(() => window.testTrack.requestFrame());
+  await button('Stop recording').click();
+  await page.getByText('Save video',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(() => window.testTrack.readyState),'ended');
+  await button('Discard recording').click();
+  assert.equal(await page.locator('.capture-bar').count(),0);
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
+  const emit = (name, on) => frame.locator('body').evaluate((_, [name,on]) => {
+    const scope='jitsi_meet_external_api_'+new URLSearchParams(location.hash.slice(1)).get('jitsi_meet_external_api_id');
+    parent.postMessage(JSON.stringify({postis:true, scope, method:'message', params:{type:'event',data:{name,on}}}), '*');
+  }, [name,on]);
+  assert.equal(await page.getByText('Call in progress',{exact:true}).count(),0);
+  page.once('dialog', d=>d.accept());
+  await button('Join with transcription').click();
+  await emit('video-conference-joined');
+  await page.getByText(/Waiting for transcription/).waitFor();
+  await emit('transcribing-status-changed',true);
+  await page.getByText(/Transcribing · shared with room/).waitFor();
+  await page.getByText('Call in progress',{exact:true}).waitFor();
   const first = invitations[0];
   assert.ok(first.valid);
   assert.equal(first.path,'/'+first.claims.room);
   assert.equal(first.claims.context.user.id,config.match(/:actor "([^"]+)"/)[1]);
   assert.equal(first.claims.exp-first.claims.nbf,310);
+  const file = process.env.SIMMIS_TRANSCRIPTS_DIR+'/transcript_sample.json';
+  const meeting = {room_name:first.claims.room+'@muc.meet.jitsi',start_time:'2024-01-01T09:00:00Z',
+    end_time:'2024-01-01T09:05:00Z',events:[{event:'SPEECH',timestamp:1704099600000,
+      participant:{name:'Lee'},transcript:[{text:'Stock check completed.'}]}]};
+  fs.writeFileSync(file, JSON.stringify(meeting));
   await button('Minimize call').click();
+  const finished = page.locator('.meeting-card summary').filter({hasText:/Meeting · .*5 min/});
+  await finished.click();
+  await page.locator('.meeting-card').getByText(/Lee: Stock check completed/).waitFor();
+  assert.equal(await finished.count(),1);
+  console.log('Screen capture cleanup and automatic Jigasi delivery passed');
   await page.getByRole('link',{name:'Team room',exact:true}).click();
   await button('Restore call').click();
   await frame.getByText('Conference').waitFor();
@@ -232,6 +293,13 @@ async function roomCall(page) {
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   assert.notEqual(invitations[1].path,first.path);
+  await emit('video-conference-joined');
+  await page.getByText('Call in progress',{exact:true}).waitFor();
+  await emit('video-conference-left');
+  await page.locator('.room-call iframe').waitFor({state:'detached'});
+  await page.locator('.meeting-card').filter({hasText:'Call ended'}).filter({hasText:'No transcript'}).waitFor();
+  await button('Join room call').click();
+  await frame.getByText('Conference').waitFor();
   await button('Minimize call').click();
   await button('Sign out').click();
   await page.locator('.room-call iframe').waitFor({state:'detached'});
