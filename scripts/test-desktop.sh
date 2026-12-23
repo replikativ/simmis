@@ -54,7 +54,10 @@ start() {
 if [[ ${1:-} != --built ]]; then
   ./scripts/build.sh release
 fi
-(cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+# The focused composer pass reuses the full run's build and unit checks.
+if [[ ${2:-} != --composer ]]; then
+  (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+fi
 if [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then
   start
   node desktop/test/browser.cjs "$2"
