@@ -7,8 +7,7 @@
         com.vladsch.flexmark/flexmark-ext-gfm-strikethrough {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
-        org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
-                                :git/sha "29422be7b93ce647b131a33e6423bf8bb236a155"}
+        org.replikativ/dvergr {:mvn/version "0.2.427"}
         org.replikativ/datahike {:mvn/version "0.8.2046"}
         org.replikativ/geschichte {:mvn/version "0.1.77" :exclusions [org.replikativ/datahike]}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
