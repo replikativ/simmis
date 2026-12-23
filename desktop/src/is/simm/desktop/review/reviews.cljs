@@ -258,7 +258,10 @@
                       (icons/tool :thread "Discuss file"
                         #(dispatch! [:cite (layout/base pane) (str "simmis:proposal/" id "/" i)])))
                     (if-let [report (:office (get comparisons i))]
-                      (office/review report (get-in main [:files path]))
+                      (el/div {}
+                        (office/review-layout (layout/room pane) id note (get-in editor [:pages path])
+                          #(dispatch! [:editor pane (update-in editor [:pages path] not)]) dispatch!)
+                        (office/review report (get-in main [:files path])))
                       (comparison/view note (get comparisons i) (get-in main [:files path]) live stale?
                                        (get-in editor [:modes path])
                                        #(dispatch! [:editor pane (assoc-in editor [:modes path] %)])))))

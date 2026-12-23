@@ -33,21 +33,41 @@
                             :on-click #(select! (assoc editor :correction (assoc run :basis revision :replacement text)))}
                   text)) runs)))))
 
-(defn preview [{:keys [office path revision]} target dispatch! write! locked? editor select!]
+(defn- word-layout [{:keys [path revision side] :as target} dispatch!]
+  (el/element :iframe
+    {:key (str revision path side) :sandbox "allow-scripts" :title "Word layout" :class "word-layout"
+     :data-revision revision
+     :on-load (fn [event]
+                (let [frame (.-currentTarget event)]
+                  (when-not (.hasAttribute frame "data-requested")
+                    (.setAttribute frame "data-requested" "true")
+                    (dispatch! [:word-layout target frame]))))
+     :src (str "/docx-preview.html#" revision)}))
+
+(defn review-layout [room revision {:keys [path before after]} visible? toggle! dispatch!]
+  (when (str/ends-with? (str/lower-case path) ".docx")
+    (el/div {}
+      (el/button {:class "thread-action" :aria-expanded (str (boolean visible?)) :on-click toggle!}
+                 (if visible? "Hide pages" "Compare pages"))
+      (when visible?
+        (el/div {:class "word-comparison"}
+          (mapv (fn [[side label]]
+                  (el/div {:key side}
+                    (el/strong {} label)
+                    (word-layout {:room room :path path :revision revision :side side} dispatch!)))
+                (cond-> [] before (conj ["before" "Original"]) after (conj ["after" "Proposed"]))))))))
+
+(defn preview [{:keys [office path revision]} target pane dispatch! write! locked? editor select!]
   (let [{:keys [rows total format runs]} office]
     (el/div {:class "file-editor"}
+      (when (and write! (= format :docx))
+        (el/button {:class "thread-action" :disabled locked?
+                    :on-click #(dispatch! [:edit-word pane (assoc target :path path :revision revision)])}
+                   "Edit document"))
       (when (and write! (seq runs))
         (corrections runs path revision write! locked? editor select!))
       (when (= format :docx)
-        (el/element :iframe
-          {:key revision :sandbox "allow-scripts" :title "Word layout" :class "word-layout"
-           :data-revision revision
-           :on-load (fn [event]
-                      (let [frame (.-currentTarget event)]
-                        (when-not (.hasAttribute frame "data-requested")
-                          (.setAttribute frame "data-requested" "true")
-                          (dispatch! [:word-layout (assoc target :path path :revision revision) frame]))))
-           :src (str "/docx-preview.html#" revision)}))
+        (word-layout (assoc target :path path :revision revision) dispatch!))
       (el/span {} (str "Preview · " (count rows) " of " total " entries"
                        (when (#{:xlsx :ods} format) " · formulas shown as written")))
       (grid ["Location" "Content"] (map (juxt :name :text) rows)))))

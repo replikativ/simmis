@@ -143,8 +143,10 @@
    :refresh-workspace ["Discard the named idle assignment fork and interpreter. The next hire opens a fresh fork. Use models.position and models.workspaces[agent]." :admin
                        {:command id-field :agent id-field :workspace id-field :basis {:type "integer" :minimum 0}}
                        [:command :agent :workspace :basis]]
-   :workspace-review ["Supply review (exact submission) or run (first submission). Compare with main and the original workspace if still open. With command and decision, check that exact decision only." :admin
-                      {:run id-field :command id-field :review id-field :decision {:type "string" :enum ["approved" "rejected"]}} []]
+   :workspace-review ["Supply review (exact submission) or run (first submission). Compare with main and the original workspace if still open. Use document with path and side to read one submitted Office file. With command and decision, check that exact decision only." :admin
+                      {:run id-field :command id-field :review id-field
+                       :document (object {:path text-field :side {:type "string" :enum ["before" "after"]}} [:path :side])
+                       :decision {:type "string" :enum ["approved" "rejected"]}} []]
    :decide-workspace ["Approve or reject the complete note change. Use the proposal id from workspace-review as command." :admin
                       {:run id-field :command id-field :review id-field :onto id-field :decision {:type "string" :enum ["approved" "rejected"]}} [:run :command :decision]]
    :model-run ["Read a room Run and settlement. Set family to include up to 31 owned descendants." :admin {:run id-field :family {:type "boolean"}} [:run]]

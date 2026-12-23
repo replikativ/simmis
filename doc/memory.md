@@ -87,7 +87,21 @@ Excel, especially for volatile formulas or external references. Use
 
 ### Work with documents and slides
 
-Open a Word file for a sandboxed rendering. In writable documents and
+Open a writable DOCX and choose **Edit document**. Click the page to type,
+format a selection or undo an edit. **Save revision** publishes to Memory
+using the revision you opened. Drafts stay in this window until saved.
+If another writer advanced Memory, **Download draft** before closing and
+reconcile with the latest version. The previous revision remains in history.
+
+In a Word proposal, **Compare pages** loads the original and submitted
+layouts on demand. Neither preview changes the proposal. Check the
+semantic comparison and the actual file before approving it. The editor
+uses EigenPal core with local font fallbacks. Pagination can differ from
+Word. Existing revisions can be preserved but there is no Track Changes
+UI. Avoid editing signed originals. Check complex fields, numbering and
+annotations in Word before relying on the result.
+
+For a targeted change in writable documents and
 presentations, **Corrections** lets you select and replace individual text
 runs. The list covers up to 300 short runs and 32 KiB of text. Text that
 spans styles can occupy several runs.

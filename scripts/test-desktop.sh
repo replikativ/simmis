@@ -71,6 +71,7 @@ elif [[ ${2:-} == --autologin || ${2:-} == --directory ]]; then
   stop
 else
   start
+  (cd desktop && node test/word.cjs)
   node desktop/test/browser.cjs
   stop
   start

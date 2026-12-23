@@ -360,7 +360,7 @@
                                                            (subs (:text original) end) evaluate!))}))
                       :else (render! "" "" nil))))))
             (:office document)
-            (office/preview document (session/file-request directory pane) dispatch!
+            (office/preview document (session/file-request directory pane) pane dispatch!
                             (when-not readonly? write!) locked? editor select!)
 
             (:binary document)

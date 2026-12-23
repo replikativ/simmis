@@ -966,3 +966,14 @@
 .office-corrections summary { cursor: pointer; }
 .office-corrections textarea { width: 100%; min-height: 6em; }
 .office-corrections > button { display: block; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+
+.word-edit { width:min(96vw,1140px);height:94vh;max-height:94vh;padding:0;border:1px solid #8886;border-radius:10px;color:inherit;background:Canvas; }
+.word-edit::backdrop { background:#1116; }
+.word-edit[open] { display:flex;flex-direction:column; }
+.word-edit header { display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 16px;font-size:13px; }
+.word-edit strong { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.word-edit button { padding:5px 9px;color:inherit;background:transparent;border:1px solid #8886;border-radius:5px; }
+.word-edit button:hover { background:#8882; }
+.word-edit button:disabled { opacity:.5; }
+.word-edit iframe { width:100%;flex:1;min-height:0;border:0;border-top:1px solid #8884; }
+.word-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr)); gap:12px; }

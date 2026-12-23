@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src data:; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Edit Word document</title>
+  <link rel="stylesheet" href="/word-editor.css">
+  <style>
+    body {margin:0;background:#eee;color:#222;font:14px system-ui}
+    #tools {display:flex;justify-content:center;align-items:center;gap:5px;height:40px;background:white;border-bottom:1px solid #ddd}
+    button {font:inherit;background:none;color:inherit;min-width:32px;height:30px;border:0;border-radius:5px}
+    button:hover,button[aria-pressed=true] {background:#eee}
+    button:disabled {opacity:.4}
+    #editor {height:calc(100vh - 41px);overflow:auto}
+  </style>
+  <script defer src="/word-editor.js"></script>
+</head>
+<body>
+  <div id="tools" role="toolbar" aria-label="Document formatting"></div>
+  <div id="editor" class="docx-editor"></div>
+</body>
+</html>

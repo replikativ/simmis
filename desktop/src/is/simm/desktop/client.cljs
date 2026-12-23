@@ -1,5 +1,6 @@
 (ns is.simm.desktop.client
-  (:require [is.simm.desktop.memory.transfer :as transfer]
+  (:require [is.simm.desktop.memory.word :as word]
+            [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.capture :as capture]
@@ -220,6 +221,18 @@
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
                            (refresh!)
                            (when done! (done! reply))))))))))
+            (read-file! [{:keys [path revision side room] :as target} done!]
+              (let [cmd (if side
+                          {:op :workspace-review :room room :review revision
+                           :document {:path path :side side}}
+                          (assoc target :op :files :download true))]
+                ((:send! transport) (:token @link) cmd
+                 (fn [{:keys [document error]}]
+                   (if (and (:base64 document) (= path (:path document))
+                            (= side (:side document)) (= revision (:revision document)))
+                     (done! document)
+                     (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
+                         (done! nil)))))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))
@@ -275,20 +288,24 @@
                     (swap! state update-in [:enquiries :cell-runs x]
                            #(vec (take 5 (cons [command (:cell y)] %))))
                     (act! {:op :repl :command command :room (layout/room x) :text (:code y)} x)))
+                :edit-word
+                (word/open! state x y
+                  (fn [loaded!] (read-file! y #(loaded! (some-> % transfer/buffer))))
+                  (fn [cmd done!]
+                    (if (some (get-in @state [:enquiries]) [:waiting :upload :working?])
+                      (done! {:error :busy})
+                      (act! cmd x done!))))
                 (:download :word-layout)
-                ((:send! transport) (:token @link) (assoc x :op :files :download true)
-                 (fn [{:keys [document error]}]
-                   (if (and (:base64 document) (= (:path x) (:path document))
-                            (= (:revision x) (:revision document)))
-                     (if (= :download op)
-                       (transfer/download! document)
-                       (when (and (.-isConnected y) (= (:revision x) (.getAttribute y "data-revision")))
-                         (let [bytes (js/Uint8Array.from (js/atob (:base64 document)) #(.charCodeAt % 0))
-                               buf (.-buffer bytes)]
-                           (.postMessage (.-contentWindow y)
-                                         #js {:type "simmis:docx-load" :id (:revision x) :bytes buf}
-                                         "*" #js [buf]))))
-                     (swap! state assoc-in [:enquiries :issue] (or error :unavailable)))))
+                (read-file! x
+                  (fn [document]
+                    (when document
+                      (if (= :download op)
+                        (transfer/download! document)
+                        (when (and (.-isConnected y) (= (:revision x) (.getAttribute y "data-revision")))
+                          (let [buf (transfer/buffer document)]
+                            (.postMessage (.-contentWindow y)
+                                          #js {:type "simmis:docx-load" :id (:revision x) :bytes buf}
+                                          "*" #js [buf])))))))
                 (:cite :append-file)
                 (let [draft (get-in @state [:enquiries :drafts x])
                       text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]

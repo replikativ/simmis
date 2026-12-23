@@ -34,6 +34,9 @@
   (case uri
     "/" ["text/html" "index.html"]
     "/js/worker.js" ["application/javascript" "target/directory/worker.js"]
+    "/word-editor.html" ["text/html" "word-editor.html"]
+    "/word-editor.js" ["application/javascript" "target/word-editor.js"]
+    "/word-editor.css" ["text/css" "node_modules/@docx-editor.dev/core/dist/editor.css"]
     "/docx-preview.html" ["text/html" "docx-preview.html"]
     "/docx-preview-frame.js" ["application/javascript" "docx-preview-frame.js"]
     "/vendor/docx/jszip.min.js" ["application/javascript" "node_modules/jszip/dist/jszip.min.js"]
