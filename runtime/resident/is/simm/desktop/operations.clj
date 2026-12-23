@@ -583,9 +583,10 @@
                    (:compact cmd) {:document (files/compact-document snapshot request)}
                    :else (block-editor/browse snapshot request)))
         :file-receipt {:recorded (files/receipt conn actor command)}
-        (:edit-block :save-file :save-entity :install-crm :install-evidence :extend-crm :save-collection)
+        (:edit-block :save-file :sync-files :save-entity :install-crm :install-evidence :extend-crm :save-collection)
         (let [result (case op
                        :edit-block (block-editor/write! conn actor cmd)
+                       :sync-files (files/sync-files! conn actor cmd)
                        :save-file (files/save! conn actor (dissoc cmd :op))
                        (collections/write! conn actor cmd))]
           ((:notify! host))
@@ -655,7 +656,7 @@
                             (:memory cmd) (assoc :journal ((:calendar-journal host) cmd interval))))
               :search (find-visible host actor cmd)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
-              (:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
+              (:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :sync-files :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
               :execution (let [result (notebook/lookup host actor (:command cmd))
                                row (draft/projection (:file-conn host) actor (:execution result))]
                            (if (:adoption cmd)

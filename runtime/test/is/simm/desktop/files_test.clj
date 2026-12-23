@@ -483,3 +483,27 @@ Awaiting receipt"))
              (is (:receipt (save! (str folder "fixtures/docs/case.md") "second")))
              (is (= a (workflow/from-memory snapshot "demo")))
              (is (not= (:id a) (:id (workflow/from-memory @c "demo")))))))))))
+
+(deftest reviewed-folder-sync
+  (rehearsal
+   (fn [root]
+     (files/with-store root (id)
+       (fn [conn]
+         (let [cmd {:op :sync-files :basis "empty" :command (id) :folder "GitHub/Notes"
+                    :repository "example/notes" :commit (apply str (repeat 40 "a"))
+                    :changes [{:path "A.md" :base64 "W1tCXV0="} {:path "B.md" :base64 "Qg=="}]}
+               sync! #(files/sync-files! conn "owner" %)
+               attempt #(result (fn [] (sync! %)))]
+           (is (= :invalid (attempt (assoc-in cmd [:changes 1 :path] "../B.md"))))
+           (is (= :invalid (attempt (assoc-in cmd [:changes 1 :remove] true))))
+           (is (= "empty" (files/head conn)))
+           (let [revision (get-in (sync! cmd) [:receipt :revision])]
+             (is (= revision (get-in (sync! cmd) [:receipt :revision])))
+             (is (= :conflict (attempt (assoc cmd :repository "example/other"))))
+             (is (= :stale (attempt (assoc cmd :command (id)))))
+             (is (= "[[B]]" (:text (files/document conn {:path "GitHub/Notes/A.md"}))))
+             (is (= (str "GitHub example/notes@" (:commit cmd) " → GitHub/Notes")
+                    (-> (files/history conn) :history first :message)))
+             (sync! (assoc cmd :basis revision :command (id) :changes [{:path "B.md" :remove true}]))
+             (is (= ["GitHub/Notes/A.md"] (mapv :path (:files (files/tree conn)))))
+             (is (= "B" (:text (files/document conn {:revision revision :path "GitHub/Notes/B.md"})))))))))))

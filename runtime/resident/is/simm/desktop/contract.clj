@@ -12,7 +12,7 @@
   {:type "object" :properties properties :required required :additionalProperties false})
 
 (def directory-ops #{:create-room :create-memory :rename-memory :link-memory})
-(def file-ops #{:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
+(def file-ops #{:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :sync-files :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
                           :as-of {:type "integer" :minimum 0}))
@@ -81,6 +81,14 @@
                                           [:part :index :text :replacement])
                       :base64 (assoc text-field :maxLength 1398104 :minLength 0) :create-only {:type "boolean"}
                       :command id-field :basis text-field) [:memory :generation :path :command :basis]]
+   :sync-files ["Publish a reviewed GitHub folder change at an exact Memory basis. The caller supplies all bytes. No network access." :admin
+                (assoc file-fields :command id-field :basis text-field
+                       :repository text-field :commit text-field :folder text-field
+                       :changes {:type "array" :minItems 1 :maxItems 128
+                                 :items (object {:path text-field :remove {:type "boolean"}
+                                                 :base64 (assoc text-field :minLength 0 :maxLength 1398104)}
+                                                [:path])})
+                [:command :memory :generation :basis :repository :commit :folder :changes]]
    :file-receipt ["Check a file command after interruption." :admin
                   (assoc file-fields :command id-field) [:memory :generation :command]]
    :program ["Read the room's active local Guide program and grants." :admin {} []]
@@ -219,13 +227,14 @@
           (assoc (cond-> operations study (merge (campaign-operations study)))
                  :rooms ["List accessible rooms and reviewable workspace proposals, including recent decisions." :signed-in {} []]) room-ops))
 
-(defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength]} v]
+(defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength minItems maxItems items]} v]
   (case type
     "object" (and (map? v) (every? #(contains? v %) required)
                   (every? (fn [[k value]] (when-let [spec (properties k)] (valid? spec value))) v))
     "string" (and (string? v) (or (= 0 minLength) (not (str/blank? v))) (<= (count v) (or maxLength 4000))
                   (or (not= format "uuid") (= v (str (parse-uuid v))))
                   (or (nil? enum) (some #{v} enum)))
+    "array" (and (vector? v) (<= minItems (count v) maxItems) (every? #(valid? items %) v))
     "integer" (and (integer? v) (<= minimum v (or maximum Long/MAX_VALUE)))
     "boolean" (boolean? v)
     false))

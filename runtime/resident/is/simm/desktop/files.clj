@@ -476,7 +476,7 @@
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (:correction cmd) (= :edit-block (:op cmd)))
+        digest (hasch/uuid (if (or cut (= :sync-files (:op cmd)) (:correction cmd) (= :edit-block (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
@@ -493,13 +493,17 @@
                         writes (into {}
                                      (for [[p value] sources]
                                        [p (cond
-                                            (or (and cut (nil? value))
+                                            (or (and (or cut (= :sync-files (:op cmd))) (nil? value))
                                                 (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
                                             (do (path! p) (check (nil? value) :invalid) nil)
                                             (binary? p)
                                             (do (binary-path! p) (binary-bytes p value))
                                             :else (write-bytes p value))]))
-                        message (if cut (str "Adopt Memory revision " (:revision cut)) (str "Save " path))
+                        message (cond
+                                  cut (str "Adopt Memory revision " (:revision cut))
+                                  (= :sync-files (:op cmd))
+                                  (str "GitHub " (:repository cmd) "@" (:commit cmd) " → " (:folder cmd))
+                                  :else (str "Save " path))
                         plan (prepare! conn actor message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row (cond-> {:file-save/id id :file-save/actor actor
@@ -583,6 +587,44 @@
   (try (.decode (java.util.Base64/getDecoder) ^String encoded)
        (catch IllegalArgumentException _ (check false :invalid))))
 
+(defn- upload-value [path raw]
+  (if (binary? path)
+    raw
+    (let [text (String. ^bytes raw StandardCharsets/UTF_8)]
+      (check (java.util.Arrays/equals ^bytes raw ^bytes (write-bytes path text)) :invalid)
+      text)))
+
+(defn sync-files!
+  "The connector has no network authority here. Commit one human-reviewed
+   change set under GitHub/<folder>, including graph and search updates."
+  [conn actor {:keys [folder changes repository commit] :as cmd}]
+  (check (and (= :sync-files (:op cmd))
+              (re-matches #"GitHub/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}" folder)
+              (re-matches #"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+" repository)
+              (re-matches #"[0-9a-f]{40}" commit)
+              (<= 1 (count changes) 128)
+              (= (count changes) (count (set (map :path changes))))
+              (<= (reduce + (map #(count (:base64 %)) changes)) 1398104)) :invalid)
+  (publish-batch! conn actor cmd nil
+    (fn [snapshot]
+      (let [basis (head snapshot)
+            entries (when-not (= basis "empty") (repo/tree-at snapshot (parse-uuid basis)))
+            sources
+            (into {}
+              (for [{:keys [path remove base64]} changes
+                    :let [p (str folder "/" path)]]
+                (do
+                  (path! p)
+                  (check (not= (true? remove) (some? base64)) :invalid)
+                  (when remove (check (contains? entries p) :missing))
+                  (let [value (when-not remove (upload-value p (decode-upload base64)))]
+                    ;; Typed records must use their normal schema-aware operations.
+                    (when (kg/markdown? p)
+                      (check (nil? (forms/admit! p (or value "") basis (partial source snapshot))) :invalid))
+                    [p value]))))]
+        [sources (constantly [])]))
+    nil))
+
 (defn save! [conn actor {:keys [path basis] :as cmd}]
   (path! path)
   (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
@@ -602,8 +644,7 @@
     (if (binary? path)
       (do (check upload? :invalid)
           (publish-files! conn actor cmd (fn [_] [{path raw} (constantly [])])))
-      (let [text (if raw (String. ^bytes raw StandardCharsets/UTF_8) (:text cmd))]
-        (when raw (check (java.util.Arrays/equals ^bytes raw ^bytes (write-bytes path text)) :invalid))
+      (let [text (if raw (upload-value path raw) (:text cmd))]
         (commit-source!
          conn actor (assoc cmd :text text)
          (fn [snapshot]

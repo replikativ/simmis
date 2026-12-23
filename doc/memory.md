@@ -261,3 +261,45 @@ status. Expand **Chat preview**, select Status and save. In the room use
 opens the complete record at the same revision. Change the current status
 and reopen that message to compare. Field selection is presentation only.
 Everyone with read access to the cited Memory can still open its full record.
+
+## Review changes with GitHub
+
+For a small vault, use [github-memory.py](../scripts/github-memory.py)
+on the machine running the local desktop. It uses Git over HTTPS with
+your normal Git credentials. It fetches the branch and its history into
+a private bare repository under `$XDG_STATE_HOME/simmis/github` (default
+`~/.local/state/simmis/github`). That cache includes files excluded from
+the Memory. Use trusted repositories and keep the cache private.
+
+For example, replace `owner/vault` with a test repository. Look up the
+current Memory ID and generation with [simmis_rooms](mcp.md). Use the same
+state directory and port as the desktop. This example uses the demo
+reviewer and writes under `GitHub/Notes/` in Research studio.
+
+```sh
+./scripts/github-memory.py pull owner/vault --branch main --folder Notes \
+  --room studio --memory studio --generation 2 --reviewer
+```
+
+1. Review the listed changes. Repeat the command with the printed
+   `--approve` value. The first pull requires an empty folder or files
+   already identical to their Git counterparts. The desktop checks write
+   authority and commits the changes and indexes together. History shows
+   the Git revision supplied by the connector.
+2. Edit the files in Memory. Adopt any agent proposals you want to publish.
+3. Change `pull` to `push`, review the outgoing changes and approve the
+   exact plan. Git needs a configured author identity and write access.
+   Publication creates one commit on the reviewed tip. If the branch
+   advances, pull again. If the same file changed differently on both
+   sides, reconcile it manually before retrying.
+
+Only ordinary non-hidden Markdown, TXT, CSV, TSV, PDF, PNG, JPEG, GIF,
+WebP and the six Office formats above participate. Other Git paths stay
+in place. The connector handles up to 128 selected files per side and
+128 changes per plan. Incoming base64 payloads together must fit in
+1,398,104 characters. Normal file limits apply. Binary previews show
+sizes and hashes. Check the actual files before approving them.
+
+The common Git revision lives on this machine. Keep one dedicated folder
+per branch. Simmis does not mirror the Git history, rewrite vault links,
+run a background sync or give a room agent permission to push.

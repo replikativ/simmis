@@ -62,6 +62,7 @@ jobs:
           name: Exercise two signed-in views, interrupted approval and host restart
           command: |
             npm ci --prefix desktop
+            python3 -B runtime/test/github/test_memory.py
             ./scripts/room-contracts.sh resident-browser
           no_output_timeout: 20m
       - run:
