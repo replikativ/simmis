@@ -140,7 +140,7 @@
         permissions {:memberships [] :system {:grant-policy {}}}]
     (is (= shared (layout/focused opened)))
     (is (= "memory.studio.team.8!settings" (layout/route shared)))
-    (is (= {:rooms [] :study? false} (layout/interests opened)))
+    (is (= {:rooms []} (layout/interests opened)))
     (is (= all (layout/reconcile (layout/restore all) directory [] permissions)))
     (is (= #{:inbox :settings shared} (set (layout/tabs (layout/reconcile all directory)))))
     (let [revoked (layout/reconcile all (assoc-in directory [1 :memories 1 :generation] 9))]
@@ -158,8 +158,8 @@
     (is (not= pane (layout/focused (layout/reconcile l [{:id "team" :memories [{:id "notes" :generation 4}]}]))))))
 
 (deftest examples-are-optional
-  (is (= [:feed :inbox :proposals :history :simulations :accounting] layout/perspectives))
-  (doseq [tab [:intake :campaigns :research]]
+  (is (= [:feed :inbox :proposals :history :accounting] layout/perspectives))
+  (doseq [tab [:intake :campaigns :research :simulations]]
     (is (= (layout/initial) (layout/from-url (layout/initial) (name tab))))
     (is (= (layout/initial) (layout/restore {:columns [{:tabs [tab]}]})))))
 

@@ -2,7 +2,6 @@
   "One local workspace. The supervisor binds subjects and the intake owner.
    Clients cannot select a tenant, wallet, interpreter, source or writer."
   (:require [is.simm.desktop.office :as office]
-            [is.simm.desktop.campaign :as campaign]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
@@ -22,11 +21,9 @@
             [is.simm.desktop.block-editor :as block-editor]
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.notebook :as notebook]
-            [is.simm.desktop.evaluation :as evaluation]
             [dvergr.agent.run :as run]
             [dvergr.room.delivery :as delivery]
             [dvergr.scheduler.core :as scheduler]
-            [dvergr.resource :as r]
             [dvergr.room.ownership :as own]
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
@@ -42,12 +39,9 @@
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.proposal :as proposal]
             [is.simm.memory :as memory]
-            [is.simm.intake.host :as intake]
             [is.simm.rooms.journal :as journal]))
 
-(def ^:private tools (delay (contract/catalog @campaign/study)))
-
-(defn catalog [] @tools)
+(defn catalog [] contract/catalog)
 
 (defn- room-model [s {:keys [route command]}]
   (assoc s :model-session command :room-route (when-not (= "off" route) route)))
@@ -56,8 +50,6 @@
   (let [s (cond-> (assoc state :position position) command (assoc-in [:receipts command] row))]
     (case op
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
-      :decide-workflow (cond-> (assoc-in s [:workflow-decisions (:scorecard row)] row)
-                         (= decision :approved) (assoc :installed (:scorecard row) :workflow-version position))
       :refresh-workspace (assoc-in s [:roster (:agent row) :session] command)
       :set-room-model (cond-> (assoc (room-model s row) :model-version position)
                         (:program row) (automation/project (assoc row :action "wiki")))
@@ -86,10 +78,8 @@
                      (assoc-in [:wiki-notes (:message row)] (get-in row [:submission :id])))
       :propose-file (draft/index-submission s (:submission row))
       :propose (assoc-in s [:pending command] row)
-      :experiment (-> s (update :experiment-order (fnil conj []) command) (assoc-in [:experiments command] row) (assoc-in [:pending command] row))
       :resolve (let [candidate (get-in s [:pending proposal])]
                  (cond-> (update s :pending dissoc proposal)
-                   (= :experiment (:op candidate)) (assoc-in [:experiments proposal :review] row)
                    (and (= :propose (:op candidate)) (= decision :approved)) (assoc :page (:text candidate) :basis position)))
       s)))
 
@@ -99,44 +89,11 @@
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
-(defn experiment-history
-  "The cursor counts earlier submissions. Later reviews never move a page boundary."
-  [{:keys [experiment-order experiments] :or {experiment-order []}} before]
-  (let [end (or before (count experiment-order))
-        start (max 0 (- end 20))]
-    (require! (<= 0 start end (count experiment-order)) :invalid)
-    {:older (when (pos? start) start)
-     :rows (mapv (fn [id]
-                   (let [{:keys [parent review] :as row} (experiments id)]
-                     (assoc (select-keys row [:command :position :study-id :budget :scenario :evidence :parent])
-                            :parent-position (get-in experiments [parent :position])
-                            :decision (:decision review)
-                            :decision-position (:position review))))
-                 (rseq (subvec experiment-order start end)))}))
-
-(defn comparisons
-  "Bind trusted display exports once. Their IDs are stable under reordering."
-  [data]
-  (let [reports (if (map? data) [data] data)]
-    (require! (and (vector? reports) (<= 1 (count reports) 32)
-                   (every? #(and (= :simmis/paired-v1 (:format %)) (string? (:title %))
-                                 (vector? (:rows %)) (<= 1 (count (:rows %)) 32)) reports)) :invalid)
-    (mapv (fn [r]
-            (cond-> {:id (str (hasch/uuid r)) :title (:title r) :data r}
-              (:review r) (assoc :split (get-in r [:dataset :split]))))
-          (distinct reports))))
-
-(defn- read-comparison [reports id]
-  (let [entry (if id (some #(when (= id (:id %)) %) reports) (first reports))]
-    (require! (or (nil? id) entry) :missing)
-    {:comparison (:data entry) :selected (:id entry) :reports (mapv #(dissoc % :data) reports)}))
-
 (defn- record! [{:keys [state notify!] :as host} actor {:keys [op command basis proposal decision] :as cmd}]
   (let [s @state
         request (assoc cmd :actor actor)
         ;; Recheck the current attachment even on replay. Only a new
         ;; command needs to fork the file store and prepare a review.
-        plan (when (= op :experiment) (campaign/evidence @campaign/study cmd))
         suggestion (when (= op :propose-file) ((:prepare-suggestion host) request))
         prior (get-in s [:receipts command])]
     (if prior
@@ -146,16 +103,6 @@
       (do
         (case op
           (:add-agent :set-monitor) nil
-          :decide-workflow
-          (do
-            (require! (= :desktop-studio (:id (:control host))) :denied)
-            (let [id (:scorecard cmd)
-                  report (:report (evaluation/read-report host id))]
-              (require! (and (= basis (:workflow-version s 0))
-                             (nil? (get-in s [:workflow-decisions id]))) :stale)
-              (when (= :approved decision)
-                (require! (= basis (get-in report [:policy :basis])) :stale)
-                (require! (:screening-passed? report) :invalid))))
           :refresh-workspace
           (let [a (get-in s [:roster (:agent cmd)])
                 w (some #(when (and (:workspace/default? %) (= (:workspace cmd) (str (:workspace/id %)))) %)
@@ -189,9 +136,6 @@
           (:create-room :create-memory :rename-memory) nil ; directory/change validates before append
           (:wiki-note :propose-file) nil ; the caller rechecks the path before preparing a fork
           :propose (require! (= basis (:basis s)) :stale)
-          :experiment (require! (and plan
-                                     (or (nil? (:parent cmd))
-                                         (get-in s [:experiments (:parent cmd)]))) :invalid)
           :install-checklist
           (let [fields (str/split (:text cmd) #" " -1)]
             (require! (= basis (:guide-version s)) :stale)
@@ -202,7 +146,7 @@
           :grant-policy (require! (= basis (:basis (access/grant-policy s))) :stale)
           :membership (access/validate! host s cmd)
           :resolve (let [candidate (get-in s [:pending proposal])]
-                     (require! (and candidate (or (= :experiment (:op candidate)) (= decision :rejected) (= (:basis s) (:basis candidate)))) :stale)))
+                     (require! (and candidate (or (= decision :rejected) (= (:basis s) (:basis candidate)))) :stale)))
         (let [row (case op
                     :set-room-model
                     (if (some request [:agent :coverage :monitor-basis])
@@ -229,20 +173,13 @@
                     :create-room (assoc request :native (str (random-uuid)) :starter (bootstrap/prepare!))
                     :wiki-note (assoc request :submission ((:submit-note host) request (automation/wiki-note host (assoc request :room (:wiki-room host)))))
                     :propose-file (assoc request :submission (suggestion))
-                    :experiment (assoc request :evidence plan)
                     request)]
           (try {:receipt (journal/record! host fold row)}
                (finally (notify!))))))))
 
-(def mail {:source "demo-mail/inbox/001" :revision "1"
-           :fields {:name "Priya Example" :contact "priya@example.invalid"
-                    :summary "I live in Toronto. Could we schedule a consultation about extending my work permit? I prefer an afternoon call."}})
-
-(defn- mail-id [owner] (str (hasch/uuid [::source owner (:source mail) (:revision mail)])))
-
 (defn- automations [{:keys [guide control] :as host}]
   (let [{:keys [plans outstanding]} (scheduler/activity control)]
-    {:evaluation? (boolean (seq (:comparisons host))) :monitor (automation/view host) :guide (speaker/snapshot guide)
+    {:monitor (automation/view host) :guide (speaker/snapshot guide)
      :plans (mapv #(-> % (update :id str) (update :agent-id str)
                        (update :next-fire inst-ms) (update :last-run (fn [t] (some-> t inst-ms)))) plans)
      :outstanding (mapv #(-> % (update :id str) (update :schedule str) (update :agent-id str)
@@ -254,7 +191,6 @@
                    :sharing (agents/sharing s) :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
                    :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
-                   :experiments (vec (sort-by :position > (vals (:experiments s))))
                    :people people
                    :members (agents/members owner people s)
                    :agent-version (:agent-version s) :manage-agents? (= owner (:actor args))
@@ -266,8 +202,6 @@
                                                    (agents/visible s)))
                    :recent (->> (vals (:receipts s)) (remove #(or (#{:membership :grant-policy :monitor-tick :observation-result} (:op %)) (contract/directory-ops (:op %)))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
-      (and (:admin? args) (get-in host [:shop-study :card]))
-      (assoc :simulation-card (get-in host [:shop-study :card]))
       (:admin? args) (assoc :automations (automations host))
       (and (:admin? args) (:models host)) (assoc :models (turn/view host))
       (and (:admin? args) (:review args))
@@ -277,9 +211,7 @@
                                                    (:execution (notebook/lookup host (:actor args) (:execution args)))))
       (:admin? args) (assoc :executions (mapv (partial draft/projection (:file-conn host) (:actor args))
                                                 (notebook/history host (:actor args))))
-      (and source (:admin? args)) (assoc :source source)
-      run (assoc :mail (assoc mail :case (mail-id owner))
-                 :units (str (get (r/run-balance control run) intake/unit 0M))))))
+      (and source (:admin? args)) (assoc :source source))))
 
 (def can? access/can?)
 
@@ -392,35 +324,6 @@
               (call-event! desk call :transcript {:transcript first-id}))
             posts))))))
 
-(defn stage-recording!
-  "Boot only, before clients are admitted. Use the ordinary proposal journal
-   and review permissions. No RPC accepts a recording or a prepared cut."
-  ([host room command changes] (stage-recording! host room command changes nil))
-  ([host room command changes previous]
-   (let [actor (:owner host)
-         desk (room-host host room)
-         memory (:native-id desk)
-         conn ((:file-conn host) memory)
-         {:keys [scope catalog]} (directory-view host actor)
-         grant (memory/admit catalog scope room [memory :main] :propose)
-         access {:id memory :generation (:generation grant) :rights #{:read :propose}
-                 :grant (select-keys grant [:epoch :revision])}]
-     (require! (and (directory-owner? host actor) (can? desk actor :admin)) :denied)
-     (if-let [prior (get-in @(:state desk) [:receipts command :submission])]
-       (do (require! (= previous (:previous prior)) :conflict) prior)
-       (let [source (get-in @(:state desk) [:review-cuts previous])
-             prepare (fn [request]
-                       (when previous
-                         (require! (and (= access (:access source))
-                                        (not (get-in @(:state desk) [:successor previous]))
-                                        (not (files/review-decision conn actor previous (:cut source)))) :stale))
-                       #(cond-> (draft/stage-recording! conn actor access request changes)
-                          previous (proposal/link source false)))]
-         (get-in (record! (assoc desk :prepare-suggestion prepare)
-                          actor {:op :propose-file :room room :memory memory :command command
-                                 :generation (:generation grant) :basis (files/head conn)})
-                 [:receipt :submission]))))))
-
 (declare review-index)
 
 (defn- settings [host actor]
@@ -440,10 +343,6 @@
                              :offer-captions? (:offer-captions? @(:state (room-host host id)))
                              :call-version (:call-version @(:state (room-host host id)) 0)
                              :book (books/visible (room-host host id) actor)
-                             :shop-study? (boolean (and (:shop-study (room-host host id))
-                                                         (some-> (room-host host id) (can? actor :admin))))
-                             :evaluation? (boolean (and (seq (:comparisons (room-host host id)))
-                                                        (some-> (room-host host id) (can? actor :admin))))
                              :run-history? (boolean (some-> (room-host host id) (can? actor :admin)))
                              :manage-room? (boolean (some-> (room-host host id) (can? actor :manage-agents)))
                              :manage-links? (boolean (and admin? (not personal?) (some-> (room-host host id) (can? actor :admin))))))]
@@ -631,7 +530,7 @@
       {:root id :limited? (= 32 (count visible))
        :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))
 
-(defn- execute! [{:keys [dispatch! owner state] :as host} actor op args]
+(defn- execute! [{:keys [state] :as host} actor op args]
   (locking state
     (try
       (let [[_ action props required] (get (catalog) op)]
@@ -642,8 +541,7 @@
         (let [args (cond-> args
                      (#{:approved :rejected} (:decision args)) (update :decision name))]
           (require! (contract/valid? (contract/object props required) args) :invalid)
-          (let [cmd (cond-> (assoc args :op op) (:decision args) (update :decision keyword))
-                id (mail-id owner)]
+          (let [cmd (cond-> (assoc args :op op) (:decision args) (update :decision keyword))]
             (case op
               :rooms (describe host actor)
               :briefing (briefing host actor cmd)
@@ -719,23 +617,7 @@
                               (conversation/comment! host actor (:command cmd) row (:text cmd))))
                           (conversation/post! host actor cmd)))
               :book-report (books/read-report host actor cmd)
-              :shop-study (do
-                            (require! (or (nil? (:report cmd))
-                                          (= (:report cmd) (get-in host [:shop-study :card :id]))) :missing)
-                            (or (:shop-study host) {:error :missing}))
-              :evaluation-report (read-comparison (:comparisons host) (:report cmd))
-              (:benchmark :scorecard :benchmark-receipt)
-              (do (require! (= :desktop-studio (:id (:control host))) :denied)
-                  (case op
-                    :benchmark (evaluation/submit! host actor (:command cmd) (select-keys cmd [:source :citation :parent]))
-                    :benchmark-receipt (evaluation/receipt host actor (:command cmd))
-                    :scorecard (let [result (evaluation/status host (:id cmd))]
-                                 (assoc result :selection (:id cmd) :starter evaluation/starter
-                                        :installed (:installed @state) :version (:workflow-version @state 0)
-                                        :review (get-in @state [:workflow-decisions (get-in result [:report :id])])))))
-              :experiment-history (experiment-history @state (:before cmd))
-              :study @campaign/study
-              (:decide-workflow :refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :experiment :propose :wiki-note :propose-file :resolve :membership :grant-policy :create-room :create-memory :rename-memory :link-memory)
+              (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :propose :wiki-note :propose-file :resolve :membership :grant-policy :create-room :create-memory :rename-memory :link-memory)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
@@ -745,14 +627,7 @@
                     (when (= op :set-agent) (turn/retire! host (:agent cmd)))
                     (if (#{:wiki-note :propose-file} op)
                       {:receipt {:command (:command cmd) :review (get-in result [:receipt :submission :id])}}
-                      result)))
-              :import (let [view (dispatch! owner {:op :list})]
-                        (if (or (:error view) (some #(= id (:case %)) (:cases view))) view
-                            (dispatch! owner {:op :assess :event id :fields (:fields mail)})))
-              :assess (do (require! (not= id (:event cmd)) :invalid)
-                          (dispatch! actor cmd))
-              :decide (dispatch! actor cmd)
-              :list (dispatch! owner cmd)))))
+                      result)))))))
       (catch Exception e {:error (or (:reason (ex-data e)) :unavailable)}))))
 
 (defn- reserved-id? [{:keys [personal]} id]
@@ -1220,7 +1095,7 @@
                                  (get-in @(:state target) [:catalog :rooms "team" :links [(:memory args) :main]])))
                         (assoc :notify! (:notify! host))
                         (#{:workspace :execution :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
-                        (#{:model-context :ask-model :repl :benchmark} op)
+                        (#{:model-context :ask-model :repl} op)
                         (assoc :read-source #(cited-file host actor (:room args) op %))
                         (#{:agent-memories :model-context :ask-model} op)
                         (assoc :discover #(agent-catalog host actor (get args :room "team") %))

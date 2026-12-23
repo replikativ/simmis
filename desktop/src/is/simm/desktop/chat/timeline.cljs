@@ -178,12 +178,6 @@
                             (when status (el/span {} (name status))))) group))))
             (partition-by :run work)))))
 
-(defn reference [text dispatch!]
-  (when-let [[_ id] (re-find #"^Synthetic campaign screening · Scorecard ([a-f0-9-]{36})(?:\n|$)" text)]
-    (el/button {:class "thread-action"
-                :on-click (fn [_] (dispatch! [:scorecard id]) (dispatch! [:layout :open :campaigns]))}
-      "Inspect comparison")))
-
 (defn suggestions [workspace text]
   (when (re-matches #"/[a-z]*" text)
     (filterv #(str/starts-with? (:name %) text)

@@ -376,12 +376,11 @@
                       :on-click #(select! {:cursor {:before older} :trail (when (= source :runs) (conj (vec trail) cursor))})}
             "Older"))))))
 
-(defn view [{:keys [desk directory source mount] :as state} dispatch! enquiries]
+(defn view [{:keys [desk directory source mount] :as state} dispatch!]
   (let [select! #(dispatch! [:editor :history (merge {:room (:id desk) :source source} %)])
         choices (cond-> [[:calendar "Calendar"] [:messages "Messages"]]
                   (seq (:memories desk)) (conj [:timeline "Memory revisions"])
-                  (:run-history? desk) (conj [:runs "Runs"] [:changes "Changes"])
-                  (and layout/examples? (= "team" (:id desk))) (conj [:intake "Intake"]))]
+                  (:run-history? desk) (conj [:runs "Runs"] [:changes "Changes"]))]
     (el/div {:class "tasks-view team-view"}
       (el/div {:class "activity-view"}
         (el/div {:class "settings-heading"}
@@ -407,5 +406,4 @@
         (cond
           (or (nil? desk) (not (or (= :revisions source) (some #(= source (first %)) choices))))
           (el/p {} "Choose an available room or source.")
-          (= :intake source) (enquiries state dispatch!)
           :else (records state dispatch! select!))))))

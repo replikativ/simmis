@@ -2,18 +2,50 @@
   (:require [clojure.test :refer [deftest is]]
             [datahike.api :as d]
             [is.simm.desktop.books :as books]
+            [is.simm.desktop.period :as period]
             [is.simm.desktop.operations :as ops]
             [is.simm.model.book-report :as report]
             [kontor.core :as kontor]
             [kontor.book.build :as build]
-            [kontor.governance :as governance]))
+            [kontor.governance :as governance])
+  (:import [java.util Date]))
+
+(defn- demo [owner]
+  {:title "Northwind · fictional" :readers #{owner}
+   :snapshot
+   (delay
+     (let [conn (kontor/create-test-db)
+           actor "fictional-bookkeeper"]
+       (try
+         (d/transact conn
+                     (into [{:kontor.actor/uid actor}
+                            {:kontor.commodity/symbol "CAD" :kontor.commodity/name "Canadian dollar" :kontor.commodity/precision 2}
+                            {:kontor.commodity/symbol "USD" :kontor.commodity/name "US dollar" :kontor.commodity/precision 2}
+                            {:kontor.journal/code "GEN" :kontor.journal/type :general}]
+                           (for [[path type] [["Assets:Bank" :asset] ["Assets:Receivable" :asset] ["Equity:Opening" :equity]
+                                              ["Income:Services" :income] ["Expenses:Software" :expense]]]
+                             {:kontor.account/path path :kontor.account/name path :kontor.account/type type})))
+         (governance/govern! conn)
+         (doseq [[day currency note debit credit amount]
+                 [[1 "CAD" "Opening capital" "Assets:Bank" "Equity:Opening" 5000.00M]
+                  [4 "CAD" "Consulting invoice" "Assets:Receivable" "Income:Services" 1250.00M]
+                  [7 "CAD" "Software subscription" "Expenses:Software" "Assets:Bank" 89.50M]
+                  [9 "CAD" "Client payment" "Assets:Bank" "Assets:Receivable" 1250.00M]
+                  [12 "USD" "Research services" "Assets:Bank" "Income:Services" 430.00M]]]
+           (d/transact conn
+                       (build/entry-tx-data
+                        {:journal "GEN" :commodity currency :actor actor :external-id (str "example-" day)
+                         :effective-date (Date. (long (:from (period/coordinates {:date (format "2026-12-%02d" day)}))))
+                         :narration note :postings [{:account debit :amount amount} {:account credit :amount (- amount)}]})))
+         @conn
+         (finally (governance/ungovern! conn) (d/release conn)))))})
 
 (defn- desk [book]
   {:owner "owner" :people {"owner" "Owner" "member" "Member"}
    :state (atom {}) :delivery {:closed? (atom false)} :business-book book})
 
 (deftest grant-and-dates
-  (let [host (desk (books/demo "owner"))
+  (let [host (desk (demo "owner"))
         call #(ops/invoke! host %1 :book-report %2)
         read! #(call "owner" %)]
     (is (= :denied (:error (call "member" {}))))

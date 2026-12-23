@@ -3,14 +3,11 @@
    Shared paths include the attachment generation, never an access token."
   (:require [clojure.string :as str]))
 
-(def titles {:search "Search" :intake "Intake" :history "Timelines" :simulations "Simulations" :accounting "Accounting" :room "Team room" :memory "Memory"
-                         :settings "Settings" :organization "Organization" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals" :campaigns "Campaigns" :research "Research"})
+(def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Team room" :memory "Memory"
+                         :settings "Settings" :organization "Organization" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"})
 
-;; Presentation profile only. Operation grants remain server-owned.
-(def examples? #?(:clj false :cljs (= "1" (.get (js/URLSearchParams. (.-search js/location)) "examples"))))
-(def perspectives (if examples? [:inbox :proposals :intake :history :simulations :accounting :campaigns :research]
-                               [:feed :inbox :proposals :history :simulations :accounting]))
-(def home (if examples? :intake :inbox))
+(def perspectives [:feed :inbox :proposals :history :accounting])
+(def home :inbox)
 (def ^:private fixed-tabs (conj perspectives :search :settings :organization :system))
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
@@ -54,9 +51,8 @@
 (defn interests [layout]
   (let [visible (remove memory-settings? (showing layout))]
     (cond-> {:rooms (->> visible
-                         (keep #(when-not (or (thread %) (document %)) (or (room %) (when (and examples? (#{:research :inbox} %)) "team"))))
-                         distinct sort vec)
-             :study? (boolean (some #{:campaigns} visible))}
+                         (keep #(when-not (or (thread %) (document %)) (room %)))
+                         distinct sort vec)}
       (some document visible) (assoc :documents (vec (distinct (keep document visible)))))))
 
 (def ^:private themes {:system :light :light :dark :dark :system})
@@ -233,7 +229,7 @@
     (name tab)))
 (defn link [tab]
   (str "?workspace=" #?(:cljs (js/encodeURIComponent (route tab))
-                       :clj (str/replace (java.net.URLEncoder/encode (route tab) "UTF-8") "%7E" "~")) (when examples? "&examples=1")))
+                       :clj (str/replace (java.net.URLEncoder/encode (route tab) "UTF-8") "%7E" "~"))))
 (defn href [layout] (link (focused layout)))
 (defn from-url [layout workspace]
   (if-let [k (some #(when (= (name %) workspace) %) fixed-tabs)]
