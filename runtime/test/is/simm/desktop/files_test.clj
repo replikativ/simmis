@@ -4,6 +4,7 @@
             [geschichte.repo :as repo]
             [datahike.api :as d]
             [is.simm.memory-query :as wiki]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.search-index :as finder]
             [is.simm.desktop.memory-query :as mq]
             [is.simm.desktop.knowledge :as kg]
@@ -36,7 +37,7 @@
      (let [memory (id)
            path "A project/日本語.Markdown"
            text "# Welcome\r\n[[Home]] [[Review#Status|status]] [[Home]] ☀\n"
-           first-save (assoc (edit "empty" path text) :room "team" :memory memory :generation 1)
+           first-save (assoc (edit "empty" path text) :room c/room :memory memory :generation 1)
            original (files/with-store root memory
                       (fn [c]
                         (is (= {:files [] :revision "empty"} (files/tree c)))
@@ -50,7 +51,7 @@
                  update (edit revision path "Edited")
                  linked (fn [args] (files/save! c "owner" args))]
              (is (identical? c (lookup memory)))
-             (is (empty? (:files (files/tree (lookup "studio")))))
+             (is (empty? (:files (files/tree (lookup c/other-memory)))))
              (is (= revision (get-in (linked noop) [:receipt :revision])))
              (is (files/receipt c "owner" (:command noop)))
              (is (= 1 (count (:history (files/history c)))))
@@ -70,7 +71,7 @@
                (is (false? (files/receipt c "other" (:command first-save))))
                (is (= :conflict (result #(files/save! c "other" first-save))))
                (doseq [change [{:text "Different"} {:path "Other.md"} {:basis current}
-                               {:room "studio"} {:generation 2}]]
+                               {:room c/other-room} {:generation 2}]]
                  (is (= :conflict (result #(linked (merge first-save change))))))
                (is (= current (:revision (files/tree c))))))))
        (files/with-store root memory
@@ -83,14 +84,14 @@
   (rehearsal
    (fn [root]
      (let [edit-a (edit "empty" "Unpublished.md" "private")]
-       (files/with-store root "team"
+       (files/with-store root c/memory
          (fn [c]
            (with-redefs [repo/prepare-commit (fn [& _] (throw (ex-info "interruption" {:reason :aborted})))]
              (is (= :aborted (result #(files/save! c "owner" edit-a)))))
            (is (false? (files/receipt c "owner" (:command edit-a))))
            (is (= "empty" (:revision (files/tree c))))
            (is (= :missing (result #(files/document c edit-a))))))
-       (files/with-store root "team"
+       (files/with-store root c/memory
          (fn [c]
            (files/save! c "owner" (edit "empty" "A.md" "public"))
            (is (= ["A.md"] (mapv :path (:files (files/tree c)))))
@@ -108,7 +109,7 @@
   (rehearsal
    (fn [root]
      (is (= :invalid (result #(files/with-store root "../escape" identity))))
-     (files/with-store root "studio"
+     (files/with-store root c/other-memory
        (fn [c]
          (doseq [path ["/a.md" "." "../a.md" "a//b.md" "a/./b.md" ".git/info/a.md"
                        "a\\b.md" "C:/a.md" "a.exe" "a\nb.md" (str (apply str (repeat 510 "a")) ".md")]]
@@ -124,7 +125,7 @@
 (deftest competing-saves-have-one-winner
   (rehearsal
    (fn [root]
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [c]
          (let [gate (promise)
                calls (mapv (fn [path] (future @gate (result #(files/save! c "user" (edit "empty" path path)))))
@@ -160,7 +161,7 @@
 (deftest code-files-do-not-participate-in-wiki-indexing
   (rehearsal
    (fn [root]
-     (files/with-store root "studio"
+     (files/with-store root c/other-memory
        (fn [c]
          (let [save #(files/save! c "owner" (edit (files/head c) % "[[Note]]"))]
            (save "a.clj")
@@ -182,7 +183,7 @@
            text (str front "# Heading\r\n\r\n- One\n  - Two [[Home]]\n\n" group-text
                      "\n`[[Ignore]]`\n\n```clj\n[[Ignore]]\n```\n")
            save (fn [c p s] (files/save! c "author" (edit (files/head c) p s)))
-           original (files/with-store root "team"
+           original (files/with-store root c/memory
                       (fn [c]
                         (let [rev (get-in (save c path text) [:receipt :revision])
                               {:keys [outline references root]} (files/knowledge c {:path path})
@@ -212,7 +213,7 @@
                             (is (= reason (result #(save c "Copy.md" other))))
                             (is (= rev (files/head c))))
                           rev)))]
-       (files/with-store root "team"
+       (files/with-store root c/memory
          (fn [c]
            (let [calls (atom []) parse markdown/parse]
              (with-redefs [markdown/parse (fn [s] (swap! calls conj s) (parse s))]
@@ -239,7 +240,7 @@
 (deftest path-shadowing-and-identical-provisional-copies
   (rehearsal
    (fn [root]
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [c]
          (let [save #(files/save! c "author" (edit (files/head c) %1 %2))
                inspect #(files/knowledge c {:path %})
@@ -261,7 +262,7 @@
 (deftest structural-edits
   (rehearsal
    (fn [root]
-     (files/with-store root "studio"
+     (files/with-store root c/other-memory
        (fn [c]
          (let [head #(files/head c)
                read! #(files/document c {:path %})
@@ -361,7 +362,7 @@
 (deftest portable-links-and-temporal-renames
   (rehearsal
    (fn [root]
-     (files/with-store root "studio"
+     (files/with-store root c/other-memory
        (fn [c]
          (let [write! #(files/save! c "editor" (edit (files/head c) %1 %2))
                block (id)
@@ -414,7 +415,7 @@
 (deftest unsupported-relocations-are-atomic
   (rehearsal
    (fn [root]
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [c]
          (let [write! #(files/save! c "editor" (edit (files/head c) %1 %2))
                block (id)]
@@ -432,7 +433,7 @@
 (deftest published-prefix-search
   (rehearsal
    (fn [root]
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [c]
          (let [query #(mapv :path (:files (finder/find-files @c (finder/words %))))
                path "Cases/Review.md"]
@@ -456,7 +457,7 @@ Awaiting receipt"))
              (is (empty? (query "receipt")))
              (is (= path (get-in (finder/find-files pinned ["receipt"]) [:files 0 :path])))
              (is (= block (get-in (finder/find-files @c ["sign"]) [:files 0 :block])))))))
-     (files/with-store root "team"
+     (files/with-store root c/memory
        (fn [c]
          (is (empty? (:files (finder/find-files @c ["receipt"]))))
          (is (= "Cases/Review.md" (get-in (finder/find-files @c ["signed"]) [:files 0 :path]))))))))

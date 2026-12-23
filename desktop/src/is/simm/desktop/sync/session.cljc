@@ -30,6 +30,10 @@
         (into {} (for [k [:drafts :editors]]
                    [k (into {} (filter (comp mine? key)) (get q k))]))))))
 
+(def organization-writes
+  #{:create-room :create-memory :rename-room :rename-memory :link-memory :add-member :remove-member
+    :transfer :add-person :invite :set-role :set-status})
+
 (def file-writes #{:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
@@ -43,15 +47,15 @@
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (or (file-writes op) (= :file-receipt op))
     (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)
-    :else {:op (if (#{:create-room :post :recover} op) :recover :receipt)
-           :room (if (#{:create-room :create-memory :rename-memory :link-memory} op) "studio" (or room "team"))
-           :command command}))
+    (organization-writes op) {:op (if (= :create-room op) :recover :receipt) :command command}
+    :else (cond-> {:op (if (#{:post :recover} op) :recover :receipt) :command command}
+            room (assoc :room room))))
 
 (defn reply-to [pane draft] (or (:reply draft) (panes/thread pane)))
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
-  [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt]} unknown?]
+  [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt invitation]} unknown?]
   (if (not= cmd (:waiting q))
     q
     (cond-> (assoc q :issue (if (:base64 cmd)
@@ -62,6 +66,8 @@
                                 error)
                               error)
                    :working? false)
+      ;; Shown once, to whoever will pass it on. It is not stored anywhere.
+      invitation (assoc :invitation {:person (or (:person receipt) (:id receipt)) :token invitation})
       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) origin (:review cmd) (#{:post :ask-model} (:op cmd)))
@@ -110,6 +116,17 @@
 (defn writable? [directory pane]
   (= "write" (permission directory pane)))
 
+(defn actions
+  "Commands to offer in one pane."
+  [{:keys [directory actions manage-actions]} pane]
+  (let [room (panes/room pane)]
+    (cond
+      (or (= room "owned") (some #(and (= room (:id %)) (:manage-room? %)) directory))
+      (into (vec actions) manage-actions)
+      (and room (writable? directory pane))
+      (into (vec actions) (filter (into #{} (map #(str "simmis_" (name %))) file-writes)) manage-actions)
+      :else actions)))
+
 (defn reference [directory pane path revision]
   (let [{:keys [memory generation]} (file-request directory pane)]
     (str "simmis:memory/" memory "/" generation "/" revision "/"
@@ -117,11 +134,11 @@
             :clj (java.net.URLEncoder/encode path "UTF-8")))))
 
 (defn autosave-command [{:keys [layout enquiries status]} pane id text]
-  (let [{:keys [directory waiting actions]} enquiries
+  (let [{:keys [directory waiting]} enquiries
         draft (get-in enquiries [:editors pane :draft])
         request (file-request directory pane)
         result (get-in enquiries [:browsers (panes/route pane)])]
-    (when (and (= :online status) (nil? waiting) (some #{"simmis_save-file"} actions)
+    (when (and (= :online status) (nil? waiting) (some #{"simmis_save-file"} (actions enquiries pane))
                (some #{pane} (panes/showing layout)) request
                (= request (select-keys (:request result) (keys request)))
                (:auto? draft) id (= id (:id draft)) (= text (:text draft)) (not= text (:saved draft))
@@ -243,7 +260,7 @@
 
 (defn- pane-data [q pane]
   (let [kind (panes/kind pane)
-        room (or (panes/room pane) "team")
+        room (panes/room pane)
         path (panes/document pane)
         editor (editor-for q pane)
         window (window-for q pane)
@@ -260,8 +277,9 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings {:personal (get-in q [:settings :personal])}
-      :organization (assoc (select-keys q [:waiting :working? :issue :recovered]) :memberships (get-in q [:settings :memberships]))
+      :settings (assoc (select-keys q [:password-reply]) :personal (get-in q [:settings :personal]))
+      :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
+                           :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :proposals (select-keys q [:workspace-reviews :names])
       :search (let [request (get-in q [:editors :search])]
@@ -274,8 +292,9 @@
                  (merge scope (select-keys q [:directory :workspace-reviews :names])
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
-      (cond-> (select-keys q [:actions :waiting :working? :issue :recovered :upload])
-        (and (= :room kind) (= "team" room) (:settings (panes/resource pane))) (assoc :memberships (get-in q [:settings :memberships]))
+      (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload]) :actions (actions q pane))
+        (and (= :room kind) (:settings (panes/resource pane)))
+        (assoc :people (get-in q [:settings :people]) :me (get-in q [:settings :personal :id]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :workspace-reviews])
                                  {:drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window

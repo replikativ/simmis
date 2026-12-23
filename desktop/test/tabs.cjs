@@ -1,8 +1,10 @@
 // Isolated browser profile against the running fictional desktop. No writes.
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
+const {company} = require('./company.cjs');
 const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295');
 (async () => {
+  const {STUDIO} = await company();
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     const p = await browser.newPage({viewport:{width:1500,height:780}, permissions:['clipboard-read','clipboard-write']});
@@ -19,7 +21,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
       assert.deepEqual(await p.locator('section.column').evaluateAll(cols=>cols.map(c=>
         [...c.querySelectorAll('[data-tab-route]')].map(t=>t.dataset.tabRoute))),expected);
     };
-    const room = 'room.studio';
+    const room = 'room.'+STUDIO;
     await p.goto(origin+'/?workspace='+room);
     const draft = p.getByLabel('Team message',{exact:true});
     await draft.fill('Keep this draft');
@@ -54,7 +56,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     await button('Unpin Research studio').waitFor();
     assert.equal(await button('Close Research studio').count(),0);
     await button('Copy link to Research studio').click();
-    assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),origin+'/?workspace=room.studio');
+    assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),origin+'/?workspace=room.'+STUDIO);
     const area = p.locator('.columns-container');
     const b = await area.boundingBox();
     await tab(room).locator('.tab-title').dragTo(area,{targetPosition:{x:b.width-10,y:145}});
@@ -65,7 +67,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     await order([['inbox'],[room],[room+'~1']]);
     await pane(2).getByLabel('Team message').fill('Other draft');
     await tab(room+'~1').locator('.shell-link').click();
-    assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),origin+'/?workspace=room.studio');
+    assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),origin+'/?workspace=room.'+STUDIO);
     await tab(room).locator('.tab-title').press('Shift+F10');
     await button('Move to pane 1').click();
     await order([['inbox',room],[room+'~1']]);

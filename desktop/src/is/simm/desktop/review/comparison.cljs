@@ -19,10 +19,10 @@
 
 (defn- lines [s] (str/split (or s "") #"\n" -1))
 
-(defn- line [a b i j]
+(defn- line [side a b i j]
   (let [source (if i a b)
         n (or i j)]
-    (el/div {:class (str "patch-line " (cond (nil? i) "patch-add" (nil? j) "patch-remove" :else ""))}
+    (el/div {:key (str side i "-" j) :class (str "patch-line " (cond (nil? i) "patch-add" (nil? j) "patch-remove" :else ""))}
       (el/span {} (when i (str (inc i))))
       (el/span {} (when j (str (inc j))))
       (el/span {} (cond (nil? i) "+" (nil? j) "−" :else " "))
@@ -38,12 +38,12 @@
         (el/div {:class "patch-pair"} (el/strong {} "Base") (el/strong {} "Submitted")))
       (mapv
        (fn [[op i end j stop]]
-         (el/div {:class "patch-range"}
+         (el/div {:key (str i "-" j) :class "patch-range"}
            (if (= :same op)
              (let [same (fn [k] (let [n (+ j (- k i))]
                                   (if split?
-                                    (el/div {:class "patch-pair"} (line a b k n) (line a b k n))
-                                    (line a b k n))))
+                                    (el/div {:key (str k) :class "patch-pair"} (line "base" a b k n) (line "submitted" a b k n))
+                                    (line nil a b k n))))
                    start (if (zero? i) i (+ i 3))
                    finish (if (= end (- (count a) (if (empty? (peek a)) 1 0))) end (- end 3))]
                (if (> (- finish start) 2)
@@ -56,12 +56,12 @@
                  (mapv same (range i end))))
              (if split?
                (mapv (fn [k]
-                       (el/div {:class "patch-pair"}
-                         (if (< (+ i k) end) (line a b (+ i k) nil) (el/span {}))
-                         (if (< (+ j k) stop) (line a b nil (+ j k)) (el/span {}))))
+                       (el/div {:key (str k) :class "patch-pair"}
+                         (if (< (+ i k) end) (line "base" a b (+ i k) nil) (el/span {}))
+                         (if (< (+ j k) stop) (line "submitted" a b nil (+ j k)) (el/span {}))))
                      (range (max (- end i) (- stop j))))
-               (into (mapv #(line a b % nil) (range i end))
-                     (mapv #(line a b nil %) (range j stop)))))))
+               (into (mapv #(line nil a b % nil) (range i end))
+                     (mapv #(line nil a b nil %) (range j stop)))))))
        ranges))))
 
 (defn- prose [source [start end]]
@@ -74,9 +74,9 @@
     (if-let [side (cond (nil? (:before note)) :after (nil? (:after note)) :before)]
       ;; The file header already says Added or Deleted.
       (el/div {:class "review-document"}
-        (mapv #(prose (side note) (side %)) changes))
+        (mapv #(el/div {:key (str (side %))} (prose (side note) (side %))) changes))
       (mapv (fn [{:keys [kind before after from to]}]
-              (el/div {:class "patch-block"}
+              (el/div {:key (str before after) :class "patch-block"}
                 (el/strong {} (str (case kind :added "Added" :removed "Removed" :edited "Edited"
                                          :moved "Moved" :moved-edited "Moved and edited")
                                    (when (#{:moved :moved-edited} kind) (str " · " from " → " to))))

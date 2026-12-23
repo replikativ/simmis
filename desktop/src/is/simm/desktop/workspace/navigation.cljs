@@ -57,12 +57,12 @@
                   (el/div {:class "room-children"} (mapv branch sub)))))]
       (mapv branch (children nil)))))
 
-(defn- create [dispatch! version waiting op parents creating]
+(defn- create [dispatch! waiting op parents creating]
   (let [room? (= op :create-room)
         label (if room? "Room name" "Memory name")]
     (el/div {:class "directory-create" :key (name op)}
       (el/button {:class "add-root" :on-click #(dispatch! [:create [op nil]])}
-        (if room? "+ Add team" "+ Add memory"))
+        (if room? "+ Add room" "+ Add memory"))
       (when (= op (first creating))
        (el/form {:key (str (second creating)) :on-submit
                 (fn [e]
@@ -71,7 +71,7 @@
                         parent (.-value (.querySelector form "select"))
                         title (str/trim (.-value (.querySelector form "input")))]
                     (when (and (seq title) (not waiting))
-                      (dispatch! [:act (cond-> {:op op :title title :basis version}
+                      (dispatch! [:act (cond-> {:op op :title title}
                                          (seq parent) (assoc :parent parent))]))))}
         (el/element :input {:required true :maxlength 80 :placeholder label :aria-label label})
         (el/element :select {:aria-label (if room? "Parent room" "Parent Memory")}
@@ -125,13 +125,13 @@
                                                    (some-> (:room-title %) matches?)
                                                    (some (fn [m] (and (:native? m) (matches? (:title m))))
                                                          (:memories %))) items)))
-                     (when can? (create dispatch! version waiting op (remove :personal? items) creating))))))]
+                     (when can? (create dispatch! waiting op (remove :personal? items) creating))))))]
     (el/div {:class "directory"}
       (when (and waiting (not working?) (#{:create-room :create-memory :rename-memory :link-memory} (:op waiting)))
         (el/button {:on-click #(dispatch! [:act :retry])} "Retry directory change"))
       (when (and issue (not waiting))
         (el/p {:role "alert"} (status/issue-label issue)))
-      (section "Teams" :create-room directory)
+      (section "Rooms" :create-room directory)
       (section "Memory" :create-memory roots)
       (let [other (filterv (complement (set (map :id roots))) (keys shares))]
         (when (seq other)
@@ -187,38 +187,39 @@
                     (icons/icon :add) title)) choices)
           (el/p {} "No available Memories."))))))
 
-(defn links [{:keys [directory pane version waiting workspace] :as state} dispatch!]
+(defn links [{:keys [directory pane waiting workspace] :as state} dispatch!]
   (let [id (layout/room pane)
-        {:keys [memories manage-links?]} (room-info directory id)
+        {:keys [memories manage-room?]} (room-info directory id)
         settings? (:settings (layout/resource pane))
-        editable? (and settings? manage-links? version)
         occupied? (seq (get-in workspace [:models :workspaces]))
         change! (fn [mode source permission]
                   (dispatch! [:act (cond-> {:op :link-memory :mode mode :memory source
-                                            :destination id :basis version}
+                                            :destination id}
                                      permission (assoc :permission permission))]))]
     (el/div {:class "memory-links"}
       (if settings? (el/h3 {} "Memories") (el/strong {} "Attached memories"))
-      (mapv (fn [{source :id :keys [title default? native? permission] :as m}]
+      (mapv (fn [{source :id :keys [title default? native? permission rename?] :as m}]
+              ;; Its owner decides what this room may do with a Memory. The
+              ;; room's owner decides what the room keeps and uses by default.
               (el/div {:class "path-row" :key source}
                 (el/button {:class "path-name" :on-click #(dispatch! [:layout :open (layout/attachment id m)])}
                   (icons/icon :memory) title)
                 (when native? (el/span {} "Project"))
                 (when default? (el/span {} "Default"))
-                (if (and editable? (not native?))
+                (if (and settings? rename? (not native?))
                   (permission-select (str "Access to " title) permission (or waiting occupied?)
                                      #(when (js/confirm (str "Change access to " title " for everyone in this room? "
                                                              "Open attachments will close. Unsaved edits may be lost."))
-                                        (change! "permission" source %)))
+                                        (change! "attach" source %)))
                   (el/span {} (permission-label permission)))
-                (when (and editable? (not default?))
+                (when (and settings? manage-room? (not default?))
                   (icons/tool :default (str "Use " title " by default") #(change! "default" source nil) waiting))
-                (when (and editable? (not native?))
+                (when (and settings? (or manage-room? rename?) (not native?))
                   (icons/tool :close (str "Detach " title)
                               #(when (js/confirm (str "Detach " title " for everyone in this room? Unsaved edits may be lost."))
                                  (change! "detach" source nil)) (or waiting occupied?)))))
             memories)
-      (when editable?
+      (when settings?
         (if occupied?
           (el/p {} "Review outstanding work and refresh each agent workspace before changing attachments.")
           (picker state (set (map :id memories)) change! dispatch!))))))

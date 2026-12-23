@@ -1,6 +1,7 @@
 (ns is.simm.reference-memory-test
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.reference-memory :as ref]))
 
@@ -12,7 +13,7 @@
     (try
       (files/with-stores root
         (fn [open]
-          (let [project (open "team")
+          (let [project (open c/memory)
                 external (open (str (random-uuid)))
                 _ (is (thrown? Exception (ref/install! external (conj records (first records)))))
                 cut (ref/install! external records)

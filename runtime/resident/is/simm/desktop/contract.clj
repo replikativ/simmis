@@ -11,14 +11,17 @@
 (defn object [properties required]
   {:type "object" :properties properties :required required :additionalProperties false})
 
-(def directory-ops #{:create-room :create-memory :rename-memory :link-memory})
+(def people-ops #{:add-person :invite :set-role :set-status})
+(def organization-ops
+  "Changes to who and what exists. They belong to no single room."
+  (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
+                     :add-member :remove-member :transfer}))
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
                           :as-of {:type "integer" :minimum 0}))
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
-(def create-fields {:command id-field :parent text-field :title (assoc text-field :maxLength 80)
-                    :basis {:type "integer" :minimum 0}})
+(def create-fields {:command id-field :parent id-field :title (assoc text-field :maxLength 80)})
 
 (def model-fields {:thread id-field :review id-field :stack {:type "boolean"}
                    :activation id-field :messages text-field
@@ -26,12 +29,29 @@
                    :text text-field :message id-field :handoff id-field :continue-from id-field :citation text-field})
 
 (def ^:private operations
-  {:create-room ["Create a private room with its own Memory. Optional parent groups rooms without sharing access." :admin
-                 create-fields [:command :title :basis]]
-   :rename-memory ["Rename a managed Memory without changing its room, attachments or file revisions." :admin
-                   (assoc (dissoc create-fields :parent) :memory text-field) [:command :memory :title :basis]]
-   :create-memory ["Create a private standalone Memory. An optional parent Memory groups it." :admin
-                   create-fields [:command :title :basis]]
+  {:create-room ["Create a room only you can open, with its own Memory. The command id becomes the room id. Optional parent groups rooms without sharing access." :create-room
+                 create-fields [:command :title]]
+   :rename-room ["Rename a room you own." :signed-in
+                 (assoc (dissoc create-fields :parent) :room id-field) [:command :room :title]]
+   :rename-memory ["Rename a Memory you own without changing its room, attachments or file revisions." :signed-in
+                   (assoc (dissoc create-fields :parent) :memory id-field) [:command :memory :title]]
+   :create-memory ["Create a private standalone Memory. The command id becomes the Memory id. An optional parent Memory groups it." :create-memory
+                   create-fields [:command :title]]
+   :add-member ["Let a person read and post in a room you own. Private assistants rooms cannot be shared." :signed-in
+                {:command id-field :room id-field :person id-field} [:command :room :person]]
+   :remove-member ["Remove a person from a room you own, or leave a room. Their work under this membership ends." :signed-in
+                   {:command id-field :room id-field :person id-field} [:command :room :person]]
+   :transfer ["Hand a room or standalone Memory to someone who can already read it. An admin may do this once the owner is suspended." :signed-in
+              {:command id-field :room id-field :memory id-field :person id-field} [:command :person]]
+   :add-person ["Create an account with its private assistants room. Returns a one-time invitation secret, shown only now. Role is user or admin." :manage-people
+                {:command id-field :name (assoc text-field :maxLength 80) :email (assoc text-field :maxLength 254)
+                 :role {:type "string" :enum ["user" "admin"]}} [:command :name :email]]
+   :invite ["Replace the invitation of a person who has not joined yet." :manage-people
+            {:command id-field :person id-field} [:command :person]]
+   :set-role ["Make a person an admin or a user. Admins manage people. They cannot open rooms they are not in." :manage-people
+              {:command id-field :person id-field :role {:type "string" :enum ["user" "admin"]}} [:command :person :role]]
+   :set-status ["Suspend a person, ending their sessions and work, or restore them. Nothing they own is deleted." :manage-people
+                {:command id-field :person id-field :status {:type "string" :enum ["suspended" "active"]}} [:command :person :status]]
    :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
    :git-sync ["Preview a pull or push. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin
@@ -105,11 +125,10 @@
                [:command :enabled :basis]]
    :source ["Inspect the installed room starter or read a pinned file. Source is inert." :admin
             {:path text-field :revision text-field} []]
-   :link-memory ["Attach a Memory to a room (default read), change permission, detach or set the default. All members can read the files and history. Write permits direct human edits. Agents can only propose. The room's agents may read an attached Memory and send what they read, including its title and folder names, to their model provider." :admin
-                 {:command id-field :destination text-field :memory text-field
-                  :mode {:type "string" :enum ["attach" "permission" "detach" "default"]}
-                  :permission {:type "string" :enum (vec (sort (keys directory/levels)))}
-                  :basis {:type "integer" :minimum 0}} [:command :destination :memory :mode :basis]]
+   :link-memory ["Attach a Memory you own to a room you are in (default read), or change its permission by attaching it again. Its owner or the room's owner may detach it. The room's owner sets the default. All members can read the files and history. Write permits direct human edits. Agents can only propose. The room's agents may read an attached Memory and send what they read, including its title and folder names, to their model provider." :signed-in
+                 {:command id-field :destination id-field :memory id-field
+                  :mode {:type "string" :enum ["attach" "detach" "default"]}
+                  :permission {:type "string" :enum (vec (sort (keys directory/levels)))}} [:command :destination :memory :mode]]
    :document ["Read a checklist via a current room attachment." :read
               {:memory text-field :generation {:type "integer" :minimum 1}} [:room :memory :generation]]
    :briefing ["Recent public conversation highlights and direct replies from accessible rooms, five per room. Pass next as offset." :signed-in
@@ -125,10 +144,10 @@
                  {:before id-field} []]
    :search ["Search current accessible Memories by word prefixes, visible room names, public messages, recent Run summaries and proposals. Pass next as offset for more sources." :signed-in
             {:query (assoc text-field :maxLength 128) :offset {:type "integer" :minimum 0 :maximum 1000000}} [:query]]
-   :workspace ["Read the team conversation, checklist, proposals and evidence. With compact and anchor read just that post." :read {:before id-field :anchor id-field :execution id-field :review id-field :thread id-field :compact {:type "boolean"} :limit {:type "integer" :minimum 1 :maximum 200}} []]
-   :recover ["Resume your recorded room creation or local addressed post after interruption." :contribute
+   :workspace ["Read the room conversation, checklist, proposals and evidence. With compact and anchor read just that post." :read {:before id-field :anchor id-field :execution id-field :review id-field :thread id-field :compact {:type "boolean"} :limit {:type "integer" :minimum 1 :maximum 200}} []]
+   :recover ["Resume your recorded room creation (without room) or local addressed post after interruption." :signed-in
              {:command id-field} [:command]]
-   :receipt ["Check your own team command after an interruption." :read {:command id-field} [:command]]
+   :receipt ["Check your own command after an interruption. Omit room for changes to rooms, Memories and people." :signed-in {:command id-field} [:command]]
    :ask-model ["With thread, supply a public thread root ID to focus a new Run on that conversation. With review, supply text and agent to request a revision in the room thread. Set stack=true for a separate dependent proposal. Omit route for a direct text request using the effective room or assignment model. Specify route for a one-off dispatch. Supply text OR message (your contextual invitation). For manual wiki synthesis instead supply activation, messages (one to six space-separated own post IDs), and the assignment’s current route. Optional handoff quotes another assignment’s published reply from this room. Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Ordinary assignments can query all room data including past messages and Run traces. The provider can receive query results." :admin
                (assoc model-fields :command id-field :context-digest id-field) [:command :agent]]
    :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives only ids, offered rights and counts." :admin
@@ -184,19 +203,19 @@
                   :offset {:type "integer" :minimum 0 :maximum 100000000}} []]
    :resolve ["Approve or reject a pending proposal." :decide
              {:command id-field :proposal id-field :decision {:type "string" :enum ["approved" "rejected"]}}
-             [:command :proposal :decision]]
-   :grant-policy ["Pause or resume new membership grants and account restorations in the local installation." :manage-policy
-                  {:command id-field :frozen {:type "boolean"} :basis {:type "integer" :minimum 0}}
-                  [:command :frozen :basis]]
-   :membership ["Change one account's organization status, direct Team room access or shared team membership." :admin
-                {:command id-field :subject text-field :relation {:type "string" :enum ["organization" "direct" "team"]}
-                 :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
-                [:command :subject :relation :enabled :basis]]})
+             [:command :proposal :decision]]})
 
 (def room-ops (into file-ops #{:book-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
 
+(def room-required
+  ;; A Memory reached through ownership, and a command that is not a room's,
+  ;; have no room to name.
+  (reduce disj room-ops (into file-ops #{:receipt :recover})))
+
 (def catalog
-  (reduce #(assoc-in %1 [%2 2 :room] {:type "string" :minLength 1 :maxLength 64})
+  (reduce (fn [catalog op]
+            (cond-> (assoc-in catalog [op 2 :room] {:type "string" :minLength 1 :maxLength 64})
+              (and (room-required op) (not-any? #{:room} (get-in catalog [op 3]))) (update-in [op 3] #(vec (cons :room %)))))
           (assoc operations
                  :rooms ["List accessible rooms and reviewable workspace proposals, including recent decisions." :signed-in {} []]) room-ops))
 

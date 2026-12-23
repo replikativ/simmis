@@ -110,7 +110,7 @@
         (into [first-post] (map-indexed #(post (inc %1) %2 root) (next parts))))
       [first-post])))
 
-(defn post! [{:keys [control notify! guide state people owner decide-attention]} actor {:keys [command text reply share]}]
+(defn post! [{:keys [control notify! guide state members decide-attention]} actor {:keys [command text reply share]}]
   (let [id (post-id command)
         prior (message control command)
         sender (keyword actor)
@@ -126,7 +126,7 @@
       (require! (= [sender text reply] [(:from prior) (:content prior) (some-> prior :in-reply-to str)]) :conflict))
     (when (and (nil? prior) (= to :guide)) (require! (:guide-enabled @state) :paused))
     (let [{:keys [targets mentions audience]}
-          (when-not prior (agents/attention @state (agents/members owner people @state)
+          (when-not prior (agents/attention @state members
                                             text (:from parent) (or decide-attention agents/contextual-decision)))
           metadata (cond-> {:role :user}
                      share (assoc :object {:kind ::shared :id (parse-uuid share)})
@@ -436,11 +436,11 @@
     (cond-> (assoc interval :rows (vec (take 30 rows)))
       (> (count rows) 30) (assoc :after (:id (nth rows 29))))))
 
-(defn highlights [{:keys [conn control people state owner]} actor]
+(defn highlights [{:keys [conn control people state members]} actor]
   (let [db @conn
         chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
         names (participants people @state)
-        handle (some #(when (= actor (:actor %)) (:handle %)) (agents/members owner people @state))]
+        handle (some #(when (= actor (:actor %)) (:handle %)) members)]
     (when chat
       (mapv (fn [[eid]]
               (let [row (dh/entity db eid)

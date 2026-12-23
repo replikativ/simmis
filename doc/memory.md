@@ -12,7 +12,7 @@ the Simmis schema or perform a Simmis move. See [link queries and revisions](lin
 
 ## Git synchronization
 
-Use **Memory settings** on the original Memory. The directory owner can
+Use **Memory settings** on the original Memory. Its owner can
 exchange one branch with a GitHub repository or another compatible Git
 server over HTTPS. For an existing Obsidian vault, create an empty standalone
 Memory and pull first. A room seeded with its own files already has a history.
@@ -34,17 +34,19 @@ The server reads a local EDN file named by `SIMMIS_GIT_REMOTES` at startup.
 Keys are Memory IDs. Replace the example ID with the one from settings.
 
 ```clojure
-{"team" {:url "https://github.com/example/notes.git"
-         :branch "main"
-         :authorization-env "SIMMIS_GIT_AUTH_NOTES"
-         :push? false}}
+{"3454dc9e-ab69-5e28-b78c-8d212d4d3d83"
+ {:url "https://github.com/example/notes.git"
+  :branch "main"
+  :authorization-env "SIMMIS_GIT_AUTH_NOTES"
+  :push? false}}
 ```
 
 For a public repository omit `:authorization-env`. For private access, set
 the named server environment variable to the complete HTTP Authorization
 value supported by the host. Keep credentials out of the URL, Memory and
 configuration file. Push requires explicit `:push? true` and write access
-at the host. A writable attachment alone cannot configure or run sync.
+at the host. A writable attachment alone cannot configure or run sync, and the Memory of a
+private assistants room cannot be connected.
 
 Opening settings makes no Git requests. Reviews are temporary and disappear
 on server restart. An adopted pull persists the history, wiki links, search
@@ -186,7 +188,7 @@ embedded objects or external connections.
 
 ## Edit and run a notebook
 
-Open a Markdown file in a room's own Memory as the reviewer. Click directly
+Open a Markdown file in the own Memory of a room you own. Click directly
 in a Clojure cell or a paragraph to edit it. Click another region to continue
 in the same draft, including the prose below a cell. One editor is active at a
 time. Switching regions starts a new native undo history. Save commits the

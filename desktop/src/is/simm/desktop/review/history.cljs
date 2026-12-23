@@ -319,9 +319,9 @@
         (if (seq rows)
           (mapv (fn [{:keys [node batches first-time last-time id author time status posts summary] :as row}]
                   (if id
-                    (line id time (jump dispatch! (message id) (str "Open message · " author)))
+                    (line id time (el/div {:key id} (jump dispatch! (message id) (str "Open message · " author))))
                     (line node last-time
-                          (el/div {}
+                          (el/div {:key node}
                             (el/button {:class "thread-action"
                                         :on-click #(select! {:cursor {:wiki? true :node node}
                                                              :trail (conj (vec trail) cursor)})}
@@ -355,7 +355,7 @@
             (fn [{:keys [id author summary time model-run reply run handle status started trigger response] :as row}]
               (if id
                 (line id time
-                      (el/div {}
+                      (el/div {:key id}
                         (el/strong {} author)
                         (el/div {} (jump dispatch! (message id) (or summary "Open message")))
                         (when reply (jump dispatch! (message reply) "In reply to"))
@@ -363,7 +363,7 @@
                           (el/div {} (el/span {:class "team-note"} (str "Run " (short-id r) " · " (name (:status model-run))))
                             (changes dispatch! desk (:changes row))))))
                 (line run started
-                      (el/div {}
+                      (el/div {:key run}
                         (el/strong {} (str handle " · " (name status)))
                         (el/code {:title run} (str "  " (short-id run)))
                         (el/div {:class "activity-links"}

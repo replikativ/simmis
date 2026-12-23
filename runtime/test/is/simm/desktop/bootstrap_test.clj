@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [geschichte.repo :as repo]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.files :as files]
             [is.simm.documents.starter-bundle :as starter])
@@ -18,16 +19,16 @@
 (deftest published-in-native-memory
   (profile
    (fn [root]
-     (let [ensure #(bootstrap/ensure! % "team" (bootstrap/prepare!))
-           seed (files/with-store root "team" ensure)]
+     (let [ensure #(bootstrap/ensure! % c/memory (bootstrap/prepare!))
+           seed (files/with-store root c/memory ensure)]
        (is (= starter/commit (:commit seed)))
-       (files/with-store root "team"
+       (files/with-store root c/memory
          (fn [conn]
            (let [initial (:revision seed)
                  read! #(bootstrap/source conn seed initial %)
                  current #(-> (files/document conn {:path %}) :text)]
              (is (= initial (files/head conn)))
-             (is (= :stale (reason #(bootstrap/ensure! conn "team" (assoc (bootstrap/prepare!) :digest "other")))))
+             (is (= :stale (reason #(bootstrap/ensure! conn c/memory (assoc (bootstrap/prepare!) :digest "other")))))
              (is (= (:text (read! "user.clj")) (current "user.clj")))
              (is (seq (current "LICENSE")))
              (is (= initial (:revision (files/knowledge conn {:path "AGENTS.md"}))))
@@ -45,16 +46,16 @@
 (deftest interrupted-install-and-existing-project
   (profile
    (fn [root]
-     (files/with-store root "studio"
+     (files/with-store root c/other-memory
        (fn [conn]
-         (is (= :stale (reason #(bootstrap/ensure! conn "studio" {:commit "other"}))))
+         (is (= :stale (reason #(bootstrap/ensure! conn c/other-memory {:commit "other"}))))
          (let [prepare repo/prepare-files]
            (with-redefs [repo/prepare-files (fn [& args] (apply prepare args) (throw (ex-info "Stop" {:reason :interrupted})))]
-             (is (= :interrupted (reason #(bootstrap/ensure! conn "studio" nil))))))
+             (is (= :interrupted (reason #(bootstrap/ensure! conn c/other-memory nil))))))
          (is (= "empty" (files/head conn)))
-         (is (= starter/packaged-digest (:manifest (bootstrap/ensure! conn "studio" nil))))))
-     (files/with-store root "team"
+         (is (= starter/packaged-digest (:manifest (bootstrap/ensure! conn c/other-memory nil))))))
+     (files/with-store root c/memory
        (fn [conn]
          (files/save! conn "owner" {:command (str (random-uuid)) :basis "empty" :path "Notes.md" :text "Original"})
-         (is (nil? (bootstrap/ensure! conn "team" nil)))
+         (is (nil? (bootstrap/ensure! conn c/memory nil)))
          (is (= ["Notes.md"] (mapv :path (:files (files/tree conn))))))))))

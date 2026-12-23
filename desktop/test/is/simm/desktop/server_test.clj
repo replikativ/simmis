@@ -1,0 +1,122 @@
+(ns is.simm.desktop.server-test
+  "Sign-in, invitations and sessions over HTTP, against a real instance."
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.test :as t :refer [deftest is testing]]
+            [datahike.api :as d]
+            [dvergr.system.db :as system]
+            [is.simm.desktop.accounts :as accounts]
+            [is.simm.desktop.instance :as instance]
+            [is.simm.desktop.organization :as organization]
+            [is.simm.desktop.server :as server]
+            [is.simm.desktop.sync.channel :as channel])
+  (:import [java.net URI]
+           [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers]))
+
+(def ^:private client (delay (HttpClient/newHttpClient)))
+
+(defn- request! [port path token data & [origin]]
+  (let [builder (doto (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port path)))
+                  (.header "Content-Type" "application/edn")
+                  (.header "Origin" (or origin (str "http://127.0.0.1:" port)))
+                  (.POST (HttpRequest$BodyPublishers/ofString (pr-str data))))
+        _ (when token (.header builder "Authorization" (str "Bearer " token)))
+        reply (.send ^HttpClient @client (.build builder) (HttpResponse$BodyHandlers/ofString))]
+    (assoc (let [body (edn/read-string (.body reply))] (if (map? body) body {:body body}))
+           :status (.statusCode reply))))
+
+(defn- with-server [f]
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory "simmis-server-" (make-array java.nio.file.attribute.FileAttribute 0)))
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+    (try
+      (d/create-database config)
+      (let [conn (d/connect config) streams (atom {})]
+        (try
+          (d/transact conn system/schema)
+          (organization/install! conn)
+          (is (nil? (accounts/ensure-admin! conn {:email "Ada@example.invalid" :name "Ada" :password "correct horse"})))
+          (is (nil? (accounts/ensure-admin! conn {:email "other@example.invalid" :name "Eve" :password "second admin"})))
+          (instance/with-instance root
+            {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
+            (fn [host]
+              (server/serve! (assoc host :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter))
+                             0 (fn [port] (f (partial request! port))))))
+          (finally (d/release conn) (d/delete-database config))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest people-over-http
+  (with-server
+    (fn [post]
+      (let [login #(post "/login" nil {:email %1 :password %2})
+            command (fn [token op args] (post "/command" token (merge {:op op :command (str (random-uuid))} args)))
+            ada (login "ada@example.invalid " "correct horse")
+            home #(some (fn [r] (when (:personal? r) (:id r))) (:directory (post "/observe" % {})))]
+        (testing "signing in"
+          (is (= ["Ada" 200] ((juxt :name :status) ada)))
+          (is (= [:login 401] ((juxt :error :status) (login "ada@example.invalid" "wrong horse!"))))
+          (is (= [:login 401] ((juxt :error :status) (login "nobody@example.invalid" "wrong horse!"))))
+          (is (= 401 (:status (login "other@example.invalid" "second admin"))) "only an empty instance takes a first admin")
+          (is (= 401 (:status (login nil nil))))
+          (is (= 401 (:status (post "/observe" nil {}))))
+          (is (= 401 (:status (post "/command" "forged" {:op :rooms}))))
+          (is (= 403 (:status (post "/login" nil {} "https://elsewhere.invalid")))))
+        (let [invite (command (:token ada) :add-person {:name "Kim" :email "kim@example.invalid"})
+              secret (:invitation invite)
+              kim-id (get-in invite [:receipt :id])
+              join #(post "/join" nil {:invitation %1 :password %2})]
+          (testing "an invitation works once, for whoever holds it"
+            (is (= [:login 401] ((juxt :error :status) (login "kim@example.invalid" ""))))
+            (is (= [:password 400] ((juxt :error :status) (join secret "short"))))
+            (is (= [:invitation 401] ((juxt :error :status) (join "guess" "long enough password"))))
+            (let [kim (join secret "long enough password")]
+              (is (= ["Kim" kim-id 200] ((juxt :name :actor :status) kim)))
+              (is (= :invitation (:error (join secret "another password"))))
+              (is (= :joined (:error (command (:token ada) :invite {:person kim-id}))))
+              (testing "each sees only their own room, whatever they ask for"
+                (let [[a k] (map (comp home :token) [ada kim])]
+                  (is (and a k (not= a k)))
+                  (doseq [[who other] [[ada k] [kim a]]]
+                    (is (= :denied (:error (command (:token who) :post {:room other :text "Hello"}))))
+                    (is (nil? (get-in (post "/observe" (:token who) {:rooms [other]}) [:loaded other]))))))
+              (testing "only admins see accounts"
+                (is (re-find #"kim@example" (pr-str (:settings (post "/observe" (:token ada) {})))))
+                (is (not (re-find #"@example" (pr-str (:settings (post "/observe" (:token kim) {})))))))
+              (testing "changing a password ends the other sessions"
+                (let [second-kim (login "kim@example.invalid" "long enough password")
+                      change #(post "/password" (:token kim) {:current %1 :password %2})]
+                  (is (= :login (:error (change "not this one" "a brand new password"))))
+                  (is (= :password (:error (change "long enough password" "short"))))
+                  (is (= 200 (:status (post "/observe" (:token second-kim) {}))))
+                  (is (:changed (change "long enough password" "a brand new password")))
+                  (is (= 401 (:status (post "/observe" (:token second-kim) {}))))
+                  (is (= 200 (:status (post "/observe" (:token kim) {}))))
+                  (is (= 401 (:status (login "kim@example.invalid" "long enough password"))))))
+              (testing "suspension ends the session at once, and restoring does not revive it"
+                (is (:receipt (command (:token ada) :set-status {:person kim-id :status "suspended"})))
+                (is (= 401 (:status (post "/observe" (:token kim) {}))))
+                (is (= 401 (:status (login "kim@example.invalid" "a brand new password"))))
+                (is (:receipt (command (:token ada) :set-status {:person kim-id :status "active"})))
+                (is (= 401 (:status (post "/observe" (:token kim) {}))))
+                (is (= 200 (:status (login "kim@example.invalid" "a brand new password")))))
+              (testing "signing out"
+                (is (= 200 (:status (post "/logout" (:token ada) {}))))
+                (is (= 401 (:status (post "/observe" (:token ada) {}))))))))))))
+
+(deftest guessing-is-limited
+  (let [limiter (accounts/limiter) config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+    (d/create-database config)
+    (let [conn (d/connect config)
+          try! #(accounts/sign-in conn limiter {:email %1 :password %2})]
+      (try
+        (d/transact conn system/schema)
+        (organization/install! conn)
+        (is (string? (accounts/ensure-admin! conn {:email "sam@example.invalid" :name "Sam"})) "no password gives an invitation")
+        (is (= {:error :login} (try! "sam@example.invalid" "anything at all")) "nobody signs in before joining")
+        (dotimes [_ 9] (try! "Sam@example.invalid" "anything at all"))
+        (is (= {:error :limit} (try! "sam@example.invalid" "anything at all")))
+        (is (= {:error :login} (try! "ada@example.invalid" "anything at all")) "others are not affected")
+        (finally (d/release conn) (d/delete-database config))))))
+
+(defn -main []
+  (let [result (t/run-tests 'is.simm.desktop.server-test)]
+    (System/exit (if (t/successful? result) 0 1))))

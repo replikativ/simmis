@@ -14,6 +14,7 @@
   (:require [clojure.string :as str]
             [datahike.api :as d]
             [dvergr.system.db :as system]
+            [hasch.core :as hasch]
             [is.simm.memory :as memory]))
 
 (def schema
@@ -30,10 +31,21 @@
          [:simmis.room/attached :db.type/long]
          [:simmis.grant/generation :db.type/long]
          [:simmis.party/status :db.type/keyword]     ; :active | :suspended
-         ;; Moves whenever access this person already holds may have changed. A
-         ;; session or Run with an older epoch must stop. Gaining a new room or
-         ;; Memory does not move it.
+         [:simmis.party/handle :db.type/string :db.unique/identity] ; without the @
+         ;; Moves on suspension and restoration. Work admitted and sessions
+         ;; opened under an older epoch stay ended.
          [:simmis.party/epoch :db.type/long]
+         ;; An unused invitation. Only the hash of its secret is kept.
+         [:simmis.party/invite :db.type/string :db.unique/identity]
+         [:simmis.party/invite-until :db.type/instant]
+         ;; Moves when this person loses rights in this one room, so that being
+         ;; removed and added again does not revive work from before.
+         [:simmis.membership/id :db.type/uuid :db.unique/identity]
+         [:simmis.membership/person :db.type/ref]
+         [:simmis.membership/epoch :db.type/long]
+         ;; Grouping only. A parent never confers access.
+         [:simmis.room/parent :db.type/ref]
+         [:simmis.memory/parent :db.type/ref]
          [:simmis.party/home :db.type/ref]           ; the private assistants room
          [:simmis.room/memory :db.type/ref]          ; the Memory a room was created with
          ;; One row per accepted command. The id makes a retry return the first
@@ -134,9 +146,14 @@
 
 ;; Commands. Each builder receives the value being changed.
 
-(defn- epoch+ [db ids]
-  (for [id (distinct ids)]
-    {:party/id id :simmis.party/epoch (inc (or (:simmis.party/epoch (person db id)) 0))}))
+(defn- membership [room-id person-id] (hasch/uuid [::membership room-id person-id]))
+
+(defn- membership-epoch [db room-id person-id]
+  (or (:simmis.membership/epoch (d/entity db [:simmis.membership/id (membership room-id person-id)])) 0))
+
+(defn- membership+ [db room-id person-id]
+  {:simmis.membership/id (membership room-id person-id) :simmis.membership/person [:party/id person-id]
+   :simmis.membership/epoch (inc (membership-epoch db room-id person-id))})
 
 (defn- members [r] (map :party/id (:room/parties r)))
 
@@ -157,6 +174,19 @@
 (defn- keep-an-admin [db id]
   (check (seq (remove #{id} (admins db))) :last-admin))
 
+(def reserved-handles #{"guide" "team" "everyone"})
+
+(defn- handle
+  "A free handle derived from a name. People share one namespace, so a mention
+   means the same person in every room."
+  [db name]
+  (let [base (-> (java.text.Normalizer/normalize name java.text.Normalizer$Form/NFD)
+                 (str/replace #"\p{M}" "") str/lower-case
+                 (str/replace #"[^a-z0-9]+" "-") (str/replace #"^[^a-z]+|-+$" ""))
+        base (if (seq base) (str/replace (subs base 0 (min 24 (count base))) #"-+$" "") "person")]
+    (some #(when-not (or (reserved-handles %) (d/entity db [:simmis.party/handle %])) %)
+          (cons base (map #(str base "-" %) (iterate inc 2))))))
+
 (defn- new-room [id memory title owner type]
   [{:db/id "memory" :system/id memory :system/type :repo :system/name title
     :system/scope (str "memory-" memory) :system/created (java.util.Date.)
@@ -168,7 +198,11 @@
    {:grant/id (random-uuid) :grant/room "room" :grant/system "memory"
     :simmis.grant/generation 1 :grant/permission :owner :grant/created (java.util.Date.)}])
 
-(defn- new-person [db {:keys [id home memory name role password-hash] :as request}]
+(defn- invitation [{:keys [secret-hash until]}]
+  (check (and (string? secret-hash) (inst? until)) :invalid)
+  {:simmis.party/invite secret-hash :simmis.party/invite-until until})
+
+(defn- new-person [db {:keys [id home memory name role password-hash invite] :as request}]
   (let [address (email (:email request))]
     ;; Email and ids are identities. Writing an existing one would update that
     ;; person, so an account must be refused here rather than upserted.
@@ -178,8 +212,10 @@
     (let [party (cond-> {:party/id id :party/type :human :party/email address
                          :party/display-name (text name 80) :party/role role
                          :party/created (java.util.Date.)
+                         :simmis.party/handle (handle db name)
                          :simmis.party/status :active :simmis.party/epoch 0}
-                  password-hash (assoc :party/password-hash password-hash))]
+                  password-hash (assoc :party/password-hash password-hash)
+                  invite (merge (invitation invite)))]
       {:result id
        :tx (into [(assoc party :db/id "person")]
                  (map (fn [row]
@@ -203,37 +239,63 @@
   (check (can? db actor :manage-people :organization) :denied)
   (check (and (is.simm.desktop.organization/person db person) (#{:admin :user} role)) :invalid)
   (when (= role :user) (keep-an-admin db person))
-  {:result person :tx (cons {:party/id person :party/role role} (epoch+ db [person]))})
+  {:result person :tx [{:party/id person :party/role role}]})
 
 (defmethod change :set-status [db actor {:keys [person status]}]
   (check (can? db actor :manage-people :organization) :denied)
   (check (and (is.simm.desktop.organization/person db person) (#{:active :suspended} status)) :invalid)
   (when (= status :suspended) (keep-an-admin db person))
   ;; Everything they own stays. Suspension only stops them from acting.
-  {:result person :tx (cons {:party/id person :simmis.party/status status} (epoch+ db [person]))})
+  {:result person
+   :tx [{:party/id person :simmis.party/status status
+         :simmis.party/epoch (inc (:simmis.party/epoch (is.simm.desktop.organization/person db person) 0))}]})
 
-(defmethod change :create-room [db actor {:keys [id memory title]}]
+(defmethod change :invite [db actor {:keys [person invite]}]
+  (check (can? db actor :manage-people :organization) :denied)
+  (let [p (is.simm.desktop.organization/person db person)]
+    (check (active? db person) :invalid)
+    ;; A new link for someone who already joined would let an admin sign in as
+    ;; them and read their private rooms.
+    (check (nil? (:party/password-hash p)) :joined)
+    {:result person :tx [(assoc (invitation invite) :party/id person)]}))
+
+(defn- grouped [db actor kind attr parent tx]
+  (check (or (nil? parent) (can? db actor :read [kind parent])) :denied)
+  (cond-> tx parent (assoc-in [0 attr] [(case kind :room :room/id :memory :system/id) parent])))
+
+(defmethod change :create-room [db actor {:keys [id memory title parent]}]
   (check (can? db actor :create-room :organization) :denied)
   (check (and (uuid? id) (uuid? memory) (not= id memory)) :invalid)
   (check (not (or (room db id) (d/entity db [:system/id memory]))) :conflict)
-  {:result id :tx (new-room id memory (text title 120) actor :project)})
+  {:result id
+   ;; The room row is second: its own Memory comes first.
+   :tx (let [[own room & more] (new-room id memory (text title 120) actor :project)]
+         (into [own] (concat (grouped db actor :room :simmis.room/parent parent [room]) more)))})
 
-(defmethod change :create-memory [db actor {:keys [id title]}]
+(defmethod change :create-memory [db actor {:keys [id title parent]}]
   (check (can? db actor :create-memory :organization) :denied)
   (check (uuid? id) :invalid)
   (check (not (d/entity db [:system/id id])) :conflict)
   {:result id
-   :tx [{:system/id id :system/type :repo :system/name (text title 120)
-         :system/scope (str "memory-" id) :system/owner [:party/id actor]
-         :system/created (java.util.Date.)}]})
+   :tx (grouped db actor :memory :simmis.memory/parent parent
+                [{:system/id id :system/type :repo :system/name (text title 120)
+                  :system/scope (str "memory-" id) :system/owner [:party/id actor]
+                  :system/created (java.util.Date.)}])})
+
+(defmethod change :rename [db actor {:keys [resource title]}]
+  (check (can? db actor :manage resource) :denied)
+  (let [[kind id] resource]
+    {:result id
+     :tx [(case kind
+            :room {:room/id id :room/name (text title 120)}
+            :memory {:system/id id :system/name (text title 120)})]}))
 
 (defmethod change :add-member [db actor {:keys [person] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
   ;; A private assistants room is never shared, not even by its owner.
   (check (not (home? db id)) :private)
   (check (active? db person) :invalid)
-  {:result id :tx (cons [:db/add [:room/id id] :room/parties [:party/id person]]
-                        (epoch+ db [person]))})
+  {:result id :tx [[:db/add [:room/id id] :room/parties [:party/id person]]]})
 
 (defmethod change :remove-member [db actor {:keys [person] id :room}]
   ;; The owner removes anyone else. Anyone may leave.
@@ -241,8 +303,8 @@
              (and (= actor person) (can? db actor :read [:room id]))) :denied)
   (check (not (owns? (room db id) :room/owner person)) :owner)
   (check (member? (room db id) person) :invalid)
-  {:result id :tx (cons [:db/retract [:room/id id] :room/parties [:party/id person]]
-                        (epoch+ db [person]))})
+  {:result id :tx [[:db/retract [:room/id id] :room/parties [:party/id person]]
+                   (membership+ db id person)]})
 
 (defn- attachment [db room-id memory-id]
   (some #(when (= memory-id (:system/id (:grant/system %))) %) (room-grants db room-id)))
@@ -258,16 +320,25 @@
      :tx (into (if prior [[:db/retractEntity (:db/id prior)]] [])
                ;; A fresh generation each time: work admitted under the previous
                ;; attachment cannot continue under this one.
-               (cons {:grant/id (random-uuid) :grant/room [:room/id id] :grant/system [:system/id memory]
-                      :simmis.grant/generation generation
-                      :grant/permission (level->permission level) :grant/created (java.util.Date.)}
-                     (cons {:room/id id :simmis.room/attached generation} (epoch+ db (members (room db id))))))}))
+               [{:grant/id (random-uuid) :grant/room [:room/id id] :grant/system [:system/id memory]
+                 :simmis.grant/generation generation
+                 :grant/permission (level->permission level) :grant/created (java.util.Date.)}
+                {:room/id id :simmis.room/attached generation}])}))
 
 (defmethod change :detach [db actor {id :room memory :memory}]
   (check (or (can? db actor :manage [:memory memory]) (can? db actor :manage [:room id])) :denied)
   (let [prior (attachment db id memory)]
     (check (and prior (not= :owner (:grant/permission prior))) :invalid)
-    {:result id :tx (cons [:db/retractEntity (:db/id prior)] (epoch+ db (members (room db id))))}))
+    {:result id
+     :tx (cond-> [[:db/retractEntity (:db/id prior)]]
+           ;; The room falls back to its own Memory.
+           (= memory (:system/id (:room/default-repository (room db id))))
+           (conj [:db/add [:room/id id] :room/default-repository (:db/id (:simmis.room/memory (room db id)))]))}))
+
+(defmethod change :set-default [db actor {id :room memory :memory}]
+  (check (can? db actor :manage [:room id]) :denied)
+  (check (attachment db id memory) :invalid)
+  {:result id :tx [[:db/add [:room/id id] :room/default-repository [:system/id memory]]]})
 
 (defmethod change :transfer [db actor {:keys [resource person]}]
   (let [[kind id] (when (vector? resource) resource)
@@ -287,8 +358,13 @@
     {:result id
      :tx (concat [[:db/add (:db/id entity) attr [:party/id person]]]
                  (when (= kind :room)
-                   [[:db/add (:db/id (:simmis.room/memory entity)) :system/owner [:party/id person]]])
-                 (epoch+ db [owner person]))}))
+                   (cons [:db/add (:db/id (:simmis.room/memory entity)) :system/owner [:party/id person]]
+                         (map #(membership+ db id %) (distinct [owner person])))))}))
+
+(defn- recorded
+  "What identifies a command, without anything that could be used to sign in."
+  [request]
+  (pr-str (into (sorted-map) (dissoc request :password-hash :invite))))
 
 (defn- command [db actor {:keys [command] :as request}]
   (check (uuid? command) :invalid)
@@ -298,13 +374,12 @@
               :simmis.organization/version (inc (:simmis.organization/version (d/entity db self) 0))}
              {:simmis.audit/id command :simmis.audit/op (:op request) :simmis.audit/actor actor
               :simmis.audit/result result :simmis.audit/at (java.util.Date.)
-              :simmis.audit/request (pr-str (into (sorted-map) (dissoc request :password-hash)))}])))
+              :simmis.audit/request (recorded request)}])))
 
 (defn- receipt [db actor {:keys [command] :as request}]
   (when-let [row (when (uuid? command) (d/entity db [:simmis.audit/id command]))]
     (check (and (= actor (:simmis.audit/actor row))
-                (= (pr-str (into (sorted-map) (dissoc request :password-hash)))
-                   (:simmis.audit/request row))) :conflict)
+                (= (recorded request) (:simmis.audit/request row))) :conflict)
     (:simmis.audit/result row)))
 
 (defn change!
@@ -318,16 +393,113 @@
           (d/transact conn [[:db.fn/call (fn [db] (if (receipt db actor request) [] (command db actor request)))]])
           (receipt @conn actor request))))
 
+(defn people?
+  "Whether this organization has been set up."
+  [db]
+  (some? (d/q '[:find ?p . :where [?p :party/type :human]] db)))
+
 (defn bootstrap!
   "Create the first admin. Refused as soon as any person exists."
   [conn request]
   (d/transact conn
     [[:db.fn/call (fn [db]
-                    (check (nil? (d/q '[:find ?p . :where [?p :party/type :human]] db)) :initialized)
+                    (check (not (people? db)) :initialized)
                     (cons {:simmis.organization/key :self :simmis.organization/id (random-uuid)
                            :simmis.organization/version 1}
                           (:tx (new-person db (assoc request :role :admin)))))]])
   (:id request))
+
+(defn invited?
+  "The person this unused, unexpired invitation is for, or nil."
+  [db secret-hash]
+  (when-let [p (when (string? secret-hash) (d/entity db [:simmis.party/invite secret-hash]))]
+    (when (and (active? db (:party/id p))
+               (.after ^java.util.Date (:simmis.party/invite-until p) (java.util.Date.)))
+      p)))
+
+(defn join!
+  "Set the first password of the person holding this invitation, once."
+  [conn secret-hash password-hash]
+  (let [invited (fn [db] (let [p (invited? db secret-hash)] (check p :denied) p))
+        id (:party/id (invited @conn))]
+    (d/transact conn
+      [[:db.fn/call (fn [db]
+                      (let [p (invited db)]
+                        [[:db/retract (:db/id p) :simmis.party/invite secret-hash]
+                         [:db/retract (:db/id p) :simmis.party/invite-until (:simmis.party/invite-until p)]
+                         [:db/add (:db/id p) :party/password-hash password-hash]]))]])
+    id))
+
+(defn account
+  "The active person signing in with this email, with the stored hash. For the
+   host only."
+  [db address]
+  (when-let [p (when (string? address) (d/entity db [:party/email (str/lower-case (str/trim address))]))]
+    (when (active? db (:party/id p))
+      {:id (:party/id p) :name (:party/display-name p) :password-hash (:party/password-hash p)})))
+
+(defn password-hash [db id] (:party/password-hash (person db id)))
+
+(defn set-password!
+  "Replace a password. `prior` is the hash the person just proved to know."
+  [conn id prior password-hash]
+  (d/transact conn [[:db.fn/call (fn [db]
+                                   (check (and (active? db id) (some? prior)
+                                               (= prior (:party/password-hash (person db id)))) :denied)
+                                   [{:party/id id :party/password-hash password-hash}])]])
+  id)
+
+(defn epoch [db id] (:simmis.party/epoch (person db id) 0))
+
+(defn access-revision
+  "Moves whenever `id` lost rights somewhere. A client holding an older value
+   must drop what it cached."
+  [db id]
+  (reduce + (epoch db id)
+          (d/q '[:find [?n ...] :with ?m :in $ ?id
+                 :where [?p :party/id ?id] [?m :simmis.membership/person ?p] [?m :simmis.membership/epoch ?n]] db id)))
+
+(defn version [db] (:simmis.organization/version (d/entity db self)))
+(defn id [db] (:simmis.organization/id (d/entity db self)))
+(defn admin-ids [db] (admins db))
+
+(defn rooms
+  "Every room this instance runs. For the host only."
+  [db]
+  (->> (d/q '[:find [?id ...] :where [?r :simmis.room/memory] [?r :room/id ?id]] db)
+       (map (fn [id]
+              (let [r (room db id)]
+                {:id id :title (:room/name r) :memory (:system/id (:simmis.room/memory r))
+                 :owner (:party/id (:room/owner r)) :home? (home? db id)})))
+       (sort-by :id) vec))
+
+(defn home [db id] (:room/id (:simmis.party/home (person db id))))
+
+(defn receipt?
+  "The accepted command with this id, or nil."
+  [db command]
+  (when-let [row (when (uuid? command) (d/entity db [:simmis.audit/id command]))]
+    {:op-name (:simmis.audit/op row) :result (:simmis.audit/result row) :by (:simmis.audit/actor row)}))
+
+(defn reason
+  "Why a change was refused. The writer may wrap the original."
+  [e]
+  (some (comp :reason ex-data) (take-while some? (iterate ex-cause e))))
+
+(defn names
+  "Display names of everyone who ever had an account, for attributing posts."
+  [db]
+  (into {} (d/q '[:find ?id ?name :where [?p :party/type :human] [?p :party/id ?id] [?p :party/display-name ?name]] db)))
+
+(defn room-people
+  "The people in one room, by name."
+  [db id]
+  (let [r (room db id)]
+    (->> (:room/parties r)
+         (filter #(active? db (:party/id %)))
+         (mapv (fn [p] {:id (:party/id p) :name (:party/display-name p) :handle (:simmis.party/handle p)
+                        :owner? (owns? r :room/owner (:party/id p))}))
+         (sort-by (juxt :name :id)) vec)))
 
 (defn open!
   "The organization of the current Dvergr home."
@@ -345,9 +517,10 @@
       (->> (d/q '[:find [?id ...] :where [?p :party/type :human] [?p :party/id ?id]] db)
            (map #(person db %))
            (filter #(or admin (= :active (:simmis.party/status %))))
-           (mapv #(cond-> {:id (:party/id %) :name (:party/display-name %)}
+           (mapv #(cond-> {:id (:party/id %) :name (:party/display-name %) :handle (:simmis.party/handle %)}
                     admin (assoc :email (:party/email %) :role (:party/role %)
-                                 :status (:simmis.party/status %))))
+                                 :status (:simmis.party/status %)
+                                 :joined? (some? (:party/password-hash %)))))
            (sort-by (juxt :name :id)) vec))))
 
 (defn directory
@@ -363,6 +536,9 @@
                    (mapv (fn [id]
                            (let [r (room db id)]
                              {:id id :title (:room/name r) :personal? (home? db id)
+                              :parent (let [p (:room/id (:simmis.room/parent r))]
+                                        (when (and p (can? db actor :read [:room p])) p))
+                              :default (:system/id (:room/default-repository r))
                               :manage? (can? db actor :manage [:room id])
                               :members (vec (sort (members r)))
                               :memory (:system/id (:simmis.room/memory r))
@@ -373,17 +549,19 @@
                    (sort-by (juxt (complement :personal?) :title :id)) vec)
        :memories (->> (distinct (concat owned reached))
                       (mapv (fn [id] {:id id :title (:system/name (memory db id))
+                                      :parent (let [p (:system/id (:simmis.memory/parent (memory db id)))]
+                                                (when (and p (seq (memory-rights db actor p))) p))
                                       :rights (memory-rights db actor id)}))
                       (sort-by (juxt :title :id)) vec)})))
 
 (defn view
   "The catalog and scope `is.simm.memory` admits work against, for one person.
    Ids are strings there. The catalog holds only rooms this person can read, so
-   nothing else can leak through it. A room's own Memory is its default."
+   nothing else can leak through it."
   [db actor]
   (when (can? db actor :signed-in :organization)
     (let [{:simmis.organization/keys [id version]} (d/entity db self)
-          rooms (:rooms (directory db actor))
+          {:keys [rooms memories]} (directory db actor)
           epoch (:simmis.party/epoch (person db actor))
           paths (for [{room-id :id :keys [memories]} rooms, m memories]
                   (assoc m :room (str room-id) :target [(str (:id m)) :main]))]
@@ -396,19 +574,23 @@
                                            (levels (permission->level (:grant/permission g))))})))
                {:organization (str id) :version version
                 :rooms (into {} (map (fn [r] [(str (:id r)) {:title (:title r) :native (str (:memory r))
-                                                             :personal? (:personal? r)
-                                                             :default [(str (:memory r)) :main]}])) rooms)
+                                                             :personal? (:personal? r) :manage? (:manage? r)
+                                                             :parent (some-> (:parent r) str)
+                                                             :default [(str (:default r)) :main]}])) rooms)
                 :memories (into {} (map (fn [m]
                                           (let [e (memory db (:id m))
                                                 source (some #(when (= :owner (:grant/permission %)) (:room/id (:grant/room %)))
                                                              (memory-grants db (:id m)))]
                                             ;; The source room of a shared Memory
                                             ;; may be private to its owner.
-                                            [(str (:id m)) (cond-> {:title (:title m)}
+                                            [(str (:id m)) (cond-> {:title (:title m) :manage? (contains? (:rights m) :manage)
+                                                                    :parent (some-> (:parent m) str)}
                                                              (owns? e :system/owner actor) (assoc :owner (str actor))
                                                              (and source (can? db actor :read [:room source])) (assoc :source (str source)))])))
-                                (:memories (directory db actor)))}
+                                memories)}
                paths)
        :scope {:organization (str id) :actor (str actor)
                :grants (into {} (map (fn [{:keys [room target rights]}]
-                                       [[room target] {:epoch epoch :revision 1 :rights rights}])) paths)}})))
+                                       [[room target]
+                                        {:epoch epoch :rights rights
+                                         :revision (inc (membership-epoch db (parse-uuid room) actor))}])) paths)}})))

@@ -98,7 +98,7 @@ jobs:
           paths:
             - ~/.npm/_cacache
       - run:
-          name: Exercise two signed-in people, shared rooms and host restart
+          name: Exercise a small company, shared rooms and host restart
           command: ./scripts/room-contracts.sh resident-browser
           no_output_timeout: 20m
       - run:

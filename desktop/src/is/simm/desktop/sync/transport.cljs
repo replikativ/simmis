@@ -12,6 +12,9 @@
                                            token (assoc "Authorization" (str "Bearer " token))))})
         (.then (fn [r]
                  (cond
+                   ;; Signing in explains why it was refused.
+                   (#{"/login" "/join"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
+                                                (-> (.text r) (.then edn/read-string)) {:error :unavailable})
                    (= 401 (.-status r)) {:error :signed-out}
                    (or (= 400 (.-status r)) (.-ok r)) (-> (.text r) (.then edn/read-string))
                    :else {:error :unavailable})))
@@ -150,7 +153,8 @@
                      (post! token "/meeting" data (js/AbortController.))
                      (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
-       :login! (fn [credentials reply!] (request! nil "/login" credentials reply!))
+       :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
+       :password! (fn [token data reply!] (request! token "/password" data reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
        :subscribe! (fn [token interest apply!] (observe! token interest {} apply! nil))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

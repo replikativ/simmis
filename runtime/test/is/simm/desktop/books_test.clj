@@ -1,9 +1,10 @@
 (ns is.simm.desktop.books-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
             [is.simm.desktop.books :as books]
             [is.simm.desktop.period :as period]
-            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.company :as c]
+            [is.simm.desktop.organization :as organization]
             [is.simm.model.book-report :as report]
             [kontor.core :as kontor]
             [kontor.book.build :as build]
@@ -40,15 +41,15 @@
          @conn
          (finally (governance/ungovern! conn) (d/release conn)))))})
 
-(defn- desk [book]
-  {:owner "owner" :people {"owner" "Owner" "member" "Member"}
-   :state (atom {}) :delivery {:closed? (atom false)} :business-book book})
-
 (deftest grant-and-dates
-  (let [host (desk (demo "owner"))
-        call #(ops/invoke! host %1 :book-report %2)
-        read! #(call "owner" %)]
-    (is (= :denied (:error (call "member" {}))))
+  (c/with-rooms {:peers ["Member"]}
+   (fn [{:keys [owner peers organization open]}]
+    (open (fn [desk]
+  (let [host (assoc desk :business-book (demo owner))
+        host (assoc host :lookup {c/room host})
+        call #((c/as host %1) :book-report %2)
+        read! #(call owner %)]
+    (is (= :denied (:error (call (first peers) {}))))
     (is (not (realized? (get-in host [:business-book :snapshot]))))
     (is (= :denied (:error (read! {:room "missing"}))))
     (is (= :invalid (:error (read! {:from "2026-02-29"}))))
@@ -66,9 +67,13 @@
       (is (= "-89.50" (get-in (read! period) [:income-statement 0 :net])))
       (is (= "4910.50" (get-in (read! (assoc period :view "ledger" :account "Assets:Bank")) [:rows 0 :running]))))
     (is (empty? (:rows (read! {:view "journal" :as-of-tx 1}))))
-    (swap! (:state host) assoc-in [:relationships "owner" "organization" :active] false)
-    (is (nil? (books/visible host "owner")))
-    (is (= :denied (:error (read! {}))))))
+    (testing "access to the room ends access to its book"
+      (organization/change! organization (parse-uuid owner)
+                            {:op :transfer :resource [:room (parse-uuid c/room)] :person (parse-uuid (first peers)) :command (random-uuid)})
+      (organization/change! organization (parse-uuid (first peers))
+                            {:op :remove-member :room (parse-uuid c/room) :person (parse-uuid owner) :command (random-uuid)})
+      (is (nil? (books/visible host owner)))
+      (is (= :denied (:error (read! {})))))))))))
 
 (deftest journal-and-ledger-cross-page
   (let [conn (kontor/create-test-db)

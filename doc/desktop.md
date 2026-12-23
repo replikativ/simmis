@@ -1,16 +1,37 @@
 # Using the desktop
 
-Follow the [local setup](../README.md) and sign in as the reviewer.
-The launcher stores the fictional accounts in `account.edn` and
-`colleague.edn` under `${XDG_STATE_HOME:-$HOME/.local/state}/simmis/team-desktop`.
-To try collaboration, open a separate browser profile as the colleague.
+Follow the [local setup](../README.md) and sign in with the admin account in
+`account.edn` under `${XDG_STATE_HOME:-$HOME/.local/state}/simmis/desktop`.
 Use synthetic data throughout.
+
+## People and rooms
+
+One running Simmis serves one organization. Its admins manage people. They
+cannot open rooms they are not in, and no setting changes that.
+
+- **Add someone** under **People**. You get an invitation link that works once,
+  within seven days. It is shown only then, so send it to the person yourself.
+  They choose their own password. **New invitation link** replaces one that
+  was lost, until they have joined.
+- **Suspend** signs a person out at once and stops their running work. What they
+  own stays. **Restore** lets them sign in again.
+- **Password** in your personal settings changes your own password and signs out
+  your other sessions. An admin cannot set the password of someone who joined.
+  There is no recovery for a forgotten password yet.
+
+Everyone has **My assistants**, a room with an agent that nobody else can open.
+It cannot be shared or handed over. Everyone can add rooms and Memories. The
+person who creates a room owns it, decides who is in it, which agents take part
+and what is adopted into its Memory. In **Room settings** the owner adds and
+removes people or makes a member the owner. Members can leave. Someone who is
+removed loses everything they reached through the room.
+
+If an owner has been suspended, an admin can hand their rooms to someone who is
+already in them, with `simmis_transfer` over [MCP](mcp.md). Private assistants rooms stay closed.
 
 ## Try a shared workspace
 
-1. Open **Team room** and post a question. The colleague can reply in a
-   thread. **Research studio** is private to the reviewer. Each account
-   also has its own **My assistants**.
+1. Open a room and post a question. The others can reply in a thread.
 2. Open the project's Memory from the room header. Create a Markdown file,
    then use **Attach file** in chat. The citation keeps the reviewed revision
    even after you edit the file again. See [editing Memory](memory.md).
@@ -27,16 +48,16 @@ activity, budgets and attached Memories. Use the sliders icon for settings.
 ## Access and sharing
 
 A room can have several Memories and a Memory can serve several rooms.
-An administrator can use **Room settings → Attached memories → + Attach Memory**
-to share a Memory they manage. Check who can read the destination room and
-which providers its agents use before attaching. Start with read access.
-**Propose** permits reviewed changes. **Write** permits direct changes by
-authorized users. Agent edits still require review. Making a Memory the
-default changes navigation. Creating a child room doesn't grant membership.
+In **Room settings → Attach Memory** you can attach any Memory you own to a room
+you are in. Check who is in that room and which providers its agents use first.
+A new attachment allows reading. **Propose** permits reviewed changes.
+**Write** permits direct changes by everyone in the room. Agent edits still
+require review. Only the owner of a Memory changes what a room may do with it.
+The owner of the room can detach it or make it the default for navigation.
+Creating a room under another one doesn't share either of them.
 
-Removing direct access leaves other paths such as organization membership
-in place. Check the effective access after changing a grant. Revocation
-can't retract messages, exported files or data already sent to a provider.
+Taking access away can't retract messages, exported files or data already sent
+to a provider.
 
 ## Room calls
 
@@ -171,18 +192,34 @@ This view doesn't synchronize events with an external calendar.
 one is. Book access is separate from room membership. The desktop has no
 posting operation. Agents read the same reports through `simmis_book-report`.
 
-## Optional local reviewer login
+## Settings for the server
+
+| Variable | Meaning |
+|---|---|
+| `SIMMIS_ADMIN_EMAIL`, `SIMMIS_ADMIN_NAME` | The first admin, read when a profile is created. |
+| `SIMMIS_DESKTOP_PORT` | Loopback port, `47295` by default. |
+| `SIMMIS_URL` | Public `https` address when a proxy on this computer forwards to that port. Any other host name is refused. |
+| `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
+| `SIMMIS_ROOM_BUDGETS` | What a new room may spend, in microdollars, such as `{:home 1000000 :project 5000000}`. The launcher allows USD 10 each. |
+| `SIMMIS_ROOM_GRANTS` | Further funds by room id. |
+| `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
+
+Everything an instance keeps is in its profile directory. Stop the server before
+copying or moving it.
+
+## Sign in automatically while developing
 
 On a trusted development machine with fictional data only, launch with
 
 ```sh
-SIMMIS_DEV_AUTOLOGIN=reviewer ./scripts/desktop.sh --built
+SIMMIS_DEV_AUTOLOGIN=1 ./scripts/desktop.sh --built
 ```
 
-This gives **any client that can reach the loopback port** reviewer access
+This gives **any client that can reach the loopback port** the admin's access
 without a password, including the ability to request an MCP session. Do not
-forward the port or enable this on a shared machine. The ordinary launcher
-requires credentials. Restart without the setting to restore that behavior.
+forward the port or enable this on a shared machine. The server refuses to start
+this way unless the admin's email ends in `.invalid`. Restart without the
+setting to require passwords again.
 
 ## Develop with a warm REPL and Shadow
 

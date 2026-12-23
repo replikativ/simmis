@@ -70,8 +70,8 @@
         (preview/control :memory (str "Open " (:title target))
                          "Browse files, wiki pages and revisions in the room’s default Memory."
                          #(dispatch! [:layout :open (layout/attachment (:id info) target)])))
-      (when (:manage-agents? workspace)
-        (preview/control :settings "Room settings" "Manage access, attached Memories and how agents participate."
+      (when (or (:manage-agents? workspace) (not (:personal? info)))
+        (preview/control :settings "Room settings" "See who is here, attached Memories and how agents participate."
                          #(dispatch! [:layout :open (layout/settings-tab pane)]))))))
 
 (defn- author-hint [workspace author kind handle]

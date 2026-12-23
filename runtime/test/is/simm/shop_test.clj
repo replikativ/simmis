@@ -5,6 +5,7 @@
             [dvergr.agent.episode :as episode]
             [dvergr.model.chat :as chat]
             [dvergr.model.registry :as models]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.ledger :as ledger]
             [dvergr.catalog.room :as catalog]
@@ -70,11 +71,11 @@
         room (d/make-room {:id :shop-repair :ctx (ctx/world) :store (memory/make)})]
     (try
       (registry/register! room)
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (seed! conn)
           (sp/with-world (:ctx room)
-            (let [access {:id "team" :generation 1 :principal "owner" :rights #{:read :propose}}
+            (let [access {:id c/memory :generation 1 :principal "owner" :rights #{:read :propose}}
                   signal (drift room (files/head conn))
                   {:keys [basis handle] :as admission} (shop/investigate! room @conn access signal)
                   result @handle
@@ -95,7 +96,7 @@
                       source (get-in (episode/attempt room selected) [:attempt/agent :agent/program :source])]
                   (is (thrown? Exception
                         (draft/suggest-program! conn "owner" (assoc access :rights #{:read})
-                          {:command (str (random-uuid)) :memory "team" :basis basis
+                          {:command (str (random-uuid)) :memory c/memory :basis basis
                            :path shop/path :text source})))
                   (is (= basis (get-in proposal [:cut :basis])))
                   (is (= (str selected) (get-in proposal [:cut :run])))
@@ -137,12 +138,12 @@
 (defn with-shop! [root f]
   (when-not (.mkdir (io/file root))
     (throw (ex-info "Choose a new experiment directory" {})))
-  (ledger/with-private root (str (random-uuid)) "Shipping model"
+  (ledger/with-room root (str (random-uuid)) "Shipping model"
     (fn [room]
       (registry/register! room)
       (binding [allowance/*grants* [{:id :initial :microdollars 100000}]]
         (allowance/provision! room))
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (seed! conn)
           (sp/with-world (:ctx room)
@@ -154,7 +155,7 @@
                                :path path :text text})))
 
 (defn repair! [room conn author trigger]
-  (let [access {:id "team" :principal "owner" :generation 1 :rights #{:read :propose}}
+  (let [access {:id c/memory :principal "owner" :generation 1 :rights #{:read :propose}}
         head (files/head conn)
         admission (case trigger
                     :commission (shop/start! room @conn access author)
@@ -221,10 +222,10 @@
   (let [read! #(edn/read-string (slurp (io/file root %)))
         study (read! "study.edn")
         room-id (subs (name (:room (read! "repair.edn"))) (count "private-"))]
-    (ledger/with-private root room-id "Shipping model"
+    (ledger/with-room root room-id "Shipping model"
       (fn [room]
         (registry/register! room)
-        (files/with-store root "team"
+        (files/with-store root c/memory
           (fn [conn]
             (sp/with-world (:ctx room)
               (finish! root room conn study model))))))))

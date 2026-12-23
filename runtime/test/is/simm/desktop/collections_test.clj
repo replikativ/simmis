@@ -1,6 +1,7 @@
 (ns is.simm.desktop.collections-test
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
             [jsonista.core :as json])
@@ -10,10 +11,10 @@
 (deftest crm-in-a-regular-memory
   (let [root (.toFile (Files/createTempDirectory "collections" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [schema "Schema/managed.edn"
-                command #(hash-map :command (str (random-uuid)) :memory "team" :generation 1 :basis (files/head conn))
+                command #(hash-map :command (str (random-uuid)) :memory c/memory :generation 1 :basis (files/head conn))
                 write! #(coll/write! conn "editor" %)
                 _ (files/save! conn "editor" (assoc (command) :path "Note.md" :text "Source"))
                 install (assoc (command) :op :install-crm :path schema)
@@ -65,10 +66,10 @@
 (deftest stable-pages-across-historical-reconstruction
   (let [root (.toFile (Files/createTempDirectory "crm-pages" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [path "Schema/managed.edn"
-                command #(hash-map :command (str (random-uuid)) :memory "team" :generation 1 :basis (files/head conn))
+                command #(hash-map :command (str (random-uuid)) :memory c/memory :generation 1 :basis (files/head conn))
                 write! #(coll/write! conn "editor" (merge (command) %))
                 _ (write! {:op :install-crm :path path})
                 page #(get-in (coll/browse conn (assoc % :path path)) [:document :domain :table])

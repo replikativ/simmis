@@ -1,72 +1,52 @@
 (ns is.simm.desktop.access
-  "Local organization. The host supplies enrolled accounts and the immutable
-   owner. Named relationship changes share the workspace journal transaction."
-  (:require [datahike.api :as dh]
-            [hasch.core :as hasch]))
+  "What a signed-in person may do in one open room, or on this instance when no
+   room is given. Every answer comes from the organization, which holds the
+   people, their rooms and the rules. The host's admission fence orders these
+   checks with changes to the organization."
+  (:require [is.simm.desktop.organization :as organization]))
 
-(defn install! [conn]
-  (when-not (dh/entity @conn [:db/ident :simmis.edge/id])
-    (dh/transact conn
-      (mapv (fn [[k t]]
-              (cond-> {:db/ident k :db/cardinality :db.cardinality/one :db/valueType t}
-                (= k :simmis.edge/id) (assoc :db/unique :db.unique/identity)))
-            {:simmis.edge/id :db.type/uuid :simmis.edge/subject :db.type/string
-             :simmis.edge/relation :db.type/string :simmis.edge/active :db.type/boolean
-             :simmis.edge/revision :db.type/long :simmis.edge/grantor :db.type/string}))))
+(defn id
+  "People, rooms and Memories are uuids in the organization, strings elsewhere."
+  [s]
+  (when (string? s) (parse-uuid s)))
 
-(defn projection [_ {:keys [op actor subject relation enabled position]}]
-  (when (= :membership op)
-    [{:simmis.edge/id (hasch/uuid [::edge subject relation])
-      :simmis.edge/subject subject :simmis.edge/relation relation
-      :simmis.edge/active enabled :simmis.edge/revision position :simmis.edge/grantor actor}]))
+(def ^:private room-actions
+  {:read :read :contribute :contribute
+   ;; The owner of a room decides everything that is left to a person there.
+   :decide :manage :admin :manage :manage-agents :manage})
 
-(defn apply-change [s {:keys [subject relation enabled position]}]
-  (assoc-in s [:relationships subject relation] {:active enabled :revision position}))
+(defn- open? [{:keys [delivery]}] (not (some-> delivery :closed? deref)))
 
-(defn active? [s subject relation]
-  (get-in s [:relationships subject relation :active] (contains? #{"organization" "direct"} relation)))
+(defn can? [{:keys [organization room-id] :as desk} actor action]
+  (let [actor (id actor)]
+    (boolean
+     (and actor organization (open? desk)
+          (case action
+            (:signed-in :create-room :create-memory :manage-people)
+            (organization/can? @organization actor action :organization)
+            (when-let [action (room-actions action)]
+              (when room-id
+                (organization/can? @organization actor action [:room (id room-id)]))))))))
 
-(defn epoch [s subject]
-  (get-in s [:relationships subject "organization" :revision] 0))
+(defn memory-can? [{:keys [organization]} actor action memory]
+  (organization/can? @organization (id actor) action [:memory (id memory)]))
 
-(defn revision [s subject]
-  (reduce max 0 (map :revision (vals (get-in s [:relationships subject])))))
+(defn people
+  "Names for attributing posts, including people who have since left."
+  [{:keys [organization]}]
+  (into {} (map (fn [[k v]] [(str k) v])) (organization/names @organization)))
 
-(defn paths [s subject]
-  (when (active? s subject "organization")
-    (filterv #(active? s subject %) ["direct" "team"])))
+(defn members [{:keys [organization room-id]}]
+  (mapv (fn [{:keys [id name handle owner?]}]
+          {:actor (str id) :name name :handle (str "@" handle)
+           :role (if owner? :owner :contributor) :active true})
+        (organization/room-people @organization (id room-id))))
 
-(defn member? [s subject] (boolean (seq (paths s subject))))
+(defn owner [desk] (some #(when (= :owner (:role %)) (:actor %)) (members desk)))
 
-(defn organization? [{:keys [state people delivery]} actor]
-  (and (not @(:closed? delivery)) (contains? people actor) (active? @state actor "organization")))
-
-(defn can? [{:keys [owner state limited?] :as host} actor action]
-  (and (organization? host actor)
-       (or (= action :signed-in)
-           (and (= action :manage-policy) (= actor (:operator host)))
-           (if (= owner actor)
-             (if limited?
-               (contains? #{:read :contribute :manage-agents} action)
-               (contains? #{:read :decide :contribute :admin :manage-agents} action))
-             (and (member? @state actor) (contains? #{:read :contribute} action))))))
-
-(defn grant-policy [s]
-  (get s :grant-policy {:frozen false :basis 0}))
-
-(defn roster [{:keys [owner people state]}]
-  (let [s @state]
-    (mapv (fn [[id label]]
-            {:subject id :name label :basis (max (revision s id) (:basis (grant-policy s)))
-             :frozen (:frozen (grant-policy s))
-             :organization (active? s id "organization")
-             :direct (active? s id "direct") :team (active? s id "team")})
-          (sort-by val (dissoc people owner)))))
-
-(defn validate! [{:keys [owner people]} s {:keys [subject basis enabled]}]
-  (when (or (= owner subject) (not (contains? people subject)))
-    (throw (ex-info "Unknown or protected subject" {:reason :denied})))
-  (when (and enabled (:frozen (grant-policy s)))
-    (throw (ex-info "Membership grants paused" {:reason :denied})))
-  (when-not (= basis (max (revision s subject) (:basis (grant-policy s))))
-    (throw (ex-info "Membership changed" {:reason :stale}))))
+(defn describe
+  "A room with the names it currently shows. Take a new one for each request."
+  [desk]
+  (let [members (members desk)]
+    (assoc desk :people (people desk) :members members
+           :owner (some #(when (= :owner (:role %)) (:actor %)) members))))

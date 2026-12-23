@@ -8,6 +8,7 @@
             [dvergr.room.store.memory :as memory]
             [dvergr.runtime.ctx :as ctx]
             [is.simm.desktop.ledger :as ledger]
+            [is.simm.examples.funding :as funding]
             [is.simm.intake.host :as intake]
             [is.simm.lab.host :as h]
             [is.simm.lab.windows :as windows]
@@ -123,9 +124,13 @@
       {:frames @frames :initial initial :run (str run) :workflow (str (:workflow host))})))
 
 (defn rehearse! [path]
-  (ledger/with-profile
-   path
-   (fn [control run]
+  (ledger/with-room
+   path "20000000-0000-4000-8000-000000000001" "Synthetic replay"
+   (fn [control]
+     (r/install-unit! control {:symbol intake/unit :precision 0})
+     (r/mint! control {:id (random-uuid) :resources {intake/unit 500M}})
+     (funding/with-run! control nil {intake/unit 500M}
+     (fn [run]
      (let [conn (get-in control [:store :conn])
            workflow (random-uuid)]
        (journal/install! conn)
@@ -137,7 +142,7 @@
                (scenario {:sessions (atom {}) :conn conn :ticket ticket :workflow workflow}
                          room control run)
                (finally (d/close-room! room))))
-           (finally (own/release! conn ticket))))))))
+           (finally (own/release! conn ticket))))))))))
 
 (defn -main [path output]
   (try

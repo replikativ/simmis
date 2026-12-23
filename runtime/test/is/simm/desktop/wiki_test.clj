@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [datahike.api :as d]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.files :as files]
@@ -18,9 +19,9 @@
 (deftest named-edits-travel-through-archived-proposals
   (let [root (.toFile (Files/createTempDirectory "wiki" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
-          (let [command #(hash-map :memory "team" :generation 1 :room "team"
+          (let [command #(hash-map :memory c/memory :generation 1 :room c/room
                                    :basis (files/head conn) :command (str (random-uuid)))
                 path (str "Entities/" (random-uuid) ".md")
                 submit #(draft/suggest! conn "agent" {:generation 1}
@@ -31,7 +32,7 @@
                 create (submit "create" {:roles ["partner" "customer"]
                                          :set {"party/name" "Elena" "partner/regions" ["North" "East"]}
                                          :body "Keep [[Notes]]."})]
-            (let [route {:room "team" :memory "team" :generation 1}
+            (let [route {:room c/room :memory c/memory :generation 1}
                   basis (wiki/query conn route)
                   command (str (random-uuid))
                   request (wiki/proposal route basis command
@@ -90,7 +91,7 @@
 (deftest saved-pages-share-identity-and-preserve-history
   (let [root (.toFile (Files/createTempDirectory "page" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [cmd #(str (random-uuid))
                 {:keys [install! preview save-record!]} (managed/operations conn "owner" (fn [_ f] (f)))
@@ -148,8 +149,8 @@
             cmd {:basis basis :command (str (random-uuid)) :path (ffirst sources)}]
         (files/publish-files! child "agent" cmd (fn [_] [sources (constantly [])]))
         (draft/archive (:command cmd) (gy/workspace-id overlay)
-                       {:memories [{:id "team" :rights #{:read :propose}}]}
-                       [{:memory "team" :parent conn :before conn :after child :basis basis
+                       {:memories [{:id c/memory :rights #{:read :propose}}]}
+                       [{:memory c/memory :parent conn :before conn :after child :basis basis
                          :revision (files/head child) :unadopted (vec (keys sources))}]))
       (finally (p/discard! overlay)))))
 
@@ -169,10 +170,10 @@
 (deftest evidence-and-references-travel-as-one-cut
   (let [root (.toFile (Files/createTempDirectory "evidence" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root "team"
+      (files/with-store root c/memory
         (fn [conn]
           (let [cmd #(hash-map :command (str (random-uuid)) :basis (files/head conn)
-                               :path managed/path :memory "team" :generation 1 :op %)
+                               :path managed/path :memory c/memory :generation 1 :op %)
                 _ (coll/write! conn "owner" (cmd :install-crm))
                 _ (coll/write! conn "owner" (cmd :install-evidence))
                 basis (files/head conn)
@@ -187,7 +188,7 @@
                        (row other "company" {"party/name" "Example"})
                        (row source "evidence" {"evidence/locator" iri "evidence/revision" "fixture-v1"})]
                 edits (mapv #(assoc % :text (json/write-value-as-string (:edit %))) items)
-                preview (wiki/preview conn {:kind "batch" :memory "team" :revision basis
+                preview (wiki/preview conn {:kind "batch" :memory c/memory :revision basis
                                             :text (json/write-value-as-string items)})
                 prepare #(wiki/prepare-batch conn basis %)
                 rows (prepare edits)
@@ -207,7 +208,7 @@
                   tx-time (:published-at (files/publication conn {:revision rev}))
                   commit (str (d/commit-id @conn))
                   definition (managed/read-definition conn rev)
-                  change (wiki/proposal {:memory "team" :generation 1}
+                  change (wiki/proposal {:memory c/memory :generation 1}
                                         {:revision rev :path (managed/record-path claim)}
                                         (str (random-uuid)) {:set {:claim/party [(str other)]}})
                   incoming (:incoming (read! company {}))]
@@ -235,7 +236,7 @@
               (draft/publish-workspace! conn "owner" (draft/suggest! conn "owner" {:generation 1} change) nil)
               ;; An IRI alone does not select an edition. Reassigning the
               ;; claim must not change the subject at the previous commit.
-              (files/with-store root "studio"
+              (files/with-store root c/other-memory
                 (fn [reference]
                   (d/transact reference
                     (mapv #(hash-map :db/ident % :db/valueType :db.type/string

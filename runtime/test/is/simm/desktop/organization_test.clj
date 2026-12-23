@@ -134,7 +134,7 @@
       (is (not (can? :member :propose [:memory shared]))))))
 
 (deftest access-ends-with-membership
-  (let [epoch #(:simmis.party/epoch (d/entity @*conn* [:party/id (ids :member)]))
+  (let [epoch #(org/access-revision @*conn* (ids :member))
         before (epoch)]
     (refused :denied (run! :member :remove-member :room room :person (ids :owner)))
     (refused :owner (run! :owner :remove-member :room room :person (ids :owner)))
@@ -163,7 +163,7 @@
     (is (can? :owner :read [:memory private])))
   (refused :initialized (org/bootstrap! *conn* (account :nobody)))
   (testing "email and role are for admins"
-    (is (every? #(= #{:id :name} (set (keys %))) (org/people @*conn* (ids :member))))
+    (is (every? #(= #{:id :name :handle} (set (keys %))) (org/people @*conn* (ids :member))))
     (is (every? :email (org/people @*conn* (ids :admin))))))
 
 (deftest commands-are-retried-safely-and-audited
@@ -230,6 +230,13 @@
       (run! :owner :attach :room room :memory shared :level :read)
       (is (< (:generation basis) (:generation (admit :member room shared :read))))
       (refused :stale (recheck :member basis))))
+  (testing "losing one room leaves work in every other room alone"
+    (let [other (random-uuid) own (random-uuid)]
+      (run! :member :create-room :id other :memory own :title "Other")
+      (let [basis (admit :member other own :decide)]
+        (run! :owner :remove-member :room room :person (ids :member))
+        (is (= basis (recheck :member basis)))
+        (run! :owner :add-member :room room :person (ids :member)))))
   (testing "nor does leaving and rejoining, or suspending and restoring"
     (let [basis (admit :member room native :propose)]
       (run! :owner :remove-member :room room :person (ids :member))
@@ -243,3 +250,61 @@
     (let [version #(get-in (view :owner) [:catalog :version]) before (version)]
       (run! :owner :create-memory :id (random-uuid) :title "One more")
       (is (= (inc before) (version))))))
+
+(defn- invite [text] {:secret-hash text :until (java.util.Date. (+ (System/currentTimeMillis) 60000))})
+
+(deftest invitations
+  (run! :admin :add-person (assoc (account :nobody) :invite (invite "first")))
+  (testing "it is not kept in the audit and does not show who has joined to others"
+    (is (not-any? #(re-find #"first" %) (d/q '[:find [?r ...] :where [_ :simmis.audit/request ?r]] @*conn*))))
+  (testing "a new link replaces the old one until the person has joined"
+    (refused :denied (run! :owner :invite :person (ids :nobody) :invite (invite "mine")))
+    (run! :admin :invite :person (ids :nobody) :invite (invite "second"))
+    (refused :denied (org/join! *conn* "first" "hash"))
+    (is (= (ids :nobody) (org/join! *conn* "second" "hash")))
+    (is (= "hash" (:password-hash (org/account @*conn* " NOBODY@example.invalid")))))
+  (testing "it works once, and an admin cannot take over a joined account"
+    (refused :denied (org/join! *conn* "second" "other"))
+    (refused :joined (run! :admin :invite :person (ids :nobody) :invite (invite "again"))))
+  (testing "an expired or suspended invitation is refused"
+    (run! :admin :invite :person (ids :outsider) :invite (assoc (invite "late") :until (java.util.Date. 0)))
+    (refused :denied (org/join! *conn* "late" "hash"))
+    (run! :admin :invite :person (ids :outsider) :invite (invite "good"))
+    (run! :admin :set-status :person (ids :outsider) :status :suspended)
+    (refused :denied (org/join! *conn* "good" "hash"))
+    (is (nil? (org/account @*conn* "outsider@example.invalid"))))
+  (refused :denied (org/join! *conn* nil "hash")))
+
+(deftest handles-are-unique-names-to-mention
+  (let [handle (fn [name]
+                 (let [id (random-uuid)]
+                   (run! :admin :add-person :id id :home (random-uuid) :memory (random-uuid) :name name
+                         :email (str id "@example.invalid") :role :user)
+                   (:simmis.party/handle (d/entity @*conn* [:party/id id]))))]
+    (is (= ["zoe-muller" "zoe-muller-2" "guide-2" "person" "person-2"]
+           (mapv handle ["Zoë Müller" "Zoe Muller" "Guide" "李" "42"])))))
+
+(deftest names-grouping-and-defaults
+  (let [room-of (fn [k id] (first (filter #(= id (:id %)) (:rooms (org/directory @*conn* (ids k))))))]
+    (testing "only the owner renames"
+      (refused :denied (run! :member :rename :resource [:room room] :title "Mine"))
+      (refused :denied (run! :member :rename :resource [:memory shared] :title "Mine"))
+      (run! :owner :rename :resource [:room room] :title "Renamed")
+      (is (= "Renamed" (:title (room-of :member room)))))
+    (testing "a parent groups rooms without granting or revealing anything"
+      (let [parent (random-uuid) child (random-uuid)]
+        (run! :owner :create-room :id parent :memory (random-uuid) :title "Hidden parent")
+        (refused :denied (run! :member :create-room :id (random-uuid) :memory (random-uuid) :title "x" :parent parent))
+        (run! :owner :create-room :id child :memory (random-uuid) :title "Child" :parent parent)
+        (run! :owner :add-member :room child :person (ids :member))
+        (is (= parent (:parent (room-of :owner child))))
+        (is (nil? (:parent (room-of :member child))))
+        (is (not (can? :member :read [:room parent])))
+        (is (not (re-find #"Hidden parent" (pr-str (view :member)))))))
+    (testing "detaching the default Memory falls back to the room's own"
+      (refused :invalid (run! :owner :set-default :room room :memory private))
+      (refused :denied (run! :member :set-default :room room :memory shared))
+      (run! :owner :set-default :room room :memory shared)
+      (is (= shared (:default (room-of :member room))))
+      (run! :owner :detach :room room :memory shared)
+      (is (= native (:default (room-of :member room)))))))

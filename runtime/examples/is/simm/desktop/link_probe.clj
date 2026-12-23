@@ -68,5 +68,5 @@
 
 (defn -main [& _]
   (let [root (.toFile (Files/createTempDirectory "link-probe" (make-array FileAttribute 0)))]
-    (try (files/with-store root "studio" exercise)
+    (try (files/with-store root (str (random-uuid)) exercise)
          (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))

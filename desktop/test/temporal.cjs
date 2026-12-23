@@ -1,8 +1,10 @@
-// Read-only navigation against the auto-login reviewer demo.
+// Read-only navigation against the automatically signed-in admin.
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
+const {company} = require('./company.cjs');
 const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295');
 (async () => {
+  const {STUDIO} = await company();
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
   try {
     const page = await browser.newPage({viewport: {width: 1400, height: 900}});
@@ -21,7 +23,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     await open('feed');
     await page.getByText('Across rooms', {exact:true}).waitFor();
     await page.locator('.activity-view .briefing-row').first().or(page.getByText('No recent posts.')).waitFor();
-    await open('room.studio');
+    await open('room.'+STUDIO);
     await button('Browse by date').click();
     await page.getByText('Recorded messages', {exact:true}).waitFor();
     const day = page.getByLabel('Calendar date (UTC)', {exact:true});

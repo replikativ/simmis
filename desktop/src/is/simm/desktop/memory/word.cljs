@@ -22,9 +22,9 @@
         key (random-uuid)
         owner (:actor @state)
         authorized? (fn [{:keys [actor enquiries]}]
-                      (let [{:keys [directory actions]} enquiries]
+                      (let [{:keys [directory]} enquiries]
                         (and owner (= actor owner)
-                             (some #{"simmis_save-file"} actions)
+                             (some #{"simmis_save-file"} (session/actions enquiries pane))
                              (session/writable? directory pane)
                              (= (dissoc request :path :revision) (session/file-request directory pane)))))
         message! #(set! (.-textContent status) %)

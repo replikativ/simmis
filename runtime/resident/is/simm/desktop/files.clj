@@ -72,12 +72,12 @@
       (code/index! conn office/options))))
 
 (defn- open! [root id]
-  (check (or (= id ::review) (#{"team" "studio"} id) (uuid-text? id)) :invalid)
+  (check (or (= id ::review) (uuid-text? id)) :invalid)
   (let [folder (io/file (.getCanonicalFile (io/file root)) (if (= id ::review) "review-blobs" (str "memory-" id)))
         _ (check (= folder (.getCanonicalFile folder)) :invalid)
         path (.getPath folder)
         config {:schema-flexibility :write :keep-history? true
-                :store {:backend :file :path path :id (hasch/uuid [::store path])}}]
+                :store {:backend :file :path path :id (hasch/uuid [::store (str id)])}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
       (try (if (= id ::review) (repo/init! conn {:name "Review"}) (install! conn)) conn

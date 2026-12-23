@@ -3,8 +3,8 @@
    Shared paths include the attachment generation, never an access token."
   (:require [clojure.string :as str]))
 
-(def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Team room" :memory "Memory"
-                         :settings "Settings" :organization "Organization" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"})
+(def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
+                         :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"})
 
 (def perspectives [:feed :inbox :proposals :history :accounting])
 (def home :inbox)
@@ -89,7 +89,7 @@
 (defn restore [layout] (normalize layout known))
 (defn management-tabs [settings]
   (cond-> #{}
-    (some? (:memberships settings)) (conj :organization)
+    (:organization settings) (conj :organization)
     (:system settings) (conj :system)))
 
 (defn reconcile
@@ -97,14 +97,11 @@
   ([layout directory owned] (reconcile layout directory owned nil))
   ([layout directory owned settings]
    (let [tabs (into (conj perspectives :settings :search) (management-tabs settings))
-         managed (into #{} (keep #(when (:manage-room? %) (:id %))) directory)
          destinations (into (set (map #(attachment "owned" %) owned)) (mapcat (fn [{:keys [id memories]}]
                                                                                 (cons (pane :room id) (map #(attachment id %) memories))) directory))]
      (normalize layout
                 #(or (some #{%} tabs)
-                     (and (room %) (known %) (destinations (assoc (base %) 2 0))
-                          (or (not= :room (kind %)) (not (:settings (resource %)))
-                              (managed (room %)))))))))
+                     (and (room %) (known %) (destinations (assoc (base %) 2 0))))))))
 
 (defn- toggle [s k] ((if (contains? s k) disj conj) s k))
 (defn- remove-tab [column k]
@@ -215,7 +212,7 @@
 
 (defn route [tab]
   (if (room tab)
-    (str (name (kind tab)) (when-not (= "team" (room tab)) (str "." (room tab)))
+    (str (name (kind tab)) "." (room tab)
          (when-let [[_ id generation] (document tab)] (str "." id "." generation))
          (when (pos? (nth tab 2)) (str "~" (nth tab 2)))
          (when-let [{:keys [thread anchor execution review path revision block fragment]} (resource tab)]
@@ -236,8 +233,8 @@
     (step layout [:open k])
     (let [[root item path] (when (string? workspace) (str/split workspace #"!" 3))]
       (if-let [[_ dest id source gen copy]
-               (and root (re-matches #"(room|memory)(?:\.([a-z0-9-]{1,64}))?(?:\.([a-z0-9-]{1,64})\.([1-9][0-9]{0,8}))?(?:~([1-9][0-9]{0,3}))?" root))]
-        (step layout [:open (cond-> [(keyword dest) (or id "team") (if copy (parse-long copy) 0)]
+               (and root (re-matches #"(room|memory)\.([a-z0-9-]{1,64})(?:\.([a-z0-9-]{1,64})\.([1-9][0-9]{0,8}))?(?:~([1-9][0-9]{0,3}))?" root))]
+        (step layout [:open (cond-> [(keyword dest) id (if copy (parse-long copy) 0)]
                               source (conj source (parse-long gen))
                               item (conj (cond
                                            path (let [[cut fragment] (str/split item #"@" 2)

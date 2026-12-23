@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local stdio bridge for the fictional desktop. Defaults to the colleague."""
+"""Local stdio bridge to the desktop on this computer, with the rights of one account."""
 import argparse
 import http.client
 import json
@@ -12,10 +12,10 @@ import sys
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--port", type=int, default=int(os.getenv("SIMMIS_DESKTOP_PORT", "47295")))
-    cli.add_argument("--reviewer", action="store_true", help="use the local demo reviewer's authority")
+    cli.add_argument("--account", type=Path, help="EDN file with :email and :password, by default the first admin's")
     args = cli.parse_args()
-    root = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / "simmis/team-desktop"
-    profile = (root / ("account.edn" if args.reviewer else "colleague.edn")).read_text()
+    root = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / "simmis/desktop"
+    profile = (args.account or root / "account.edn").read_text()
     credentials = dict(re.findall(r':(email|password) "([^"]+)"', profile))
     headers = {"Origin": f"http://127.0.0.1:{args.port}", "Content-Type": "application/json"}
 

@@ -15,26 +15,26 @@ npm ci --prefix desktop
 ./scripts/desktop.sh
 ```
 
-The first build and JVM startup can take several minutes. The launcher prints the path to the generated reviewer login. Open [Simmis](http://127.0.0.1:47295/) when the server reports that it is ready. Stop it with Ctrl-C.
+The first build and JVM startup can take several minutes. The launcher prints the path to the generated admin account. Open [Simmis](http://127.0.0.1:47295/) when the server reports that it is ready. Stop it with Ctrl-C.
 
 - **Restart** with `./scripts/desktop.sh --built` to reuse the compiled browser bundle. Omit `--built` after changing the frontend.
-- **Keep or isolate your work.** The default profile is `~/.local/state/simmis/team-desktop`. Set `XDG_STATE_HOME` to choose another state directory. Only one host can open each profile at a time.
+- **Keep or isolate your work.** The default profile is `~/.local/state/simmis/desktop`. Set `XDG_STATE_HOME` to choose another state directory. Only one host can open each profile at a time.
 - **Change ports** with `SIMMIS_DESKTOP_PORT`. Set it to `0` to pick a free port and use the URL the server prints. Keep the host on loopback.
 
 ## Try it without a model account
 
 ### Review a change together
 
-1. Sign in as the reviewer. Open **Team room** and use the document icon to open its Memory.
-2. In a separate browser profile or private window, sign in with the credentials in `colleague.edn`, beside `account.edn`.
-3. As the colleague, open **Team room · Memory**, scroll below the file browser to **Working notes**, enter a change under **Write a revision…** and choose **Propose revision**.
-4. Return to the reviewer’s Memory and choose **Approve proposal**. Watch the colleague’s view update. The two users share the document but have different rights to change it.
+1. Sign in with the account in `account.edn`. You are the first admin. Choose **+ Add room** and create one, such as *Orders*.
+2. Open **People** at the bottom of the sidebar and create an account for a colleague. Open the invitation link in a private window and choose a password.
+3. In the room, open **Room settings** and add your colleague. As the colleague, open the room's Memory, scroll below the file browser to **Working notes**, enter a change under **Write a revision…** and choose **Propose revision**.
+4. In your own window, choose **Approve proposal** in the same Memory. Watch the colleague’s view update. You share the document, but only the owner of the room decides what it adopts.
 
 For a file review, use **Propose edit** in the file’s actions menu. Open **Proposals** to compare revisions and follow the discussion back to its room.
 
 ### Inspect an agent Run
 
-As the reviewer, open **My assistants**. In **Room settings**, set **Room model** to **Local rehearsal**. Return to the conversation and send `@var summarize the meeting`. Open **Room context → Activity → Runs** to inspect the Run and its budget.
+Open **My assistants**, a private room everyone has. In **Room settings**, set **Room model** to **Local rehearsal**. Return to the conversation and send `@var summarize the meeting`. Open **Room context → Activity → Runs** to inspect the Run and its budget.
 
 Rehearsal returns a scripted response and costs nothing. It lets you exercise dispatch and inspect the result without sending a prompt outside the machine. [Live model routes](doc/room-agents.md) require separate configuration. A provider may receive older room messages, internal Run traces and content from authorized Memories.
 
@@ -54,7 +54,7 @@ The first commit in a new room’s Memory includes an offline copy of selected f
 
 The browser and the local Model Context Protocol (MCP) client use the same [server operations](runtime/resident/is/simm/desktop/operations.clj). You can work through either interface or run a room program independently.
 
-**From an MCP client**, configure a stdio server with `python3` and the absolute path to [scripts/desktop-mcp.py](scripts/desktop-mcp.py). Use the running host’s state directory and port. The bridge signs in as the colleague by default. Start with `simmis_rooms`, then call `simmis_workspace` with `{"room":"team"}`. See the [MCP walkthrough](doc/mcp.md) for commands, permissions and retry behavior.
+**From an MCP client**, configure a stdio server with `python3` and the absolute path to [scripts/desktop-mcp.py](scripts/desktop-mcp.py). Use the running host’s state directory and port. The bridge signs in with `account.edn`, or with the file you pass as `--account`. Start with `simmis_rooms`, then call `simmis_workspace` with the `id` of a room it lists. See the [MCP walkthrough](doc/mcp.md) for commands, permissions and retry behavior.
 
 **From Clojure**, read the [team program](runtime/resident/is/simm/rooms/team.clj). Its loop waits for an assignment, exposes a checkpoint, requests an effect and commits the new state. The [REPL example](doc/room-programs.md#run-a-room-program-at-the-repl) runs it with local handlers, without a browser or provider.
 

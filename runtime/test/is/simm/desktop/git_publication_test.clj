@@ -1,6 +1,7 @@
 (ns is.simm.desktop.git-publication-test
   "Acceptance probe for a host-built publication. No credentials or remote."
   (:require [clojure.java.io :as io]
+            [is.simm.desktop.company :as c]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
@@ -85,8 +86,8 @@
       (let [{:keys [oid excluded]}
             (files/with-stores root
               (fn [lookup]
-                (let [live (lookup "team")
-                      incoming (diverge! live (lookup "studio"))
+                (let [live (lookup c/memory)
+                      incoming (diverge! live (lookup c/other-memory))
                       before @live]
                   (checkout/with-workspace! live
                     (fn [child]
@@ -103,7 +104,7 @@
                           (is (= ["Brief.md"] (matching @live "newword")))
                           (is (= ["Brief.md"] (matching before "oldword")))))))
                   incoming)))]
-        (files/with-store root "team"
+        (files/with-store root c/memory
           (fn [live]
             (is (files/receipt live "owner" (str receipt)))
             (is (= ["Brief.md"] (matching @live "newword")))

@@ -168,12 +168,12 @@
                          (when (not= tab pane) (dispatch! [:layout :open tab]))
                          (dispatch! [:source tab {:op :program}]))))))))
 
-(defn view [{:keys [workspace pane directory memberships waiting] :as state} dispatch!]
+(defn view [{:keys [workspace pane directory waiting] :as state} dispatch!]
   (let [id (layout/room pane)]
     (el/div {:class "room-preferences room-settings"}
       (ui/heading (str (:title (navigation/room-info directory id)) " · Settings")
                   (icons/tool :back "Back to conversation" #(dispatch! [:layout :open (layout/pane :room id)])))
-      (when (= "team" id) (settings/access-list memberships true waiting dispatch!))
+      (settings/room state (navigation/room-info directory id) dispatch!)
       (navigation/links state dispatch!)
       (let [info (navigation/room-info directory id)]
         (when (and (:captions? info) (ui/allowed? state :set-call-default))

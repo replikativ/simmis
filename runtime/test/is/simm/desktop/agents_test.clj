@@ -1,12 +1,10 @@
 (ns is.simm.desktop.agents-test
-  (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is]]
             [datahike.api :as dh]
             [dvergr.discourse :as d]
             [is.simm.room-query :as room]
             [is.simm.desktop.agents :as agents]
-            [is.simm.desktop.ledger :as ledger]
-            [is.simm.desktop.operations :as ops]))
+            [is.simm.desktop.company :as c]))
 
 (defn- uuid [] (str (random-uuid)))
 (defn- cmd [m] (assoc m :command (uuid)))
@@ -24,26 +22,17 @@
       (is (thrown? Exception (agents/attention s [owner owner] "@owner hello"))))))
 
 (deftest multicast-recovery
-  (let [path (.toFile (java.nio.file.Files/createTempDirectory
-                       "simmis-roster-" (make-array java.nio.file.attribute.FileAttribute 0)))
-        owner (uuid) peer (uuid)
-        open (fn [f]
-               (ledger/with-profile path
-                 (fn [room run]
-                   (ops/with-workspace room run owner {owner "Owner" peer "Peer"} nil (constantly nil)
-                     (fn [host] (f host (partial ops/invoke! host owner) (partial ops/invoke! host peer)))))))
+  (c/with-rooms {:peers ["Peer"]}
+   (fn [{owner :owner [peer] :peers reopen :open}]
+  (let [open (fn [f] (reopen (fn [host] (f host (c/as host owner) (c/as host peer)))))
         add (fn [handle policy basis] (cmd {:name handle :handle handle :persona "reviewer" :basis basis :policy policy}))
         ada (add "Ada" "mention" 0)
         bob (add "Bob" "always" 1)
         post (cmd {:text "Please @ada @owner check"})
         root (atom nil)]
-    (try
+    (do
       (open
        (fn [host admin colleague]
-         (let [limited (assoc host :limited? true)]
-           (is (ops/can? limited owner :manage-agents))
-           (is (not (ops/can? limited owner :admin)))
-           (is (= :denied (:error (ops/invoke! limited owner :repl (cmd {:text "(+ 1 2)"}))))))
          (is (= :denied (:error (colleague :add-agent ada))))
          (is (:receipt (admin :add-agent ada)))
          (is (:receipt (admin :add-agent ada)))
@@ -113,8 +102,7 @@
              (is (= :unavailable (:error (admin :post request)))))
            (is (:receipt (admin :set-guide (cmd {:basis 0 :enabled false}))))
            (is (= :paused (:error (admin :recover (select-keys request [:command])))))
-           (is (= #{"Bob" "New"} (set (map :author (take-last 2 (:chat (admin :workspace {}))))))))))
-      (finally (doseq [file (reverse (file-seq path))] (io/delete-file file true))))))
+           (is (= #{"Bob" "New"} (set (map :author (take-last 2 (:chat (admin :workspace {})))))))))))))))
 
 (deftest contextual-attention-is-advisory
   (let [mira {:actor :mira :handle "@mira" :persona "researcher" :active true :policy "contextual"}

@@ -1,5 +1,6 @@
 (ns is.simm.desktop.git-exchange-test
   (:require [clojure.java.io :as io]
+            [is.simm.desktop.company :as c]
             [clojure.string :as str]
             [clojure.test :refer [is deftest testing]]
             [datahike.api :as d]
@@ -32,9 +33,9 @@
   (let [root (.toFile (Files/createTempDirectory "exchange-" (make-array FileAttribute 0)))]
     (try (files/with-stores root
            (fn [lookup]
-             (let [remote (lookup "studio")]
+             (let [remote (lookup c/other-memory)]
                (with-open [objects (store/open remote)]
-                 (f (lookup "team") remote (endpoint objects))))))
+                 (f (lookup c/memory) remote (endpoint objects))))))
          (finally (run! io/delete-file (reverse (file-seq root)))))))
 
 (defn- save! [conn path text]
@@ -125,29 +126,29 @@
   (turns/with-composite
     (fn [open _]
       (open
-        (fn [desk _]
+        (fn [desk ask]
           (let [lookup (:file-conn desk)
-                other (lookup "studio")
-                owner (:owner desk)
+                other (lookup c/other-memory)
+                owner (-> (ask :rooms {}) :settings :personal :id)
                 started (promise)
                 resume (promise)]
             (save! other "Note.md" "source")
             (with-open [objects (store/open other)]
               (sync/with-service
-                {"team" (update (endpoint objects) :send
+                {c/memory (update (endpoint objects) :send
                           (fn [send] (fn [req] (deliver started true) (deref resume 5000 false) (send req))))}
                 (fn [service]
                   (let [host (assoc desk :git-sync service)
                         call (partial ops/invoke! host owner)
-                        gen (->> (:directory (call :rooms {})) (filter #(= "team" (:id %))) first :memories first :generation)
-                        args {:room "team" :memory "team" :generation gen}
+                        gen (->> (:directory (call :rooms {})) (filter #(= c/room (:id %))) first :memories first :generation)
+                        args {:room c/room :memory c/memory :generation gen}
                         status #(get (call :git-status args) :git)
                         request #(assoc args :mode % :command (str (random-uuid)))
                         submit #(call :git-sync %)
                         join! #(.get (.submit (:executor service) ^Runnable (fn [])) 45 java.util.concurrent.TimeUnit/SECONDS)]
                     (is (= :idle (:status (status))))
                     (is (= :denied (:error (ops/invoke! host (str (random-uuid)) :git-status args))))
-                    (is (= :denied (:error (call :git-status (assoc args :room "studio")))))
+                    (is (= :denied (:error (call :git-status (assoc args :room c/other-room)))))
                     (is (= :stale (:error (submit (assoc (request "pull") :generation (inc gen))))))
                     (is (= :denied (:error (submit (request "push")))))
                     (is (:receipt (submit (request "pull"))))
@@ -165,7 +166,7 @@
                       (is (= :stale (:error (submit (assoc approve :review (str (random-uuid)))))))
                       (is (:receipt (submit (assoc (request "discard") :review review))))
                       (is (= :stale (:error (submit approve))))
-                      (is (= "empty" (files/head (lookup "team")))))
+                      (is (= "empty" (files/head (lookup c/memory)))))
                     (is (:receipt (submit (request "pull"))))
                     (join!)
                     (let [apply-cmd (assoc (request "apply") :review (:review (status)))]
@@ -173,7 +174,7 @@
                       (is (= :conflict (:error (submit (assoc apply-cmd :mode "discard")))))
                       (join!)
                       (is (= :adopted (:status (status))))
-                      (is (files/receipt (lookup "team") owner (:command apply-cmd)))
+                      (is (files/receipt (lookup c/memory) owner (:command apply-cmd)))
                       (is (:receipt (submit apply-cmd)))
                       (is (= :adopted (:status (status)))))))))))))))
 

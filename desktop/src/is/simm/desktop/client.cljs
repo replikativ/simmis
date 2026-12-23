@@ -17,26 +17,36 @@
             [org.replikativ.spindel.incremental.interval :as iv]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn- login [{:keys [busy? notice]} dispatch!]
+(defn- login [{:keys [busy? notice join]} dispatch!]
   (el/div {:class "landing-container"}
     (el/div {:class "landing-hero"}
       (el/div {:class "landing-logo"} (el/img {:src "/logo.png" :alt ""}))
       (el/h1 {:class "landing-title"} "Simm.is")
-      (el/p {:class "landing-tagline"} "Team workspace · Fictional data only"))
+      (when join (el/p {:class "landing-tagline"} "Choose a password to join")))
     (el/div {:class "login-card"}
-      (el/form {:class "login-form"
+      (el/form {:class "login-form" :key (if join "join" "login")
                 :on-submit (fn [e]
                              (.preventDefault e)
                              (let [data (js/FormData. (.-currentTarget e))]
-                               (dispatch! [:login {:email (.get data "email")
-                                                   :password (.get data "password")}])))}
-        (el/label {:class "login-field"} "Email"
-          (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"}))
+                               (dispatch! [:login (if join
+                                                    {:invitation join :password (.get data "password")}
+                                                    {:email (.get data "email") :password (.get data "password")})])))}
+        (when-not join
+          (el/label {:class "login-field"} "Email"
+            (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"})))
         (el/label {:class "login-field"} "Password"
-          (el/input {:id "login-password" :name "password" :type "password" :required true
-                     :autocomplete "current-password"}))
+          (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
+                     :autocomplete (if join "new-password" "current-password")}))
         (when notice (el/p {:role "alert" :class "login-error"} notice))
-        (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} "Sign in")))))
+        (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} (if join "Join" "Sign in"))))))
+
+(defn- refusal [error]
+  (case error
+    :login "Check your email and password."
+    :invitation "This invitation was already used or has expired. Ask an admin for a new one."
+    :password "Use at least 10 characters."
+    :limit "Too many attempts. Try again in 15 minutes."
+    "The desktop is unavailable."))
 
 (defn- read-item [storage k]
   (try (some-> (.getItem storage k) edn/read-string)
@@ -86,14 +96,16 @@
         sidebar (volatile! nil)
         link (atom nil)
         session-key "simmis.desktop.session"
-        dev-reviewer (some-> (.querySelector js/document "meta[name=dev-reviewer]") .-content)
+        dev-login (some-> (.querySelector js/document "meta[name=dev-login]") .-content)
+        ;; After the #, so that it never reaches a server log.
+        joining (second (re-matches #"#join=([A-Za-z0-9_-]+)" (.-hash js/location)))
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
                  (capture/discard! state)
                  (when-let [actor (:actor @link)]
                    ;; Drop draft text on expiry. Reconcile an opaque ID only.
                    (when-let [cmd (get-in @state [:enquiries :waiting])]
-                     (save! js/sessionStorage (str "simmis.team." actor)
+                     (save! js/sessionStorage (str "simmis.command." actor)
                             (session/interrupted cmd))))
                  (doseq [timer (vals @timers)] (js/clearTimeout timer))
                  (reset! timers {})
@@ -103,9 +115,9 @@
         transport (transport/open!
                     (fn []
                       ;; A restarted host has discarded the old session. Only
-                      ;; resume the same reviewer, never a colleague.
-                      (let [resume? (and dev-reviewer (= dev-reviewer (:actor @link)))]
-                        (when (and dev-reviewer (not resume?))
+                      ;; resume the automatic sign-in, never anyone else's.
+                      (let [resume? (and dev-login (:dev? @link))]
+                        (when (and dev-login (not resume?))
                           (save! js/sessionStorage signed-out-key true))
                         (clear!)
                         (when resume? (.reload js/location)))))
@@ -147,13 +159,13 @@
                                                                                  (= (:owned result) (get-in % [:enquiries :owned])))
                                                                               (get-in % [:enquiries :names])
                                                                               (nav/labels (:directory result) (:owned result)))}
-                                                   (select-keys result [:actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing])))))))))
+                                                   (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing])))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
               (let [saved (read-item js/localStorage (str "simmis.layout." actor))]
                 (reset! state {:actor name :layout (from-location (layout/restore saved))
-                               :status :connecting :enquiries {:waiting (read-item js/sessionStorage (str "simmis.team." (:actor @link)))}}))
+                               :status :connecting :enquiries {:waiting (read-item js/sessionStorage (str "simmis.command." (:actor @link)))}}))
               (.replaceState js/history nil "" (layout/href (:layout @state)))
               (refresh!))
                         (act! [action source & [done!]]
@@ -162,7 +174,7 @@
                              (when (#{:create-room :create-memory} (:op action))
                                (layout/focused (:layout @state))))
                     token (:token @link)
-                    k (str "simmis.team." (:actor @link))
+                    k (str "simmis.command." (:actor @link))
                     cmd (or waiting (cond-> action
                                       (and (not= :import (:op action)) (nil? (:command action))) (assoc :command (str (random-uuid)))))]
                 (when (and (not working?) (if waiting (= action :retry) (map? action)))
@@ -178,7 +190,8 @@
                        (fn [{:keys [error] :as reply}]
                          (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
-                                                          :migration-required :invalid-id :invalid-field :invalid-identity} error)))]
+                                                          :migration-required :invalid-id :invalid-field :invalid-identity
+                                                          :last-admin :joined :private :owner :no-access} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
@@ -232,10 +245,13 @@
                 :login (do (swap! state assoc :busy? true :notice nil)
                            ((:login! transport) x
                             (fn [result]
-                              (if (:token result) (enter! result)
-                                (reset! state {:notice (if (= :signed-out (:error result))
-                                                         "Check your email and password."
-                                                         "The desktop is unavailable.")})))))
+                              (if (:token result) (enter! (cond-> result (:dev-login x) (assoc :dev? true)))
+                                (reset! state (cond-> {:notice (refusal (:error result))}
+                                                (and (:invitation x) (not= :invitation (:error result)))
+                                                (assoc :join (:invitation x))))))))
+                :password ((:password! transport) (:token @link) x
+                           #(swap! state assoc-in [:enquiries :password-reply] %))
+                :discard-invitation (swap! state update :enquiries dissoc :invitation)
                 :logout (do (save! js/sessionStorage signed-out-key true)
                             ((:logout! transport) (:token @link))
                             (clear!))
@@ -441,7 +457,9 @@
                     (swap! state update ::view-version (fnil inc 0)))))
         (.addEventListener js/window "popstate" popstate)
         (.addEventListener js/window "pagehide" dispose!)
-        (if-let [session (read-item js/sessionStorage session-key)]
-          (enter! session)
-          (when (and dev-reviewer (not (read-item js/sessionStorage signed-out-key)))
-            (dispatch! [:login {:dev-reviewer dev-reviewer}])))))))
+        (if joining
+          (do (.replaceState js/history nil "" "/") (reset! state {:join joining}))
+          (if-let [session (read-item js/sessionStorage session-key)]
+            (enter! session)
+            (when (and dev-login (not (read-item js/sessionStorage signed-out-key)))
+              (dispatch! [:login {:dev-login dev-login}]))))))))
