@@ -1,6 +1,7 @@
 (ns is.simm.desktop.client
   (:require [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
+            [is.simm.desktop.chat.capture :as capture]
             [is.simm.desktop.workspace.preview :as preview]
             [cljs.reader :as edn]
             [is.simm.desktop.examples.enquiries :as q]
@@ -87,6 +88,7 @@
         dev-reviewer (some-> (.querySelector js/document "meta[name=dev-reviewer]") .-content)
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
+                 (capture/discard! state)
                  (when-let [actor (:actor @link)]
                    ;; Drop draft text on expiry. Reconcile an opaque ID only.
                    (when-let [cmd (get-in @state [:enquiries :waiting])]
@@ -129,6 +131,9 @@
                    (q/gap? (:enquiries @state) result) (do ((:reset! previews)) :resync)
                    :else (do
                            ((:synced! previews))
+                           (when-let [room (get-in @state [:capture :room])]
+                             (when-not (nav/room-info (:directory result) room)
+                               (capture/discard! state)))
                            (when (nil? (:membership-revision @link))
                              (save! js/sessionStorage session-key
                                     (swap! link assoc :membership-revision (:membership-revision result))))
@@ -195,6 +200,9 @@
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
+                             (when (and (not error) (= :import-transcript (:op cmd))
+                                        (= (:command cmd) (get-in @state [:capture :ticket])))
+                               (swap! state assoc-in [:capture :shared?] true))
                              (when (and attached (not error) (session/file-writes (:op cmd))
                                         (not= (:path cmd) (:path (layout/resource attached))))
                                (when (and (not (get-in @state [:enquiries :editors attached]))
@@ -215,6 +223,8 @@
                 :logout (do (save! js/sessionStorage signed-out-key true)
                             ((:logout! transport) (:token @link))
                             (clear!))
+                :capture (capture/start! state (:token @link) x y)
+                :discard-capture (capture/discard! state)
                 :meeting (call/join! state (:meeting! transport) (:token @link) x)
                 :leave-call (swap! state dissoc :meeting)
                 :toggle-call (swap! state update-in [:meeting :small?] not)
@@ -365,11 +375,13 @@
                        (if (:items s)
                          (el/div {:class "workspace-root"}
                            (sp/await (shell/view s dispatch! marker))
-                           (call/view s dispatch!))
+                           (call/view s dispatch!)
+                           (capture/view s dispatch!))
                          (disconnected s dispatch!)))))
             mount (render/render! (.getElementById js/document "app") root
                                   (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]
+                       (capture/discard! state)
                        (when-not (.-persisted event)
                          (.removeEventListener js/window "pagehide" dispose!)
                          (.removeEventListener js/window "popstate" popstate)

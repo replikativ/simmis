@@ -1,5 +1,6 @@
 (ns is.simm.desktop.chat.context
   (:require [is.simm.desktop.chat.activity :as activity-panel]
+            [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.room-settings :as room-settings]
             [is.simm.desktop.memory.block-panel :as block-panel]
@@ -111,6 +112,7 @@
                                                  (get-in workspace [:models :runs])) "Working"
                                            :else "Agent"))))
                       (:agents workspace)))
+              (call/tools state dispatch!)
               (budget workspace)
               (when (:automations workspace)
                 (activity-panel/view state dispatch! room-settings/guide-controls))

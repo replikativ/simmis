@@ -1,8 +1,13 @@
 (ns is.simm.desktop.meeting
   "Desktop-only Jitsi admission. Never put an invitation in the room log."
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [jsonista.core :as json]
+            [is.simm.desktop.transcript :as transcript]
+            [clojure.string :as str]
             [hasch.core :as hasch]
             [kabel.auth.jwt :as jwt]))
+
+(defn conference-id [owner room] (str (hasch/uuid [::conference owner room])))
 
 (defn issuer [env owner]
   (let [url (env "SIMMIS_JITSI_URL")
@@ -20,7 +25,7 @@
           (throw (ex-info "Set a Jitsi origin, app ID and dedicated JWT secret (32+ characters)." {})))
         (fn [room actor display]
           (let [now (quot (System/currentTimeMillis) 1000)
-                conference (str (hasch/uuid [::conference owner room]))
+                conference (conference-id owner room)
                 token (jwt/sign-hs256 secret
                         {:iss app :aud app :sub "*" :room conference :nbf (- now 10) :exp (+ now 300)
                          :context {:user {:id actor :name display}}})]
@@ -31,3 +36,47 @@
   (if (and issue (= request {:room room}) (string? room) (some #{room} rooms))
     (issue room actor display)
     {:error :denied}))
+
+(defn- candidates [root]
+  ;; Jigasi writes transcript*.json into a per-conference directory. Never
+  ;; follow mounts supplied as links or route from filenames or utterances.
+  (with-open [paths (java.nio.file.Files/walk root 2 (make-array java.nio.file.FileVisitOption 0))]
+    (into [] (filter (fn [^java.nio.file.Path p]
+                       (and (re-matches #"transcript.*\.json" (str (.getFileName p)))
+                            (java.nio.file.Files/isRegularFile p
+                              (into-array java.nio.file.LinkOption [java.nio.file.LinkOption/NOFOLLOW_LINKS])))))
+          (iterator-seq (.iterator paths)))))
+
+(defn scan! [root seen deliver!]
+  (doseq [path (candidates root)]
+    (let [file (.toFile ^java.nio.file.Path path)
+          version [(.length file) (.lastModified file)]]
+      (when (not= version (get @seen path))
+        (try
+          (when (> (.length file) 8388608)
+            (throw (ex-info "Meeting file too large" {:reason :limit})))
+          (let [meeting (transcript/jigasi (json/read-value file json/keyword-keys-object-mapper))]
+            (when (seq (:parts meeting)) (deliver! meeting))
+            (swap! seen assoc path version))
+          (catch Exception e
+            ;; A partial JSON document will be retried when the writer
+            ;; changes it. Never print participant data or parser messages.
+            (when (or (not (contains? @seen path)) (not= version (:failed (get @seen path))))
+              (binding [*out* *err*] (println "Meeting delivery pending" (or (:reason (ex-data e)) (class e)))))
+            (swap! seen assoc path {:failed version})))))))
+
+(defn watch! [path deliver!]
+  (if-not path
+    (reify java.io.Closeable (close [_]))
+    (let [root (.toPath (io/file path))
+          seen (atom {})
+          worker (java.util.concurrent.Executors/newSingleThreadScheduledExecutor)]
+      (when-not (.isDirectory (.toFile root))
+        (throw (ex-info "SIMMIS_TRANSCRIPTS_DIR must be a private Jigasi output directory" {})))
+      (.scheduleWithFixedDelay worker
+        ^Runnable (fn []
+                    (try (scan! root seen deliver!)
+                         (catch Exception e
+                           (binding [*out* *err*] (println "Meeting inbox unavailable" (class e))))))
+        0 5 java.util.concurrent.TimeUnit/SECONDS)
+      worker)))

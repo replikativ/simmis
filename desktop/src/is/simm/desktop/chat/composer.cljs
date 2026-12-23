@@ -12,36 +12,6 @@
   (when-let [box (some-> (.-currentTarget event) (.closest ".conversation") (.querySelector "textarea"))]
     (.focus box)))
 
-(defn- transcript-picker [{:keys [pane directory waiting]} dispatch!]
-  (let [room (layout/room pane)
-        name (:title (navigation/room-info directory room))]
-    (el/span {}
-      (el/button {:class "thread-action" :disabled (boolean waiting)
-                  :title "Share a short WebVTT meeting transcript with this room"
-                  :on-click #(.click (.. % -currentTarget -nextElementSibling))}
-        "Import transcript")
-      (el/input
-       {:type "file" :hidden true :accept ".vtt,text/vtt" :aria-label "WebVTT file"
-        :on-change
-        (fn [e]
-          (let [input (.-currentTarget e)
-                file (aget (.-files input) 0)]
-            (set! (.-value input) "")
-            (when file
-              (if (> (.-size file) 48000)
-                (js/alert "Choose a shorter WebVTT file (up to 12,000 characters).")
-                (-> (.text file)
-                    (.then (fn [text]
-                             (when (.-isConnected input)
-                               (cond
-                                 (or (> (count text) 12000) (not (re-find #"^WEBVTT(?:\s|$)" text)))
-                                 (js/alert "Choose a WebVTT transcript of up to 12,000 characters.")
-                                 (js/confirm (str "Share " (.-name file) " with " name "?\n\n"
-                                                  "The transcript will remain in room history. Room agents and enabled wiki automation may send it to a model provider. Only share with permission."))
-                                 (dispatch! [:act {:op :import-transcript :room room :text text
-                                                   :title (subs (.-name file) 0 (min 120 (count (.-name file))))} pane])))))
-                    (.catch (fn [_] (js/alert "Could not read the transcript."))))))))}))))
-
 (defn- picker [{:keys [pane directory editor files] :as state} dispatch!]
   (let [room (layout/room pane)
         attachments (:memories (navigation/room-info directory room))
@@ -199,8 +169,6 @@
         (ui/action dispatch! "Checklist changed · reload latest" [:draft pane nil] waiting)
         (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
           (when-not memory? (picker state dispatch!))
-          (when (and (not memory?) (not replying) (ui/allowed? state :import-transcript))
-            (transcript-picker state dispatch!))
           (when-not memory?
             (el/element :small {:style {:color "var(--mono-text-secondary)"}}
               (cond

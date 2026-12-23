@@ -8,6 +8,7 @@
             [dvergr.model.registry :as registry]
             [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.bootstrap :as bootstrap]
             [dvergr.discourse :as d]
             [dvergr.sandbox.ns.io :as sandbox-io]
@@ -1735,6 +1736,46 @@
   {:command (uuid) :room "team" :title "Juniper House"
    :text (slurp (io/resource "meetings/juniper.vtt"))})
 
+(deftest jigasi-delivery
+  (fixture
+   (fn [open _]
+     (let [conference (uuid)
+           event {:event "SPEECH" :timestamp 1704067202000 :participant {:name "Jo"}
+                  :transcript [{:text "@guide is quoted here."}]}
+           final {:room_name (str conference "@muc.meet.jitsi")
+                  :start_time "2024-01-01T00:00:00Z" :end_time "2024-01-01T00:02:12Z"
+                  :events [(assoc event :is_interim true) event]}
+           parsed (transcript/jigasi final)
+           route #(when (= % "team") conference)
+           deliver #(ops/receive-meeting! % route parsed)]
+       (is (= 1 (count (:parts parsed))))
+       (is (= 1 (count (re-seq #"@guide" (first (:parts parsed))))))
+       (is (thrown? Exception (transcript/jigasi (dissoc final :end_time))))
+       (let [long (:parts (transcript/jigasi (assoc final :events (repeat 700 event))))]
+         (is (< 1 (count long)))
+         (is (every? #(<= (count %) 12000) long))
+         (is (= 700 (count (re-seq #"@guide" (apply str long))))))
+       (open
+        (fn [host call]
+          (is (thrown? Exception (ops/receive-meeting! host route (assoc parsed :conference (uuid)))))
+          (is (= (deliver host) (deliver host)))
+          (is (thrown? Exception (ops/receive-meeting! host route (assoc parsed :parts ["Changed"]))))))
+       (open
+        (fn [host call]
+          (deliver host)
+          (let [rows (filter :transcript? (:chat (call :workspace {})))]
+            (is (= 1 (count rows)))
+            (is (= "Room meeting" (:author (first rows))))
+            (is (str/includes? (:text (first rows)) "Jo: @guide")))
+          (let [batch (assoc parsed :start "2024-02-01T00:00:00Z" :parts ["Part one" "Part two"])
+                submit #(ops/receive-meeting! host route batch)
+                posts (submit)
+                root (get-in posts [0 :receipt :message])]
+            (is (= posts (submit)))
+            (let [view (call :workspace {:thread root})]
+              (is (= "Part one" (get-in view [:root :text])))
+              (is (= ["Part two"] (mapv :text (filter :reply (:chat view)))))))))))))
+
 (deftest meeting-transcript
   (fixture
    (fn [open _]
@@ -1822,6 +1863,7 @@
                   (doseq [[child parent] (partition 2 1 pages)]
                     (is (str/includes? (str (texts parent)) (str "[[" (str/replace child #"\.md$" "") "]]")))))
                 (is (some #(= {:activation id :run run} (:schedule-ref %)) (:chat (call :workspace {}))))
+                (is (= run (:wiki-run (first (filter :transcript? (:chat (call :workspace {})))))))
                 (is (= [msg other] (:wiki-sources (turn/receipt desk run))))
                 (is (= [true 0] ((juxt :settled? :charged) (turn/receipt desk run))))
                 (let [swapped (assoc-in desk [:models :aliases route] "different-model")]

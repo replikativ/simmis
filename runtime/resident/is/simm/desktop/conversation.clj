@@ -74,18 +74,33 @@
     (notify!)
     {:receipt {:command command :message (str id) :thread thread}}))
 
-(defn import-transcript! [{:keys [control notify!]} actor {:keys [command title text]}]
+(defn- evidence! [{:keys [control notify!]} actor command identity body root]
   ;; Never pass quoted commands, mentions or questions through attention.
   (let [id (post-id command)
-        object {:kind ::transcript :id (hasch/uuid [title text])}
-        body (transcript/post-text title text)]
+        object {:kind ::transcript :id identity}
+        metadata {:role :user :object object}]
     (when-let [prior (message control command)]
       (require! (= object (get-in prior [:metadata :object])) :conflict))
     (speaker/ensure-post! control
-      (assoc (d/message (keyword actor) :team body nil {:role :user :object object})
-             :id id :thread-root-id id))
+      (assoc (if root
+               (d/reply (keyword actor) :team body root metadata)
+               (assoc (d/message (keyword actor) :team body nil metadata) :thread-root-id id))
+             :id id))
     (notify!)
     {:receipt {:command command :message (str id)}}))
+
+(defn import-transcript! [host actor {:keys [command title text format]}]
+  (evidence! host actor command (hasch/uuid [title text format]) (transcript/post-text title text format) nil))
+
+(defn meeting! [desk id parts]
+  ;; One visible thread, independently citable and replayable sections.
+  (let [command #(str (hasch/uuid [id %]))
+        post #(evidence! desk ::meeting (command %1) id %2 %3)
+        first-post (post 0 (first parts) nil)]
+    (if (next parts)
+      (let [root (message (:control desk) (command 0))]
+        (into [first-post] (map-indexed #(post (inc %1) %2 root) (next parts))))
+      [first-post])))
 
 (defn post! [{:keys [control notify! guide state people owner decide-attention]} actor {:keys [command text reply share]}]
   (let [id (post-id command)
@@ -135,6 +150,7 @@
 
 (defn- author [people from]
   (cond
+    (= ::meeting from) {:author "Room meeting"}
     (= :automation from) {:author "Room automation" :author-kind :automation}
     (= :guide from) {:author speaker/label :author-kind :agent :handle "@guide"}
     (contains? people from) (get people from)
@@ -217,7 +233,7 @@
                              {:activation activation :run (get-in state [:activities activation :plan :run])}))
       (and (:wiki-cursor turn) (:published? turn) (= (str id) (:response turn)))
       (assoc :schedule-ref (select-keys turn [:run :activation]))
-      (= ::transcript (get-in msg [:metadata :object :kind])) (assoc :transcript? true)
+      (= ::transcript (get-in msg [:metadata :object :kind])) (assoc :transcript? true :meeting (str (get-in msg [:metadata :object :id])))
       (seq (get-in msg [:metadata :audience]))
       (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
                              (sort (get-in msg [:metadata :audience]))))
@@ -308,7 +324,7 @@
        :author (:author (author people (:message/from last-post)))
        :time (some-> (:message/created-at last-post) inst-ms)})))
 
-(defn window [{:keys [control conn people state]} {:keys [before thread anchor limit actor] :or {limit 50}}]
+(defn window [{:keys [control conn people state]} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
   (let [db @conn
@@ -348,6 +364,8 @@
                                    (thread-summary db chat people id))]
                      (cond-> (project control people snapshot visible loaded msg)
                        summary (assoc :discussion summary)
+                       (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))
+                       (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
                        (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) ids)}))
 

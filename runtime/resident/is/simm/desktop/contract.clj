@@ -155,8 +155,9 @@
                 :proposals {:type "boolean"} :questions {:type "boolean"} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
                 :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
                [:command :basis :agent :policy]]
-   :import-transcript ["Share a short WebVTT meeting as one room post. Existing wiki automation may process it. No direct dispatch." :contribute
-                       {:command id-field :title (assoc text-field :maxLength 120) :text (assoc text-field :maxLength wiki-batch-chars)}
+   :import-transcript ["Share a short WebVTT meeting or plain screen narration (format narration) as one room post. Existing wiki automation may process it. No direct dispatch." :contribute
+                       {:command id-field :title (assoc text-field :maxLength 120) :format {:type "string" :enum ["narration"]}
+                        :text (assoc text-field :maxLength wiki-batch-chars)}
                        [:room :command :title :text]]
    :post ["Supply review for a room-visible proposal comment. Post or reply. Mention @handle or use /ask @handle for a manual agent. Supply workspace.sharing.scope as share to make an ordinary post available to those models." :contribute {:review id-field :share id-field :command id-field :text text-field :reply id-field} [:command :text]]
    :wiki-note ["Propose your selected team message as a linked Markdown note in the native Memory." :admin

@@ -933,3 +933,11 @@
 .room-call iframe { flex: 1; width: 100%; border: 0; }
 .room-call.minimized { inset: auto 12px 12px auto; max-width: calc(100% - 24px); }
 .room-call.minimized iframe { display: none; }
+
+.meeting-card { padding: 10px 14px; margin-block: 6px; border-left: 2px solid currentColor; }
+.meeting-card summary { cursor: pointer; font-weight: 500; }
+.meeting-card p { max-height: 40vh; overflow: auto; line-height: 1.65; }
+.capture-bar { position: fixed; z-index: 55; left: 50%; transform: translateX(-50%); bottom: 12px;
+  padding: 10px; border: 1px solid var(--mono-border); border-radius: 8px; background: var(--mono-bg-base);
+  box-shadow: 0 2px 12px #0002; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.capture-bar p { width: 100%; max-height: 25vh; overflow: auto; }

@@ -312,6 +312,25 @@
                                (if admin? 0 (access/revision @(:state host) actor)) admin?)]
     {:catalog catalog :scope scope :visible rooms :admin? admin?}))
 
+(defn receive-meeting!
+  "Trusted completed-conference delivery only. No desktop command can
+   select the meeting author, destination, or provider event identity."
+  [host conference-id {:keys [conference start parts]}]
+  (locking (:state host)
+    (let [matches (for [actor (keys (:people host))
+                        :when (can? host actor :signed-in)
+                        room (:visible (directory-view host actor))
+                        :when (= conference (conference-id room))
+                        :let [desk (room-host host room)]
+                        :when (and (= actor (:owner desk)) (can? desk actor :contribute))]
+                    desk)]
+      (require! (= 1 (count matches)) :denied)
+      (let [desk (first matches)
+            id (hasch/uuid [::meeting conference start])]
+        (locking (:state desk)
+          (require! (seq parts) :invalid)
+          (conversation/meeting! desk id parts))))))
+
 (defn stage-recording!
   "Boot only, before clients are admitted. Use the ordinary proposal journal
    and review permissions. No RPC accepts a recording or a prepared cut."

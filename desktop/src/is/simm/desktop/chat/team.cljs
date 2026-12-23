@@ -87,6 +87,23 @@
         member (str (:handle member) " · " (str/capitalize (name (:role member))))
         :else (or handle "Room participant")))))
 
+(defn- meeting-card [dispatch! text review wiki-run]
+  (let [[title body] (str/split text #"\n" 2)
+        [_ start end part] (re-matches #"Meeting · (\S+) – (\S+)(.*)" title)
+        [participants speech] (if (and start (str/starts-with? body "Participants · "))
+                                (str/split body #"\n" 2) [nil body])]
+    (el/div {:class "meeting-card"}
+      (el/details {}
+        (el/summary {:title title}
+          (if start
+            (str "Meeting · " (.toLocaleString (js/Date. start)) " · "
+                 (js/Math.ceil (/ (- (js/Date.parse end) (js/Date.parse start)) 60000)) " min" part)
+            title))
+        (when participants (el/element :small {} participants))
+        (el/p {:style {:white-space "pre-wrap" :overflow-wrap "anywhere"}} speech))
+      (cond review (reviews/card dispatch! nil review)
+            wiki-run (el/element :small {} "Wiki workflow · See Activity")))))
+
 (defn- room-content [{:keys [workspace waiting pane window] :as state} dispatch!]
   (let [{:keys [chat units]} workspace
         id (layout/room (:pane state))
@@ -159,7 +176,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind transcript? own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind transcript? wiki-run own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
                     (let [study (when (= id (:message card)) card)
                           cards (by-message id)
                           [discussion-id summary] (summaries id)]
@@ -185,11 +202,7 @@
                         (timeline/activity work)
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
                         (cond
-                          transcript?
-                          (let [[title cues] (str/split text #"\n" 2)]
-                            (el/details {:class "room-source"}
-                              (el/summary {} title)
-                              (el/p {:style {:white-space "pre-wrap" :overflow-wrap "anywhere"}} cues)))
+                          transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
                           study (shop/inline (layout/room pane) study dispatch!)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
                           (and (seq cards) (= :automation author-kind) (str/starts-with? text "Proposal · ")) nil

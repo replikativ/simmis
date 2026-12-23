@@ -215,6 +215,10 @@ async function roomCall(page) {
   });
   const button = name => page.getByRole('button',{name,exact:true});
   const frame = page.frameLocator('.room-call iframe');
+  assert.equal(await page.locator('.message-composer').getByText('Import transcript').count(),0);
+  const recordings = page.getByText('Meetings and recordings', {exact:true});
+  if (!await recordings.isVisible()) await button('Participants').click();
+  await recordings.click();
   const upload = async accept => {
     const chooser = page.waitForEvent('filechooser');
     await button('Import transcript').click();
@@ -232,6 +236,24 @@ async function roomCall(page) {
   await page.getByText(/Sam: I will place the order by Friday/).waitFor();
   assert.equal(await transcript.count(), 1);
   console.log('Cancelled and confirmed meeting import, expandable speaker cues passed');
+  // Supply a synthetic screen track without touching the real display.
+  await page.evaluate(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas');
+      const stream = canvas.captureStream(4);
+      canvas.getContext('2d').fillRect(0,0,30,30);
+      window.testTrack = stream.getVideoTracks()[0];
+      return stream;
+    };
+  });
+  await button('Record screen').click();
+  await button('Stop recording').waitFor();
+  await page.evaluate(() => window.testTrack.requestFrame());
+  await button('Stop recording').click();
+  await page.getByText('Save video',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(() => window.testTrack.readyState),'ended');
+  await button('Discard recording').click();
+  assert.equal(await page.locator('.capture-bar').count(),0);
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   const first = invitations[0];
@@ -239,7 +261,17 @@ async function roomCall(page) {
   assert.equal(first.path,'/'+first.claims.room);
   assert.equal(first.claims.context.user.id,config.match(/:actor "([^"]+)"/)[1]);
   assert.equal(first.claims.exp-first.claims.nbf,310);
+  const file = process.env.SIMMIS_TRANSCRIPTS_DIR+'/transcript_sample.json';
+  const meeting = {room_name:first.claims.room+'@muc.meet.jitsi',start_time:'2024-01-01T09:00:00Z',
+    end_time:'2024-01-01T09:05:00Z',events:[{event:'SPEECH',timestamp:1704099600000,
+      participant:{name:'Lee'},transcript:[{text:'Stock check completed.'}]}]};
+  fs.writeFileSync(file, JSON.stringify(meeting));
   await button('Minimize call').click();
+  const finished = page.locator('.meeting-card summary').filter({hasText:/Meeting · .*5 min/});
+  await finished.click();
+  await page.locator('.meeting-card').getByText(/Lee: Stock check completed/).waitFor();
+  assert.equal(await finished.count(),1);
+  console.log('Screen capture cleanup and automatic Jigasi delivery passed');
   await page.getByRole('link',{name:'Team room',exact:true}).click();
   await button('Restore call').click();
   await frame.getByText('Conference').waitFor();
