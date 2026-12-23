@@ -5,7 +5,9 @@
             [geschichte.code :as code]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.package :as package]
-            [is.simm.desktop.calculation :as calculation]
+            [is.simm.desktop.sheet :as sheet]
+            [is.simm.desktop.memory-query :as memory-query]
+            [sci.core :as sci]
             [is.simm.desktop.office :as office])
   (:import [java.io ByteArrayOutputStream]
            [org.apache.poi.xssf.usermodel XSSFWorkbook]
@@ -131,13 +133,34 @@
 
 (deftest workbook-study
   (let [raw (workbook)
-        result (calculation/analyze raw {:ranges ["Budget!B5"] :inputs {"Budget!B1" 0.21}})]
+        result (sheet/analyze raw {:ranges ["Budget!B5"] :inputs {"Budget!B1" 0.21}})]
     (is (= ["Budget"] (:sheets result)) result)
     (is (= ["Budget!B1"] (get-in result [:cells 1 :inputs])))
     (is (= ["Budget!B5"] (get-in result [:cells 0 :dependents])))
     (is (= [19.0 21.0] (mapv #(get-in result [:changes 1 % :v]) [:before :after])))
-    (is (= :invalid-request (:error (calculation/analyze raw {:inputs {"B1" "formula"}}))))
+    (is (= :invalid-request (:error (sheet/analyze raw {:inputs {"B1" "formula"}}))))
     (is (= "0.19" (get-in (office/inspect "Budget.xlsx" raw) [:entries 0 :text])))))
+
+(deftest workbook-forks
+  (let [parent (sci/init {})
+        raw (workbook)
+        scenario (fn [ctx n]
+                   (sci/eval-string* ctx
+                     (str "(get-in (office/analyze wb {:inputs {\"B1\" " n
+                          "} :ranges [\"B5\"]}) [:cells 1 :value :v])")))]
+    (try
+      (memory-query/inject! parent nil)
+      (sci/add-namespace! parent 'fixture {'bytes (fn [] raw)})
+      (sci/eval-string* parent "(require '[simmis.office :as office]) (def wb (office/workbook (fixture/bytes)))")
+      (let [child (sci/fork parent)]
+        (try
+          (is (identical? (sci/eval-string* parent "wb") (sci/eval-string* child "wb")))
+          (is (= 21.0 (scenario child 0.21)))
+          (is (= 32.0 (scenario parent 0.32)))
+          (is (= 19.0 (sci/eval-string* child "(get-in (office/analyze wb {:ranges [\"B5\"]}) [:cells 0 :value :v])")))
+          (finally (sci/retire! child))))
+      (is (= 18.0 (scenario parent 0.18)))
+      (finally (sci/retire! parent)))))
 
 (defn- packed [parts]
   (package/write-parts (into {} (map (fn [[k v]] [k (.getBytes ^String v "UTF-8")])) parts)))

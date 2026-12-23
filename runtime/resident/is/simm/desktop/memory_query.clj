@@ -3,7 +3,7 @@
    retains identifiers only. Resolve the live Run on every source use."
   (:require [is.simm.desktop.office :as office]
             [is.simm.desktop.package :as package]
-            [is.simm.desktop.calculation :as calculation]
+            [is.simm.desktop.sheet :as sheet]
             [datahike.api :as d]
             [dvergr.sandbox.ns.datahike :as sdh]
             [is.simm.desktop.files :as files]
@@ -75,7 +75,8 @@
 
 (defn inject! [ctx _]
   (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source}
-                                    'simmis.office {'analyze calculation/analyze
+                                    'simmis.office {'workbook sheet/workbook
+                                                    'analyze sheet/analyze
                                                     'inspect office/inspect
                                                     'runs package/runs
                                                     'correct package/correct
@@ -99,6 +100,6 @@
          " For full-text joins (require '[dvergr.search.secondary :as ft]) then pass (ft/search db :finder/fulltext text) to d/q as :in $ [[?e ?score]]. Ranked candidates are limited before joining."
          " (require '[is.simm.memory-query :as wiki]) and use :in $ % with db wiki/rules. Pass :fields as ?fields for (property ?row ?fields :party/name ?name) or (claim-evidence ?claim ?fields ?source ?locator ?revision). Inspect wiki/rules for page, outline and link joins. bound-target matches stored UUID links only."
          " Office: join [?file :code.file/path ?path] [?file :code.file/forms ?f] [?f :code.form/name ?cell] [?f :code.form/text ?text]. For direct dependencies join [?f :code.form/defines ?id] [?dependent :code.form/uses ?id]."
-         " (require '[simmis.office :as office] '[babashka.fs :as fs]). Use fs/read-all-bytes on the mounted path, then (office/set-number bytes \"Budget\" \"B1\" 0.21) for an existing numeric XLSX cell or (office/replace-text bytes old new) for one exact DOCX text run. Save returned bytes with fs/write-bytes to the same path for review. Never print bytes. Use (office/analyze bytes {:ranges [\"Budget!B1:B5\"] :inputs {\"Budget!B1\" 0.21}}) for Rechentafel calculations, input references, dependents and what-if changes without saving. Omit :inputs for current values. Limit 256 cells. Check errors before relying on results."
+         " (require '[simmis.office :as office] '[babashka.fs :as fs]). Use fs/read-all-bytes on the mounted path, then (office/set-number bytes \"Budget\" \"B1\" 0.21) for an existing numeric XLSX cell or (office/replace-text bytes old new) for one exact DOCX text run. Save returned bytes with fs/write-bytes to the same path for review. Never print bytes. For repeated scenarios open an immutable (office/workbook bytes) once as wb. Use (office/analyze wb {:ranges [\"Budget!B1:B5\"] :inputs {\"Budget!B1\" 0.21}}) for Rechentafel calculations, input references, dependents and what-if changes without saving. Omit :inputs for current values. Limit 256 cells. Check errors before relying on results."
          " For XLSX DOCX PPTX ODT ODP ODS use (office/inspect path bytes offset) to page 100 entries and list package parts. For documents and slides inspect (take 10 (office/runs bytes)), then (office/correct bytes selected-run new-text). For tables, formulas or structural edits use (office/xml bytes part-name) and (office/with-xml bytes part-name updated-tree), retaining tags, namespace attributes and relationships. Inspect the edited bytes before writing. Only XLSX supports analyze. ODS numeric edits must update attributes as well as display text."
          " Unadopted edits are files only.")))

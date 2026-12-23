@@ -1,14 +1,50 @@
 (ns is.simm.desktop.sheet
-  "A bounded workbook calculation. Only EDN results leave the calculation JVM."
-  (:require [clojure.edn :as edn]
+  "Workbook values share immutable Rechentafel state across SCI forks."
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [is.simm.desktop.office :as office]
             [rechentafel.address :as addr]
             [rechentafel.cell :as c]
             [rechentafel.eval :as e]
             [rechentafel.functions.all]
             [rechentafel.poi :as poi]
             [rechentafel.rc :as rc]
-            [rechentafel.unparse :as unparse]))
+            [rechentafel.unparse :as unparse]
+            [sci.fork :as fork])
+  (:import [java.nio.file Files]
+           [java.util.concurrent Semaphore]))
+
+;; Keep the engine's primitive arrays private. No registry, connection or
+;; filesystem authority travels with a workbook.
+(deftype Workbook [model]
+  Object
+  (toString [_] "#simmis/workbook")
+  fork/Forkable
+  (fork-value [this] this))
+
+(defonce ^:private capacity (Semaphore. 2))
+
+(defn- calculate [f]
+  (if-not (.tryAcquire capacity)
+    {:error :busy}
+    (try (f)
+         (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :invalid)})
+         (catch Exception _ {:error :unreadable})
+         (finally (.release capacity)))))
+
+(defn- load-model [raw]
+  ;; Rechentafel 0.1.11 takes a path. Validate the exact private copy it reads.
+  (when-not (and (bytes? raw) (<= (alength ^bytes raw) office/max-bytes))
+    (throw (ex-info "Expected bounded XLSX bytes" {:reason :invalid})))
+  (let [bytes (office/validate! "workbook.xlsx" (aclone ^bytes raw))
+        file (Files/createTempFile "simmis-" ".xlsx" (make-array java.nio.file.attribute.FileAttribute 0))]
+    (try
+      (with-open [out (io/output-stream (.toFile file))] (.write out ^bytes bytes))
+      (poi/load-workbook (str file))
+      (finally (Files/deleteIfExists file)))))
+
+(defn workbook [raw]
+  (calculate #(Workbook. (load-model raw))))
 
 (defn- address [wb ref]
   (let [[sheet tail] (addr/parse-sheet-prefix ref)
@@ -33,21 +69,21 @@
 (defn- contains-cell? [{:keys [sheet r0 r1 c0 c1]} id]
   (and (= sheet (c/sheet id)) (<= r0 (c/row id) r1) (<= c0 (c/col id) c1)))
 
-(defn analyze [wb {:keys [ranges inputs]}]
+(defn- study [wb {:keys [ranges inputs]}]
   (let [names (vec (sort-by (:sheet-names wb) (keys (:sheet-names wb))))
         label #(str (names (c/sheet %)) "!" (c/->a1 %))
-        edits (into {} (map (fn [[ref v]] [(address wb ref) v])) inputs)
+        edits (into {} (map (fn [[ref v]] [(address wb ref) (double v)])) inputs)
         _ (when (or (not= (count edits) (count inputs))
                     (some #(not= :num (:t (e/get-cell wb %))) (keys edits))
                     (some #(contains? (:formulas wb) %) (keys edits)))
             (throw (ex-info "Only distinct numeric inputs can be varied" {})))
-        model (if (seq edits) (e/recalc (reduce-kv e/set-cell wb edits)) wb)
         ids (distinct (concat (keys edits) (mapcat #(region wb %) ranges)))
+        _ (when (> (count ids) 256) (throw (ex-info "Too many cells" {})))
+        model (if (seq edits) (e/recalc (reduce-kv e/set-cell wb edits)) wb)
         reads (:reads model)
         change (fn [id] (when (not= (e/get-cell wb id) (e/get-cell model id))
                           {:ref (label id) :before (e/get-cell wb id) :after (e/get-cell model id)}))
         changes (when (seq edits) (keep change (sort (concat (keys edits) (keys (:formulas wb))))))]
-    (when (> (count ids) 256) (throw (ex-info "Too many cells" {})))
     {:sheets names :formula-count (count (:formulas model))
      :cells (mapv (fn [id]
                     (let [deps (get reads id)
@@ -67,10 +103,15 @@
                   ids)
      :changes (vec (take 100 changes)) :change-count (count changes)}))
 
-(defn -main [path request output]
-  (let [answer (try (analyze (poi/load-workbook path) (edn/read-string (slurp request)))
-                    (catch clojure.lang.ExceptionInfo e {:error :invalid :message (ex-message e)})
-                    (catch Exception _ {:error :unreadable}))
-        result (pr-str answer)]
-    (spit output (if (> (count result) 65536) "{:error :narrow-request}" result))
-    (shutdown-agents)))
+(defn analyze [source {:keys [ranges inputs] :or {ranges [] inputs {}} :as options}]
+  (let [ref? #(and (string? %) (<= 1 (count %) 128))]
+    (if (and (map? options) (every? #{:ranges :inputs} (keys options))
+             (vector? ranges) (<= (count ranges) 32) (every? ref? ranges)
+             (map? inputs) (<= (count inputs) 64) (every? ref? (keys inputs))
+             (every? #(and (number? %) (Double/isFinite (double %))) (vals inputs)))
+      (calculate
+       (fn []
+         (let [wb (if (instance? Workbook source) (.-model ^Workbook source) (load-model source))
+               result (study wb options)]
+           (if (> (count (binding [*print-length* nil *print-level* nil] (pr-str result))) 65536) {:error :narrow-request} result))))
+      {:error :invalid-request})))
