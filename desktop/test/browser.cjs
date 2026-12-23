@@ -942,7 +942,7 @@ async function collaboration(page, restored) {
     assert.equal(call('files',{...ref,path:record.path}).document.form.values.client,'Priya Example');
     assert.equal(call('files',{...ref,path:'Types/project.md'}).document.table.rows[0].values.name[0],'Initial contact');
     assert.equal(call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain.table.rows[0].title,'Elena Example');
-    await page.locator('.file-tree').getByRole('button',{name:'Welcome.md'}).click();
+    await page.locator('.file-tree').getByRole('button',{name:'Welcome.md',exact:true}).click();
     await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
     assert.equal(call('workspace',{room:'studio'}).chat.filter(m=>m.text.includes('Research plan')).length,1);
     console.log('Recovered standalone files, typed record and Guide turn');
