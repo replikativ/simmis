@@ -402,8 +402,26 @@ async function contactReview(page) {
       card:['customer/status'], body:'Discuss next steps.'}) };
   const review = call('propose-file', draft).receipt.review;
   assert.equal(call('wiki', ref).rows.length, 0);
+  // Lose the acknowledgement after the server commits. Both clients
+  // must be able to retry without publishing another revision.
+  await page.goto(origin + '/?workspace=room.' + ref.room + '!review:' + review);
+  await page.route('**/command', async route => {
+    assert.match(route.request().postData(), /:decide-workspace/);
+    const committed = await route.fetch();
+    assert.equal(committed.status(), 200);
+    await route.abort();
+  }, {times:1});
+  await page.getByRole('button',{name:'Adopt changes'}).click();
+  const retry = page.getByRole('button',{name:'Retry decide-workspace'});
+  await retry.waitFor();
+  const adopted = call('files',ref).head;
+  assert.notEqual(adopted,draft.basis);
   assert.ok(call('decide-workspace', {room:ref.room, run:draft.command, review,
     command:review, decision:'approved'}).receipt);
+  await retry.click();
+  await retry.waitFor({state:'detached'});
+  await page.getByText('Adopted',{exact:true}).first().waitFor();
+  assert.equal(call('files',ref).head,adopted);
   const record = call('wiki', {...ref,path});
   assert.equal(record.values['party/name'],'Elena Example');
   assert.equal(mcp([['wiki',{...ref,path}]])[0].error,'denied');

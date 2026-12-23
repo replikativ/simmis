@@ -148,7 +148,7 @@
 
 (defn- membership [room-id person-id] (hasch/uuid [::membership room-id person-id]))
 
-(defn- membership-epoch [db room-id person-id]
+(defn membership-epoch [db room-id person-id]
   (or (:simmis.membership/epoch (d/entity db [:simmis.membership/id (membership room-id person-id)])) 0))
 
 (defn- membership+ [db room-id person-id]

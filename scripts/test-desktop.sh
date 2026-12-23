@@ -84,6 +84,12 @@ else
   (cd desktop && node test/word.cjs)
   node desktop/test/browser.cjs
   stop
+  # Restore a cold copy under a different root. Leave the original path
+  # absent so an absolute store path cannot silently pass this test.
+  export XDG_STATE_HOME="$profile/restore"
+  mkdir "$XDG_STATE_HOME"
+  mv "$profile/simmis" "$profile/backup"
+  cp -a "$profile/backup" "$XDG_STATE_HOME/simmis"
   start
   node desktop/test/browser.cjs --restore
   stop
