@@ -145,9 +145,13 @@
                           (re-seq #"(?:^|\s)(@[A-Za-z][A-Za-z0-9-]*)(?=$|[\s,:!?])" text))
            ask (some-> (re-find #"(?i)^\s*/ask\s+(@[a-z][a-z0-9-]*)(?=$|[\s,:])" text) second str/lower-case)
            roster (remove :removed (vals (:roster s)))
-           by-handle (into {} (map (juxt :handle identity)) roster)
-           parties (group-by :handle (concat roster (filter :active members) [{:handle "@guide" :actor :guide}]))]
-       (check (every? #(= 1 (count (parties %))) mentions) :unknown-mention)
+           ;; A person who joined later may share a handle with an agent. The
+           ;; handle then means the person.
+           parties (into {} (map (juxt :handle identity))
+                         (concat roster (filter :active members) [{:handle "@guide" :actor :guide}]))
+           by-handle (into {} (for [{:keys [handle] :as a} roster :when (identical? a (parties handle))] [handle a]))]
+       (check (every? parties mentions) :unknown-mention)
+       (check (not-any? #(< 1 (val %)) (frequencies (filter mentions (map :handle members)))) :unknown-mention)
        (when (re-find #"(?i)^\s*/ask(?:\s|$)" text) (check (by-handle ask) :invalid))
        (doseq [handle mentions :let [a (by-handle handle)] :when a]
          (check (:active a) :paused))
@@ -158,12 +162,12 @@
                             (when (= :enqueue (:activation (attention/decision (decide event a))))
                               [:invite actor])
                             (when (or (= "always" policy) (= handle ask)
-                                      (and (= "mention" policy) (mentions handle)))
+                                      (and (= "mention" policy) (mentions handle) (by-handle handle)))
                               [:deliver actor]))))
              endpoints (group-by first (keep selected roster))]
          {:mentions mentions
           :audience (into (set (map second (:invite endpoints)))
-                          (map (comp keyword :actor first parties)) mentions)
+                          (map (comp keyword :actor parties)) mentions)
           :targets (set (map second (:deliver endpoints)))}))))
 
 (defn respond! [control parent {:keys [actor program persona active]}]

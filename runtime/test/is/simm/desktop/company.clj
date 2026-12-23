@@ -44,8 +44,12 @@
 (defn do! [host actor op args] (call! host actor op (merge {:command (id)} args)))
 (defn refused [host actor op args] (:error (ops/invoke! host actor op (merge {:command (id)} args))))
 
-(defn add-person! [host admin name]
-  (get-in (do! host admin :add-person {:name name :email (str (id) "@example.invalid")}) [:receipt :id]))
+(defn add-person!
+  "Invite someone and let them join."
+  [host admin name]
+  (let [{:keys [receipt invitation]} (do! host admin :add-person {:name name :email (str (id) "@example.invalid")})]
+    (organization/join! (:organization host) (ops/digest invitation) "set")
+    (:id receipt)))
 
 (defn room! [host actor title] (get-in (do! host actor :create-room {:title title}) [:receipt :id]))
 
@@ -108,7 +112,7 @@
             (let [change! (fn [request] (str (organization/change! conn (parse-uuid owner) (assoc request :command (random-uuid)))))
                   peers (vec (for [name peers]
                                (change! {:op :add-person :id (random-uuid) :home (random-uuid) :memory (random-uuid)
-                                         :name name :email (str (id) "@example.invalid") :role :user})))
+                                         :name name :email (str (id) "@example.invalid") :role :user :password-hash "set"})))
                   stored (for [r rooms] {:id r :title "Project" :memory (str (directory/native (parse-uuid r)))})]
               (doseq [r stored]
                 (change! {:op :create-room :id (parse-uuid (:id r)) :memory (parse-uuid (:memory r)) :title (:title r)}))

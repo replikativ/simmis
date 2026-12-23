@@ -83,6 +83,13 @@
   (let [p (person db id)]
     (boolean (and p (= :human (:party/type p)) (= :active (:simmis.party/status p))))))
 
+(defn joined?
+  "Whether this person has set a password. Until then an admin holds, or can
+   renew, the link that signs in as them. So nothing private may be shared
+   with them yet."
+  [db id]
+  (some? (:party/password-hash (person db id))))
+
 (defn admin? [db id]
   (and (active? db id) (= :admin (:party/role (person db id)))))
 
@@ -121,6 +128,10 @@
 
 (defn- home? [db id]
   (boolean (d/q '[:find ?p . :in $ ?id :where [?r :room/id ?id] [?p :simmis.party/home ?r]] db id)))
+
+(defn- home-memory? [db id]
+  (boolean (d/q '[:find ?p . :in $ ?id
+                  :where [?m :system/id ?id] [?r :simmis.room/memory ?m] [?p :simmis.party/home ?r]] db id)))
 
 (defn can?
   "May `actor` do `action` to `resource`? A resource is `:organization`,
@@ -174,7 +185,14 @@
 (defn- keep-an-admin [db id]
   (check (seq (remove #{id} (admins db))) :last-admin))
 
-(def reserved-handles #{"guide" "team" "everyone"})
+(def reserved-handles
+  "Names of the room's own voices. `var` is everyone's first assistant."
+  #{"guide" "team" "everyone" "var"})
+
+(defn handle?
+  "Whether a person goes by this handle, written without the @."
+  [db s]
+  (some? (d/entity db [:simmis.party/handle s])))
 
 (defn- handle
   "A free handle derived from a name. People share one namespace, so a mention
@@ -184,7 +202,7 @@
                  (str/replace #"\p{M}" "") str/lower-case
                  (str/replace #"[^a-z0-9]+" "-") (str/replace #"^[^a-z]+|-+$" ""))
         base (if (seq base) (str/replace (subs base 0 (min 24 (count base))) #"-+$" "") "person")]
-    (some #(when-not (or (reserved-handles %) (d/entity db [:simmis.party/handle %])) %)
+    (some #(when-not (or (reserved-handles %) (handle? db %)) %)
           (cons base (map #(str base "-" %) (iterate inc 2))))))
 
 (defn- new-room [id memory title owner type]
@@ -263,10 +281,18 @@
   (check (or (nil? parent) (can? db actor :read [kind parent])) :denied)
   (cond-> tx parent (assoc-in [0 attr] [(case kind :room :room/id :memory :system/id) parent])))
 
+(def ^:private rooms-each
+  "Every room keeps stores open and takes a while to start."
+  50)
+
+(defn- owned-rooms [db id]
+  (or (d/q '[:find (count ?r) . :in $ ?id :where [?p :party/id ?id] [?r :room/owner ?p]] db id) 0))
+
 (defmethod change :create-room [db actor {:keys [id memory title parent]}]
   (check (can? db actor :create-room :organization) :denied)
   (check (and (uuid? id) (uuid? memory) (not= id memory)) :invalid)
   (check (not (or (room db id) (d/entity db [:system/id memory]))) :conflict)
+  (check (< (owned-rooms db actor) rooms-each) :room-limit)
   {:result id
    ;; The room row is second: its own Memory comes first.
    :tx (let [[own room & more] (new-room id memory (text title 120) actor :project)]
@@ -295,6 +321,7 @@
   ;; A private assistants room is never shared, not even by its owner.
   (check (not (home? db id)) :private)
   (check (active? db person) :invalid)
+  (check (joined? db person) :not-joined)
   {:result id :tx [[:db/add [:room/id id] :room/parties [:party/id person]]]})
 
 (defmethod change :remove-member [db actor {:keys [person] id :room}]
@@ -309,9 +336,16 @@
 (defn- attachment [db room-id memory-id]
   (some #(when (= memory-id (:system/id (:grant/system %))) %) (room-grants db room-id)))
 
+(defn attached-level
+  "What the members of a room may do with a Memory lent to it, or nil."
+  [db room-id memory-id]
+  (permission->level (:grant/permission (attachment db room-id memory-id))))
+
 (defmethod change :attach [db actor {:keys [level] id :room memory :memory}]
   ;; Sharing needs both sides: the Memory is yours and you are in the room.
   (check (and (can? db actor :manage [:memory memory]) (can? db actor :contribute [:room id])) :denied)
+  ;; What a private assistants room remembers stays there.
+  (check (not (home-memory? db memory)) :private)
   (check (levels level) :invalid)
   (let [prior (attachment db id memory)
         generation (inc (:simmis.room/attached (room db id) 0))]
@@ -353,6 +387,7 @@
     ;; Only to someone who can already read it. Otherwise an admin could reach
     ;; private content by suspending its owner and appointing themselves.
     (check (can? db person :read resource) :no-access)
+    (check (joined? db person) :not-joined)
     ;; A room's own Memory changes hands with the room.
     (check (not (and (= kind :memory) (some #(= :owner (:grant/permission %)) (memory-grants db id)))) :invalid)
     {:result id
@@ -520,7 +555,7 @@
            (mapv #(cond-> {:id (:party/id %) :name (:party/display-name %) :handle (:simmis.party/handle %)}
                     admin (assoc :email (:party/email %) :role (:party/role %)
                                  :status (:simmis.party/status %)
-                                 :joined? (some? (:party/password-hash %)))))
+                                 :joined? (joined? db (:party/id %)))))
            (sort-by (juxt :name :id)) vec))))
 
 (defn directory
