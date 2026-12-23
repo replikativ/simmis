@@ -71,7 +71,8 @@
                                :deferred "Run needs attention. Inspect Activity before restarting."
                                :running "Processing room posts"
                                :busy "Waiting for room"
-                               :limit "Check room budget or input size"
+                               :no-credit "No credit left. It continues when there is some."
+                               :limit "Check the input size"
                                (:fault :stale :denied :unavailable) "Check access and activity"
                                "Watching new room posts")))
         (start-following app dispatch! plan basis))
@@ -118,7 +119,7 @@
                                                         (not (:follow plan)) "Manual only"
                                                         (= progress :running) "Working"
                                                         (= progress :review) "Awaiting review"
-                                                        (#{:configuration :deferred :fault :denied :limit :stale :unavailable} progress) "Needs attention"
+                                                        (#{:configuration :deferred :fault :denied :limit :no-credit :stale :unavailable} progress) "Needs attention"
                                                         :else "Hourly") :exhausted "Finished"
                                       :held "On hold" :paused "Paused" "Stopped"))))
       (if offer

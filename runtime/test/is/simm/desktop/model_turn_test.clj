@@ -104,8 +104,8 @@
    :usage {:input-tokens 0 :output-tokens tokens}})
 
 (def ^:private budget
-  "The default room budget in microdollars. Rehearsal and admissions charge nothing."
-  (long allowance/default-microdollars))
+  "What the owner may spend. Rehearsal and admissions charge nothing."
+  c/allowance)
 
 (defn- fixture
   "One room with one assignment. `open` calls back with the host and the
@@ -349,22 +349,24 @@
 (deftest an-empty-room-refuses-before-starting-a-run
   (fixture
    (fn [open request]
-     (binding [allowance/*grants* [{:id :initial :microdollars 4096}]]
+     (do
        (open
         (fn [host call]
+          (c/allow! host 4096)
           (with-model (constantly {:content "spent" :usage {:input-tokens 0 :output-tokens 4096}})
             (do (is (:receipt (call :ask-model request)))
                  (join! host)))
           (is (zero? (:microdollars (turn/view host))))
-          (is (= :limit (:error (call :ask-model (assoc request :command (uuid))))))))))))
+          (is (= :no-credit (:error (call :ask-model (assoc request :command (uuid))))))))))))
 
 (deftest insufficient-reservation-never-reaches-the-model
   (fixture
    (fn [open req]
-     (binding [allowance/*grants* [{:id :initial :microdollars 4095}]]
+     (do
        (let [calls (atom 0)]
          (open
           (fn [host call]
+            (c/allow! host 4095)
             (with-model (fn [_] (swap! calls inc) "unexpected")
               (let [ack (call :ask-model req)
                     id (get-in ack [:receipt :run])]
@@ -379,7 +381,7 @@
           (fn [host _]
             (let [payments (resource/top-ups (:control host))]
               (is (= 1 (count payments)))
-              (is (= "Simmis supervisor" (:who (first payments))))
+              (is (zero? (allowance/balance (:control host))) "the room keeps none of it")
               (is (= 4095 (:microdollars (turn/view host))))))))))))
 
 (deftest invitations-and-explicit-history
@@ -617,11 +619,11 @@
 (deftest funded-assignment
   (fixture
    (fn [open {:keys [agent] :as req}]
-     (let [grant [{:id :initial :microdollars 5000}]
-           seen (atom nil)]
-       (binding [allowance/*grants* grant turn/*live?* true]
+     (let [seen (atom nil)]
+       (binding [turn/*live?* true]
          (open
           (fn [host call]
+            (c/allow! host 5000)
             (let [session (uuid)]
               (with-model (fn [{:keys [system]}]
                             (reset! seen [(some? (resource/current-payer)) system])
@@ -1037,7 +1039,7 @@
             (let [session (:session (ada))]
               (is (= "rehearsal" (:route (ada))))
               (is (parse-uuid session))
-              (is (= budget (:funded (turn/view host))))
+              (is (= budget (:microdollars (turn/view host))))
               (with-model (constantly {:content "ok" :usage {:input-tokens 0 :output-tokens 11}})
                 (doseq [cmd [ask (assoc ask :command (uuid) :agent other)]]
                   (let [ack (call :ask-model cmd)]
@@ -1074,6 +1076,33 @@
                 (is (= :completed (:status result)))
                 (is (= 1200000 (:charged result)))
                 (is (= (- budget 1200000) (:microdollars (turn/view host)))))))))))))
+
+(deftest a-long-run-holds-more-as-it-goes
+  (binding [turn/*extra-models* ["expensive"]]
+    (fixture
+     (fn [open request]
+       (open
+        (fn [host call]
+          (let [calls (atom 0)
+                price 300 tokens 4000 steps 6 cost (* price tokens steps)
+                step (fn [_] (if (< (swap! calls inc) steps)
+                               (tool-call "read_file" {:path (str "/missing-" @calls ".md")} tokens)
+                               {:content "done" :usage {:input-tokens 0 :output-tokens tokens}}))]
+            (with-model step
+              (let [id (get-in (call :ask-model (assoc request :route "expensive")) [:receipt :run])]
+                (join! host 60000)
+                (is (> cost allowance/reserve) "more than one hold")
+                (is (= [:completed cost] ((juxt :status :charged) (turn/receipt host id))))
+                (is (= (- budget cost) (:microdollars (turn/view host))))
+                (is (zero? (allowance/balance (:control host)))))
+              (testing "and stops before a call it cannot pay for"
+                (reset! calls 0)
+                (let [id (get-in (call :ask-model (assoc request :route "expensive" :command (uuid))) [:receipt :run])]
+                  (join! host 60000)
+                  (let [{:keys [accounting charged]} (turn/receipt host id)]
+                    (is (pos? (:refused accounting)))
+                    (is (< charged (- budget cost)))
+                    (is (= (- budget cost charged) (:microdollars (turn/view host)))))))))))))))
 
 (deftest refresh-after-review-does-not-drop-newer-work
   (doseq [decision [:approved :rejected]]
@@ -1251,7 +1280,7 @@
 (defn with-composite [exercise]
   (c/with-rooms {:rooms [c/room c/other-room]}
     (fn [{actor :owner reopen :open}]
-      (binding [allowance/*grants* [{:id :initial :microdollars 1000000}]]
+      (do
         (exercise (fn [f] (reopen (fn [host] (f host (c/as host actor))))) (uuid))))))
 
 (defn- write-both! [host call agent finish]

@@ -15,6 +15,7 @@
             [datahike.api :as d]
             [dvergr.system.db :as system]
             [hasch.core :as hasch]
+            [is.simm.desktop.credit :as credit]
             [is.simm.memory :as memory]))
 
 (def schema
@@ -59,7 +60,8 @@
 
 (defn install! [conn]
   (when-not (d/entity @conn [:db/ident :simmis.audit/id])
-    (d/transact conn schema)))
+    (d/transact conn schema))
+  (credit/install! conn))
 
 (def levels
   "What an attachment lets every member of the room do with the Memory."
@@ -276,6 +278,24 @@
     ;; them and read their private rooms.
     (check (nil? (:party/password-hash p)) :joined)
     {:result person :tx [(assoc (invitation invite) :party/id person)]}))
+
+(defmethod change :change-credit [db actor {:keys [command microdollars]}]
+  (check (can? db actor :manage-people :organization) :denied)
+  (check (int? microdollars) :invalid)
+  {:result (:simmis.organization/id (d/entity db self)) :tx (credit/change-tx db command microdollars)})
+
+(defmethod change :set-allowance [db actor {:keys [person microdollars]}]
+  (check (can? db actor :manage-people :organization) :denied)
+  (check (if person (or (nil? microdollars) (nat-int? microdollars)) (nat-int? microdollars)) :invalid)
+  (let [p (when person (is.simm.desktop.organization/person db person))]
+    (check (or (nil? person) p) :invalid)
+    {:result (or person (:simmis.organization/id (d/entity db self)))
+     :tx (cond
+           (nil? person) [{:simmis.organization/key :self :simmis.organization/allowance microdollars}]
+           microdollars [{:party/id person :simmis.party/allowance microdollars}]
+           ;; Back to what everyone gets.
+           (:simmis.party/allowance p) [[:db/retract (:db/id p) :simmis.party/allowance (:simmis.party/allowance p)]]
+           :else [])}))
 
 (defn- grouped [db actor kind attr parent tx]
   (check (or (nil? parent) (can? db actor :read [kind parent])) :denied)
@@ -555,6 +575,7 @@
            (mapv #(cond-> {:id (:party/id %) :name (:party/display-name %) :handle (:simmis.party/handle %)}
                     admin (assoc :email (:party/email %) :role (:party/role %)
                                  :status (:simmis.party/status %)
+                                 :credit (credit/usage db (:party/id %))
                                  :joined? (joined? db (:party/id %)))))
            (sort-by (juxt :name :id)) vec))))
 

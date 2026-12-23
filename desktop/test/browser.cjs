@@ -1215,7 +1215,7 @@ async function sharedMemory(page, restored) {
   assert.equal(roster.settings.organization.people.length,3);
   const [created,team] = mcp([['workspace',{room}],['workspace',{room:TEAM}]],true);
   for (const desk of [created,team]) {
-    assert.equal(desk.models.funded,10000000);
+    assert.equal(desk.models.microdollars,10000000);
     assert.deepEqual(desk.models.routes,['rehearsal']);
   }
   assert.notEqual(child.native,room);
@@ -1903,6 +1903,72 @@ async function team(context, page, button, restored) {
   console.log('Working notes, fonts and MCP state agree');
 }
 
+// Company books and the credit that pays for agents, as an admin uses them.
+async function creditAndBooks(page) {
+  const button = name => page.getByRole('button', {name, exact:true}).first();
+  const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
+  const accept = () => page.once('dialog', d => d.accept());
+  const view = page.locator('.accounting-view');
+  await nav(page, 'Accounting');
+  await view.getByText('No book here yet. The owner of a room can start one.').waitFor();
+  await view.getByText('Start a book',{exact:true}).click();
+  await view.getByLabel('Room for the book').selectOption({label:'Research studio'});
+  await view.getByLabel('Title of the book').fill('Northwind fictional');
+  await view.getByLabel('Currency',{exact:true}).fill('cad');
+  await button('Start book').click();
+  await view.getByLabel('Entry amount').waitFor();
+  const post = async (note, debit, credit, amount) => {
+    if (!await view.getByLabel('Entry amount').isVisible()) await view.getByText('Post an entry',{exact:true}).click();
+    await view.getByLabel('Entry note').fill(note);
+    await view.getByLabel('Debit account').fill(debit);
+    await view.getByLabel('Credit account').fill(credit);
+    await view.getByLabel('Entry amount').fill(amount);
+    await button('Post').click();
+  };
+  await post('Opening capital','Bank','Equity:Owner','5000');
+  await view.getByText(/Account names start with/).waitFor();
+  assert.equal(await view.getByLabel('Entry note').inputValue(),'Opening capital','a refused entry keeps what was typed');
+  await post('Opening capital','Assets:Bank','Equity:Owner','5000');
+  await view.getByRole('cell',{name:'5000.00',exact:true}).first().waitFor();
+  await post('Hosting','Expenses:Hosting','Assets:Bank','89.50');
+  await view.getByRole('heading',{name:'Income statement · CAD'}).waitFor();
+  await view.getByRole('row',{name:/Net income/}).getByText('-89.50').waitFor();
+  await button('Journal').click();
+  await view.getByText('Posted by Admin').first().waitFor();
+  accept();
+  await button('Reverse · Hosting').click();
+  await view.getByRole('heading',{name:/Reversal: Hosting/}).waitFor();
+  assert.equal(await button('Reverse · Hosting').count(),0);
+  await button('Trial balance').click();
+  await view.getByRole('row',{name:'Assets:Bank 5000.00'}).waitFor();
+  assert.equal(await view.getByText('Out of balance').count(),0);
+  await view.getByRole('button',{name:'Assets:Bank',exact:true}).click();
+  await view.getByRole('columnheader',{name:'Running balance'}).waitFor();
+  assert.deepEqual(await view.locator('tbody tr').evaluateAll(rows => rows.map(r => [1,4].map(i => r.cells[i].textContent))),
+    [['Reversal: Hosting','5000.00'],['Hosting','4910.50'],['Opening capital','5000.00']]);
+  if (process.env.SIMMIS_SHOTS) await page.screenshot({path:process.env.SIMMIS_SHOTS + '/book.png'});
+
+  await button('People').click();
+  const people = page.locator('.room-preferences');
+  await people.getByText('$100.00 left',{exact:true}).waitFor();
+  await people.getByLabel('Credit to add in US dollars').fill('20.5');
+  await button('Add credit').click();
+  await people.getByText('$120.50 left',{exact:true}).waitFor();
+  assert.equal(await people.getByLabel('Credit to add in US dollars').inputValue(),'');
+  await people.getByText('$0.00 of $10.00 used this month').last().click();
+  await people.getByLabel('Allowance of Team colleague in US dollars').fill('3');
+  await people.locator('details[open]').getByRole('button',{name:'Set allowance'}).click();
+  await people.getByText('$0.00 of $3.00 used this month').waitFor();
+  if (process.env.SIMMIS_SHOTS) await page.screenshot({path:process.env.SIMMIS_SHOTS + '/people.png'});
+  const [theirs] = mcp([['rooms',{}]]);
+  assert.equal(theirs.settings.personal.credit.available,3000000);
+  assert.equal(theirs.settings.organization,undefined);
+  await button('Settings').click();
+  await page.getByText('$10.00 left',{exact:true}).waitFor();
+  if (process.env.SIMMIS_SHOTS) await page.screenshot({path:process.env.SIMMIS_SHOTS + '/personal.png'});
+  console.log('Company book, corrections, credit and allowances passed');
+}
+
 (async () => {
   ({TEAM, STUDIO, TEAM_FILES, STUDIO_FILES, GENERATION, colleague} = await company());
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
@@ -1950,10 +2016,16 @@ async function team(context, page, button, restored) {
       assert.deepEqual(errors, []);
       return;
     }
+    if (process.argv.includes('--credit')) {
+      await creditAndBooks(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes('--wiki')) {
       await attachedRooms(page);
       await contactReview(page);
       await navigationTyping(page);
+      await creditAndBooks(page);
       assert.deepEqual(errors, []);
       return;
     }

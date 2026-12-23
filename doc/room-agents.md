@@ -41,7 +41,7 @@ The optional external route is enabled at server launch with
 `SIMMIS_LUNA=1 ./scripts/desktop.sh --built`. Use an authorized
 Dvergr native Codex subscription on the server and fictional data only.
 Prefer signed-in sessions. Enabling development auto-login alongside Luna
-lets any local client spend the budget of the admin’s rooms. Direct mentions use the saved selection.
+lets any local client spend the admin’s credit. Direct mentions use the saved selection.
 Set `SIMMIS_MODELS` to a comma-separated allowlist of exact Dvergr model IDs
 to offer additional routes. The host must have the providers configured.
 To verify a route, inspect provider calls and returned funds on
@@ -52,12 +52,10 @@ Memory names, file contents and results of room queries.
 Use `simmis_ask-model` with room, agent, route, text and a new command UUID, then `simmis_model-run` with
 `room` and `run`. To cancel send `simmis_stop-model` with the same room and
 Run UUID and a fresh command UUID. `simmis_workspace` returns enabled routes,
-the room budget in microdollars and up to twelve recent Runs under `models`. Each
+the owner’s available credit in microdollars and up to twelve recent Runs under `models`. Each
 published request and answer also points back to its Run.
 
-Each room has its own budget, set by `SIMMIS_ROOM_BUDGETS` when the server
-starts. The local launcher allows USD 10 per room. Without the setting a room
-has no money for live models. A Run can end before its
+The room's owner [pays for its agents](desktop.md#pay-for-agents). A Run can end before its
 wallet settles. Inspect its receipt before deciding to retry.
 
 ## Rehearse a request

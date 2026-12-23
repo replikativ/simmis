@@ -211,6 +211,8 @@
         {:keys [room] :as selection} (:accounting editors)
         desk (if room (some #(when (= room (:id %)) %) books) (first books))]
     {:books books :picker (:picker selection)
+     ;; Rooms whose owner could start one.
+     :without (filterv #(and (:manage-room? %) (not (:book %))) directory)
      :request (when desk
                 (merge {:room (:id desk) :view "statements"}
                        (select-keys selection [:from :through :as-of-tx :view :offset :account])))}))
@@ -277,8 +279,9 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply]) :personal (get-in q [:settings :personal]))
+      :settings (assoc (select-keys q [:password-reply :directory]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
+                           :credit (get-in q [:settings :organization :credit])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :proposals (select-keys q [:workspace-reviews :names])
@@ -286,8 +289,9 @@
                 {:request request :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})
       :accounting (let [{:keys [request] :as scope} (book-scope q)]
-                    (assoc scope :result (when (and request (= request (get-in q [:accounting :request])))
-                                           (get-in q [:accounting :data]))))
+                    (merge scope (select-keys q [:waiting :working? :issue :recovered])
+                           {:result (when (and request (= request (get-in q [:accounting :request])))
+                                      (get-in q [:accounting :data]))}))
       :history (let [{:keys [request] :as scope} (history-scope q)]
                  (merge scope (select-keys q [:directory :workspace-reviews :names])
                         {:result (when (and request (= request (get-in q [:activity :request])))

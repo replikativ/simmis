@@ -183,11 +183,11 @@
                           :title "Use the room budget to revise this proposal"} "Request changes"))
             (when can-run?
               (el/button {:type "submit" :value "stack" :disabled (boolean waiting)
-                          :title "Use the room budget for a separate change based on this revision"} "Build on this"))
+                          :title "Ask for a separate change based on this revision"} "Build on this"))
             (when-not can-run?
               (el/span {:class "team-note"}
                 (cond (#{:rejected :superseded} parent-state) "Parent revision unavailable"
-                      (not funded?) "Agent revisions need a funded room"
+                      (not funded?) "No credit left for agent revisions"
                       :else "Enable an agent model in room settings to request changes")))))))))
 
 (defn workspace-review [{:keys [workspace pane waiting editor] :as state} info dispatch!]

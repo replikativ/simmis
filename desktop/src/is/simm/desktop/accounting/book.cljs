@@ -1,6 +1,9 @@
 (ns is.simm.desktop.accounting.book
-  "Read-only room book. All amounts arrive as decimal strings from Kontor."
-  (:require [is.simm.desktop.ui.date-picker :as dates]
+  "The business books of rooms. All amounts arrive as decimal strings from
+   Kontor. Only a room's owner sees the forms that write."
+  (:require [clojure.string :as str]
+            [is.simm.desktop.ui.command-status :as command-status]
+            [is.simm.desktop.ui.date-picker :as dates]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- table [headers rows]
@@ -51,7 +54,7 @@
             (:trial-balance result)))
     (el/p {} "No balances at these dates.")))
 
-(defn- transactions [{:keys [rows path offset next]} account change!]
+(defn- transactions [{:keys [rows path offset next]} account change! reverse!]
   (el/div {}
     (when path (el/h3 {} path))
     (cond
@@ -59,20 +62,66 @@
       path (table ["Date" "Entry" "Currency" "Amount" "Running balance"]
                   (mapv (fn [{:keys [date narration commodity amount running]}]
                           [(dates/day date) narration commodity amount running]) rows))
-      :else (mapv (fn [{:keys [id date journal narration postings]}]
+      :else (mapv (fn [{:keys [id date journal narration postings by reversed? reverses?]}]
                     (el/section {:key id}
                       (el/h3 {} (str (dates/day date) " · " narration))
                       (table [journal "Currency" "Signed amount"]
                              (mapv (fn [{:keys [path commodity amount]}]
-                                     [(account path) commodity amount]) postings)))) rows))
+                                     [(account path) commodity amount]) postings))
+                      (el/div {:class "activity-links"}
+                        (el/span {:class "team-note"} (str (when by (str "Posted by " by)) (when reversed? " · Reversed")))
+                        (when (and reverse! (not reversed?) (not reverses?))
+                          (el/button {:class "thread-action" :aria-label (str "Reverse · " narration)
+                                      :on-click #(when (js/confirm (str "Reverse “" narration "”?\n\nThis posts an opposite entry dated today. Both stay in the journal."))
+                                                   (reverse! id))} "Reverse"))))) rows))
     (el/div {:class "activity-links"}
       (when (pos? offset)
         (el/button {:class "thread-action" :on-click #(change! {:offset (max 0 (- offset 25))})} "Newer"))
       (when next
         (el/button {:class "thread-action" :on-click #(change! {:offset next})} "Older")))))
 
-(defn view [{:keys [books result request picker]} dispatch!]
+(defn- form-values [^js event]
+  (.preventDefault event)
+  (let [data (js/FormData. (.-currentTarget event))]
+    #(str/trim (or (.get data %) ""))))
+
+(defn- start [{:keys [without waiting]} dispatch!]
+  (el/details {:class "book-form" :key (str "start-" (count without))}
+    (el/summary {} "Start a book")
+    (el/form {:class "file-toolbar"
+              :on-submit #(let [value (form-values %)]
+                            (dispatch! [:act {:op :create-book :room (value "room") :title (value "title") :currency (str/upper-case (value "currency"))}]))}
+      (el/element :select {:name "room" :aria-label "Room for the book"}
+        (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id} title)) without))
+      (el/input {:name "title" :placeholder "Company name" :aria-label "Title of the book" :required true :maxlength 80})
+      (el/input {:name "currency" :placeholder "USD" :aria-label "Currency" :required true :minlength 3 :maxlength 3 :size 5})
+      (el/button {:type "submit" :disabled (boolean waiting)} "Start book"))
+    (el/p {:class "team-note"} "Everyone in the room can read its book. Only the room's owner posts to it.")))
+
+(defn- post [{:keys [waiting result request]} dispatch!]
+  (let [{:keys [entries paths currency]} result]
+    ;; A posted entry changes the count and so clears the form.
+    (el/details {:class "book-form" :key (str "post-" (:room request) "-" entries) :open (boolean (and entries (zero? entries)))}
+      (el/summary {} "Post an entry")
+      (el/form {:class "file-toolbar"
+                :on-submit #(let [value (form-values %) amount (value "amount")]
+                              (dispatch! [:act {:op :post-entry :room (:room request) :date (value "date") :note (value "note")
+                                                :lines (str (value "debit") " " amount "\n" (value "credit") " -" amount)}]))}
+        (el/input {:name "date" :type "date" :aria-label "Entry date" :required true
+                   :ref (fn [^js node] (when node (set! (.-defaultValue node) (dates/day (js/Date.now)))))})
+        (el/input {:name "note" :placeholder "What happened" :aria-label "Entry note" :required true :maxlength 200})
+        (el/input {:name "debit" :list "book-accounts" :placeholder "To account" :aria-label "Debit account" :required true :maxlength 120})
+        (el/input {:name "credit" :list "book-accounts" :placeholder "From account" :aria-label "Credit account" :required true :maxlength 120})
+        (el/input {:name "amount" :inputmode "decimal" :pattern "[0-9]+([.][0-9]+)?" :placeholder (str "Amount in " currency)
+                   :aria-label "Entry amount" :required true :maxlength 16})
+        (el/button {:type "submit" :disabled (boolean waiting)} "Post"))
+      (el/element :datalist {:id "book-accounts"}
+        (mapv (fn [path] (el/element :option {:key path :value path} path)) paths))
+      (el/p {:class "team-note"} "The first account is debited, the second credited. A bill you paid goes from Assets:Bank to an expense account. New account names are created when first used. Entries with more lines can be posted by an assistant over MCP."))))
+
+(defn view [{:keys [books without result request picker waiting] :as state} dispatch!]
   (let [{:keys [room view from through as-of-tx]} request
+        writable? (:manage-room? (some #(when (= room (:id %)) %) books))
         select! #(dispatch! [:editor :accounting %])
         change! #(select! (merge (dissoc request :offset) %))
         switch! #(select! (assoc (dissoc request :account :offset) :view %))
@@ -96,8 +145,11 @@
               (when-not room (el/element :option {:value "" :disabled true :selected true} "Select a book"))
               (mapv (fn [{:keys [id title book]}]
                       (el/element :option {:key id :value id :selected (= room id)} (str title " · " book))) books))))
+        (command-status/view state dispatch!)
+        (when (seq without) (start state dispatch!))
+        (when (and writable? result (not (:error result))) (post state dispatch!))
         (if-not request
-          (el/p {} "No accessible book selected.")
+          (el/p {} "No book here yet. The owner of a room can start one.")
           (el/div {}
             (el/div {:class "activity-tabs"}
               (mapv (fn [[id title]]
@@ -125,4 +177,6 @@
                       "statements" (statements result account)
                       "trial" (trial result account)
                       "accounts" (el/div {} (mapv #(el/div {:key %} (account %)) (:accounts result)))
-                      (transactions result account change!)))))))))
+                      (transactions result account change!
+                                    (when (and writable? (not waiting))
+                                      #(dispatch! [:act {:op :reverse-entry :room room :entry %}])))))))))))

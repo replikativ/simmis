@@ -11,7 +11,7 @@
 (defn object [properties required]
   {:type "object" :properties properties :required required :additionalProperties false})
 
-(def people-ops #{:add-person :invite :set-role :set-status})
+(def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance})
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
@@ -52,6 +52,12 @@
               {:command id-field :person id-field :role {:type "string" :enum ["user" "admin"]}} [:command :person :role]]
    :set-status ["Suspend a person, ending their sessions and work, or restore them. Nothing they own is deleted." :manage-people
                 {:command id-field :person id-field :status {:type "string" :enum ["suspended" "active"]}} [:command :person :status]]
+   :change-credit ["Add to the credit the organization's allowances are paid from, or take away unused credit with a negative amount. In microdollars at provider list price." :manage-people
+                   {:command id-field :microdollars {:type "integer" :minimum -1000000000000 :maximum 1000000000000}}
+                   [:command :microdollars]]
+   :set-allowance ["Set what a person may spend per month from the organization's credit, in microdollars. Without a person, set it for everyone who has no allowance of their own. Without an amount, a person gets that one again." :manage-people
+                   {:command id-field :person id-field :microdollars {:type "integer" :minimum 0 :maximum 1000000000000}}
+                   [:command]]
    :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
    :git-sync ["Preview a pull or push. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin
@@ -196,7 +202,16 @@
                   [:room :memory :generation :path :command :basis :text]]
    :propose ["Propose a complete replacement for the current checklist." :contribute
              {:command id-field :text text-field :basis {:type "integer" :minimum 0}} [:command :text :basis]]
-   :book-report ["Read a granted business book. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
+   :create-book ["Start the business book of a room you own. Everyone in the room can read it. Currency is an ISO code such as USD." :admin
+                 {:command id-field :title (assoc text-field :maxLength 80) :currency {:type "string" :minLength 3 :maxLength 3}}
+                 [:command :title :currency]]
+   :post-entry ["Post an entry to the business book. Put one account and amount per line, such as Expenses:Software 89.50 and Assets:Bank -89.50. Positive amounts are debits and all lines sum to zero. Accounts start with Assets, Liabilities, Equity, Income or Expenses and are created when first used. The date is a UTC day. Entries cannot be changed later, only reversed." :admin
+                {:command id-field :date (assoc text-field :maxLength 10) :note (assoc text-field :maxLength 200)
+                 :lines text-field :currency {:type "string" :minLength 3 :maxLength 3}}
+                [:command :date :note :lines]]
+   :reverse-entry ["Undo a posted entry with a second, opposite one. Entry is the id from the journal. The date defaults to today." :admin
+                   {:command id-field :entry {:type "integer" :minimum 1} :date (assoc text-field :maxLength 10)} [:command :entry]]
+   :book-report ["Read a room's business book. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  {:view {:type "string" :enum ["statements" "trial" "journal" "accounts" "ledger"]}
                   :from text-field :through text-field :account text-field
                   :as-of-tx {:type "integer" :minimum 0 :maximum 253402300799999}
@@ -205,7 +220,7 @@
              {:command id-field :proposal id-field :decision {:type "string" :enum ["approved" "rejected"]}}
              [:command :proposal :decision]]})
 
-(def room-ops (into file-ops #{:book-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:book-report :create-book :post-entry :reverse-entry :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

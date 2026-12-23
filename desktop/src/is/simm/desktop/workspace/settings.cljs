@@ -86,14 +86,52 @@
         (el/button {:on-click #(.writeText (.-clipboard js/navigator) link)} "Copy")
         (el/button {:on-click #(dispatch! [:discard-invitation])} "Done")))))
 
-(defn- account [me waiting dispatch! {:keys [id name handle email role status joined?]}]
+(defn- dollars [microdollars]
+  (str "$" (.toFixed (/ microdollars 1000000) 2)))
+
+(defn- amount
+  "A form for one amount in dollars. `submit!` gets it in microdollars."
+  [{:keys [label button value minimum waiting now]} submit!]
+  (el/form {:class "file-toolbar" :key (str label value now)
+            :on-submit (fn [e]
+                         (.preventDefault e)
+                         (let [n (js/parseFloat (.get (js/FormData. (.-currentTarget e)) "amount"))]
+                           (when-not (js/isNaN n) (submit! (js/Math.round (* 1000000 n))))))}
+    (el/input {:name "amount" :type "number" :step "0.01" :min minimum :max 1000000 :required true :aria-label (str label " in US dollars")
+               :ref (fn [^js node] (when (and node value) (set! (.-defaultValue node) (/ value 1000000))))})
+    (el/button {:type "submit" :disabled (boolean waiting)} button)))
+
+(defn- company-credit [{:keys [company allowance]} waiting dispatch!]
+  (el/div {}
+    (el/h3 {} "Credit for agents")
+    (el/p {} (el/strong {} (str (dollars company) " left")) " for everyone together. Model calls are charged at the provider's list price.")
+    (amount {:label "Credit to add" :button "Add credit" :now company :waiting waiting}
+            (fn [n]
+              (when (and (not= 0 n)
+                         (or (pos? n) (js/confirm (str "Take away " (dollars (- n)) " of unused credit?"))))
+                (dispatch! [:act {:op :change-credit :microdollars n}]))))
+    (el/p {} (str "Each person may spend " (dollars allowance) " of it per month, unless you set another amount for them. What they do not use is not carried over."))
+    (amount {:label "Allowance per month" :button "Set for everyone" :value allowance :minimum 0 :waiting waiting}
+            #(dispatch! [:act {:op :set-allowance :microdollars %}]))))
+
+(defn- allowance [{:keys [id name credit]} waiting dispatch!]
+  (let [{:keys [allowance used own-limit?]} credit]
+    (el/details {:key (str "allowance-" id)}
+      (el/summary {} (str (dollars used) " of " (dollars allowance) " used this month"))
+      (amount {:label (str "Allowance of " name) :button "Set allowance" :value allowance :minimum 0 :waiting waiting}
+              #(dispatch! [:act {:op :set-allowance :person id :microdollars %}]))
+      (when own-limit?
+        (act dispatch! waiting "Same as everyone" name nil {:op :set-allowance :person id})))))
+
+(defn- account [me waiting dispatch! {:keys [id name handle email role status joined?] :as person}]
   (let [admin? (= :admin role) active? (= :active status)
         button (partial act dispatch! waiting)]
     (el/div {:key id :class "settings-row"}
       (el/div {}
         (el/strong {} (str name (when (= id me) " (you)")))
         (el/p {} (str/join " · " (remove nil? [(str "@" handle) email (when admin? "Admin")
-                                               (cond (not active?) "Suspended" (not joined?) "Not joined yet")]))))
+                                               (cond (not active?) "Suspended" (not joined?) "Not joined yet")])))
+        (allowance person waiting dispatch!))
       (when-not (= id me)
         (el/div {}
           (when (and active? (not joined?))
@@ -108,7 +146,7 @@
                     {:op :set-status :person id :status "suspended"})
             (button "Restore" name nil {:op :set-status :person id :status "active"})))))))
 
-(defn- organization [{:keys [people me invitation waiting]} dispatch!]
+(defn- organization [{:keys [people me invitation waiting credit]} dispatch!]
   (el/div {:class "access-list"}
     (when invitation (invitation-link people invitation dispatch!))
     (mapv (partial account me waiting dispatch!) people)
@@ -124,7 +162,26 @@
       (el/element :select {:name "role" :aria-label "Role"}
         (el/element :option {:key "user" :value "user"} "User") (el/element :option {:key "admin" :value "admin"} "Admin"))
       (el/button {:type "submit" :disabled (boolean waiting)} "Create account"))
-    (el/p {} "Everyone gets a private room with an assistant that nobody else can open, admins included.")))
+    (el/p {} "Everyone gets a private room with an assistant that nobody else can open, admins included.")
+    (company-credit credit waiting dispatch!)))
+
+(defn- my-credit [{:keys [allowance used own available held rooms]} directory]
+  (el/div {}
+    (el/h3 {} "Credit for agents")
+    (el/p {} (el/strong {} (str (dollars available) " left")) " for agents in the rooms you own.")
+    (el/div {}
+      (el/p {} (str (dollars used) " of " (dollars allowance) " allowance used this month"))
+      (el/p {:hidden (zero? own)} (str (dollars own) " of your own, used after the allowance. It does not expire."))
+      (el/p {:hidden (zero? held)} (str (dollars held) " held while agents work. What they do not use comes back.")))
+    (when (seq rooms)
+      (el/details {}
+        (el/summary {} "Spent this month by room")
+        (mapv (fn [{:keys [room spent]}]
+                (el/div {:key room :class "settings-row"}
+                  (el/span {} (or (:title (navigation/room-info directory room)) "A room you no longer have"))
+                  (el/span {} (dollars spent))))
+              rooms)))
+    (el/p {} "Admins see how much of your allowance you used, not in which rooms.")))
 
 (defn- password [reply dispatch!]
   (el/form {:class "settings-password" :key (str "password-" (:changed reply))
@@ -186,7 +243,7 @@
                           "Manage attachment"))))) rooms)
           (el/p {} "No attached rooms visible."))))))
 
-(defn view [{:keys [personal system theme password-reply] :as state} dispatch! perspective]
+(defn view [{:keys [personal system theme password-reply directory] :as state} dispatch! perspective]
   (case perspective
     :settings
     (panel "Personal settings" nil
@@ -197,6 +254,7 @@
           (mapv (fn [[k label]]
                   (el/element :option {:key k :value (name k) :selected (= k theme)} label))
                 [[:system "Use device theme"] [:light "Light"] [:dark "Dark"]])))
+      (when-let [credit (:credit personal)] (my-credit credit directory))
       (password password-reply dispatch!))
     :organization
     (panel "People" (command-status/view state dispatch!)

@@ -7,6 +7,7 @@
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.credit :as credit]
             [is.simm.desktop.books :as books]
             [is.simm.desktop.automation :as automation]
             [is.simm.desktop.maintenance :as maintenance]
@@ -299,11 +300,12 @@
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
-    (cond-> {:personal (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+    (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+                              :credit (update (credit/statement db id) :rooms (fn [rows] (mapv #(update % :room str) rows))))
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/can? db id :manage-people :organization)
-      (assoc :organization {:people people} :system {:template template}))))
+      (assoc :organization {:people people :credit (credit/overview db)} :system {:template template}))))
 
 (defn- describe [host actor]
   (let [view (directory-view host actor)
@@ -602,7 +604,10 @@
               (:receipt :recover)
               (let [prior (get-in @state [:receipts (:command cmd)])
                     post (when-not prior (conversation/message (:control host) (:command cmd)))
-                    mine? (if prior (= actor (:actor prior)) (= (keyword actor) (:from post)))]
+                    mine? (cond prior (= actor (:actor prior))
+                                post (= (keyword actor) (:from post))
+                                ;; Only the owner posts to the book.
+                                :else (and (can? host actor :admin) (books/recorded? host (:command cmd))))]
                 (when (and mine? post (= op :recover))
                   (conversation/post! host actor
                                       (cond-> {:command (:command cmd) :text (:content post)}
@@ -619,6 +624,10 @@
                               (conversation/comment! host actor (:command cmd) row (:text cmd))))
                           (conversation/post! host actor cmd)))
               :book-report (books/read-report host actor cmd)
+              (:create-book :post-entry :reverse-entry)
+              (let [reply (books/command! host actor cmd)]
+                ((:notify! host))
+                reply)
               (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :propose :wiki-note :propose-file :resolve)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
@@ -1231,7 +1240,7 @@
 (defn with-workspace
   "Serve one open room. `room` names it, `organization` decides who may enter,
    and `notify!` wakes the people watching it."
-  [control {:keys [organization notify! drive-wiki!] :as config} serve]
+  [control {:keys [organization notify! drive-wiki! books] :as config} serve]
   (let [{room-id :id memory :memory home? :home?} (:room config)
         conn (get-in control [:store :conn])
         workflow (hasch/uuid [::workspace])]
@@ -1243,7 +1252,7 @@
           state (atom initial)
           delivery (delivery/owner state)
           desk (access/describe
-                {:drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                {:books books :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
                  :projection agents/projection :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]

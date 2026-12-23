@@ -163,6 +163,9 @@
      :posted-at (ms (:kontor.transaction/posted-at tx))
      :narration (:kontor.transaction/narration tx)
      :state (:kontor.transaction/state tx)
+     :by (:kontor.actor/uid (:kontor.transaction/posted-by tx))
+     :reverses? (some? (:kontor.transaction/reverses tx))
+     :reversed? (some? (seq (:kontor.transaction/_reverses tx)))
      :journal (:kontor.journal/code (:kontor.transaction/journal tx))
      :postings (->> (:kontor.posting/_transaction tx)
                     (map (fn [p]
@@ -175,6 +178,18 @@
   (let [items (vec (take 26 (drop offset rows)))]
     (cond-> {:rows (vec (take 25 items)) :offset offset}
       (> (count items) 25) (assoc :next (+ offset 25)))))
+
+(defn- running-balances
+  "An account's entries with the balance after each, per commodity. Entries of
+   one day follow the order they were posted in, which Kontor leaves open."
+  [conn account dimensions]
+  (->> (ledger/postings-against conn account dimensions)
+       (sort-by (juxt (comp ms :valid-from) :transaction :posting))
+       (reductions (fn [[totals _] {:keys [commodity amount] :as entry}]
+                     (let [total (+ (get totals commodity 0M) (:amount amount))]
+                       [(assoc totals commodity total) (assoc entry :running total)]))
+                   [{} nil])
+       (keep second) vec))
 
 (defn report
   "One immutable, dedicated business book. Effective dates select a period.
@@ -203,13 +218,13 @@
          (when-not eid (throw (ex-info "No such account" {:reason :invalid})))
          ;; Compute running balances before filtering so the opening amount
          ;; includes earlier transactions. Only resolve and send the page.
-         (let [entries (ledger/running-balance conn eid dimensions)
+         (let [entries (running-balances conn eid dimensions)
                selected (page (filter #(in-period? (ms (:valid-from %))) (rseq entries)) offset)]
            (assoc selected :path account
                   :rows (mapv (fn [{:keys [transaction valid-from amount running narration commodity]}]
                                 {:transaction transaction :date (ms valid-from) :narration narration
                                  :commodity (:kontor.commodity/symbol (d/entity db commodity))
-                                 :amount (:amount amount) :running (:amount running)})
+                                 :amount (:amount amount) :running running})
                               (:rows selected)))))
        "accounts"
        {:accounts (vec (sort (d/q '[:find [?path ...] :where [_ :kontor.account/path ?path]] db)))}

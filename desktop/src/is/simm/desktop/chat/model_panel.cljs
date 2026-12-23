@@ -20,7 +20,7 @@
   (str handle " · " model " · " (name status)
        (when (and (= :interrupted status) (= :completed execution-status))
          " · execution completed, answer unavailable")
-       (when (pos? (:refused accounting 0)) " · insufficient funds before dispatch")
+       (when (pos? (:refused accounting 0)) " · stopped, no credit left")
        (when (pos? (:forfeited accounting 0)) " · reservation forfeited")
        (when (some? charged) (str " · " (usd charged) " charged"))
        (when silent? " · chose silence")

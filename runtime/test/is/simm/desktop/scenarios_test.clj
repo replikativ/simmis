@@ -3,6 +3,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.credit :as credit]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.model-turn :as turn]
@@ -284,6 +285,42 @@
                                (if (and next (< (count seen) 1000)) (recur {:page next} seen) seen)))]
              (is (<= 60 (count revisions)))
              (is (apply distinct? revisions)))))))))
+
+(deftest running-out-of-money
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim")
+               room (c/room! host sam "Acquisition")
+               _ (do! host sam :add-member {:room room :person kim})
+               agent (c/id)
+               _ (do! host sam :add-agent {:command agent :room room :basis 0 :name "Mira" :handle "mira" :persona "researcher" :policy "manual"})
+               ask {:room room :agent agent :route "rehearsal" :text "Compare two cohorts"}
+               money #(get-in (ops/invoke! host % :rooms {}) [:settings :personal :credit])
+               allow! #(do! host admin :set-allowance {:person sam :microdollars %})]
+           (allow! 0)
+           (testing "agents stop, everything else goes on"
+             (is (= :no-credit (refused host sam :ask-model ask)))
+             (do! host sam :post {:room room :text "We carry on by hand"})
+             (is (= ["We carry on by hand"] (texts host kim room))))
+           (testing "nobody helps themselves"
+             (is (= :denied (refused host sam :set-allowance {:person sam :microdollars 1000000})))
+             (is (= :denied (refused host sam :change-credit {:microdollars 1000000}))))
+           (testing "with a new allowance they start again, at the owner's cost"
+             (allow! 1000000)
+             (is (= :denied (refused host kim :ask-model ask)))
+             (do! host sam :ask-model ask)
+             (finish! host room)
+             (is (= [1000000 0] ((juxt :available :held) (money sam)))))
+           (testing "the bill says how much, not where"
+             (credit/hold! (:organization host) {:id (parse-uuid agent) :person (parse-uuid sam) :room (parse-uuid room) :most 250000})
+             (credit/settle! (:organization host) (parse-uuid agent) 250000)
+             (is (= [{:room room :spent 250000}] (:rooms (money sam))))
+             (let [{:keys [people credit]} (get-in (ops/invoke! host admin :rooms {}) [:settings :organization])]
+               (is (= {:allowance 1000000 :used 250000 :own-limit? true} (:credit (some #(when (= sam (:id %)) %) people))))
+               (is (not (re-find (re-pattern room) (pr-str people credit)))))
+             (is (nil? (get-in (ops/invoke! host kim :rooms {}) [:settings :organization]))))))))))
 
 (deftest opening-a-room-keeps-nobody-waiting
   (c/with-company

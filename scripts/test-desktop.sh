@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_GIT_REMOTES SIMMIS_DIRECTORY_REPLICAS SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_ROOM_GRANTS SIMMIS_AGENT_MODELS
-unset SIMMIS_ROOM_BUDGETS SIMMIS_URL SIMMIS_ADMIN_EMAIL SIMMIS_ADMIN_NAME
+unset SIMMIS_GIT_REMOTES SIMMIS_DIRECTORY_REPLICAS SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
+unset SIMMIS_START_CREDIT SIMMIS_START_ALLOWANCE SIMMIS_URL SIMMIS_ADMIN_EMAIL SIMMIS_ADMIN_NAME
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
 # A stale forwarded X display can stall animation frames even in headless Chromium.
@@ -56,7 +56,7 @@ if [[ ${1:-} != --built ]]; then
   ./scripts/build.sh release
 fi
 # The focused composer and scenario passes reuse the full run's build and unit checks.
-if [[ ${2:-} != --composer && ${2:-} != --scenarios ]]; then
+if [[ ${2:-} != --composer && ${2:-} != --scenarios && ${2:-} != --credit ]]; then
   (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
 fi
@@ -65,7 +65,7 @@ if [[ ${2:-} == --wiki ]]; then
   # The Memory of the Team room in desktop/test/company.cjs. Its id follows from the room's.
   echo '{"3454dc9e-ab69-5e28-b78c-8d212d4d3d83" {:url "https://example.invalid/notes.git" :branch "notes"}}' >"$SIMMIS_GIT_REMOTES"
 fi
-if [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then
+if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit ]]; then
   start
   node desktop/test/browser.cjs "$2"
   stop

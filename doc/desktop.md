@@ -50,7 +50,7 @@ already in them, with `simmis_transfer` over [MCP](mcp.md). Private assistants r
 
 Drag tabs between panes or Shift-click a destination to open it alongside.
 Pin a tab to keep it available. Open room context to inspect participants,
-activity, budgets and attached Memories. Use the sliders icon for settings.
+activity, credit and attached Memories. Use the sliders icon for settings.
 
 ## Access and sharing
 
@@ -193,11 +193,39 @@ Use the message list to jump back to the conversation. Published journal
 summaries come from the room’s own Memory when available.
 This view doesn't synchronize events with an external calendar.
 
-## Read a business book
+## Pay for agents
 
-**Accounting** shows a book the host has bound to a room, and is empty until
-one is. Book access is separate from room membership. The desktop has no
-posting operation. Agents read the same reports through `simmis_book-report`.
+Model calls cost credit, at the provider's list price. Subscription models
+are charged the same way. Two kinds of credit pay, in this order:
+
+1. **Allowance.** What a person may spend per month from the organization's
+   credit. It starts again each month (UTC) and nothing is carried over.
+2. **Own credit.** It never expires and nobody can take it back. There is no
+   way to buy it from the desktop yet.
+
+The owner of a room pays for its agents. While an agent works, up to USD 5 is
+held and topped up between model calls. What it did not use comes back when
+the Run ends. After a crash the next start returns it. Without credit no new
+Run starts, and a working agent stops before its next model call. Chat, files
+and search keep working.
+
+Admins add credit and set allowances under **People**, for everyone or for
+one person. They see how much of an allowance somebody used, not in which
+rooms. **Personal settings** shows each person their own spending by room.
+
+## Keep a business book
+
+The owner of a room can start one double-entry book there under
+**Accounting**. Everyone in the room can read it, and nobody else. Use a
+private room for private accounts. Only the owner posts.
+
+Post simple entries in the desktop. `simmis_post-entry` also takes entries
+with more lines, such as an invoice with sales tax. Posted entries never
+change. **Reverse** in the journal posts the opposite entry and keeps both.
+Statements, trial balance, journal and ledgers can be read for a period or as
+they were known on an earlier day, also through `simmis_book-report`.
+
+This book is separate from the credit that pays for agents.
 
 ## Settings for the server
 
@@ -207,8 +235,7 @@ posting operation. Agents read the same reports through `simmis_book-report`.
 | `SIMMIS_DESKTOP_PORT` | Loopback port, `47295` by default. |
 | `SIMMIS_URL` | Public `https` address when a proxy on this computer forwards to that port. Any other host name is refused. The proxy must keep the `Host` header and append to `X-Forwarded-For`, which limits guessing per address. |
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
-| `SIMMIS_ROOM_BUDGETS` | What a new room may spend, in microdollars, such as `{:home 1000000 :project 5000000}`. The launcher allows USD 10 each. |
-| `SIMMIS_ROOM_GRANTS` | Further funds by room id. |
+| `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 
 ### Back up and restore an instance
