@@ -79,7 +79,12 @@
                            (reduce #(update %1 %2 (fn [v] (conj (recent v now) now))) m (keys limits))))))]
     (free? before)))
 
-(defn- succeeded! [limiter address account] (swap! limiter dissoc [address account]))
+(defn- succeeded!
+  "Forget the failures of this account here. An office that shares an address
+   may sign in as often as it likes, so this attempt does not count either."
+  [limiter address account]
+  (swap! limiter (fn [m] (cond-> (dissoc m [address account])
+                           (seq (get m [address])) (update [address] pop)))))
 
 (defmacro ^:private or-busy [& body]
   `(try ~@body

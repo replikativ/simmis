@@ -132,14 +132,15 @@
     (is (not= (address "simmis.example" "2001:db8:1:2::1") (address "simmis.example" "2001:db8:1:3::1")))))
 
 (deftest guessing-is-limited
-  (let [limiter (accounts/limiter) config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+  (let [limiter (accounts/limiter)
+        [config elsewhere] (repeatedly 2 (fn [] {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}))]
     (d/create-database config)
-    (let [conn (d/connect config)
+    (d/create-database elsewhere)
+    (let [conn (d/connect config) crowd (d/connect elsewhere)
           try! #(accounts/sign-in conn limiter %1 {:email %2 :password "anything at all"})
           errors #(frequencies (map :error (pmap (fn [_] (try! %1 %2)) (range %3))))]
       (try
-        (d/transact conn system/schema)
-        (organization/install! conn)
+        (doseq [c [conn crowd]] (d/transact c system/schema) (organization/install! c))
         (is (string? (accounts/ensure-admin! conn {:email "sam@example.invalid" :name "Sam"})) "no password gives an invitation")
         (is (= {:error :login} (try! "here" "sam@example.invalid")) "nobody signs in before joining")
         (testing "attempts made at once count as much as one after another"
@@ -148,7 +149,12 @@
         (is (= {:error :login} (try! "there" "sam@example.invalid")) "nor is the same person elsewhere")
         (testing "trying many accounts from one address is limited too"
           (is (= {:login 39 :limit 3} (frequencies (map #(:error (try! "here" (str % "@example.invalid"))) (range 42))))))
-        (finally (d/release conn) (d/delete-database config))))))
+        (testing "but not signing in often"
+          (organization/bootstrap! crowd {:id (random-uuid) :home (random-uuid) :memory (random-uuid) :name "Kim"
+                                          :email "kim@example.invalid" :password-hash "stored"})
+          (with-redefs [accounts/matches? (constantly true)]
+            (is (every? :id (repeatedly 60 #(accounts/sign-in crowd limiter "office" {:email "kim@example.invalid" :password "x"}))))))
+        (finally (run! d/release [conn crowd]) (run! d/delete-database [config elsewhere]))))))
 
 (defn -main []
   (let [result (t/run-tests 'is.simm.desktop.server-test)]

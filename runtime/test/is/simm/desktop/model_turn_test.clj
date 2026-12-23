@@ -1359,10 +1359,11 @@
             (let [change {:command (uuid) :destination c/room :memory c/other-memory
                           :mode "attach" :permission "read"}
                   {:keys [workspaces position]} (turn/view host)]
-              (is (= :busy (:error (call :link-memory change))))
+              ;; Rights shrink at once. They grow once the fork is refreshed.
+              (is (:receipt (call :link-memory change)))
+              (is (= :busy (:error (call :link-memory (assoc change :command (uuid) :permission "propose")))))
               (is (:receipt (call :refresh-workspace {:agent agent :basis position
-                                                       :workspace (workspaces agent) :command (uuid)})))
-              (is (:receipt (call :link-memory change))))
+                                                       :workspace (workspaces agent) :command (uuid)}))))
             (is (= [c/memory] (mapv :memory (:changes (receipt)))))
             (is (= [(changes c/memory)] (:reviews (receipt))
                    (get-in (call :workspace {}) [:models :runs 0 :reviews])))
