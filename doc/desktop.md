@@ -7,12 +7,15 @@ Use synthetic data throughout.
 ## People and rooms
 
 One running Simmis serves one organization. Its admins manage people. They
-cannot open rooms they are not in, and no setting changes that.
+cannot read rooms they are not in or add themselves to one, and no setting
+changes that. A room's settings list everyone who can read it. The exception is
+whoever runs the server: they can read its disk.
 
 - **Add someone** under **People**. You get an invitation link that works once,
   within seven days. It is shown only then, so send it to the person yourself.
   They choose their own password. **New invitation link** replaces one that
-  was lost, until they have joined.
+  was lost, until they have joined. Whoever holds the link signs in as that
+  person, so they can be added to rooms only after they joined.
 - **Suspend** signs a person out at once and stops their running work. What they
   own stays. **Restore** lets them sign in again.
 - **Password** in your personal settings changes your own password and signs out
@@ -20,10 +23,14 @@ cannot open rooms they are not in, and no setting changes that.
   There is no recovery for a forgotten password yet.
 
 Everyone has **My assistants**, a room with an agent that nobody else can open.
-It cannot be shared or handed over. Everyone can add rooms and Memories. The
+Neither it nor its Memory can be shared or handed over. Everyone can add rooms
+and Memories, up to 50 rooms each. The
 person who creates a room owns it, decides who is in it, which agents take part
 and what is adopted into its Memory. In **Room settings** the owner adds and
-removes people or makes a member the owner. Members can leave. Someone who is
+removes people or makes a member the owner. The agents of a room work for its
+owner, so they are handed over with it. A running agent is stopped, and the new
+owner turns on scheduled wiki work again. Proposals nobody decided on lapse. Ask
+the agent to submit its work again. Members can leave. Someone who is
 removed loses everything they reached through the room.
 
 If an owner has been suspended, an admin can hand their rooms to someone who is
@@ -198,7 +205,7 @@ posting operation. Agents read the same reports through `simmis_book-report`.
 |---|---|
 | `SIMMIS_ADMIN_EMAIL`, `SIMMIS_ADMIN_NAME` | The first admin, read when a profile is created. |
 | `SIMMIS_DESKTOP_PORT` | Loopback port, `47295` by default. |
-| `SIMMIS_URL` | Public `https` address when a proxy on this computer forwards to that port. Any other host name is refused. |
+| `SIMMIS_URL` | Public `https` address when a proxy on this computer forwards to that port. Any other host name is refused. The proxy must keep the `Host` header and append to `X-Forwarded-For`, which limits guessing per address. |
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `SIMMIS_ROOM_BUDGETS` | What a new room may spend, in microdollars, such as `{:home 1000000 :project 5000000}`. The launcher allows USD 10 each. |
 | `SIMMIS_ROOM_GRANTS` | Further funds by room id. |
@@ -218,7 +225,7 @@ SIMMIS_DEV_AUTOLOGIN=1 ./scripts/desktop.sh --built
 This gives **any client that can reach the loopback port** the admin's access
 without a password, including the ability to request an MCP session. Do not
 forward the port or enable this on a shared machine. The server refuses to start
-this way unless the admin's email ends in `.invalid`. Restart without the
+this way together with `SIMMIS_URL`, or unless the admin's email ends in `.invalid`. Restart without the
 setting to require passwords again.
 
 ## Develop with a warm REPL and Shadow

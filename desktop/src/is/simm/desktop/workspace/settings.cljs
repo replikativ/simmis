@@ -31,8 +31,9 @@
   (el/div {:class "access-list"}
     (el/h3 {} "People")
     (if personal?
-      (el/p {} "Only you can open this room. It cannot be shared.")
+      (el/p {} "Only you can read this room. Admins cannot, and neither it nor its Memory can be shared.")
       (el/div {}
+        (el/p {} "Only the people listed here can read this room. Admins cannot, unless its owner adds them.")
         (mapv
           (fn [{:keys [actor name handle role]}]
             (let [owner? (= :owner role)
@@ -64,7 +65,7 @@
                 (el/element :select {:name "person" :aria-label "Person to add"}
                   (mapv (fn [{:keys [id name handle]}] (el/element :option {:key id :value id} (str name " · @" handle))) others))
                 (el/button {:type "submit" :disabled (boolean waiting)} "Add to room"))
-              (el/p {} "Everyone in the organization is here."))))))))
+              (el/p {} "Everyone who has joined the organization is here."))))))))
 
 (defn room [{:keys [waiting] :as state} {:keys [title manage-room? personal?] :as info} dispatch!]
   (el/div {:key "room"}
@@ -141,6 +142,7 @@
       (el/p {:role "status"} (cond (:changed reply) "Password changed. Your other sessions are signed out."
                                    (= :login (:error reply)) "The current password is not right."
                                    (= :password (:error reply)) "Use at least 10 characters."
+                                   (= :limit (:error reply)) "Too many attempts. Try again in 15 minutes."
                                    :else "The password was not changed. Try again.")))))
 
 (defn- panel [title status & body]

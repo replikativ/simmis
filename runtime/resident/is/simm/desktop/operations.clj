@@ -101,12 +101,13 @@
           {:receipt prior})
       (do
         (case op
-          (:add-agent :set-monitor) nil
+          :set-monitor nil
+          :add-agent (require! (not (organization/handle? @(:organization host) (str/lower-case (:handle cmd)))) :conflict)
           :refresh-workspace
           (let [a (get-in s [:roster (:agent cmd)])
                 w (some #(when (and (:workspace/default? %) (= (:workspace cmd) (str (:workspace/id %)))) %)
                         (ws/workspaces (:control host) (:actor a)))]
-            (require! (and (:active a) (= actor (:owner a)) (:models host)) :denied)
+            (require! (and (:active a) (:models host)) :denied)
             (require! (and w (= basis (:position s))) :stale)
             (require! (not (or @(get-in host [:models :active]) (:endpoint @(:notebook host)))) :busy)
             (journal/acknowledge-duplicate! host)
@@ -299,7 +300,7 @@
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
     (cond-> {:personal (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
-             :people (into [] (comp (filter #(organization/active? db (access/id (:id %))))
+             :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/can? db id :manage-people :organization)
       (assoc :organization {:people people} :system {:template template}))))
@@ -651,12 +652,14 @@
 
 (defn- agent-scope
   "The directory and scope of agent in room for a Run actor starts: the
-   rights its owner and actor both hold, limited to read and propose.
-   Call under the host lock."
+   rights the room's owner and the actor both hold, limited to read and
+   propose. An agent works for whoever owns the room now, so handing over a
+   room hands over its agents. Call under the host lock."
   [host actor room agent]
   (let [desk (room-host host room)
         {:keys [roster agent-version]} (some-> desk :state deref)
-        {:keys [owner] :as assignment} (get roster agent)
+        owner (:owner desk)
+        assignment (some-> (get roster agent) (assoc :owner owner))
         views (into {} (map (fn [a] [a (directory-view host a)])) (distinct [owner actor]))]
     (require! (and assignment (can? desk actor :admin)) :denied)
     {:catalog (:catalog (views owner))
@@ -824,7 +827,7 @@
                           {:keys [roster agent-version]} @(:state desk)
                           assignment (roster agent)]
                       (require! (and (= agent principal) (:active assignment)
-                                     (= actor (:owner assignment)) (can? desk actor :admin)) :denied)
+                                     (can? desk actor :admin)) :denied)
                       (let [basis (memory/admit catalog scope room target :decide)]
                         (require! (= (:generation input) (:generation basis)) :stale)
                         {:catalog catalog
@@ -850,8 +853,7 @@
         {:keys [agent] :as turn} (get-in state [:turns run])
         memory (:id access)
         target [memory :main]
-        _ (require! (and id (if author (can? desk actor :admin)
-                                      (and (= actor (:actor turn)) (= :completed (:status turn))))) :denied)
+        _ (require! (and id (can? desk actor :admin) (or author (= :completed (:status turn)))) :denied)
         {:keys [scope catalog]} (if author (directory-view host author) (agent-scope host actor room agent))
         grant (memory/admit catalog scope room target :propose)
         _ (require! (and (= (:generation access) (:generation grant))
@@ -1070,62 +1072,73 @@
   (when-let [room (some #(when (= id (:id %)) %) (organization/rooms @organization))]
     (open! (-> room (update :id str) (update :memory str) (update :owner str)))))
 
+(defn- narrows?
+  "Whether a change to an attachment only takes rights away. That never waits
+   for an agent: each of its operations checks the attachment again."
+  [{:keys [organization]} {:keys [mode destination memory permission]}]
+  (or (= "detach" mode)
+      (let [order {:read 0 :propose 1 :write 2}
+            now (organization/attached-level @organization (access/id destination) (access/id memory))]
+        (boolean (and now (<= (order (directory/levels (or permission "read"))) (order now)))))))
+
 (defn- organize!
   "Change people, rooms or Memories. The organization authorizes and records
-   the command. Then open what it created."
-  [{:keys [organization notify!] :as host} actor op args]
+   the command. Opening a room takes a while, so do that after leaving the
+   fence. Nobody sees the room before it is open."
+  [{:keys [organization fence notify!] :as host} actor op args]
   (try
-    (let [[_ action props required] (get (catalog) op)]
-      (require! (can? host actor action) :denied)
-      (require! (contract/valid? (contract/object props required) args) :invalid)
-      (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
-      (let [cmd (assoc args :op op)
-            known? (organization/receipt? @organization (access/id (:command args)))
-            token (when (and (#{:add-person :invite} op) (not known?)) (secret))]
-        ;; A fork keeps its interpreter and mounts. Finish or refresh it before
-        ;; changing which Memories the room reaches.
-        (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?))
-          (when-let [desk ((:lookup host) (:destination args))]
-            (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
-        (let [id (organization/change! organization (access/id actor)
-                   (cond-> (directory/request cmd)
-                     token (assoc :invite (invitation token))))]
-          (try
-            (case op
-              :create-room (open-room! host id)
-              :add-person (open-room! host (organization/home @organization id))
-              nil)
-            (finally (notify!)))
-          (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}
-            token (assoc :invitation token)))))
+    (let [[_ action props required] (get (catalog) op)
+          {:keys [id token]}
+          (locking fence
+            (require! (can? host actor action) :denied)
+            (require! (contract/valid? (contract/object props required) args) :invalid)
+            (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
+            (let [cmd (assoc args :op op)
+                  known? (organization/receipt? @organization (access/id (:command args)))
+                  token (when (and (#{:add-person :invite} op) (not known?)) (secret))]
+              ;; A fork keeps its interpreter and mounts. Finish or refresh it
+              ;; before giving the room more to reach.
+              (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?) (not (narrows? host args)))
+                (when-let [desk ((:lookup host) (:destination args))]
+                  (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
+              (let [id (organization/change! organization (access/id actor)
+                         (cond-> (directory/request cmd)
+                           token (assoc :invite (invitation token))))]
+                (when (#{:set-status :remove-member :transfer} op)
+                  (run! turn/stop-unentitled! (vals ((:desks host)))))
+                {:id id :token token})))]
+      (try
+        (case op
+          :create-room (open-room! host id)
+          :add-person (open-room! host (organization/home @organization id))
+          nil)
+        (finally (notify!)))
+      (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}
+        token (assoc :invitation token)))
     (catch Exception e {:error (or (organization/reason e) :unavailable)})))
 
 (defn- recover!
   "Whether this person's organization command took effect. Recovery also opens
    the room it created if that was interrupted."
-  [{:keys [organization notify!] :as host} actor op {:keys [command]}]
+  [{:keys [organization fence notify!] :as host} actor op {:keys [command]}]
   (try
-    (let [{:keys [op-name result by]} (organization/receipt? @organization (access/id command))
-          mine? (and (some? by) (= actor (str by)))]
+    (let [{:keys [op-name result mine?]}
+          (locking fence
+            (let [{:keys [by] :as row} (organization/receipt? @organization (access/id command))]
+              (assoc row :mine? (and (some? by) (= actor (str by))))))]
       (when (and mine? (= op :recover) (= op-name :create-room) (not ((:lookup host) (str result))))
         (open-room! host result)
         (notify!))
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
 
-(defn invoke! [host actor op args]
+(defn- invoke-room! [host actor op args]
   ;; The fence orders every admission with changes to the organization. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
   (locking (:fence host)
     (let [path-op? (or (contract/file-ops op) (= :document op))
           target (if (host-ops op) host (room-host host (:room args)))]
       (cond
-        (not (and (map? args) (get (catalog) op) (can? host actor :signed-in))) {:error :denied}
-        (contract/organization-ops op) (organize! host actor op args)
-        (and (#{:receipt :recover} op) (nil? (:room args)))
-        (if (contract/valid? (contract/object {:command contract/id-field} [:command]) args)
-          (recover! host actor op args)
-          {:error :invalid})
         (or (nil? target) (and (contains? args :room) (not (contract/room-ops op)))) {:error :denied}
         :else
         (let [room (:room args)
@@ -1171,6 +1184,16 @@
           (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
             (link-history host actor op args reply)
             reply))))))
+
+(defn invoke! [host actor op args]
+  (cond
+    (not (and (map? args) (get (catalog) op) (can? host actor :signed-in))) {:error :denied}
+    (contract/organization-ops op) (organize! host actor op args)
+    (and (#{:receipt :recover} op) (nil? (:room args)))
+    (if (contract/valid? (contract/object {:command contract/id-field} [:command]) args)
+      (recover! host actor op args)
+      {:error :invalid})
+    :else (invoke-room! host actor op args)))
 
 (defn drive-wiki!
   "Drive one bounded batch from the room clock. No model IO inside either
