@@ -957,3 +957,8 @@
 .file-attachment { max-width: 100%; padding: 2px 6px; border: 1px solid var(--mono-border); border-radius: 6px; }
 .file-attachment .thread-action { overflow-wrap: anywhere; text-align: left; }
 .file-attachment svg { flex-shrink: 0; }
+.file-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.file-row .shell-download { opacity: 0; width: 28px; }
+.file-row:hover .shell-download, .file-row:focus-within .shell-download { opacity: 1; }
+@media (hover: none) { .file-row .shell-download { opacity: 1; } }
+[data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }

@@ -18,6 +18,14 @@ Open a file and choose **Download file** to get that exact revision.
 Text files can be up to 32 KiB. Supported binary files include Excel and
 Word documents, PDFs, images and ZIP archives up to 1 MiB.
 
+Drop files onto **All files** or a folder in the listing. Hover or focus
+a row to download it. Multiple uploads save one revision at a time and
+stop at the first refusal. Earlier saves remain available.
+
+Drop local files on the composer to save them in the default or selected
+Memory after confirmation. Drag an existing file from the sidebar or
+another pane to reference its revision in a room that shares that Memory.
+
 In chat, use the paperclip to select an existing file or **Upload and attach**
 to save a new one. Uploads are immediately visible to readers of the selected
 Memory, even if you discard the draft. Chat never replaces an existing file.

@@ -15,20 +15,27 @@
             [is.simm.desktop.memory.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn- file-tree [entries open! selected disabled?]
-  (letfn [(render [nodes]
+(defn- file-tree [entries open! selected disabled? scope upload! dispatch!]
+  (letfn [(render [nodes folder]
             (mapv (fn [[label xs]]
                     (let [leaf (some #(when (empty? (next (:parts %))) (:path %)) xs)
                           children (keep #(when (next (:parts %)) (update % :parts next)) xs)]
                       (if leaf
-                        (el/button {:key leaf :data-file leaf :class (if (= selected leaf) "selected" "")
-                                    :disabled disabled? :on-click #(open! leaf)} label)
-                        (el/details {:key label :open true}
-                          (el/summary {} label)
-                          (el/div {:class "file-tree"} (render children))))))
+                        (let [ref (assoc scope :path leaf)]
+                          (el/div {:key leaf :class "file-row"}
+                            (el/button {:draggable "true" :on-dragstart (transfer/drag-start ref)
+                                        :on-dragend transfer/end! :data-file leaf :class (if (= selected leaf) "selected" "")
+                                          :disabled disabled? :on-click #(open! leaf)} label)
+                            (icons/tool :download (str "Download " leaf) #(dispatch! [:download ref]))))
+                        (let [dir (str folder label)
+                              drop (transfer/drop-target (when upload! #(upload! dir %)) nil)]
+                          (el/details {:key label :open true :on-dragover (:on-dragover drop)
+                                       :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)}
+                            (el/summary {} label)
+                            (el/div {:class "file-tree"} (render children (str dir "/"))))))))
                   (sort-by first (group-by (comp first :parts) nodes))))]
     (el/div {:class "file-tree" :data-preview-rail "files"}
-      (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries)))))
+      (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries) ""))))
 
 (defn- record-preview [{:keys [editor pane files]} dispatch! target reference message]
   (let [selection (assoc reference :message message)
@@ -185,7 +192,13 @@
                          :selection (when offset {:anchor offset :head offset})}))
         ready? (and revision (or (not path) (= path (:path document)))
                     (or (not selected) (= selected revision)))]
-    (el/div {:class (if addressed? "file-browser open-document" "file-browser")
+    (let [upload! (when (and ready? (not readonly?) (not addressed?) (not locked?))
+                    (fn [folder local]
+                      (dispatch! [:upload pane {:files local :basis revision :folder folder :paths paths
+                                                :target (session/file-request directory pane)}])))
+          drop (transfer/drop-target (when upload! #(upload! "/" %)) nil)]
+    (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
+             :class (if addressed? "file-browser open-document" "file-browser")
              :data-memory-scope (pr-str (merge (session/file-request directory pane) (select-keys editor [:revision])))
              :data-wiki-scope (when (:inline? draft) (pr-str (dissoc wiki :open!)))}
       (el/div {:class (if addressed? "file-toolbar document-heading" "file-toolbar")}
@@ -254,11 +267,7 @@
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
         (when (and (not addressed?) ready? (not readonly?))
-          (transfer/upload "Upload file" locked?
-            (fn [{:keys [path] :as cmd}]
-              (let [replace? (paths path)]
-                (when (or (not replace?) (js/confirm (str "Replace " path " with a new revision?")))
-                  (write! (cond-> (assoc cmd :basis revision) replace? (dissoc :create-only))))))))
+          (transfer/upload "Upload file" locked? #(upload! "/" %)))
         (when (or selected error)
           (el/button {:disabled locked? :on-click latest!} "Return to latest")))
       (when (and error (some editor [:as-type :property :after-path]))
@@ -270,7 +279,8 @@
       (when (or ready? draft)
         (el/div {:class (if addressed? "document-pane" "file-panes")}
           (when-not addressed?
-            (file-tree (:files files) open! path locked?))
+            (file-tree (:files files) open! path locked?
+                       (assoc (session/file-request directory pane) :revision revision) upload! dispatch!))
           (cond
             draft
             (el/div {:class "file-editor"}
@@ -390,4 +400,4 @@
                                     :label "Source preview" :read-only? true})))))
               (when executable?
                 (notebook/file-control state dispatch! document)))
-            :else (el/p {} (if (seq paths) "Select a file." "This Memory has no files yet."))))))))
+            :else (el/p {} (if (seq paths) "Select a file." "This Memory has no files yet.")))))))))

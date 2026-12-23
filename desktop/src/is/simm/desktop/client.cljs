@@ -175,7 +175,7 @@
                              (when-not (get-in @state [:enquiries :pending])
                                (save! js/sessionStorage k nil))
                              (when (:error result) (refresh!)))))))))))
-            (act! [action source]
+            (act! [action source & [done!]]
               (let [{:keys [waiting working? origin]} (:enquiries @state)
                     pane (or source origin
                              (when (#{:create-room :create-memory} (:op action))
@@ -186,7 +186,7 @@
                                       (and (not= :import (:op action)) (nil? (:command action))) (assoc :command (str (random-uuid)))))]
                 (when (and (not working?) (if waiting (= action :retry) (map? action)))
                   (if-not (save! js/sessionStorage k (if (:base64 cmd) (session/interrupted cmd) cmd))
-                    (swap! state assoc-in [:enquiries :issue] :storage)
+                    (do (swap! state assoc-in [:enquiries :issue] :storage) (when done! (done! {:error :storage})))
                     (do
                       (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane
                             :submitted-draft (if waiting (get-in @state [:enquiries :submitted-draft])
@@ -212,12 +212,28 @@
                                      (dispatch! [:append-file attached
                                                  (session/reference (get-in @state [:enquiries :directory])
                                                                     target (:path cmd) revision)])))
-                                 (when (and (not (get-in @state [:enquiries :editors attached]))
+                                 (when (and (not (get-in @state [:enquiries :batch?]))
+                                            (not (get-in @state [:enquiries :editors attached]))
                                             (= attached (layout/focused (:layout @state))))
                                    (dispatch! [:follow attached {:path (:path cmd)}])))))
                            (when (and (not error) (#{:create-room :create-memory} (:op cmd)))
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
-                           (refresh!)))))))))
+                           (refresh!)
+                           (when done! (done! reply))))))))))
+            (upload! [pane batch]
+              (let [token (:token @link)
+                    current? #(and token (= token (:token @link)))
+                    update! (fn [f & args] (when (current?) (apply swap! state update :enquiries f args)))]
+                (when-not (or (get-in @state [:enquiries :waiting]) (get-in @state [:enquiries :upload]))
+                  (update! assoc :upload "Preparing files…" :batch? (> (count (:files batch)) 1))
+                  (transfer/batch! batch
+                    #((:send! transport) token %1 %2)
+                    #(act! %1 pane %2)
+                    #(and (current?) (some #{pane} (layout/tabs (:layout @state)))
+                          (not (get-in @state [:enquiries :waiting])))
+                    #(update! assoc :upload %)
+                    (fn [error]
+                      (update! (fn [q] (cond-> (dissoc q :upload :batch?) error (assoc :issue error)))))))))
             (dispatch! [[op x y :as event]]
               (case op
                 :login (do (swap! state assoc :busy? true :notice nil)
@@ -246,7 +262,8 @@
                 :create (swap! state assoc :creating x)
                 :tree (swap! state update :enquiries session/change-tree x y)
                 :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
-                :act (act! x y)
+                :upload (upload! x y)
+                :act (when-not (get-in @state [:enquiries :upload]) (act! x y))
                 ;; Text may be newer than the last visible change of controls.
                 :send-chat (when-let [text (get-in @state [:enquiries :drafts y :text])]
                              (act! (assoc x :text text) y))

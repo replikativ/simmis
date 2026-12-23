@@ -305,7 +305,7 @@
                  (merge scope (select-keys q [:cases :position :pending :directory :workspace-reviews :names])
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
-      (cond-> (select-keys q [:actions :waiting :working? :issue :recovered])
+      (cond-> (select-keys q [:actions :waiting :working? :issue :recovered :upload])
         (and (= :room kind) (= "team" room) (:settings (panes/resource pane))) (assoc :memberships (get-in q [:settings :memberships]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :workspace-reviews])
                                  {:drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))

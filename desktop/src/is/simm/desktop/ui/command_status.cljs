@@ -10,9 +10,10 @@
     :attachment-limit "File saved. Shorten the message before attaching it."
     (str "Action refused · " (name issue))))
 
-(defn view [{:keys [waiting working? recovered issue]} dispatch!]
-  (when (or (and waiting (not working?)) recovered issue)
+(defn view [{:keys [waiting working? recovered issue upload]} dispatch!]
+  (when (or (and waiting (not working?)) recovered issue upload)
     (el/div {:class "command-status"}
+      (when upload (el/span {:role "status"} (str "Uploading · " upload)))
       (when (and waiting (not working?))
         (el/button {:class "btn desk-action" :on-click #(dispatch! [:act :retry])}
           (if (#{:recover :receipt :file-receipt :benchmark-receipt} (:op waiting))

@@ -600,7 +600,22 @@ async function transcript(p) {
   await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
   assert.match(await composer.locator('textarea').inputValue(),/Calculation.md\nsimmis:memory\/studio\//);
   assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
-  console.log('Pinned history, arrival during reading, Markdown and draft-only citation passed');
+  const dropped=await p.evaluateHandle(()=>{
+    const transfer=new DataTransfer();
+    for(const name of ['First.txt','Second.txt']) transfer.items.add(new File(['Demo'],name,{type:'text/plain'}));
+    return transfer;
+  });
+  p.once('dialog',d=>d.accept());
+  await composer.dispatchEvent('dragover',{dataTransfer:dropped});
+  await composer.dispatchEvent('drop',{dataTransfer:dropped});
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Second.txt'));
+  assert.match(await composer.locator('textarea').inputValue(),/First.txt\nsimmis:memory\/studio\//);
+  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
+  const browse=p.getByLabel('Browse Research studio',{exact:true});
+  if ((await browse.getAttribute('aria-expanded'))!=='true') await browse.click();
+  await p.locator('.directory [data-file="Plan.txt"]').dragTo(composer.locator('textarea'));
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
+  console.log('Pinned history, arrival during reading, Markdown and draft-only attachments passed');
 
   const [comparison]=mcp([['scorecard',{room:'studio'}]],true);
   const id=comparison.report.id;
