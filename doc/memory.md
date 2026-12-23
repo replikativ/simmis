@@ -72,18 +72,24 @@ file in the Run. Replace the example Memory ID with the attached ID.
 ### Try a scenario without saving
 
 ```clojure
-(let [raw (fs/read-all-bytes "/memories/team/Budget.xlsx")]
-  (office/analyze raw {:ranges ["Budget!B1:B5"]
-                       :inputs {"Budget!B1" 0.21}}))
+(let [wb (office/workbook (fs/read-all-bytes "/memories/team/Budget.xlsx"))]
+  (for [rate [0.19 0.21 0.23]]
+    (office/analyze wb {:ranges ["Budget!B5"]
+                        :inputs {"Budget!B1" rate}})))
 ```
 
-Only this explicit XLSX calculation starts Rechentafel. Omit `:inputs` for
-the original values. Ask for up to 256 cells in 32 ranges. The result
-includes direct references, dependents and the first 100 changed values.
-The worker has a 256 MiB heap and a 30 second deadline. It performs no
-save. Check for errors or unsupported formulas. Results can differ from
-Excel, especially for volatile formulas or external references. Use
-`office/set-number` to change an existing numeric input for review.
+`office/workbook` loads an immutable XLSX snapshot. SCI forks share the
+snapshot. Each scenario recalculates independently in the room JVM and
+leaves the file unchanged. Reopen after a file edit. For a single query,
+pass the XLSX bytes directly to `office/analyze`. Omit `:inputs` to read
+the original values. Use `office/set-number` for an explicit file edit.
+
+Ask for up to 256 cells in 32 ranges and vary up to 64 numeric inputs.
+The report includes direct references, dependents and the first 100
+changed values. Check for errors and unsupported formulas. Volatile
+formulas and external references can differ from Excel. Only calculate
+trusted workbooks. File and result limits do not bound formula execution
+time or the memory used by recalculation.
 
 ### Work with documents and slides
 

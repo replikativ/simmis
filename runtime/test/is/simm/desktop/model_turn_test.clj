@@ -826,7 +826,8 @@
                            previous (d/q '[:find ?v . :where [?c :code.form/name \"Budget!B1\"] [?c :code.form/text ?v]] db)
                            path \"/memories/team/Budget.xlsx\"
                            bytes (fs/read-all-bytes path)
-                           study (office/analyze bytes {:ranges [\"Budget!B5\"] :inputs {\"Budget!B1\" 0.21}})]
+                           wb (office/workbook bytes)
+                           study (office/analyze wb {:ranges [\"Budget!B5\"] :inputs {\"Budget!B1\" 0.21}})]
                        (assert (= 21.0 (get-in study [:cells 1 :value :v])))
                        (fs/write-bytes path (office/set-number bytes \"Budget\" \"B1\" 0.21))
                        (doseq [name [\"Brief.docx\" \"Slides.pptx\" \"Brief.odt\" \"Slides.odp\" \"Data.ods\"]]
