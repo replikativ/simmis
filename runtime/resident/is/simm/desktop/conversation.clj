@@ -13,13 +13,16 @@
             [is.simm.room-query :as room-query]
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.speaker :as speaker]
+            [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.proposal :as proposal]))
 
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
+(defn- post-id [command] (hasch/uuid [:is.simm.desktop.operations/post command]))
+
 (defn message [control command]
-  (speaker/lookup-message control (hasch/uuid [:is.simm.desktop.operations/post command])))
+  (speaker/lookup-message control (post-id command)))
 
 (defn- pinned-checklist [state id]
   (let [install (get-in state [:receipts (str id)])]
@@ -61,7 +64,7 @@
 (defn comment!
   "A room-visible review comment never dispatches an agent, even with @mentions."
   [{:keys [control notify!]} actor command review text]
-  (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
+  (let [id (post-id command)
         thread (proposal/discuss! control review)
         parent (speaker/lookup-message control (parse-uuid thread))]
     (speaker/ensure-post! control
@@ -71,8 +74,21 @@
     (notify!)
     {:receipt {:command command :message (str id) :thread thread}}))
 
+(defn import-transcript! [{:keys [control notify!]} actor {:keys [command title text]}]
+  ;; Never pass quoted commands, mentions or questions through attention.
+  (let [id (post-id command)
+        object {:kind ::transcript :id (hasch/uuid [title text])}
+        body (transcript/post-text title text)]
+    (when-let [prior (message control command)]
+      (require! (= object (get-in prior [:metadata :object])) :conflict))
+    (speaker/ensure-post! control
+      (assoc (d/message (keyword actor) :team body nil {:role :user :object object})
+             :id id :thread-root-id id))
+    (notify!)
+    {:receipt {:command command :message (str id)}}))
+
 (defn post! [{:keys [control notify! guide state people owner decide-attention]} actor {:keys [command text reply share]}]
-  (let [id (hasch/uuid [:is.simm.desktop.operations/post command])
+  (let [id (post-id command)
         prior (message control command)
         sender (keyword actor)
         to (speaker/address text)
@@ -201,6 +217,7 @@
                              {:activation activation :run (get-in state [:activities activation :plan :run])}))
       (and (:wiki-cursor turn) (:published? turn) (= (str id) (:response turn)))
       (assoc :schedule-ref (select-keys turn [:run :activation]))
+      (= ::transcript (get-in msg [:metadata :object :kind])) (assoc :transcript? true)
       (seq (get-in msg [:metadata :audience]))
       (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
                              (sort (get-in msg [:metadata :audience]))))

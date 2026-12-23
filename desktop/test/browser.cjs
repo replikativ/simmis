@@ -215,6 +215,23 @@ async function roomCall(page) {
   });
   const button = name => page.getByRole('button',{name,exact:true});
   const frame = page.frameLocator('.room-call iframe');
+  const upload = async accept => {
+    const chooser = page.waitForEvent('filechooser');
+    await button('Import transcript').click();
+    const prompt = page.waitForEvent('dialog');
+    await (await chooser).setFiles('runtime/test/meetings/juniper.vtt');
+    const dialog = await prompt;
+    assert.equal(dialog.type(), 'confirm');
+    assert.match(dialog.message(), /provider/);
+    if (accept) await dialog.accept(); else await dialog.dismiss();
+  };
+  const transcript = page.getByText('Meeting transcript · juniper.vtt', {exact:true});
+  await upload(false);
+  await upload(true);
+  await transcript.click();
+  await page.getByText(/Sam: I will place the order by Friday/).waitFor();
+  assert.equal(await transcript.count(), 1);
+  console.log('Cancelled and confirmed meeting import, expandable speaker cues passed');
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   const first = invitations[0];

@@ -69,6 +69,32 @@ a participant on another client.
 
 Joining does not start a Simmis recording, transcription or agent Run.
 
+## Share meeting notes from WebVTT
+
+In a room's main composer, choose **Import transcript**, select a short
+UTF-8 `.vtt` file and confirm the destination. Try the
+[fictional Juniper House meeting](../runtime/test/meetings/juniper.vtt).
+No Jitsi connection is needed. Only share material you have permission to
+post. Room members and agents can read it, and authorized workflows may
+send it to their model provider.
+
+Expand the post to read each time range, speaker label and utterance.
+The author is the importer. Speaker labels are unverified. The post retains
+the normalized speech, not the original file. Use one voice per cue.
+Cue identifiers, display settings and NOTE comments are omitted. Keep
+both input and formatted post within 12,000 characters. Longer meetings
+need shorter excerpts. Mentions inside the transcript never direct a turn.
+
+To get a wiki proposal, enable **Follow room** before importing, then
+use **Run now** or wait for the next hourly check. Review the proposed
+decisions and follow-ups against the linked post before adoption. If an
+existing plan reports changed configuration, stop and authorize it again
+before importing. Changes to wiki instructions require renewed consent.
+
+MCP clients can call `simmis_import-transcript` with `room`, `title`,
+`text` (WebVTT) and a fresh UUID `command`. Retry with the same arguments
+to recover the same message. Choosing the file again creates a new post.
+
 ## Calendar
 
 Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.

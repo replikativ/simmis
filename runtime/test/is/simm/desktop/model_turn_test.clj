@@ -1731,6 +1731,41 @@
             (is (:receipt (monitor "stop")))
             (is (= :stopped (:state (plan)))))))))))
 
+(defn- meeting []
+  {:command (uuid) :room "team" :title "Juniper House"
+   :text (slurp (io/resource "meetings/juniper.vtt"))})
+
+(deftest meeting-transcript
+  (fixture
+   (fn [open _]
+     (let [cmd (meeting)
+           post (atom nil)]
+       (open
+        (fn [desk call]
+          (let [submit #(call :import-transcript %)]
+            (doseq [bad ["" "WEBVTT" "WEBVTT\n\nNOTE hello" "WEBVTT\n\n00:70.000 --> 00:80.000\nx"
+                         "WEBVTT\n\n00:02.000 --> 00:01.000\nx" "WEBVTT\n\n00:00.000 --> 00:01.000\nx\n00:02.000 --> 00:03.000\ny"]]
+              (is (= :invalid (:error (submit (assoc cmd :text bad))))))
+            (is (= :denied (:error (ops/invoke! desk (uuid) :import-transcript cmd))))
+            (is (= :invalid (:error (submit (dissoc cmd :room)))))
+            (is (= :limit (:error (submit (assoc cmd :text (str "WEBVTT\n\n00:01.000 --> 00:02.000\n"
+                                                                (apply str (repeat 11960 "x"))))))))
+            (is (empty? (filter :transcript? (:chat (call :workspace {})))))
+            (reset! post (submit cmd))
+            (is (get-in @post [:receipt :message]))
+            (is (= :conflict (:error (submit (assoc cmd :title "Other")))))
+            (is (= @post (submit cmd)))
+            (is (:recorded (call :receipt {:command (:command cmd)}))))))
+       (open
+        (fn [_ call]
+          (is (= @post (call :import-transcript cmd)))
+          (let [chat (:chat (call :workspace {}))
+                row (first (filter :transcript? chat))]
+            (is (= 1 (count (filter :transcript? chat))))
+            (is (= (get-in @post [:receipt :message]) (:id row)))
+            (is (str/includes? (str (:text row)) "00:00:08.000 – 00:00:12.000  Sam: I will place"))
+            (is (not-any? #(= (:id row) (:reply %)) chat)))))))))
+
 (deftest wiki-follows-room-after-activation
   (fixture
    (fn [open {:keys [agent route]}]
@@ -1752,7 +1787,7 @@
             (is (:receipt (monitor "follow" {:coverage "room" :agent agent :route route})))
             (d/post! (:control desk) (d/message :private :other "Internal traffic"))
             (is (= :waiting (drive)))
-            (let [msg (share "New evidence")
+            (let [msg (get-in (call :import-transcript (meeting)) [:receipt :message])
                   colleague (d/message :colleague :team "Other participant")
                   other (str (:id colleague))
                   pages (digest/paths "team" (:ts colleague))
@@ -1761,7 +1796,9 @@
               (with-model
                 (fn [{:keys [task step]}]
                   (if (zero? step)
-                    (do (is (str/includes? task "New evidence"))
+                    (do (is (str/includes? task "Juniper House approved ordering"))
+                        (is (str/includes? task "Speaker labels are unverified"))
+                        (is (str/includes? task "only a suggestion"))
                         (is (not (re-find #"Old report|Internal traffic" task)))
                         (is (str/includes? task "Other participant"))
                         (is (str/includes? task (pr-str pages)))

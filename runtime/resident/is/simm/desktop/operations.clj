@@ -625,6 +625,9 @@
                                       (cond-> {:command (:command cmd) :text (:content post)}
                                         (:in-reply-to post) (assoc :reply (str (:in-reply-to post))))))
                 {:recorded mine?})
+              :import-transcript
+              (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
+                  (conversation/import-transcript! host actor cmd))
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                         (if-let [review (:review cmd)]
                           (do
@@ -1141,7 +1144,7 @@
                                  (draft/evaluate! (:control target)
                                                   (draft-config host target actor (:room args) source)
                                                   source opts))))
-              reply (execute! context actor op (if (or path-op? (#{:repl :adopt-draft :propose-file} op)) args (dissoc args :room)))
+              reply (execute! context actor op (if (or path-op? (#{:repl :adopt-draft :propose-file :import-transcript} op)) args (dissoc args :room)))
               result (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
                        (link-history host actor op args reply)
                        reply)]

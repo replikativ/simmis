@@ -159,7 +159,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind transcript? own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
                     (let [study (when (= id (:message card)) card)
                           cards (by-message id)
                           [discussion-id summary] (summaries id)]
@@ -185,6 +185,11 @@
                         (timeline/activity work)
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
                         (cond
+                          transcript?
+                          (let [[title cues] (str/split text #"\n" 2)]
+                            (el/details {:class "room-source"}
+                              (el/summary {} title)
+                              (el/p {:style {:white-space "pre-wrap" :overflow-wrap "anywhere"}} cues)))
                           study (shop/inline (layout/room pane) study dispatch!)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
                           (and (seq cards) (= :automation author-kind) (str/starts-with? text "Proposal · ")) nil
@@ -196,8 +201,8 @@
                         (when-let [review (by-run wiki-review)] (reviews/card dispatch! nil review))
                         (when (and layout/examples? (= "studio" (layout/room pane)) (ui/allowed? state :scorecard))
                           (timeline/reference text dispatch!))
-                        (library/citation state info id text dispatch!)
-                        (reviews/references by-run text dispatch!)
+                        (when-not transcript? (library/citation state info id text dispatch!))
+                        (when-not transcript? (reviews/references by-run text dispatch!))
                         (models/stream state dispatch! id)
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
