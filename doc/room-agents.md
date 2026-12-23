@@ -28,6 +28,13 @@ from this chat history. Explicit model requests with a chosen route, handoff
 or pinned file read are available through Clojure and MCP. A chat citation
 alone does not request a pinned read.
 
+A Run keeps its admitted provider and model through every tool call. Activity
+shows the admission alongside the receipt. A change to the room default
+applies to subsequent Runs. For a busy contextual agent, a single change
+to its model override can wait until the Run finishes. Room settings shows
+both choices. Stop the Run separately if it should make no further calls.
+Unknown models are refused. Registration alone does not verify credentials.
+
 ## Enable a provider
 
 The optional external route is enabled at server launch with

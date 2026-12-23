@@ -143,6 +143,8 @@
                       (:guidance entry))
                 (reviews/conversation-links pane dispatch! trigger message)
                 (el/element :small {} (str "Run " run))
+                (when-let [{:keys [provider model adapter]} (:model-spec entry)]
+                  (el/p {} (str "Admitted model · " provider " · " model " · " adapter)))
                 (family state dispatch! run)
                 (review state dispatch! entry)
                 (mapv (fn [i key]

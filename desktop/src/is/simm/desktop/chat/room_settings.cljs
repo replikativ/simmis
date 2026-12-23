@@ -70,6 +70,11 @@
                                 [["inherit" (str "Room default · " (models/route-label (or (:route model) "Off")))]
                                  ["off" "Off"]] waiting
                                 #(dispatch! [:act (assoc base :op :set-agent :agent id :policy policy :route %)])))
+                (when (= id (get-in model [:active :agent]))
+                  (let [{:keys [provider model adapter]} (get-in model [:active :model-spec])]
+                    (el/element :small {} (str "Current Run · " provider " · " model " · " adapter))))
+                (when (= id (get-in model [:pending :agent]))
+                  (el/element :small {} (str "After this Run · " (models/route-label (get-in model [:pending :route])))))
                 (if manage?
                   (el/element :label {:class "assignment-setting"}
                     (el/span {} "Participation")
