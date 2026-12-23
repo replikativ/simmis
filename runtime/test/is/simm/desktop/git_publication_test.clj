@@ -5,43 +5,26 @@
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
             [geschichte.code :as code]
-            [geschichte.git.command :as git]
+            [geschichte.git.checkout :as checkout]
             [geschichte.git.ls-refs :as refs]
-            [geschichte.git.pack-write :as pack]
-            [geschichte.git.reachable :as reachable]
             [geschichte.git.receive-pack-server :as receive]
             [geschichte.git.store :as store]
             [geschichte.repo :as repo]
-            [geschichte.workspace :as workspace]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.office-test :as fixture]
             [is.simm.desktop.search-index :as search])
-  (:import [java.io ByteArrayInputStream ByteArrayOutputStream]
+  (:import [java.io ByteArrayInputStream]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
 (defn- tip [objects]
   (get-in (refs/served-refs objects #{repo/default-branch}) [repo/default-branch :oid]))
 
-(defn- bundle [objects want have]
-  (let [out (ByteArrayOutputStream.)
-        {:keys [oids known?]} (reachable/missing objects [want] (if have [have] []))]
-    (pack/write! objects oids out {:known known?})
-    (.toByteArray out)))
-
 (defn- save! [conn path text]
   (files/save! conn "owner" {:command (str (random-uuid)) :basis (files/head conn)
                               :path path :text text}))
-
-(defn- on-branch [conn f]
-  (let [branch (workspace/branch-key (str (random-uuid)))]
-    (workspace/fork! conn branch)
-    (try
-      (let [child (d/connect (assoc (:config @conn) :branch branch))]
-        (try (f child) (finally (d/release child))))
-      (finally (workspace/remove! conn branch)))))
 
 (defn- receive! [conn ref oid bytes]
   (with-open [objects (store/open conn)]
@@ -66,7 +49,7 @@
           bare (io/file root "published.git")
           clone (io/file root "checkout")]
       (git! root "init" "--bare" "--initial-branch=main" "--object-format=sha1" (str bare))
-      (git! bare "index-pack" "--stdin" :in (ByteArrayInputStream. (bundle objects oid nil)))
+      (git! bare "index-pack" "--stdin" :in (ByteArrayInputStream. (exchange/pack-bytes objects oid nil)))
       (git! bare "update-ref" repo/default-branch oid)
       (git! root "clone" "--no-local" (str bare) (str clone))
       (git! clone "fsck" "--full")
@@ -78,7 +61,7 @@
   (save! live "Brief.md" "oldword")
   (with-open [source (store/open live)]
     (let [base (tip source)]
-      (receive! remote repo/default-branch base (bundle source base nil))
+      (receive! remote repo/default-branch base (exchange/pack-bytes source base nil))
       (repo/commit-files! remote {"Budget.xlsx" (fixture/workbook)
                                   "Brief.md" (.getBytes "newword [[Local]]" "UTF-8")}
                           {:message "External edit"})
@@ -87,26 +70,13 @@
           (repo/commit-files! remote {"Unrelated.md" (.getBytes "private" "UTF-8")}
                               {:message "Unreviewed"})
           (save! live "Local.md" "Local edit")
-          {:oid oid :excluded (tip objects) :bytes (bundle objects oid base)})))))
+          {:oid oid :excluded (tip objects) :bytes (exchange/pack-bytes objects oid base)})))))
 
-(defn- prepare! [child {:keys [oid bytes]} receipt]
-  (receive! child "refs/heads/incoming" oid bytes)
-  (let [merged (git/execute {:conn child :config (atom {})} ["merge" "incoming"])]
-    (is (zero? (:exit merged)) (pr-str merged)))
-  (is (= 2 (count (:geschichte.commit/parents (repo/head-commit child)))))
-  (repo/delete-branch! child "incoming" {:force? true})
-  (code/index! child office/options)
-  ;; Only Brief.md changes in the wiki relative to the live parent in this fixture.
-  (let [path "Brief.md"
-        revision (files/head child)
-        text (files/source child path revision)
-        content (:content (files/revision-entry @child path))]
-    (d/transact child
-      (into [{:kg/cut revision} {:file-save/id receipt :file-save/actor "owner"
-                                :file-save/revision (parse-uuid revision)}]
-            (concat (kg/changes @child {path [text content]})
-                    (search/changes @child {path text}))))
-    (d/commit-id @child)))
+(defn- prepare! [child incoming receipt]
+  (let [review (exchange/prepare-incoming! child incoming)]
+    (is (= :review (:status review)))
+    (is (= 2 (count (:geschichte.commit/parents (repo/head-commit child)))))
+    (exchange/record-import! child "owner" (str receipt) review)))
 
 (deftest git-merge-publication
   (let [root (.toFile (Files/createTempDirectory "git-memory-" (make-array FileAttribute 0)))
@@ -118,7 +88,7 @@
                 (let [live (lookup "team")
                       incoming (diverge! live (lookup "studio"))
                       before @live]
-                  (on-branch live
+                  (checkout/with-workspace! live
                     (fn [child]
                       (let [target (prepare! child incoming receipt)]
                         (is (= ["Brief.md"] (matching @live "oldword")))
@@ -140,7 +110,7 @@
             (is (= [] (matching @live "oldword")))
             (is (seq (files/backlinks live (files/head live) "Local.md")))
             (is (store/object live oid))
-            (is (not (contains? (repo/refs live) "refs/heads/incoming")))
+            (is (= #{repo/default-branch} (set (keys (repo/refs live)))))
             (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (fixture/dependencies @live)))
             (is (= [oid] (mapv :commit (code/history @live "Budget.xlsx#Budget!B1" office/options))))
             (is (nil? (store/object live excluded)))
@@ -149,7 +119,7 @@
                                                   [:code.ref/commit :geschichte.commit/id]))))
             (verify-export! root live)
             (testing "a concurrent edit fences the prepared descendant"
-              (on-branch live
+              (checkout/with-workspace! live
                 (fn [child]
                   (save! child "Other.md" "unpublished")
                   (save! live "Local.md" "concurrent")

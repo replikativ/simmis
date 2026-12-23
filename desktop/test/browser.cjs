@@ -391,6 +391,9 @@ async function attachedRooms(page) {
   const row = panel.locator('.settings-row').filter({has:page.getByRole('button',{name:'Team room',exact:true})});
   await row.getByText('Project · Default · Write',{exact:true}).waitFor();
   assert.doesNotMatch(await panel.innerText(), /:slots|:addr|#object/);
+  await panel.getByText('https://example.invalid/notes.git · notes',{exact:true}).waitFor();
+  await panel.getByRole('button',{name:'Preview pull'}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'Preview push'}).count(),0);
   await row.getByRole('button',{name:'Manage attachment'}).click();
   await page.getByText('Team room · Settings',{exact:true}).first().waitFor();
   console.log('Attached room renders and opens room settings');

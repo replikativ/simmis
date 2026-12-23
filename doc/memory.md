@@ -8,8 +8,56 @@ To reference a group independently of its location, use **Make block**
 and preserve its identity when moving it through Simmis. The rendered
 view hides paired block markers. Preserve them in external edits.
 Ordinary Markdown and wiki links are portable. Obsidian won't enforce
-the Simmis schema or perform a Simmis move. There is no automatic GitHub
-vault sync. See [link queries and revisions](linking.md).
+the Simmis schema or perform a Simmis move. See [link queries and revisions](linking.md) and [Git synchronization](#git-synchronization).
+
+## Git synchronization
+
+Use **Memory settings** on the original Memory. The directory owner can
+exchange one branch with a GitHub repository or another compatible Git
+server over HTTPS. For an existing Obsidian vault, create an empty standalone
+Memory and pull first. A room seeded with its own files already has a history.
+Use an empty remote branch for its first push. Unrelated histories and merge
+conflicts need to be reconciled outside Simmis.
+
+1. Give the server operator the Memory ID displayed in settings.
+2. Choose **Preview pull** or **Preview push**. Select a file to compare text.
+   Binary changes show paths and sizes. The list compares the final trees.
+   **All reachable history travels with the branch**, including deleted files
+   and intermediate revisions. Only connect repositories whose history can
+   be shared with everyone at the destination.
+3. Discard the preview, adopt the incoming history, or publish to Git.
+   If the Memory or remote tip changes, preview again. Pushes must fast-forward
+   the remote branch. If Git does not confirm a push, check the branch with
+   another preview before retrying.
+
+The server reads a local EDN file named by `SIMMIS_GIT_REMOTES` at startup.
+Keys are Memory IDs. Replace the example ID with the one from settings.
+
+```clojure
+{"team" {:url "https://github.com/example/notes.git"
+         :branch "main"
+         :authorization-env "SIMMIS_GIT_AUTH_NOTES"
+         :push? false}}
+```
+
+For a public repository omit `:authorization-env`. For private access, set
+the named server environment variable to the complete HTTP Authorization
+value supported by the host. Keep credentials out of the URL, Memory and
+configuration file. Push requires explicit `:push? true` and write access
+at the host. A writable attachment alone cannot configure or run sync.
+
+Opening settings makes no Git requests. Reviews are temporary and disappear
+on server restart. An adopted pull persists the history, wiki links, search
+index and receipt together. The same flow is available via `simmis_git-sync`
+and `simmis_git-status`. Use mode `pull` or `push` for a preview, then send
+its `review` token with `apply` or `discard` and a fresh command ID.
+
+This is for small repositories. A review covers at most 500 changed files
+and 2 MiB of changed text including both versions. The pack limit is 16 MiB
+and 20,000 objects. Pull fetches the selected history on each preview and
+approval. The normal file limits below apply to incoming files. Pull rejects
+symlinks, submodules and changes to managed records, types and schemas.
+Check vault attachments and plugin files against these limits before import.
 
 ## Share files
 

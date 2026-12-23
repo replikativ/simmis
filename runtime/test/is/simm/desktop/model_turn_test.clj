@@ -1252,7 +1252,7 @@
               (is (str/includes? (:answer result) "42") (:answer result)))
             (is (str/includes? (:answer (ask bob [(evaluate "(shared-score 6)")])) "43")))))))))
 
-(defn- with-composite [exercise]
+(defn with-composite [exercise]
   (let [root (.toFile (java.nio.file.Files/createTempDirectory "two-memories-" (make-array java.nio.file.attribute.FileAttribute 0)))
         actor (uuid) people {actor "Owner"} agent (uuid)
         open (fn [f]

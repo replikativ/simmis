@@ -2,6 +2,7 @@
   "Account preferences and the management scopes projected for this actor."
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
+            [is.simm.desktop.memory.git :as git]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.workspace.navigation :as navigation]
@@ -83,6 +84,12 @@
             (el/h3 {} "Memory name")
             (rename dispatch! version waiting current)
             (el/p {} "Renaming applies everywhere this Memory is attached. Links and permissions stay the same.")))
+        (if (:git state)
+          (git/panel state dispatch! pane current)
+          (when (and (:rename? current) (not (:personal? current)))
+            (el/details {}
+              (el/summary {} "Git synchronization")
+              (el/p {} (str "Ask the server operator to configure an upstream for Memory ID " (:id current) ".")))))
         (el/h3 {} "Attached rooms")
         (if (seq rooms)
           (mapv (fn [{:keys [room room-title] :as path}]
