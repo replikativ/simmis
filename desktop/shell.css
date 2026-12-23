@@ -963,6 +963,23 @@
 @media (hover: none) { .file-row .shell-download { opacity: 1; } }
 [data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }
 .word-layout { width: 100%; height: min(70vh, 900px); border: 1px solid var(--mono-border); }
-.office-corrections summary { cursor: pointer; }
+.word-actions { display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px; }
+.word-actions span { opacity:.7; }
+.word-document summary,.office-corrections summary { cursor:pointer;font-size:13px; }
+.word-document .word-layout { border-radius:6px; }
+.word-document details { padding-block:4px; }
 .office-corrections textarea { width: 100%; min-height: 6em; }
 .office-corrections > button { display: block; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+
+.word-edit { width:min(96vw,1140px);height:94vh;max-height:94vh;padding:0;border:1px solid #8886;border-radius:10px;color:CanvasText;background:Canvas; }
+.word-edit::backdrop { background:#1116; }
+.word-edit[open] { display:flex;flex-direction:column; }
+.word-edit header { display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 16px;font-size:13px; }
+.word-edit strong { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.word-edit button { padding:5px 9px;color:inherit;background:transparent;border:1px solid transparent;border-radius:5px;cursor:pointer; }
+.word-edit button:hover { background:#8882; }
+.word-edit header [role=status] { color:GrayText; }
+.word-edit .word-save { border-color:#8886;font-weight:600; }
+.word-edit button:disabled { opacity:.5;cursor:default; }
+.word-edit iframe { width:100%;flex:1;min-height:0;border:0;border-top:1px solid #8884; }
+.word-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr)); gap:12px; }

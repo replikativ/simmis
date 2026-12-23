@@ -3,7 +3,7 @@
             [is.simm.desktop.ui.icons :as icons]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn- read-file! [file save! fail!]
+(defn read-file! [file save! fail!]
   (if (> (.-size file) 1048576)
     (fail! :file-limit)
     (let [reader (js/FileReader.)]
@@ -85,6 +85,9 @@
                                 files (vec (array-seq (.-files input)))]
                             (set! (.-value input) "")
                             (when (seq files) (save! files))))})))
+
+(defn buffer [{:keys [base64]}]
+  (.-buffer (js/Uint8Array.from (js/atob base64) #(.charCodeAt % 0))))
 
 (defn download! [{:keys [path base64]}]
   (let [a (.createElement js/document "a")]

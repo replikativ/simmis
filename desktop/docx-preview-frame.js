@@ -35,6 +35,13 @@
       container.querySelectorAll('iframe,object,embed,script,form,input,button,base,meta,link').forEach(n => n.remove());
       container.querySelectorAll('[contenteditable]').forEach(n => n.removeAttribute('contenteditable'));
       document.getElementById('document').replaceChildren(container);
+      const pages = container.querySelectorAll('.docx-wrapper > section.docx');
+      const fit = () => {
+        const width = Math.max(1, document.documentElement.clientWidth - 34);
+        for (const page of pages) page.style.zoom = Math.min(1, width / page.offsetWidth);
+      };
+      fit();
+      window.addEventListener('resize', fit);
       status.remove();
       send('simmis:docx-rendered');
     } catch (_) {

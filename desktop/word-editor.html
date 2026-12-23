@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src data:; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Edit Word document</title>
+  <link rel="stylesheet" href="/word-editor.css">
+  <style>
+    body {margin:0;background:#f3f3f2;color:#222;font:14px system-ui}
+    #tools {display:flex;justify-content:safe center;align-items:center;gap:2px;height:44px;overflow-x:auto;background:white;border-bottom:1px solid #ddd}
+    button {font:inherit;background:none;color:inherit;min-width:32px;height:30px;border:0;border-radius:5px}
+    button {flex:none;cursor:pointer}
+    button:nth-child(3),button:nth-child(5),button:nth-child(8) {margin-left:12px;box-shadow:-7px 0 white,-8px 0 #ddd}
+    button[aria-label=Undo],button[aria-label=Redo] {font-size:21px}
+    button[aria-label=Bold] {font-weight:bold}
+    button[aria-label=Italic] {font:italic 18px Georgia,serif}
+    button[aria-label=Underline] {text-decoration:underline}
+    button[aria-label^=Align]::before {content:"";display:block;width:16px;height:10px;margin:auto;border-block:1.5px solid;
+      background:linear-gradient(currentColor,currentColor) left center/65% 1.5px no-repeat}
+    button[aria-label="Align center"]::before {background-position:center}
+    button[aria-label="Align right"]::before {background-position:right center}
+    button:hover,button[aria-pressed=true] {background:#eee}
+    button:disabled {opacity:.4}
+    #editor {height:calc(100vh - 45px);overflow:auto}
+  </style>
+  <script defer src="/word-editor.js"></script>
+</head>
+<body>
+  <div id="tools" role="toolbar" aria-label="Document formatting"></div>
+  <div id="editor" class="docx-editor"></div>
+</body>
+</html>

@@ -968,7 +968,7 @@
 (defn- workspace-review
   "Read and decide under the same directory and desk locks as admission.
    The client can name a cut, never supply its bytes, payer or reviewer."
-  [host desk actor room {:keys [op run command decision review onto]}]
+  [host desk actor room {:keys [op run command decision review onto document]}]
   (let [state @(:state desk)
         key (or review run)
         _ (require! key :invalid)
@@ -1003,6 +1003,17 @@
                          :else (or (files/review-decision conn actor parent (get-in state [:review-cuts parent :cut])) :pending)))]
     (when (or command decision) (require! (and decision (= id command)) :conflict))
     (cond
+      document
+      (let [{:keys [path side]} document
+            note (some #(when (= path (:path %)) %) notes)
+            source (get note (case side "before" :before "after" :after nil))]
+        (require! (and (= op :workspace-review) (not command) source (office/office? path)) :invalid)
+        (memory/admit (:catalog human) (:scope human) room target :read)
+        (memory/admit catalog scope room target :read)
+        (let [raw (office/load! (files/archive-store (:file-conn host)) source)]
+          {:document {:path path :revision id :side side
+                      :base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes raw)}}))
+
       (= op :decide-workspace)
       (do
         (if prior

@@ -869,6 +869,13 @@
                 snapshot @conn
                 report (call :workspace-review (select-keys @decision [:run]))]
             (is (= "0.21" (get-in report [:comparisons (.indexOf (mapv :path (:notes report)) path) :office :changes 0 :after])))
+            (let [fetch #(call :workspace-review {:review (:id report) :document {:path %1 :side %2}})]
+              (doseq [[side text] [["before" "Old plan"] ["after" "New plan"]]]
+                (let [doc (:document (fetch "Brief.docx" side))
+                      raw (.decode (java.util.Base64/getDecoder) ^String (:base64 doc))]
+                  (is (= (:id report) (:revision doc)))
+                  (is (= text (-> (is.simm.desktop.office/preview "Brief.docx" raw) :rows first :text)))))
+              (is (= :invalid (:error (fetch "Unrelated.docx" "after")))))
             (is (:receipt (call :decide-workspace @decision)))
             (let [head (files/head conn)]
               (is (not= @base head))

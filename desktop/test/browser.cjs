@@ -906,7 +906,8 @@ sys.stdout.buffer.write(out.getvalue())`]);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
     page.getByRole('button',{name:'Upload file',exact:true}).click()]);
   await chooser.setFiles({name, mimeType:'application/octet-stream', buffer:bytes});
-  await page.locator('.office-table').getByText('Juniper shop forecast',{exact:true}).waitFor();
+  await page.getByText('Word preview',{exact:true}).waitFor();
+  assert.equal(await page.locator('.office-table').isVisible(),false);
   assert.equal(call('files',{...ref,path:name}).document.base64, undefined);
   assert.equal(mcp([['files',{...ref,path:name,download:true}]])[0].error, 'denied');
   const save = page.getByRole('button',{name:'Download file',exact:true});
@@ -914,11 +915,38 @@ sys.stdout.buffer.write(out.getvalue())`]);
   assert.deepEqual(fs.readFileSync(await download.path()), bytes);
   const layout = page.frameLocator('.word-layout');
   await layout.getByText('Juniper shop forecast').waitFor();
+  const paper = await layout.locator('section.docx').first().boundingBox();
+  assert.ok(paper.width > 300 && paper.height > paper.width);
   await page.getByText('Corrections',{exact:true}).click();
   await page.getByRole('button',{name:'Juniper shop forecast',exact:true}).click();
   await page.getByLabel('Replacement text').fill('Juniper revised forecast');
   await page.getByRole('button',{name:'Save correction'}).click();
   await layout.getByText('Juniper revised forecast').waitFor();
+  const dialog = page.getByRole('dialog',{name:'Edit '+name});
+  const frame = page.frameLocator('.word-edit iframe');
+  const append = async (current, text) => {
+    await page.getByRole('button',{name:'Edit document',exact:true}).click();
+    await frame.getByText(current,{exact:true}).first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(text);
+    await dialog.getByText('Unsaved edits').waitFor();
+  };
+  await append('Juniper revised forecast',' draft');
+  const latest = call('files',{...ref,path:name});
+  assert.ok(call('save-file',{...ref,path:name,basis:latest.head,base64:bytes.toString('base64'),
+                              command:require('node:crypto').randomUUID()}).receipt);
+  await dialog.getByText('Save revision').click();
+  await dialog.getByText('Memory changed.',{exact:false}).waitFor();
+  await frame.getByText('Juniper revised forecast draft').first().waitFor();
+  const [draft] = await Promise.all([page.waitForEvent('download'), dialog.getByText('Download draft').click()]);
+  assert.equal(draft.suggestedFilename(),name);
+  page.once('dialog',d=>d.accept());
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await layout.getByText('Juniper shop forecast').waitFor();
+  await append('Juniper shop forecast',' updated');
+  await dialog.getByText('Save revision').click();
+  await dialog.waitFor({state:'detached'});
+  await layout.getByText('Juniper shop forecast updated').waitFor();
   await page.getByRole('button',{name:'All files',exact:true}).first().click();
   console.log('Office import, preview, access and exact download passed');
 }
@@ -944,7 +972,7 @@ async function collaboration(page, restored) {
   if (restored) {
     const {files} = call('files',ref);
     assert.ok(files.some(f => f.path === 'Forecast.docx'));
-    assert.equal(call('files',{...ref,path:'Forecast.docx'}).document.office.rows[0].text,'Juniper revised forecast');
+    assert.equal(call('files',{...ref,path:'Forecast.docx'}).document.office.rows[0].text,'Juniper shop forecast updated');
     const record = files.find(f => f.path.startsWith('Records/'));
     assert.equal(call('files',{...ref,path:record.path}).document.form.values.client,'Priya Example');
     assert.equal(call('files',{...ref,path:'Types/project.md'}).document.table.rows[0].values.name[0],'Initial contact');
