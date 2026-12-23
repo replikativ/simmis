@@ -23,18 +23,27 @@
 
 (defn active? [plan] (#{:enabled :paused :held} (:state plan)))
 
+(defn- authorized? [host {:keys [principal destination grant]}]
+  ;; Wiki maintenance already pins this version in its Memory destination.
+  (let [expected (or grant (select-keys destination [:epoch :revision]))]
+    (= expected (access/management-version host principal))))
+
 (defn configure [{:keys [control state wiki-grant] :as host} {:keys [command action actor basis run activation] :as cmd}]
   (let [{:keys [activities monitor-version suggestions]} @state
         plans (map :plan (vals activities))
         selected (get-in activities [activation :plan])
         spec (get suggestions run)
-        now (inst-ms (clock/minute-now))]
+        now (inst-ms (clock/minute-now))
+        start #(assoc (activation/start (:id control) actor command %1 now %2 %3)
+                      :grant (access/management-version host actor))]
     (when-not (= basis (or monitor-version 0))
       (throw (ex-info "Activities changed" {:reason :stale})))
     (when-not (clock/wall-clock-room? control)
       (throw (ex-info "Cannot schedule a branch" {:reason :denied})))
     (when (and (#{"approve" "reject"} action) (not spec))
       (throw (ex-info "No pending suggestion" {:reason :stale})))
+    (when (and selected (#{"pause" "resume"} action) (not (authorized? host selected)))
+      (throw (ex-info "Activity requires fresh approval" {:reason :stale})))
     (case action
       "now" (do
               (maintenance/destination host cmd)
@@ -55,10 +64,9 @@
       (do
         (when-not (research/current? spec)
           (throw (ex-info "Source changed" {:reason :stale})))
-        (assoc (activation/start (:id control) actor command (:revision spec)
-                                 now (:interval spec) (:limit spec))
+        (assoc (start (:revision spec) (:interval spec) (:limit spec))
                :next-fire now :spec spec :run run))
-      "start" (activation/start (:id control) actor command revision now 60000 12)
+      "start" (start revision 60000 12)
       (do
         (when-not selected (throw (ex-info "Select an activity" {:reason :stale})))
         (if (and (= :wiki (:kind selected)) (= action "resume"))
@@ -112,8 +120,10 @@
         visible (concat (filter (comp active? :plan) entries)
                         (take 4 (remove (comp active? :plan) entries)))
         rows (mapv (fn [{:keys [plan] :as row}]
-                     (let [last-turn (get turns (:last-run plan))]
-                       (cond-> (assoc row :progress (wiki-progress s host plan)
+                     (let [last-turn (get turns (:last-run plan))
+                           plan (if (and (#{:enabled :paused} (:state plan)) (not (authorized? host plan)))
+                                  (assoc plan :state :held) plan)]
+                       (cond-> (assoc row :plan plan :progress (wiki-progress s host plan)
                                           :fault? (contains? (:faults @monitor-service) (:id plan)))
                          (:follow plan) (assoc-in [:plan :next-fire] (wake @monitor-service plan))
                          (:maintenance last-turn)
@@ -137,12 +147,12 @@
                                           (:rows (turn/history host {})))})
       (finally (resident/close! reader)))))
 
-(defn- allowed? [{:keys [control] :as host} {:keys [spec room principal] :as plan}]
+(defn- allowed? [{:keys [control] :as host} {:keys [spec room] :as plan}]
   (and (if spec
          (and (research/current? spec) (= (:revision spec) (:revision plan)))
          (= revision (:revision plan)))
        (= (:id control) room) (clock/wall-clock-room? control)
-       (access/can? host principal :admin)))
+       (authorized? host plan)))
 
 (defn- publish! [{:keys [control state] :as host} plan {:keys [post id]}]
   ;; Publication is independent of fetching. The durable channel message
@@ -177,17 +187,19 @@
         ;; workspace lock over transport or publish into a replacement plan.
         (let [result (try {:status :completed :output (research/observe! (:ctx control) (:spec plan))}
                           (catch Exception _ {:status :failed}))]
-          (locking state
-            (when (and (current?) (= plan (get-in @state [:activities id :plan])) (allowed? host plan))
-              (let [{:keys [title provider limit]} (:spec plan)
-                    result (assoc result :post
-                                  (str title " · " provider " · "
-                                       (- limit (:remaining plan)) " of " limit "\n"
-                                       (or (get-in result [:output :summary]) "Could not read this source.")))]
-                (journal/record! host fold {:op :observation-result :activation id :actor (:principal plan)
-                                            :command (str (random-uuid)) :occurrence occurrence :result result})
-                (publish! host plan (assoc result :id occurrence)))
-              (notify!)))))
+          ;; Order result publication with changes to the organization.
+          (locking (or (:fence host) state)
+            (locking state
+              (when (and (current?) (= plan (get-in @state [:activities id :plan])) (allowed? host plan))
+                (let [{:keys [title provider limit]} (:spec plan)
+                      result (assoc result :post
+                                    (str title " · " provider " · "
+                                         (- limit (:remaining plan)) " of " limit "\n"
+                                         (or (get-in result [:output :summary]) "Could not read this source.")))]
+                  (journal/record! host fold {:op :observation-result :activation id :actor (:principal plan)
+                                              :command (str (random-uuid)) :occurrence occurrence :result result})
+                  (publish! host plan (assoc result :id occurrence)))
+                (notify!))))))
       (locking state
         (when (current?)
           (swap! monitor-service update :faults disj id)))

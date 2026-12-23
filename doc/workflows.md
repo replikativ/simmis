@@ -5,6 +5,18 @@ may run and under what conditions. Each execution has its own result.
 Opening the room doesn't start a new model request. Check **Room context →
 Activity** for both active plans and individual Runs.
 
+### When access changes
+
+A recurring activity belongs to the person who approved it for that room.
+Suspending that person or transferring ownership puts the activity on hold,
+even if the account is restored or the room is handed back before the next
+check. A new owner can stop the old activity and approve a new one. An
+external request already sent cannot be recalled. Its late result is discarded
+if the approval has lapsed.
+
+On upgrade, scheduled observations without an authorization version also
+require a fresh start. Existing wiki approvals already record this version.
+
 ## Try recurring research
 
 Ask a room agent, “Suggest checking Vancouver weather hourly.”

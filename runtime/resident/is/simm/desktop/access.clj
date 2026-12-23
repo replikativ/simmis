@@ -28,6 +28,13 @@
               (when room-id
                 (organization/can? @organization actor action [:room (id room-id)]))))))))
 
+(defn management-version
+  "Check authority and capture its version from the same organization snapshot."
+  [{:keys [organization room-id] :as desk} actor]
+  (let [db @organization person (id actor) room (id room-id)]
+    (when (and (open? desk) (organization/can? db person :manage [:room room]))
+      (organization/room-version db person room))))
+
 (defn memory-can? [{:keys [organization]} actor action memory]
   (organization/can? @organization (id actor) action [:memory (id memory)]))
 

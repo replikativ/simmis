@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [dvergr.runtime.clock :as clock]
+            [is.simm.desktop.access :as access]
             [is.simm.desktop.automation :as automation]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.operations :as ops]
@@ -91,4 +92,61 @@
         result (automation/project s (assoc action :program (configure action)))]
     (is (= prior (get-in result [:activities "running" :plan])))
     (is (empty? (:suggestions result)))
-    (is (= :enabled (:state (configure (assoc action :action "approve" :actor "owner" :command "two")))))))
+    (with-redefs [access/management-version (constantly {:epoch 0 :revision 1})]
+      (let [approved (configure (assoc action :action "approve" :actor "owner" :command "two"))]
+        (is (= :enabled (:state approved)))
+        (is (= {:epoch 0 :revision 1} (:grant approved)))))))
+
+(deftest returning-ownership-does-not-renew-an-activity
+  ;; Drive a due slot ourselves, even if both transfers happened between ticks.
+  (with-redefs [automation/supervise! (fn [& _])]
+    (c/with-rooms {:peers ["Successor"]}
+      (fn [{:keys [owner peers open]}]
+        (let [next-owner (first peers)
+              id (c/id)
+              plan #(get-in @(:state %) [:activities id :plan])]
+          (open
+           (fn [host]
+             (c/do! host owner :set-monitor {:command id :room c/room :basis 0 :action "start"})
+             (is (= :enabled (:state (plan host))))
+             (c/do! host owner :transfer {:room c/room :person next-owner})
+             (c/do! host next-owner :transfer {:room c/room :person owner})))
+          (open
+           (fn [host]
+             (let [due (:next-fire (plan host))]
+               (is (= :held (get-in (automation/view host) [:activities 0 :plan :state])))
+               (is (= :stale (c/refused host owner :set-monitor
+                                        {:room c/room :activation id :action "pause"
+                                         :basis (:basis (automation/view host))})))
+               (#'automation/advance! host #'ops/fold due id)
+               (is (= :held (:state (plan host))))
+               (is (= 12 (:remaining (plan host))))
+               (is (= :blocked (get-in @(:state host) [:activities id :checks 0 :status])))
+               (c/do! host owner :set-monitor {:room c/room :activation id :action "stop"
+                                               :basis (:basis (automation/view host))})
+               (is (= :stopped (:state (plan host))))))))))))
+
+(deftest suspension-during-an-observation-discards-the-reply
+  (with-redefs [automation/supervise! (fn [& _])]
+    (c/with-rooms {:peers ["Manager"]}
+      (fn [{admin :owner [manager] :peers open :open}]
+        (open
+         (fn [{:keys [state] :as host}]
+           (c/do! host admin :transfer {:room c/room :person manager})
+           (let [run (c/id) id (c/id) calls (atom 0)
+                 approve {:room c/room :action "approve" :run run :command id :basis 0}]
+             (swap! state assoc-in [:suggestions run] (research/suggestion "tech-headlines" "hourly"))
+             (c/do! host manager :set-monitor approve)
+             (with-redefs [research/observe!
+                           (fn [_ _]
+                             (swap! calls inc)
+                             (doseq [status ["suspended" "active"]]
+                               (c/do! host admin :set-status {:person manager :status status}))
+                             {:summary "Late reply"})]
+               (#'automation/tick-one! host #'ops/fold nil (java.util.Date.) id))
+             (is (= 1 @calls))
+             (let [{:keys [plan checks fault?]} (first (:activities (automation/view host)))]
+               (is (not fault?))
+               (is (= :held (:state plan)))
+               (is (= :claimed (:status (first checks))))
+               (is (nil? (:output (first checks))))))))))))
