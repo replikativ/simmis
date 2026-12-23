@@ -74,3 +74,9 @@
 (a/defn replay-slot [h :- Host, events :- (List Action)] Host
   (match events nil h
          (cons head tail) (replay-slot (claim-slot h head) tail)))
+
+;; One authenticated reviewer, command and parent. Natural numbers stand
+;; for opaque commit and checkpoint identities. A retry reads the receipt.
+(a/defn publish-cut [recorded :- Bool, basis :- Nat, head :- Nat,
+                     reviewed :- Nat, source :- Nat] Bool
+  (if recorded false (Bool.and (Nat.beq basis head) (Nat.beq reviewed source))))

@@ -1859,7 +1859,22 @@
                   id (get-in (call :propose-file cmd) [:receipt :review])]
               (is id)
               (is (:receipt (call :decide-workspace {:room "team" :review id :run (:command cmd)
-                                                     :decision :approved :command id}))))
+                                                     :decision :approved :command id})))
+              ;; A room agent can recover the review from the published
+              ;; page in one query, without a separate history tool.
+              (let [code (str "(do (require '[simmis.memory :as mem] '[datahike.api :as d])
+                                   (d/q '[:find ?commit ?review ?actor :in $ ?path
+                                          :where [?page :kg/page ?path]
+                                                 [?page :kg/content _ ?tx]
+                                                 [?r :file-save/published ?commit ?tx]
+                                                 [?r :file-save/id ?review]
+                                                 [?r :file-save/actor ?actor]
+                                                 [_ :geschichte.commit/id ?commit ?tx]]
+                                        (:db (mem/open \"team\")) " (pr-str (:path cmd)) "))")
+                    answer (ask (fn [{:keys [step results]}]
+                                  (if (zero? step) (evaluate code) (first results))))]
+                (is (str/includes? (str answer) id) answer)
+                (is (str/includes? (str answer) (files/head team)) answer)))
             (is (:receipt (write! team "Plan.md" "---\naliases: [Shared]\n---\nPlan")))
             (is (:receipt (write! studio "Study.md" "---\naliases: [Shared]\n---\nStudy")))
             (dh/transact studio [{:db/ident :lab/owner :db/valueType :db.type/string
@@ -1936,9 +1951,8 @@
                                 (if (zero? step) (evaluate "(pages \"team\")") (first results))))]
               (is (str/includes? (str result) "New.md") result))))))))
 
-(deftest scheduled-wiki-uses-published-neighborhood
-  (fixture
-   (fn [open {:keys [agent route]}]
+(defn- exercise-wiki-recovery [open {:keys [agent route]}]
+   (let [saved (atom nil)]
      (open
       (fn [desk _]
         (let [root (assoc desk :studio desk)
@@ -1975,7 +1989,7 @@
                         (doseq [fragment ["Cases/Atlas.md" "Research.md" "120 samples" "210 samples"]]
                           (is (str/includes? task fragment)))
                         (is (not (re-find #"Prior discussion|Unrelated|Confidential draft" task)))
-                        (tool-call "simmis_memory_knowledge" {:memory "team" :query "cohort recr"} 0))
+                        (tool-call "simmis_memory_knowledge" {:memory "team" :query "cohort recr"} 17))
                     1 (do (is (str/includes? (str results) "Methods.md"))
                           (is (not (str/includes? (str results) "Unrelated.md")))
                           (tool-call "write_file" {:path "/memories/team/Cases/Atlas.md" :content result} 0))
@@ -2041,7 +2055,33 @@
                       (is (= ["Another observation." "R-017 disputed cohort: 120 or 210 samples."]
                              (mapv :summary (:rows (call :wiki-history {:node (:node group)}))))))
                     (is (= :caught-up (drive)))))
-                (is (= :waiting (drive))))))))))))
+                (is (= :waiting (drive)))
+                (reset! saved {:activation activation :run run :review (:id review)
+                               :revision (files/head conn) :ids ids :result result
+                               :journal (first pages) :history (call :wiki-history {})})))))))
+     ;; A lost acknowledgment for the first review arrives after a second
+     ;; batch has been adopted and the host has reopened all stores.
+     (open
+      (fn [desk _]
+        (let [{:keys [activation run review revision ids result journal history]} @saved
+              root (assoc desk :studio desk)
+              call (partial ops/invoke! root (:owner desk))
+              conn ((:file-conn desk) "team")
+              retry {:run run :decision :approved :command review}]
+          (is (= revision (files/head conn)))
+          (is (:receipt (call :decide-workspace retry)))
+          (is (= :conflict (:error (call :decide-workspace (assoc retry :decision :rejected)))))
+          (is (= :waiting (ops/drive-wiki! root desk activation (:clock @(:monitor-service desk)))))
+          (is (= history (call :wiki-history {})))
+          (is (= ids (:wiki-sources (turn/receipt desk run))))
+          (is (= 17 (:charged (turn/receipt desk run))))
+          (is (= (- budget 17) (:microdollars (turn/view desk))))
+          (is (= revision (files/head conn)))
+          (is (= result (files/source conn "Cases/Atlas.md" revision)))
+          (is (= #{"Research.md" journal} (set (files/backlinks conn revision "Cases/Atlas.md")))))))))
+
+(deftest scheduled-wiki-uses-published-neighborhood
+  (fixture exercise-wiki-recovery))
 
 (deftest calendar-journal-contract
   (let [midnight (inst-ms #inst "2027-01-01T00:00:00Z")

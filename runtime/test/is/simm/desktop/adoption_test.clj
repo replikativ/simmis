@@ -17,6 +17,7 @@
             [is.simm.desktop.knowledge :as kg]
             [jsonista.core :as json]
             [muschel.fs]
+            [simmis.model :as model]
             [yggdrasil.adapters.geschichte :as gy]
             [yggdrasil.protocols :as p]))
 
@@ -84,19 +85,54 @@
              (is (= :conflict (reason #(adopt/adopt! parent "editor" cmd (assoc cut :revision (id)) nil))))
              (is (= later (files/head parent))))))))))
 
-(deftest stale-parent
-  (rehearsal
-   (fn [root]
-     (files/with-store root "team"
-       (fn [parent]
-         (save parent "A.md" "base")
-         (fork parent
-               (fn [overlay child]
-                 (save child "A.md" "child")
-                 (let [cut (adopt/review parent overlay)]
-                   (save parent "A.md" "parent")
-                   (is (= :stale (reason #(adopt/adopt! parent "editor" (id) cut overlay))))
-                   (is (= "parent" (:text (files/document parent {:path "A.md"}))))))))))))
+(defn- check-publication! [parent overlay cut cmd]
+  ;; The model only compares identities. Preserve equality without hashing.
+  (let [head (files/head parent)
+        checkpoint (d/commit-id @(gy/connection overlay))
+        token (zipmap (distinct [head (:basis cut) checkpoint (:checkpoint cut)]) (range))
+        publish? (model/publish-cut (files/receipt parent "editor" cmd)
+                                    (token (:basis cut)) (token head)
+                                    (token (:checkpoint cut)) (token checkpoint))
+        outcome (reason #(adopt/adopt! parent "editor" cmd cut overlay))]
+    (is (= publish? (not= head (files/head parent))))
+    (when publish?
+      ;; Join the receipt, Geschichte commit and changed page by Datahike
+      ;; transaction. Independent later indexing would fail this assertion.
+      (is (= #{[(parse-uuid (files/head parent)) "A.md"]}
+             (d/q '[:find ?commit ?path :in $ ?command
+                    :where [?r :file-save/id ?command]
+                           [?r :file-save/published ?commit ?tx]
+                           [_ :geschichte.commit/id ?commit ?tx]
+                           [?page :kg/content _ ?tx]
+                           [?page :kg/page ?path]]
+                  @parent (parse-uuid cmd)))))
+    outcome))
+
+(deftest reviewed-cut-conformance
+  (doseq [parent-edit? [false true] source-edit [:none :file :facts]]
+    (rehearsal
+     (fn [root]
+       (files/with-store root "team"
+         (fn [parent]
+           (save parent "A.md" "base")
+           (fork parent
+                 (fn [overlay child]
+                   (save child "A.md" "child")
+                   (let [cut (adopt/review parent overlay)
+                         cmd (id)
+                         stale? (or parent-edit? (not= source-edit :none))]
+                     (when parent-edit? (save parent "A.md" "parent"))
+                     (case source-edit
+                       :none nil
+                       :file (save child "A.md" "unreviewed")
+                       :facts (do (d/transact child [{:db/ident :example/added-after-review}])
+                                  (is (= (:revision cut) (files/head child)))
+                                  (is (not= (:checkpoint cut) (d/commit-id @child)))))
+                     (dotimes [_ 2]
+                       (is (= (when stale? :stale) (check-publication! parent overlay cut cmd))))
+                     (is (= (not stale?) (files/receipt parent "editor" cmd)))
+                     (is (= (cond parent-edit? "parent" stale? "base" :else "child")
+                            (:text (files/document parent {:path "A.md"})))))))))))))
 
 (deftest managed-schema-rows-and-annotations
   (rehearsal

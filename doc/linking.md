@@ -132,3 +132,29 @@ invalidates them. Raw YAML imports do not assert trusted CRM data.
 
 Use `:annotation/integer` for numbers and `:annotation/ref` for a referenced
 entity UUID. Join the latter to `:simmis.row/id` in the same cut.
+
+## Trace a published page to its review
+
+In a room agent's REPL, use the Memory snapshot to join a changed page
+to the adoption receipt and Geschichte commit by Datahike transaction.
+For example, pass the path of an adopted Markdown page in the team Memory.
+
+```clojure
+(require '[simmis.memory :as mem] '[datahike.api :as d])
+(defn page-publication [memory path]
+  (let [db (:db (mem/open memory))]
+    (d/q '[:find ?commit ?review ?actor
+           :in $ ?path
+           :where [?page :kg/page ?path]
+                  [?page :kg/content _ ?tx]
+                  [?r :file-save/published ?commit ?tx]
+                  [?r :file-save/id ?review]
+                  [?r :file-save/actor ?actor]
+                  [_ :geschichte.commit/id ?commit ?tx]]
+         db path)))
+```
+
+This finds the adoption that established the current content fact. A
+direct edit has no adoption receipt. An approval that leaves the bytes
+unchanged does not establish a new content fact. For an earlier version,
+run the join on the corresponding historical snapshot in the host.

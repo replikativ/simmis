@@ -5,7 +5,7 @@
             [simmis.proof]))
 
 (deftest kernel
-  (doseq [theorem '[observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once]]
+  (doseq [theorem '[observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once publication-requires-review]]
     (is (some? (.lookup ^ansatz.kernel.Env @a/ansatz-env
                         (ansatz.kernel.Name/fromString (str theorem))))
         (str theorem))))
