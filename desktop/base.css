@@ -639,3 +639,8 @@ input::placeholder {
 .source-editor .cm-cursor { border-left-color: currentColor; }
 .source-editor .cm-focused { outline: 2px solid var(--mono-border); outline-offset: -2px; }
 .nav-sidebar { position: relative; }
+
+.git-sync { overflow-wrap: anywhere; }
+.git-files { display: grid; max-height: 16rem; overflow: auto; margin-block: .6rem; }
+.git-files button { text-align: left; white-space: normal; }
+.git-files button[aria-pressed="true"] { color: var(--accent); }

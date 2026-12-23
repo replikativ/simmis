@@ -11,6 +11,7 @@
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.sync.directory-replica :as replica]
+            [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.meeting :as meeting]
@@ -144,9 +145,12 @@
                                          (:path request) (assoc :focused true)
                                          (get (:heads data) pane) (assoc :if-head (get (:heads data) pane)))]
                                [pane {:request request
-                                      :data (if (and (:replicate? data) (contains? (:rail data) pane))
+                                      :data (cond
+                                              (:git? request)
+                                              (ops/invoke! host actor :git-status (dissoc request :git?))
+                                              (and (:replicate? data) (contains? (:rail data) pane))
                                               (replica/observe host actor cmd)
-                                              (ops/invoke! host actor :files cmd))}])))
+                                              :else (ops/invoke! host actor :files cmd))}])))
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
                          [pane {:request request :data (ops/invoke! host actor :workspace request)}]))
@@ -362,30 +366,33 @@
     ;; providers before the first room registers its rehearsal model.
     (when (or luna? (seq models)) (providers/ensure-initialized!))
     (try
-      (instance/with-instance path
-        (assoc options :organization organization
-               :wake! (fn [actor] (some-> (get @streams actor) channel/invalidate!)))
-        (fn [instance]
-          (let [inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
-                leases (atom {})
-                sessions (atom {})
-                signal! (partial ops/call-presence! instance)
-                expire! (when issue #(locking (:fence instance)
-                                       (attendance/expire! leases signal! (fn [token] (get @sessions token)))))
-                receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
-            (with-open [watcher (meeting/watch! inbox receive! expire!)]
-              (serve! (merge instance address
-                             {:meeting issue :narrate (local-narrator) :captions? (some? inbox)
-                              :limiter (accounts/limiter) :dev-login (dev-login account)
-                              :leases leases :signal! signal! :sessions sessions :streams streams})
-                      (parse-long port)
-                      (fn [bound]
-                        (let [local (str "http://127.0.0.1:" bound)]
-                          (when invitation
-                            (println (str "Set the admin's password at " (or (:origin address) local) "/#join=" invitation)))
-                          (println (str "Simmis desktop ready at " local "/")))
-                        (flush)
-                        @stop))))))
+      (git-sync/with-service (git-sync/configured)
+        (fn [git]
+          (instance/with-instance path
+            (assoc options :organization organization
+                   :wake! (fn [actor] (some-> (get @streams actor) channel/invalidate!)))
+            (fn [instance]
+              (let [instance (assoc instance :git-sync git)
+                    inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
+                    leases (atom {})
+                    sessions (atom {})
+                    signal! (partial ops/call-presence! instance)
+                    expire! (when issue #(locking (:fence instance)
+                                           (attendance/expire! leases signal! (fn [token] (get @sessions token)))))
+                    receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
+                (with-open [watcher (meeting/watch! inbox receive! expire!)]
+                  (serve! (merge instance address
+                                 {:meeting issue :narrate (local-narrator) :captions? (some? inbox)
+                                  :limiter (accounts/limiter) :dev-login (dev-login account)
+                                  :leases leases :signal! signal! :sessions sessions :streams streams})
+                          (parse-long port)
+                          (fn [bound]
+                            (let [local (str "http://127.0.0.1:" bound)]
+                              (when invitation
+                                (println (str "Set the admin's password at " (or (:origin address) local) "/#join=" invitation)))
+                              (println (str "Simmis desktop ready at " local "/")))
+                            (flush)
+                            @stop))))))))
       (println "Simmis desktop closed")
       (flush)
       (finally (deliver closed true)))))

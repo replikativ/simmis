@@ -16,7 +16,7 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer}))
-(def file-ops #{:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
+(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
                           :as-of {:type "integer" :minimum 0}))
@@ -52,6 +52,12 @@
               {:command id-field :person id-field :role {:type "string" :enum ["user" "admin"]}} [:command :person :role]]
    :set-status ["Suspend a person, ending their sessions and work, or restore them. Nothing they own is deleted." :manage-people
                 {:command id-field :person id-field :status {:type "string" :enum ["suspended" "active"]}} [:command :person :status]]
+   :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin
+                (assoc file-fields :path text-field) [:memory :generation]]
+   :git-sync ["Preview a pull or push. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin
+              (assoc file-fields :command id-field :review id-field
+                     :mode {:type "string" :enum ["pull" "push" "apply" "discard"]})
+              [:memory :generation :command :mode]]
    :knowledge ["Read one Markdown outline and its outgoing references at a published revision. Supply path or explicit page/block identity, or alias to list exact name candidates without merging identities. Alternatively query current file contents by literal word prefixes using query. For graph reads select at most one Geschichte revision, Datahike db-commit or as-of (inclusive Unix milliseconds)." :read
                (assoc file-selector :path text-field :identity id-field :query (assoc text-field :maxLength 128) :alias {:type "string" :maxLength 256}) [:memory :generation]]
    :file-history ["Page through Memory ancestry and room proposals without file bodies. Pass older-commits or older-proposals as page. Omit page to return to latest." :read

@@ -221,7 +221,7 @@
 (defn- path! [path]
   ;; Require exact paths. Geschichte normalizes several aliases on input.
   (check (and (utf8? path) (<= (count path) 512)
-              (or (binary? path) (= "LICENSE" path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup|csv|tsv|yaml|yml|log)$" path))
+              (or (binary? path) (#{"LICENSE" ".gitignore" ".gitattributes"} path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup|csv|tsv|yaml|yml|log)$" path))
               (not (re-find #"[\\:\p{Cntrl}]" path))
               (every? #(and (not (str/blank? %)) (not (#{"." ".." ".git"} (str/lower-case %))))
                       (str/split path #"/" -1)))
@@ -231,7 +231,7 @@
   (path! path)
   (check (not (re-find #"^(Entities|Collections|Schema|Types)/" path)) :invalid))
 
-(defn- binary-bytes [path value]
+(defn binary-bytes [path value]
   (check (bytes? value) :invalid)
   (check (<= (alength ^bytes value) office/max-bytes) :limit)
   (if (office/office? path) (office/validate! path value) value))

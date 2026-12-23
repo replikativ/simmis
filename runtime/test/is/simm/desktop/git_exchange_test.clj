@@ -1,0 +1,227 @@
+(ns is.simm.desktop.git-exchange-test
+  (:require [clojure.java.io :as io]
+            [is.simm.desktop.company :as c]
+            [clojure.string :as str]
+            [clojure.test :refer [is deftest testing]]
+            [datahike.api :as d]
+            [geschichte.git.http-backend :as backend]
+            [geschichte.git.store :as store]
+            [geschichte.repo :as repo]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-exchange :as git]
+            [is.simm.desktop.git-sync :as sync]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.model-turn-test :as turns])
+  (:import [java.io ByteArrayInputStream]
+           [java.net URI]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(defn- lower [headers]
+  (into {} (map (fn [[k v]] [(str/lower-case k) v])) headers))
+
+(defn- endpoint [objects]
+  (let [handler (backend/handler objects {:authorize-push (constantly true)})]
+    {:ref repo/default-branch :url "https://example.test/team.git"
+     :send (fn [{:keys [method url headers body]}]
+             (let [uri (URI. url)]
+               (update (handler {:request-method method :uri (.getPath uri)
+                                 :query-string (.getQuery uri) :headers (lower headers)
+                                 :body (when body (ByteArrayInputStream. body))}) :headers lower)))}))
+
+(defn- stores [f]
+  (let [root (.toFile (Files/createTempDirectory "exchange-" (make-array FileAttribute 0)))]
+    (try (files/with-stores root
+           (fn [lookup]
+             (let [remote (lookup c/other-memory)]
+               (with-open [objects (store/open remote)]
+                 (f (lookup c/memory) remote (endpoint objects))))))
+         (finally (run! io/delete-file (reverse (file-seq root)))))))
+
+(defn- save! [conn path text]
+  (files/save! conn "owner" {:command (str (random-uuid)) :basis (files/head conn)
+                             :path path :text text}))
+
+(defn- exchange [live remote direction & [expected]]
+  (git/exchange! live remote {:actor "owner" :command (str (random-uuid))
+                              :direction direction :expected expected}
+                 (fn [checkpoint f] (is (= checkpoint (d/commit-id @live))) (f))))
+
+(deftest round-trip
+  (stores
+    (fn [live other remote]
+      (save! other "Readme.md" "one")
+      (let [preview (exchange live remote :pull)]
+        (is (= :review (:status preview)))
+        (is (= ["Readme.md"] (mapv :path (:changes preview))))
+        (is (= "empty" (files/head live)))
+        (is (= :adopted (:status (exchange live remote :pull preview)))))
+      (is (= "one" (files/source live "Readme.md" (files/head live))))
+      (is (= :current (:status (exchange live remote :pull))))
+      (save! live "Local.md" "two")
+      (let [preview (exchange live remote :push)]
+        (is (= :review (:status preview)))
+        (is (= ["Local.md"] (mapv :path (:changes preview))))
+        (is (nil? (repo/read other "Local.md")))
+        (is (= :pushed (:status (exchange live remote :push preview)))))
+      (is (= "two" (files/source other "Local.md" (files/head other))))
+      (is (= :current (:status (exchange live remote :push)))))))
+
+(deftest divergent-and-stale
+  (stores
+    (fn [live other remote]
+      (save! other "Shared.md" "base")
+      (exchange live remote :pull (exchange live remote :pull))
+      (save! live "Local.md" "mine")
+      (save! other "Other.md" "theirs")
+      (is (thrown? Exception (exchange live remote :push)))
+      (let [review (exchange live remote :pull)]
+        (is (= ["Other.md"] (mapv :path (:changes review))))
+        (save! other "Other.md" "newer")
+        (is (thrown-with-msg? Exception #"Review changed" (exchange live remote :pull review)))
+        (is (nil? (repo/read live "Other.md"))))
+      (exchange live remote :pull (exchange live remote :pull))
+      (is (= 2 (count (:geschichte.commit/parents (repo/head-commit live)))))
+      (is (= "newer" (files/source live "Other.md" (files/head live))))
+      (let [review (exchange live remote :push)]
+        (is (= ["Local.md"] (mapv :path (:changes review))))
+        (is (= :pushed (:status (exchange live remote :push review)))))
+      (save! live "Shared.md" "ours")
+      (repo/commit-files! other {"Shared.md" (.getBytes "theirs" "UTF-8")} {:message "External edit"})
+      (is (thrown-with-msg? Exception #"conflict" (exchange live remote :pull)))
+      (is (= "ours" (files/source live "Shared.md" (files/head live)))))))
+
+(deftest publish-to-empty-remote
+  (stores
+    (fn [live other remote]
+      (save! live "Shared.md" "one")
+      (let [review (exchange live remote :push)
+            lost (update remote :send
+                         (fn [send]
+                           (fn [req]
+                             (let [reply (send req)]
+                               (if (= :post (:method req))
+                                 (do (.close (:body reply)) (throw (ex-info "lost" {})))
+                                 reply)))))]
+        (is (= :unconfirmed (:status (exchange live lost :push review))))
+        (is (= :current (:status (exchange live remote :push))))
+        (is (= "one" (files/source other "Shared.md" (files/head other))))
+        (save! live "Shared.md" "two")
+        (is (= :pushed (:status (exchange live remote :push (exchange live remote :push)))))))))
+
+(deftest operator-configuration
+  (let [config {:url "https://example.test/vault.git" :branch "notes"
+                :authorization-env "SIMMIS_GIT_AUTH_TEAM"}
+        remote (sync/destination (constantly "Basic example") config)]
+    (is (false? (:push? remote)))
+    (is (= "refs/heads/notes" (:ref remote)))
+    (is (not (str/includes? (pr-str remote) "Basic example")))
+    (doseq [override [{:branch "bad..ref"} {:url "file:///tmp/vault"}
+                      {:url "https://actor@example.test/repo"}
+                      {:url "https://example.test/vault?token=example"}
+                      {:authorization-env "OTHER"} {:push? "false"}]]
+      (is (thrown? Exception (sync/destination identity (merge config override)))))))
+
+(deftest admitted-review
+  (turns/with-composite
+    (fn [open _]
+      (open
+        (fn [desk ask]
+          (let [lookup (:file-conn desk)
+                other (lookup c/other-memory)
+                owner (-> (ask :rooms {}) :settings :personal :id)
+                started (promise)
+                resume (promise)]
+            (save! other "Note.md" "source")
+            (with-open [objects (store/open other)]
+              (sync/with-service
+                {c/memory (update (endpoint objects) :send
+                          (fn [send] (fn [req] (deliver started true) (deref resume 5000 false) (send req))))}
+                (fn [service]
+                  (let [host (assoc desk :git-sync service)
+                        call (partial ops/invoke! host owner)
+                        gen (->> (:directory (call :rooms {})) (filter #(= c/room (:id %))) first :memories first :generation)
+                        args {:room c/room :memory c/memory :generation gen}
+                        status #(get (call :git-status args) :git)
+                        request #(assoc args :mode % :command (str (random-uuid)))
+                        submit #(call :git-sync %)
+                        join! #(.get (.submit (:executor service) ^Runnable (fn [])) 45 java.util.concurrent.TimeUnit/SECONDS)]
+                    (is (= :idle (:status (status))))
+                    (is (= :denied (:error (ops/invoke! host (str (random-uuid)) :git-status args))))
+                    (is (= :denied (:error (call :git-status (assoc args :room c/other-room)))))
+                    (is (= :stale (:error (submit (assoc (request "pull") :generation (inc gen))))))
+                    (is (= :denied (:error (submit (request "push")))))
+                    (is (:receipt (submit (request "pull"))))
+                    (is (deref started 5000 false))
+                    (is (= :working (:status (status))))
+                    (is (= :busy (:error (submit (request "pull")))))
+                    (deliver resume true)
+                    (join!)
+                    (let [row (status)
+                          review (:review row)
+                          approve (assoc (request "apply") :review review)]
+                      (is (= :review (:status row)))
+                      (is (not (contains? (first (:changes row)) :after)))
+                      (is (= "source" (get-in (call :git-status (assoc args :path "Note.md")) [:git :detail :after])))
+                      (is (= :stale (:error (submit (assoc approve :review (str (random-uuid)))))))
+                      (is (:receipt (submit (assoc (request "discard") :review review))))
+                      (is (= :stale (:error (submit approve))))
+                      (is (= "empty" (files/head (lookup c/memory)))))
+                    (is (:receipt (submit (request "pull"))))
+                    (join!)
+                    (let [apply-cmd (assoc (request "apply") :review (:review (status)))]
+                      (is (:receipt (submit apply-cmd)))
+                      (is (= :conflict (:error (submit (assoc apply-cmd :mode "discard")))))
+                      (join!)
+                      (is (= :adopted (:status (status))))
+                      (is (files/receipt (lookup c/memory) owner (:command apply-cmd)))
+                      (is (:receipt (submit apply-cmd)))
+                      (is (= :adopted (:status (status)))))))))))))))
+
+(deftest revoked-during-approval
+  (stores
+    (fn [live other remote]
+      (save! other "Note.md" "original")
+      (let [grant (atom {:actor "owner" :generation 1})
+            lock (Object.)
+            callbacks {:lock lock :authorize! #(deref grant) :lookup (constantly live)
+                       :notify! (fn [])}
+            stop? (atom false)
+            entered (promise)
+            resume (promise)
+            pause (fn [send]
+                    (fn [req]
+                      (when @stop?
+                        (deliver entered true)
+                        (deref resume 10000 false))
+                      (send req)))]
+        (sync/with-service {"team" (update remote :send pause)}
+          (fn [service]
+            (let [join! #(.get (.submit (:executor service) ^Runnable (fn [])) 45 java.util.concurrent.TimeUnit/SECONDS)
+                  view #(sync/view service "team" % nil)
+                  submit #(locking lock
+                            (sync/submit! service (merge {:memory "team" :actor "owner"
+                                                          :command (str (random-uuid))} %) callbacks))
+                  original @grant]
+              (submit {:mode "pull"})
+              (join!)
+              (is (nil? (:review (view (assoc original :actor "other")))))
+              (reset! stop? true)
+              (submit {:mode "apply" :review (:review (view original))})
+              (is (deref entered 10000 false))
+              (locking lock (swap! grant update :generation inc))
+              (deliver resume true)
+              (join!)
+              (is (= :denied (:reason (view original))))
+              (is (= :idle (:status (view @grant))))
+              (is (= "empty" (files/head live))))))))))
+
+(deftest protected-records
+  (stores
+    (fn [live other remote]
+      (doseq [[path body] [["Note.md" "```simmis\n{}\n```"]
+                           ["Types/person.md" "managed"]]]
+        (repo/commit-files! other (assoc {"Note.md" (.getBytes "ordinary" "UTF-8")} path (.getBytes body "UTF-8"))
+                            {:message "Typed edit"})
+        (is (thrown-with-msg? Exception #"managed" (exchange live remote :pull)))
+        (is (= "empty" (files/head live)))))))

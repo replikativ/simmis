@@ -43,5 +43,5 @@
         provider (memory-fs/provider {:memories (fn [r] (when (= run r) [{:id "team" :native? true} {:id "absent"}]))})]
     (with-redefs [memory-fs/run-of (constantly run)
                   systems/has? (fn [_ sid] (= "simmis-memory-team" sid))]
-      (is (= {"/memories/team" (mounts/repository "simmis-memory-team" {:working-directory? true})}
+      (is (= {"/memories/team" (mounts/repository "simmis-memory-team" {:working-directory? true :git-read? true})}
              (provider {:world ::run}))))))

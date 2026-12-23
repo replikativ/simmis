@@ -39,6 +39,7 @@
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
+    (= op :git-sync) nil ; The next settings observation reads the job directly.
     (nil? command) cmd
     (#{:decide-workspace :workspace-review} op)
     (assoc (select-keys cmd [:command :room :run :review :decision]) :op :workspace-review)
@@ -193,6 +194,10 @@
 (defn- file-interest [q pane]
   (or (citation-request q pane)
       (record-request q pane)
+      (when (panes/memory-settings? pane)
+        (when-let [request (file-request (:directory q) pane)]
+          (cond-> (assoc request :git? true)
+            (get-in q [:editors pane :git-path]) (assoc :path (get-in q [:editors pane :git-path])))))
       (when-let [request (when-not (panes/memory-settings? pane) (file-request (:directory q) pane))]
         (let [{:keys [entity] :as editor} (editor-for q pane)]
           (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
@@ -262,7 +267,16 @@
         page (get-in q [:pages (panes/route pane)])
         result (get-in q [:browsers (panes/route pane)])]
     (case (if (panes/memory-settings? pane) :memory-settings kind)
-      :memory-settings (select-keys q [:directory :owned :version :waiting :working? :issue :recovered])
+      :memory-settings
+      (let [requested (file-interest q pane)
+            previous (:request result)
+            git (when (and requested (= (dissoc previous :path) (dissoc requested :path)))
+                  (get-in result [:data :git]))]
+        (assoc (select-keys q [:directory :owned :version :waiting :working? :issue :recovered])
+               :git (if (and git (not= requested previous))
+                      (assoc (dissoc git :detail) :loading? true)
+                      git)
+               :git-editor editor))
       :settings (assoc (select-keys q [:password-reply]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))

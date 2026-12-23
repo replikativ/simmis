@@ -1248,7 +1248,7 @@
               (is (str/includes? (:answer result) "42") (:answer result)))
             (is (str/includes? (:answer (ask bob [(evaluate "(shared-score 6)")])) "43")))))))))
 
-(defn- with-composite [exercise]
+(defn with-composite [exercise]
   (c/with-rooms {:rooms [c/room c/other-room]}
     (fn [{actor :owner reopen :open}]
       (binding [allowance/*grants* [{:id :initial :microdollars 1000000}]]
@@ -2440,3 +2440,36 @@
           (let [cards (keep :call (:chat (call :workspace {})))]
             (is (= 1 (count cards)))
             (is (every? (first cards) [:end :captioned? :transcript])))))))))
+
+(deftest git-reads-each-runs-mounted-memory
+  (with-composite
+    (fn [open agent]
+      (open
+        (fn [host call]
+          (doseq [[memory name] {c/memory "team" c/other-memory "studio"}]
+            (let [conn ((:file-conn host) memory)]
+              (is (:receipt (files/save! conn "owner"
+                              {:command (uuid) :basis (files/head conn)
+                               :path (str name ".md") :text name})))))
+          (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
+                                         :persona "reviewer" :policy "manual"})))
+          (is (:receipt (call :link-memory {:command (uuid) :destination c/room :memory c/other-memory
+                                           :mode "attach" :permission "propose"})))
+          (with-model
+            (fn [{:keys [step results]}]
+              (if (zero? step)
+                (tool-call "shell"
+                  {:command (str "echo scratch > /scratch.md; echo revised > /memories/" c/memory "/team.md; "
+                                 "cd /memories/" c/memory " && git status --short && git diff; "
+                                 "cd /memories/" c/other-memory " && git log --oneline")} 0)
+                (first results)))
+            (let [run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Inspect"})
+                              [:receipt :run])]
+              (join! host 60000)
+              (let [{:keys [status answer]} (get-in @(:state host) [:turns run])]
+                (is (= :completed status))
+                (is (str/includes? answer "team.md"))
+                (is (str/includes? answer "+revised"))
+                (is (str/includes? answer "Save studio.md"))
+                (is (not (str/includes? answer "scratch.md")))
+                (is (= "team" (:text (files/document ((:file-conn host) c/memory) {:path "team.md"}))))))))))))

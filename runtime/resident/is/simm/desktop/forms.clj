@@ -100,7 +100,7 @@
              :invalid)))
   values)
 
-(defn- page? [text] (and text (re-find #"^```simmis(?:\r?\n|$)" text)))
+(defn page? [text] (and text (re-find #"^```simmis(?:\r?\n|$)" text)))
 
 (defn- decode [path text]
   (if (str/starts-with? path "Records/")

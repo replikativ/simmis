@@ -232,7 +232,17 @@
         open #(assoc state :layout (layout/step (layout/initial) [:open %]))
         data #(-> (session/render-items [] (open %)) first :data)
         memory (layout/settings-tab (layout/pane :memory "studio"))]
-    (is (= {} (:browsers (session/interests (open memory)))))
+    (is (= {(layout/route memory) {:room "studio" :memory "studio" :generation 1 :git? true}}
+           (:browsers (session/interests (open memory)))))
+    (let [request (get-in (session/interests (open memory)) [:browsers (layout/route memory)])
+          result {:request (assoc request :path "First.md") :data {:git {:status :review :detail {:path "First.md"}}}}
+          page (-> (open memory)
+                   (assoc-in [:enquiries :editors memory :git-path] "Second.md")
+                   (assoc-in [:enquiries :browsers (layout/route memory)] result))
+          projected #(-> (session/render-items [] %) first :data :git)]
+      (is (= {:status :review :loading? true} (projected page)))
+      (is (nil? (projected (assoc-in page [:enquiries :browsers (layout/route memory) :request :generation] 2))))
+      (is (nil? (session/interrupted {:op :git-sync :mode "apply" :review "old" :command "old"}))))
     (is (= directory (:directory (data memory))))
     (is (not-any? (data memory) [:workspace :files :people :system]))
     (is (not-any? (data :settings) [:directory :system :people]))

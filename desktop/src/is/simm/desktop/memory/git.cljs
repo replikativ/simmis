@@ -1,0 +1,74 @@
+(ns is.simm.desktop.memory.git
+  "A single configured upstream per Memory. Reviewing never starts a transfer."
+  (:require [is.simm.desktop.review.comparison :as comparison]
+            [org.replikativ.spindel.dom.elements :as el]))
+
+(defn- failure [reason]
+  (case reason
+    :behind "The remote has other commits. Preview a pull first."
+    :conflict "The histories could not be merged cleanly. Resolve the differences in Git first."
+    :managed "This pull changes managed records. Use the Memory record editor for those files."
+    :limit "The exchange exceeds the review limits."
+    :missing "No commit found. Check the branch and source."
+    :invalid "The changes include an unsupported file, path or history."
+    (:stale :remote-changed) "The Memory or branch changed. Preview again."
+    :denied "Access changed. Reopen Memory settings."
+    "Could not complete the exchange. Check the repository and server credentials."))
+
+(defn panel [{:keys [git git-editor waiting]} dispatch! pane {:keys [id room generation]}]
+  (when git
+    (let [{:keys [url ref status direction changes review detail reason tip old push?]} git
+          run! (fn [mode]
+                 (dispatch! [:act (cond-> {:op :git-sync :memory id :generation generation :mode mode}
+                                    room (assoc :room room)
+                                    review (assoc :review review)) pane]))
+          button (fn [label mode]
+                   (el/button {:class "thread-action" :disabled (boolean waiting)
+                               :on-click #(run! mode)} label))
+          push (= direction :push)
+          edit! #(dispatch! [:editor pane (merge git-editor %)])]
+      (el/div {:class "git-sync"}
+        (el/h3 {} "Git synchronization")
+        (el/p {} (str url " · " (subs ref 11)))
+        (case status
+          :working (el/p {:role "status"} "Checking repository…")
+          :review
+          (el/div {}
+            (el/p {} (str (if push "Push to Git" "Pull into Memory") " · " (subs tip 0 10)
+                          " · " (count changes) " changed files"))
+            (el/p {} (if push
+                       "This publishes the full reachable history, including older versions and deleted files."
+                       "Everyone who can read this Memory will be able to read the imported history, including deleted files."))
+            (when (and push (= old (apply str (repeat 40 "0"))))
+              (el/p {} "This will create the remote branch."))
+            (el/div {:class "git-files"}
+              (mapv (fn [{:keys [path change size]}]
+                      (el/button {:key path :class "thread-action"
+                                  :aria-pressed (str (= path (:git-path git-editor)))
+                                  :on-click #(edit! {:git-path path :git-mode nil})}
+                        (str (case change :modified "± " :removed "− " "+ ") path
+                             (when size (str " · " size " bytes"))))) changes))
+            (when-let [path (:git-path git-editor)]
+              (when (some #(= path (:path %)) changes)
+                (cond
+                  (:loading? git) (el/p {} "Loading comparison…")
+                  detail
+                  (comparison/view detail (:comparison detail) nil nil false (:git-mode git-editor)
+                                   #(edit! {:git-mode %}))
+                  :else (el/p {} "Binary change · source preview unavailable."))))
+            (el/div {:class "patch-controls"}
+              (button "Discard preview" "discard")
+              (button (if push "Publish history to Git" "Adopt Git history") "apply")))
+          (el/div {}
+            (when-not (= :idle status)
+              (el/p {:role "status"}
+                (case status
+                  :current "Already up to date in this direction."
+                  :adopted "Imported into Memory."
+                  :pushed "Published to Git."
+                  :rejected "The remote rejected the update."
+                  :unconfirmed "No confirmation from Git. Preview again to check the branch before retrying."
+                  (failure reason))))
+            (el/div {:class "patch-controls"}
+              (button "Preview pull" "pull")
+              (when push? (button "Preview push" "push")))))))))

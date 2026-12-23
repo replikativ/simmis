@@ -202,6 +202,7 @@ posting operation. Agents read the same reports through `simmis_book-report`.
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `SIMMIS_ROOM_BUDGETS` | What a new room may spend, in microdollars, such as `{:home 1000000 :project 5000000}`. The launcher allows USD 10 each. |
 | `SIMMIS_ROOM_GRANTS` | Further funds by room id. |
+| `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 
 Everything an instance keeps is in its profile directory. Stop the server before
 copying or moving it.
