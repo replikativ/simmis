@@ -18,9 +18,7 @@ Use synthetic data throughout.
    for content matches. Opening a message result loads the surrounding
    conversation. Use **Latest** to return to the end.
 4. Open **Proposals** to review an [agent's changes](proposals.md).
-   Use **Timelines** for events and **Simulations** for
-   [alternatives and evaluations](experiments.md). A retained experiment
-   doesn't change the live workspace.
+   Use **Timelines** for events.
 
 Drag tabs between panes or Shift-click a destination to open it alongside.
 Pin a tab to keep it available. Open room context to inspect participants,
@@ -167,28 +165,11 @@ Use the message list to jump back to the conversation. Published journal
 summaries come from the room’s own Memory when available.
 This view doesn't synchronize events with an external calendar.
 
-## Inspect a fictional business book
+## Read a business book
 
-As the reviewer, open **Accounting → Journal**. Select 7 December 2026
-for both From and Through using the calendar icons or the keyboard,
-then click Assets:Bank on the subscription.
-The CAD 89.50 debit to expenses leaves CAD 4,910.50 in the bank, including
-the earlier opening capital. Reset dates to see the client payment and
-the separate USD balance. Recorded by limits the report to postings
-already recorded on that UTC date. The demo posts its examples at startup.
-
-The same read is available through MCP as `simmis_book-report` with
-`{"room":"team","view":"ledger","account":"Assets:Bank","from":"2026-12-07","through":"2026-12-07"}`.
-Book access is separate from room membership. The desktop has no posting
-operation. The sample book is recreated at startup.
-
-## Optional examples
-
-Append `/?examples=1&workspace=intake` to the server origin to explore
-fictional intake and campaign workflows. Assess an enquiry, review the
-draft and try the decision controls. These actions simulate a business
-process. They send no email or legal filing. See the
-[campaign example](experiments.md#campaigns) for the data behind that view.
+**Accounting** shows a book the host has bound to a room, and is empty until
+one is. Book access is separate from room membership. The desktop has no
+posting operation. Agents read the same reports through `simmis_book-report`.
 
 ## Optional local reviewer login
 

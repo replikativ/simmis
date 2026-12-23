@@ -62,11 +62,14 @@
     (d/transact conn properties/schema))
   (install-search! conn)
   (code/install! conn)
-  ;; Rebuild only when introducing the index to an existing Memory.
-  (when (not= (:geschichte.commit/id (repo/head-commit conn))
-              (get-in (d/entity @conn [:code.ref/name repo/default-branch])
-                      [:code.ref/commit :geschichte.commit/id]))
-    (code/index! conn office/options)))
+  ;; Publishing needs an index that is at the head and made by these versions of
+  ;; the readers. Building it also creates the Git objects of new commits, so do
+  ;; not do that at every start.
+  (let [{:code.ref/keys [commit readers]} (d/entity @conn [:code.ref/name repo/default-branch])
+        wanted (map #(str (name (:name %)) "/" (:version %)) (:readers office/options))]
+    (when-not (and (= (:geschichte.commit/id (repo/head-commit conn)) (:geschichte.commit/id commit))
+                   (every? (set readers) wanted))
+      (code/index! conn office/options))))
 
 (defn- open! [root id]
   (check (or (= id ::review) (#{"team" "studio"} id) (uuid-text? id)) :invalid)
@@ -455,18 +458,12 @@
   (into (conj (repo/prepared-commit-tx db plan) row) additions))
 
 (defn- prepare! [conn actor message writes]
-  ;; An interrupted preparation can leave private stages or untracked content.
-  ;; Restore exactly the unpublished paths, including on an unborn branch.
-  (let [{:keys [staged unstaged untracked]} (repo/status conn)
-        dirty (distinct (concat staged unstaged untracked))]
-    (when (seq dirty)
-      (repo/restore-paths! conn dirty {:source :head :staged? true :worktree? true})))
-  (doseq [p (keys (repo/index-tree conn)) path (keys writes)]
-    (check (not (or (str/starts-with? path (str p "/")) (str/starts-with? p (str path "/"))))
-           :conflict))
-  (doseq [[p bytes] writes] (if bytes (repo/write! conn p bytes) (repo/remove! conn p)))
-  (repo/stage! conn (vec (keys writes)))
-  (repo/prepare-commit conn {:author actor :message message}))
+  ;; This store owns the working tree and index. Whatever an interrupted
+  ;; preparation has left in them is undone, also on an unborn branch.
+  (try (repo/prepare-files conn writes {:author actor :message message :discard-changes? true})
+       (catch clojure.lang.ExceptionInfo e
+         (check (not= :geschichte.tree/path-conflict (:type (ex-data e))) :conflict)
+         (throw e))))
 
 (defn- publish-batch!
   "Under the caller’s policy fence, plan from one admitted cut. Prepare all

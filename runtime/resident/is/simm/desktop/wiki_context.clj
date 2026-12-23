@@ -3,7 +3,7 @@
    The same function serves live maintenance and synthetic workflow cases."
   (:require [clojure.string :as str]
             [is.simm.desktop.knowledge :as kg]
-            [is.simm.documents.markdown :as md]))
+            [geschichte.markdown :as md]))
 
 (defn- phrases [text]
   ;; Exact index lookups only. Keep tokens within one post and prefer names

@@ -27,7 +27,7 @@ The first build and JVM startup can take several minutes. The launcher prints th
 
 1. Sign in as the reviewer. Open **Team room** and use the document icon to open its Memory.
 2. In a separate browser profile or private window, sign in with the credentials in `colleague.edn`, beside `account.edn`.
-3. As the colleague, open **Team room · Memory**, scroll below the file browser to **Consultation checklist**, enter a change under **Write a revision…** and choose **Propose revision**.
+3. As the colleague, open **Team room · Memory**, scroll below the file browser to **Working notes**, enter a change under **Write a revision…** and choose **Propose revision**.
 4. Return to the reviewer’s Memory and choose **Approve proposal**. Watch the colleague’s view update. The two users share the document but have different rights to change it.
 
 For a file review, use **Propose edit** in the file’s actions menu. Open **Proposals** to compare revisions and follow the discussion back to its room.
@@ -38,15 +38,13 @@ As the reviewer, open **My assistants**. In **Room settings**, set **Room model*
 
 Rehearsal returns a scripted response and costs nothing. It lets you exercise dispatch and inspect the result without sending a prompt outside the machine. [Live model routes](doc/room-agents.md) require separate configuration. A provider may receive older room messages, internal Run traces and content from authorized Memories.
 
-The standard desktop opens **Inbox**. The [optional business examples](http://127.0.0.1:47295/?examples=1&workspace=intake) add synthetic immigration intake and marketing campaign comparisons. The URL changes which views are visible. The host still checks permissions for each operation.
-
 ## How the pieces fit
 
 - **Rooms** bring together people, agents and programs. A room starts with its own Memory and can attach others. A subroom has its own membership and budget. Nesting it in the sidebar does not grant access.
 - **Memories** hold versioned files. Markdown pages can carry typed properties, links and executable Clojure cells. [Geschichte](https://github.com/replikativ/geschichte) manages file history on [Datahike](https://github.com/replikativ/datahike), so programs can also query [records and relations](doc/memory.md) at a fixed revision.
 - **Agents and Runs** have different lifetimes. An agent can keep files and a REPL across requests. A Run is one bounded execution in a fork of that workspace. [Dvergr](https://github.com/replikativ/dvergr) manages execution, tools and funding. A successful Run advances the agent’s workspace. Publishing changes to shared Memory requires [review](doc/proposals.md).
 - **Room programs** can wait for messages or scheduled work across many Runs. They use [Spindel](https://github.com/replikativ/spindel) tasks and ask the host to perform effects. The host supplies permissions, budgets and handlers. That separation lets a test substitute recorded or simulated results for live calls.
-- **Timelines** let you inspect earlier messages, revisions and decisions. **Simulations** let you explore alternatives. [Foerster](https://github.com/replikativ/foerster) supports probabilistic experiments. Selecting a candidate in a simulation gives it no authority to change the live room.
+- **Timelines** let you inspect earlier messages, revisions and decisions.
 
 ### What a new room contains
 

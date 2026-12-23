@@ -48,8 +48,8 @@
      (files/with-store root "studio"
        (fn [conn]
          (is (= :stale (reason #(bootstrap/ensure! conn "studio" {:commit "other"}))))
-         (let [stage repo/stage!]
-           (with-redefs [repo/stage! (fn [& args] (apply stage args) (throw (ex-info "Stop" {:reason :interrupted})))]
+         (let [prepare repo/prepare-files]
+           (with-redefs [repo/prepare-files (fn [& args] (apply prepare args) (throw (ex-info "Stop" {:reason :interrupted})))]
              (is (= :interrupted (reason #(bootstrap/ensure! conn "studio" nil))))))
          (is (= "empty" (files/head conn)))
          (is (= starter/packaged-digest (:manifest (bootstrap/ensure! conn "studio" nil))))))

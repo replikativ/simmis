@@ -40,8 +40,6 @@
     (assoc (select-keys cmd [:command :room :run :review :decision]) :op :workspace-review)
     (or (= op :adopt-draft) (:adoption cmd)) {:op :execution :command command :room room :adoption true}
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
-    (#{:benchmark :benchmark-receipt} op)
-    {:op :benchmark-receipt :command command :room "studio"}
     (or (file-writes op) (= :file-receipt op))
     (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)
     :else {:op (if (#{:create-room :post :recover} op) :recover :receipt)
@@ -67,7 +65,7 @@
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) origin (:review cmd) (#{:post :ask-model} (:op cmd)))
       (assoc-in [:editors origin :feedback-sent] (:command cmd))
-      (and (nil? error) (= :experiment (:op cmd))) (update :drafts dissoc :parent)
+
       ;; Only an acknowledgement of this editing session advances its basis.
       (and (nil? error) origin (= :save-file (:op cmd)) (:revision receipt)
            (get-in q [:submitted-editor :draft :id])
@@ -195,41 +193,6 @@
                 (merge {:room (:id desk) :view "statements"}
                        (select-keys selection [:from :through :as-of-tx :view :offset :account])))}))
 
-(defn- demo-experiments [{:keys [id run-history? evaluation? shop-study?] :as desk}]
-  ;; These fixtures have different sources. A workflow benchmark in the same
-  ;; room is independent of the campaign study.
-  (cond-> []
-    (and (= id "studio") run-history?)
-    (conj {:desk desk :title "Campaign screening" :section :experiments})
-    (= id "team")
-    (conj {:desk desk :title "Warehouse planning" :section :experiments})
-    (and run-history? shop-study?)
-    (conj {:desk desk :title "Juniper House" :section :shop})
-    (and run-history? evaluation?)
-    (conj {:desk desk :title "Workflow benchmark" :section :evaluations})))
-
-(defn simulation-scope [{:keys [directory editors actions]}]
-  (let [{:keys [room section cursor card] :as choice} (:simulations editors)
-        study? (boolean (some #{"simmis_study"} actions))
-        ;; A saved Scenarios tab can outlive the optional study.
-        section (if (and (= section :scenarios) (not study?)) :experiments (or section :experiments))
-        sources (vec (mapcat demo-experiments directory))
-        kind (if (= section :scenarios) :experiments section)
-        eligible (filter #(and (= kind (:section %))
-                               (or (not= section :scenarios) (= "team" (get-in % [:desk :id])))) sources)
-        in-room (fn [id] (some #(when (= id (get-in % [:desk :id])) %) eligible))
-        selected (if room (in-room room) (or (in-room "studio") (first eligible)))
-        desk (:desk selected)
-        request (when desk
-                  (case section
-                    :shop (merge {:op :shop-study :room (:id desk)} (select-keys choice [:report]))
-                    :evaluations (merge {:op :evaluation-report :room (:id desk)} (select-keys choice [:report]))
-                    :scenarios {:op :study}
-                    :experiments (if (= "team" (:id desk))
-                                   (merge {:op :experiment-history} (select-keys cursor [:before]))
-                                   (cond-> {:op :scorecard :room "studio"} card (assoc :id card)))))]
-    (assoc choice :study? study? :section section :desk desk :sources sources :selected selected :request request)))
-
 (defn history-scope [{:keys [directory editors]}]
   (let [{:keys [room source memory cursor trail point slot card] :as selection} (:history editors)
         desk (if room (some #(when (= room (:id %)) %) directory) (first directory))
@@ -257,17 +220,13 @@
   (let [base (panes/interests layout)
         activity (when (some #{:history} (panes/showing layout)) (:request (history-scope enquiries)))
         accounting (when (some #{:accounting} (panes/showing layout)) (:request (book-scope enquiries)))
-        simulation (when (some #{:simulations} (panes/showing layout)) (:request (simulation-scope enquiries)))
         basic (cond-> base
                 accounting (assoc :accounting accounting)
-                simulation (assoc :simulation simulation)
                 activity (assoc :activity activity)
-                (some (if panes/examples? #{:feed} #{:feed :inbox}) (panes/showing layout))
+                (some #{:feed :inbox} (panes/showing layout))
                 (assoc :briefing (select-keys (get-in enquiries [:editors :feed]) [:offset]))
                 (and (some #{:search} (panes/showing layout)) (get-in enquiries [:editors :search :query]))
-                (assoc :search (get-in enquiries [:editors :search]))
-                (and (:study? base) (:scorecard-id enquiries))
-                (assoc :scorecard-id (:scorecard-id enquiries)))]
+                (assoc :search (get-in enquiries [:editors :search])))]
     (assoc basic
            :rail (rail-requests enquiries)
            :windows (into {} (for [pane (panes/showing layout)
@@ -290,7 +249,6 @@
       :settings {:personal (get-in q [:settings :personal])}
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered]) :memberships (get-in q [:settings :memberships]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
-      :intake (select-keys q [:actions :cases :editing :draft :pending :sending? :error])
       :proposals (select-keys q [:workspace-reviews :names])
       :search (let [request (get-in q [:editors :search])]
                 {:request request :result (when (= request (get-in q [:search :request]))
@@ -298,11 +256,8 @@
       :accounting (let [{:keys [request] :as scope} (book-scope q)]
                     (assoc scope :result (when (and request (= request (get-in q [:accounting :request])))
                                            (get-in q [:accounting :data]))))
-      :simulations (let [{:keys [request] :as scope} (simulation-scope q)]
-                     (assoc scope :result (when (and request (= request (get-in q [:simulation :request])))
-                                            (get-in q [:simulation :data]))))
       :history (let [{:keys [request] :as scope} (history-scope q)]
-                 (merge scope (select-keys q [:cases :position :pending :directory :workspace-reviews :names])
+                 (merge scope (select-keys q [:directory :workspace-reviews :names])
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
       (cond-> (select-keys q [:actions :waiting :working? :issue :recovered :upload])
@@ -326,12 +281,11 @@
                                              (cond-> (assoc (:data result) :refreshing? true)
                                                (not= (:block-id prior) (:block-id wanted)) (dissoc :block-model))))})
         (#{:feed :inbox} kind)
-        (merge (select-keys q [:cases :pending :workspace-reviews :names])
+        (merge (select-keys q [:workspace-reviews :names])
                (let [request (select-keys (get-in q [:editors :feed]) [:offset])]
                  {:briefing (when (= request (get-in q [:briefing :request])) (get-in q [:briefing :data]))
                   :offset (:offset request 0)}))
-        (= :campaigns kind) (assoc :study (:study q) :evaluation (:evaluation q) :scorecard-id (:scorecard-id q) :drafts (select-keys (:drafts q) [:parent]))
-        (not= :campaigns kind) (assoc :workspace (cond (= room "owned") {:files-only? true :memory (second path)}
+        true (assoc :workspace (cond (= room "owned") {:files-only? true :memory (second path)}
                                                        path (get-in q [:documents path])
                                                        (seq window) (when (= (:request page) (assoc window :room room))
                                                                       (:data page))

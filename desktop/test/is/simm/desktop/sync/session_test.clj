@@ -1,6 +1,5 @@
 (ns is.simm.desktop.sync.session-test
   (:require [clojure.test :refer [deftest is]]
-            [is.simm.desktop.experiments.genealogy :as genealogy]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]))
 
@@ -269,29 +268,6 @@
     (is (= "past" (:point (session/history-scope (select 4)))))
     (is (nil? (:request (session/history-scope (select 3)))))))
 
-(deftest simulation-reads-stay-in-their-room
-  (let [request (fn [desk]
-                  (:request (session/simulation-scope
-                              {:directory [desk]
-                               :editors {:simulations {:section :experiments :card "id" :slot {:scorecard "id" :index 7}
-                                                   :cursor {:before 20 :room "other"}}}})))]
-    (is (= {:op :experiment-history :before 20} (request {:id "team"})))
-    (is (= {:op :scorecard :room "studio" :id "id"} (request {:id "studio" :run-history? true})))
-    (is (nil? (request {:id "studio"})))
-    (is (nil? (request {:id "other" :run-history? true})))))
-
-(deftest particle-paths-use-recorded-parents
-  (let [rank {:population {"a" 2 "b" 1} :cases ["a" "b" "c"]
-              :history [{:resampled? true :ancestors [1 2 1]}
-                        {:resampled? false}
-                        {:resampled? true :ancestors [2 0 2]}]}
-        trace (genealogy/trace-slot rank 0)]
-    (is (= [1 2 2 0] (:path trace)))
-    (is (= [3 2 2 1] (:roots trace)))
-    (is (nil? (genealogy/trace-slot (assoc-in rank [:history 0 :ancestors] [3 1 0]) 0)))
-    (is (nil? (genealogy/trace-slot (update rank :history pop) 0)))
-    (is (nil? (genealogy/trace-slot nil nil)))))
-
 (deftest one-pinned-record-preview-per-room-pane
   (let [pane (layout/pane :room "studio")
         k (layout/route pane)
@@ -348,18 +324,6 @@
     (is (empty? (get-in (project (assoc-in state [:enquiries :names] {})) [:enquiries :browsers])))
     (is (nil? (project (assoc state :status :offline))))))
 
-(deftest simulation-and-timeline-interests-are-independent
-  (let [studio {:id "studio" :run-history? true :evaluation? true}
-        q {:actions ["simmis_study"] :directory [studio {:id "team"}]
-           :editors {:simulations {:room "studio" :section :evaluations}
-                     :history {:room "team" :source :calendar}}}
-        request #(-> % session/simulation-scope :request)]
-    (is (= {:op :evaluation-report :room "studio"} (request q)))
-    (is (= {:op :calendar :room "team"} (:request (session/history-scope q))))
-    (is (nil? (request (assoc-in q [:directory 0 :run-history?] false))))
-    (is (nil? (request (assoc q :directory [{:id "team"}]))))
-    (is (= {:op :study} (request (assoc-in q [:editors :simulations] {:section :scenarios}))))))
-
 (deftest accounting-interests-require-a-current-book
   (let [directory [{:id "team" :book "Business"} {:id "studio"}]
         session {:directory directory :editors {:accounting {:room "team" :view "ledger" :account "Assets:Bank" :unknown true}}}
@@ -371,17 +335,6 @@
     (is (= (scope session) (:accounting (session/interests {:layout (layout/step (layout/initial) [:open :accounting])
                                                            :enquiries session}))))))
 
-(deftest experiment-selection-keeps-independent-studies-separate
-  (let [q {:actions ["simmis_study"] :directory [{:id "team"} {:id "studio" :run-history? true :evaluation? true}]}
-        scope #(session/simulation-scope (assoc-in q [:editors :simulations] %))
-        warehouse (scope {:room "team" :section :experiments})
-        scenarios (scope {:room "team" :section :scenarios})]
-    (is (= 3 (count (:sources warehouse))))
-    (is (= (:selected warehouse) (:selected scenarios)))
-    (is (nil? (:request (scope {:room "studio" :section :scenarios}))))
-    (is (not= (:selected (scope {:room "studio" :section :experiments}))
-              (:selected (scope {:room "studio" :section :evaluations}))))))
-
 (deftest browsing-months-does-not-refresh-reports
   (let [q {:directory [{:id "team" :book "Book"}]}
         browsing (assoc-in q [:editors :accounting :picker] {:label "From" :month "2026-02"})]
@@ -389,15 +342,6 @@
     (is (= (:request (session/history-scope q))
            (:request (session/history-scope (assoc-in q [:editors :history :picker] {:month "2026-02"})))))))
 
-
-(deftest retained-results-without-a-study
-  (let [scope (session/simulation-scope
-               {:actions ["simmis_experiment-history"]
-                :directory [{:id "team"}]
-                :editors {:simulations {:room "team" :section :scenarios}}})]
-    (is (false? (:study? scope)))
-    (is (= :experiments (:section scope)))
-    (is (= {:op :experiment-history} (:request scope)))))
 
 (deftest uploading-from-chat-keeps-the-message-draft
   (let [pane (layout/pane :room "studio")

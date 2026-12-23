@@ -48,7 +48,7 @@
            (if (= owner actor)
              (if limited?
                (contains? #{:read :contribute :manage-agents} action)
-               (contains? #{:read :assess :decide :contribute :admin :manage-agents} action))
+               (contains? #{:read :decide :contribute :admin :manage-agents} action))
              (and (member? @state actor) (contains? #{:read :contribute} action))))))
 
 (defn grant-policy [s]

@@ -8,10 +8,8 @@
             [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.bootstrap :as bootstrap]
-            [is.simm.desktop.books :as books]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.sync.directory-replica :as replica]
-            [is.simm.desktop.intake :as intake]
             [is.simm.desktop.ledger :as ledger]
             [is.simm.desktop.rooms :as rooms]
             [is.simm.desktop.files :as files]
@@ -137,7 +135,7 @@
         requested (when (vector? (:rooms data)) (set (:rooms data)))
         loaded (into {} (for [room rooms :when (contains? requested room)]
                           [room (ops/invoke! host actor :workspace {:room room})]))]
-    (cond-> (merge roster (when (some #{"team"} rooms) (ops/invoke! host actor :list (select-keys data [:after])))
+    (cond-> (merge roster
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded :membership-revision (access/revision @(:state host) actor)
                    :actions (mapv :name (ops/available-tools host actor))))
@@ -150,15 +148,7 @@
       (and (map? (:activity data))
            (#{:calendar :wiki-history :message-history :run-history :file-history} (get-in data [:activity :op])))
       (assoc :activity (let [{:keys [op] :as request} (:activity data)]
-                         {:request request :data (ops/invoke! host actor op (dissoc request :op))}))
-      (and (map? (:simulation data))
-           (#{:experiment-history :scorecard :study :evaluation-report :shop-study} (get-in data [:simulation :op])))
-      (assoc :simulation (let [{:keys [op] :as request} (:simulation data)]
-                           {:request request :data (ops/invoke! host actor op (dissoc request :op))}))
-      (:study? data) (assoc :study (ops/invoke! host actor :study {})
-                            :evaluation (ops/invoke! host actor :scorecard
-                                                    (cond-> {:room "studio"}
-                                                      (:scorecard-id data) (assoc :id (:scorecard-id data))))))))
+                         {:request request :data (ops/invoke! host actor op (dissoc request :op))})))))
 
 (defn- api! [{:keys [state sessions streams] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
@@ -305,10 +295,6 @@
         grants (some-> (System/getenv "SIMMIS_ROOM_GRANTS") edn/read-string)
         ;; Bind on the opening thread, including registry virtual threads.
         ;; Only the two demo rooms receive an implicit initial allowance.
-        shop-study (when-let [path (System/getenv "SIMMIS_SHOP_STUDY")]
-                     ((requiring-resolve 'is.simm.shop.installation/load-study) path))
-        comparisons (when-let [path (System/getenv "SIMMIS_STUDIO_COMPARISON")]
-                      (ops/comparisons (edn/read-string (slurp path))))
         runtime (atom nil)
         drive! (fn [desk id clock] (when-let [root @runtime] (ops/drive-wiki! root desk id clock)))
         with-desk (fn [key control run owner people dispatch! notify! ready! & [policy]]
@@ -321,7 +307,6 @@
                       (ops/with-workspace control run owner people dispatch! notify! ready!
                                           (assoc policy :drive-wiki! drive!))))
         personal (into {} (map (fn [actor] [actor (agents/personal actor)])) (keys people))
-        workflow (intake/workflow-id (parse-uuid owner))
         notify! #(run! channel/invalidate! (vals streams))
         private! #(channel/invalidate! (get streams owner))]
     ;; Dvergr treats a manually populated registry as complete. Discover
@@ -330,10 +315,7 @@
       (providers/ensure-initialized!))
     (ledger/with-profile path
       (fn [control run]
-        (intake/with-desks control run true
-          (fn [id _] (when (= workflow id) (notify!)))
-          (fn [dispatch!]
-            (with-desk :team control run owner people dispatch! notify!
+            (with-desk :team control nil owner people nil notify!
               (fn [team]
                 (ledger/with-studio path
                   (fn [studio]
@@ -372,19 +354,14 @@
                                     (let [catalog (:catalog @(:state desk))]
                                       (doseq [id (:created catalog)]
                                         ((:install! registry) id (get-in catalog [:rooms id :title]))))
-                                    (let [book (books/demo owner)
-                                          _ (force (:snapshot book))
-                                          host (merge (initialize "team" team) registry
-                                                      {:personal personal :studio (assoc (initialize "studio" desk) :comparisons comparisons
-                                                                                                         :shop-study (when-not (:card shop-study) shop-study))
-                                                       :business-book book
+                                    (let [host (merge (initialize "team" team) registry
+                                                      {:personal personal :studio (initialize "studio" desk)
                                                        :operator owner :template (bootstrap/prepare!)
-                                                       :file-conn file-conn})
-                                          host (if (:card shop-study) ((requiring-resolve 'is.simm.shop.installation/install!) host shop-study) host)]
+                                                       :file-conn file-conn})]
                                       (ops/with-memory-tools host
                                         (fn []
                                           (reset! runtime host)
-                                          (try (serve host) (finally (reset! runtime nil))))))))))))))))))))))))
+                                          (try (serve host) (finally (reset! runtime nil))))))))))))))))))))))
 
 (defn -main [path port]
   (let [account (edn/read-string (slurp (io/file path "account.edn")))

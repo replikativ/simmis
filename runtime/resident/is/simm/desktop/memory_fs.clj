@@ -191,10 +191,9 @@
                      (= revision (files/head conn)) (:clean? (repo/status conn))
                      (every? (set unadopted) (keys writes)))
         (refuse memory :propose))
-      (doseq [[path text] writes]
-        (repo/write! conn path (.getBytes ^String text java.nio.charset.StandardCharsets/UTF_8)))
-      (repo/stage! conn (vec (keys writes)))
-      (repo/commit! conn {:message "Link journal evidence and calendar pages" :author "simmis"})
+      (repo/commit-files! conn
+                          (update-vals writes #(.getBytes ^String % java.nio.charset.StandardCharsets/UTF_8))
+                          {:message "Link journal evidence and calendar pages" :author "simmis"})
       (assoc change :after (atom @conn) :revision (files/head conn)))))
 
 (defn review-input
@@ -248,14 +247,14 @@
             (when-not (and (= memory (:id access)) (seq notes)
                            (every? #(= (:before %) (files/review-value conn (:path %) basis)) notes))
               (throw (ex-info "Review base changed" {:reason :stale})))
-            (doseq [{:keys [path after]} notes]
-              (if after
-                (repo/write! conn path (if (office/office? path)
-                                         (office/load! (files/archive-store lookup) after)
-                                         (.getBytes ^String after java.nio.charset.StandardCharsets/UTF_8)))
-                (repo/remove! conn path)))
-            (repo/stage! conn (mapv :path notes))
-            (repo/commit! conn {:message (str "Resume proposal " id) :author "simmis"})))]
+            (repo/commit-files!
+             conn
+             (into {} (for [{:keys [path after]} notes]
+                        [path (when after
+                                (if (office/office? path)
+                                  (office/load! (files/archive-store lookup) after)
+                                  (.getBytes ^String after java.nio.charset.StandardCharsets/UTF_8)))]))
+             {:message (str "Resume proposal " id) :author "simmis"})))]
     (when-not (and (ygg/fork-of world) (not (:workspace/default? w))
                    (not= (gy/workspace-id handle) (gy/workspace-id (gy/create parent)))
                    (:clean? (repo/status conn)))

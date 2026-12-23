@@ -4,7 +4,6 @@
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.timeline :as timeline]
-            [is.simm.desktop.experiments.shop :as shop]
             [is.simm.desktop.memory.library :as library]
             [is.simm.desktop.memory.notebook :as notebook]
             [is.simm.desktop.review.reviews :as reviews]
@@ -120,7 +119,7 @@
             wiki-run (el/element :small {} "Wiki workflow · See Activity")))))
 
 (defn- room-content [{:keys [workspace waiting pane window] :as state} dispatch!]
-  (let [{:keys [chat units]} workspace
+  (let [{:keys [chat]} workspace
         id (layout/room (:pane state))
         info (navigation/room-info (:directory state) id)
         proposals (filterv #(= id (:room %)) (:workspace-reviews state))
@@ -140,7 +139,6 @@
                              (assoc :anchor (:id (last chat))))
                            {:before (:older workspace) :limit limit}))
         root (:root workspace)
-        card (:simulation-card workspace)
         visible (into {} (map (juxt :id identity)) (cond-> chat root (conj root)))
         chat (timeline/room-rows chat root (:anchor workspace))
         rows (set (map :id chat))
@@ -158,7 +156,6 @@
         (el/div {}
           (el/h2 {} (if root "Thread" (:title info)))
           (el/span {} (cond root (:title info)
-                            units (str "Shared · " units " assessment units remaining")
                             :else "Private room"))
           (models/active-run state dispatch!))
         (if root
@@ -192,15 +189,14 @@
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
             (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
-                    (let [study (when (= id (:message card)) card)
-                          cards (by-message id)
+                    (let [cards (by-message id)
                           [discussion-id summary] (summaries id)]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :tabindex 0 :aria-label author
                                 :data-peek (author-hint workspace author author-kind handle)}
                         (some-> author first str/upper-case))
                       (el/div {}
-                        (el/strong {} (if study "Juniper House · Analyst" author))
+                        (el/strong {} author)
                         (when assignment (el/element :small {:title assignment} (str " · Agent " handle)))
                         (timestamp time)
                         (when (seq audience)
@@ -219,7 +215,6 @@
                         (cond
                           call (call-card pane dispatch! id call)
                           transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
-                          study (shop/inline (layout/room pane) study dispatch!)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
                           (and (seq cards) (= :automation author-kind) (str/starts-with? text "Proposal · ")) nil
                           (= :automation author-kind) (el/p {:class "schedule-post"} text)
@@ -228,8 +223,6 @@
                         (when (and summary (not root))
                           (discussion-link pane dispatch! discussion-id summary))
                         (when-let [review (by-run wiki-review)] (reviews/card dispatch! nil review))
-                        (when (and layout/examples? (= "studio" (layout/room pane)) (ui/allowed? state :scorecard))
-                          (timeline/reference text dispatch!))
                         (when-not transcript? (library/citation state info id text dispatch!))
                         (when-not transcript? (reviews/references by-run text dispatch!))
                         (models/stream state dispatch! id)
@@ -252,7 +245,7 @@
                               (icons/icon :thread))))))))
                   chat))
           (el/div {:class "conversation-empty"}
-            (el/strong {} (if units "Start a conversation" "Start a private discussion"))
+            (el/strong {} "Start a conversation")
             (el/p {} (if target (str "Default memory · " (:title target))
                          "Choose a default Memory in Room settings."))))
         (when root

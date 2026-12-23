@@ -189,18 +189,6 @@
          command basis (managed/record-id path) (:record prepared))
         (files/save! child actor request)))))
 
-(defn stage-recording!
-  "Host-only replay of a reviewed input set. Never overwrite a divergent base."
-  [parent actor access request changes]
-  (let [paths (mapv :path changes)]
-    (check (and (seq paths) (apply distinct? paths) (= (:id access) (:memory request))) :invalid)
-    (doseq [{:keys [path before after]} changes]
-      (files/write-bytes path after)
-      (check (= before (note parent (:basis request) path)) :stale))
-    (stage-files! parent actor access request paths
-      #(files/publish-files! % actor (assoc request :path (first paths))
-         (fn [_] [(into {} (map (juxt :path :after)) changes) (constantly [])])))))
-
 (defn- submit!
   "Give a human edit the same immutable comparison and adoption path as
    an agent workspace. Only the submitted note survives the temporary fork."

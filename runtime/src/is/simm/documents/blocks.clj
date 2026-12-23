@@ -6,7 +6,7 @@
    provisional, not an assertion of stable identity or legacy HTML migration."
   (:require [clojure.string :as str]
             [hasch.core :as hasch]
-            [is.simm.documents.markdown :as markdown]))
+            [geschichte.markdown :as markdown]))
 
 (def profile {:id :simmis/markdown-blocks :version 2})
 (def ^:private max-group-depth 100)

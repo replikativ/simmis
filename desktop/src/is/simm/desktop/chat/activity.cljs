@@ -229,11 +229,6 @@
   (let [{:keys [monitor guide plans outstanding]} (:automations workspace)]
     (el/div {:class "memory-links"}
       (schedule-view state dispatch! monitor)
-      (when (get-in workspace [:automations :evaluation?])
-        (el/button {:class "thread-action"
-                    :on-click #(do (dispatch! [:editor :simulations {:room (layout/room pane) :section :evaluations}])
-                                   (dispatch! [:layout :open :simulations]))}
-          "View workflow evaluation"))
       (el/details {:class "run-entry"}
         (el/summary {} "Local Guide")
         (guide-controls state dispatch!)

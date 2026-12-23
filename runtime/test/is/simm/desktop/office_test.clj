@@ -104,6 +104,20 @@
               (is (= (d/commit-id snapshot) (d/commit-id @conn)))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
+(deftest another-reader-version-reads-the-memory-again
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "office-readers-" (make-array java.nio.file.attribute.FileAttribute 0)))
+        save! (fn [conn path] (files/save! conn "owner" (upload conn path (workbook))))]
+    (try
+      (files/with-store root "team" #(save! % "Budget.xlsx"))
+      (with-redefs [office/options (update-in office/options [:readers 0 :version] inc)]
+        (files/with-store root "team"
+          (fn [conn]
+            (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (dependencies @conn)))
+            (is (:receipt (save! conn "Other.xlsx")))
+            (is (= ["Budget.xlsx" "Other.xlsx"] (mapv :path (:files (files/tree conn))))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
 (deftest memory-file-transfers
   (let [root (.toFile (java.nio.file.Files/createTempDirectory
                        "transfer-" (make-array java.nio.file.attribute.FileAttribute 0)))]
