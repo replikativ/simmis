@@ -9,6 +9,7 @@
             [geschichte.repo :as repo]
             [geschichte.code :as code]
             [is.simm.desktop.office :as office]
+            [is.simm.desktop.package :as package]
             [hasch.core :as hasch]
             [is.simm.desktop.search-index :as finder]
             [is.simm.desktop.forms :as forms]
@@ -212,7 +213,7 @@
 
 (defn binary? [path]
   (or (office/office? path)
-      (boolean (re-find #"(?i)\.(pdf|png|jpe?g|gif|webp|zip|pptx|doc|xls)$" path))))
+      (boolean (re-find #"(?i)\.(pdf|png|jpe?g|gif|webp|zip|doc|xls)$" path))))
 
 (defn- path! [path]
   ;; Require exact paths. Geschichte normalizes several aliases on input.
@@ -475,7 +476,7 @@
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (= :edit-block (:op cmd)))
+        digest (hasch/uuid (if (or cut (:correction cmd) (= :edit-block (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
@@ -585,7 +586,15 @@
 (defn save! [conn actor {:keys [path basis] :as cmd}]
   (path! path)
   (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
-  (let [upload? (contains? cmd :base64)
+  (if-let [correction (:correction cmd)]
+    (do (check (and (#{:docx :odt :odp :pptx} (office/format-of path))
+                    (not-any? #(contains? cmd %) [:text :base64 :inline :create-only])) :invalid)
+        (publish-files! conn actor cmd
+          (fn [snapshot]
+            (let [raw (file-bytes snapshot path basis)
+                  edited (package/correct raw correction (:replacement correction))]
+              [{path edited} (constantly [])]))))
+    (let [upload? (contains? cmd :base64)
         _ (check (and (not= upload? (contains? cmd :text))
                       (or upload? (not (:create-only cmd)))
                       (not (and upload? (:inline cmd)))) :invalid)
@@ -603,4 +612,4 @@
              (outline/check-inline! (source snapshot path basis) text))
            (let [form (when (kg/markdown? path)
                         (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
-             (fn [content] (properties/facts content form)))))))))
+             (fn [content] (properties/facts content form))))))))))

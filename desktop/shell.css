@@ -962,3 +962,7 @@
 .file-row:hover .shell-download, .file-row:focus-within .shell-download { opacity: 1; }
 @media (hover: none) { .file-row .shell-download { opacity: 1; } }
 [data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }
+.word-layout { width: 100%; height: min(70vh, 900px); border: 1px solid var(--mono-border); }
+.office-corrections summary { cursor: pointer; }
+.office-corrections textarea { width: 100%; min-height: 6em; }
+.office-corrections > button { display: block; max-width: 100%; overflow-wrap: anywhere; text-align: left; }

@@ -360,7 +360,8 @@
                                                            (subs (:text original) end) evaluate!))}))
                       :else (render! "" "" nil))))))
             (:office document)
-            (office/preview document)
+            (office/preview document (session/file-request directory pane) dispatch!
+                            (when-not readonly? write!) locked? editor select!)
 
             (:binary document)
             (el/p {} (str (:size document) " bytes · Download to open this file."))

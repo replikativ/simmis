@@ -35,9 +35,9 @@ requires access to the Memory.
 Through MCP use `simmis_save-file` with `base64` instead of `text`, and
 `simmis_files` with `download: true` for the bytes.
 
-## Review an Excel or Word change
+## Review Office files
 
-For `.xlsx` and `.docx` the preview shows up to 100 entries, with long text shortened.
+For `.xlsx`, `.docx`, `.pptx`, `.ods`, `.odt` and `.odp` the preview shows up to 100 entries, with long text shortened.
 For example, upload `Budget.xlsx` into a room's project Memory. Ask an
 agent to change the numeric value in `Budget!B1` from 0.19 to 0.21. The
 agent works in its fork. **Proposals** shows the old and new values and
@@ -69,11 +69,52 @@ file in the Run. Replace the example Memory ID with the attached ID.
   :ready-for-review)
 ```
 
-For Word, `(office/replace-text bytes old new)` replaces one unique,
-exact text run in a body paragraph. A sentence split across styles may
-span several runs. Excel edits require an existing numeric cell. Simmis
-does not evaluate formulas or render Office layouts. Open the downloaded
-workbook in a spreadsheet application to recalculate it.
+### Try a scenario without saving
+
+```clojure
+(let [wb (office/workbook (fs/read-all-bytes "/memories/team/Budget.xlsx"))]
+  (for [rate [0.19 0.21 0.23]]
+    (office/analyze wb {:ranges ["Budget!B5"]
+                        :inputs {"Budget!B1" rate}})))
+```
+
+`office/workbook` loads an immutable XLSX snapshot. SCI forks share the
+snapshot. Each scenario recalculates independently in the room JVM and
+leaves the file unchanged. Reopen after a file edit. For a single query,
+pass the XLSX bytes directly to `office/analyze`. Omit `:inputs` to read
+the original values. Use `office/set-number` for an explicit file edit.
+
+Ask for up to 256 cells in 32 ranges and vary up to 64 numeric inputs.
+The report includes direct references, dependents and the first 100
+changed values. Check for errors and unsupported formulas. Volatile
+formulas and external references can differ from Excel. Only calculate
+trusted workbooks. File and result limits do not bound formula execution
+time or the memory used by recalculation.
+
+### Work with documents and slides
+
+Open a Word file for a sandboxed rendering. In writable documents and
+presentations, **Corrections** lets you select and replace individual text
+runs. The list covers up to 300 short runs and 32 KiB of text. Text that
+spans styles can occupy several runs.
+
+```clojure
+(let [path "/memories/team/Brief.docx"
+      raw (fs/read-all-bytes path)
+      run (first (filter #(= "Old plan" (:text %)) (office/runs raw)))
+      edited (office/correct raw run "Revised plan")]
+  (fs/write-bytes path edited)
+  (office/inspect path edited 0))
+```
+
+Use `office/inspect` on all six formats. It lists parts and returns up to
+100 indexed entries starting at the given offset. `office/replace-text`
+requires one exact match. For structural edits, `(office/xml raw part)`
+reads an XML part as a tree with `:tag`, `:attrs` and `:content`.
+`(office/with-xml raw part tree)` returns updated bytes. Untouched parts
+keep their original contents. Edited XML can lose comments and processing
+instructions. For ODS numeric cells, update typed values and display text
+together. Inspect and reopen the result before submitting it.
 
 The index and file revision publish together. Unadopted changes never
 appear in this query. The reader rejects incomplete indexes, more than

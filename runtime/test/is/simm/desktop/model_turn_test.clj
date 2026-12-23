@@ -819,19 +819,31 @@
            base (atom nil)
            call-for (fn [host] (partial ops/invoke! (assoc host :studio host) (:owner host)))
            path "Budget.xlsx"
+           documents (office/documents)
            edit "(do (require '[simmis.memory :as mem] '[datahike.api :as d]
                               '[simmis.office :as office] '[babashka.fs :as fs])
                      (let [db (:db (mem/open \"team\"))
                            previous (d/q '[:find ?v . :where [?c :code.form/name \"Budget!B1\"] [?c :code.form/text ?v]] db)
-                           path \"/memories/team/Budget.xlsx\"]
-                       (fs/write-bytes path (office/set-number (fs/read-all-bytes path) \"Budget\" \"B1\" 0.21))
+                           path \"/memories/team/Budget.xlsx\"
+                           bytes (fs/read-all-bytes path)
+                           wb (office/workbook bytes)
+                           study (office/analyze wb {:ranges [\"Budget!B5\"] :inputs {\"Budget!B1\" 0.21}})]
+                       (assert (= 21.0 (get-in study [:cells 1 :value :v])))
+                       (fs/write-bytes path (office/set-number bytes \"Budget\" \"B1\" 0.21))
+                       (doseq [name [\"Brief.docx\" \"Slides.pptx\" \"Brief.odt\" \"Slides.odp\" \"Data.ods\"]]
+                         (let [p (str \"/memories/team/\" name)
+                               raw (fs/read-all-bytes p)
+                               edited (office/correct raw (first (office/runs raw)) \"New plan\")]
+                           (assert (= \"New plan\" (get-in (office/inspect p edited) [:entries 0 :text])))
+                           (fs/write-bytes p edited)))
                        (str \"Prior value \" previous)))"]
        (open
         (fn [host _]
           (let [call (call-for host)
                 conn ((:file-conn host) "team")
                 result (atom nil)]
-            (files/save! conn (:owner host) (office/upload conn path (office/workbook)))
+            (doseq [[file raw] (cons [path (office/workbook)] documents)]
+              (files/save! conn (:owner host) (office/upload conn file raw)))
             (reset! base (files/head conn))
             (with-model
               (fn [{:keys [step results]}]
@@ -842,8 +854,8 @@
                 (is (= :completed (:status (turn/receipt host run))) (pr-str (select-keys (get-in @(:state host) [:turns run]) [:run :reason :status :review-unavailable])))
                 (is (str/includes? (str @result) "Prior value 0.19") (subs (str @result) 0 (min 320 (count (str @result)))))
                 (let [review (call :workspace-review {:run run})
-                      report (get-in review [:comparisons 0 :office])]
-                  (is (= [path] (mapv :path (:notes review))) (pr-str (select-keys review [:error])))
+                      report (get-in review [:comparisons (.indexOf (mapv :path (:notes review)) path) :office])]
+                  (is (= (conj (set (map first documents)) path) (set (map :path (:notes review)))) (pr-str (select-keys review [:error])))
                   (is (= #{:size :content} (set (keys (get-in review [:notes 0 :after])))))
                   (is (= ["Budget!B1" "0.19" "0.21"] ((juxt :name :before :after) (first (:changes report)))))
                   (is (= ["Budget!B5"] (mapv :name (:affected report))))
@@ -856,10 +868,12 @@
                 conn ((:file-conn host) "team")
                 snapshot @conn
                 report (call :workspace-review (select-keys @decision [:run]))]
-            (is (= "0.21" (get-in report [:comparisons 0 :office :changes 0 :after])))
+            (is (= "0.21" (get-in report [:comparisons (.indexOf (mapv :path (:notes report)) path) :office :changes 0 :after])))
             (is (:receipt (call :decide-workspace @decision)))
             (let [head (files/head conn)]
               (is (not= @base head))
+              (doseq [[file] documents]
+                (is (= "New plan" (get-in (files/document conn {:path file}) [:office :rows 0 :text])) file))
               (is (= #{["Budget!B1" "0.21" "Budget!B5"]} (office/dependencies @conn)))
               (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (office/dependencies snapshot)))
               (is (= (:command @decision) (files/publishing-review conn head)))

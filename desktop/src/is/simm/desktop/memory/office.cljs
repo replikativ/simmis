@@ -1,5 +1,5 @@
 (ns is.simm.desktop.memory.office
-  "A bounded, read-only view. No document markup is interpreted."
+  "Document layout runs in an opaque frame. Edits target the original revision."
   (:require [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
@@ -13,10 +13,43 @@
                 (mapv (fn [column value] (el/element :td {:key column} (or value "—"))) columns row)))
             (range) rows))))
 
-(defn preview [{:keys [office]}]
-  (let [{:keys [rows total]} office]
+(defn- corrections [runs path revision write! locked? editor select!]
+  (let [edit (:correction editor)
+        cancel! #(select! (dissoc editor :correction))]
+    (el/details {:class "office-corrections"}
+      (el/summary {} "Corrections")
+      (if edit
+        (el/div {}
+          (el/textarea {:aria-label "Replacement text" :maxlength 8192 :value (:replacement edit)
+                        :on-input #(select! (assoc-in editor [:correction :replacement] (.. % -target -value)))})
+          (when (not= revision (:basis edit))
+            (el/p {:role "alert"} "The file changed. Cancel and select the text again."))
+          (el/button {:disabled (or locked? (not= revision (:basis edit)) (= (:text edit) (:replacement edit)))
+                      :on-click #(write! {:op :save-file :path path :basis revision
+                                          :correction (dissoc edit :basis)})} "Save correction")
+          (el/button {:on-click cancel!} "Cancel"))
+        (mapv (fn [{:keys [part index text] :as run}]
+                (el/button {:key (str part index) :disabled locked? :title (str part " · " index)
+                            :on-click #(select! (assoc editor :correction (assoc run :basis revision :replacement text)))}
+                  text)) runs)))))
+
+(defn preview [{:keys [office path revision]} target dispatch! write! locked? editor select!]
+  (let [{:keys [rows total format runs]} office]
     (el/div {:class "file-editor"}
-      (el/span {} (str "Preview · " (count rows) " of " total " entries · formulas shown as written"))
+      (when (and write! (seq runs))
+        (corrections runs path revision write! locked? editor select!))
+      (when (= format :docx)
+        (el/element :iframe
+          {:key revision :sandbox "allow-scripts" :title "Word layout" :class "word-layout"
+           :data-revision revision
+           :on-load (fn [event]
+                      (let [frame (.-currentTarget event)]
+                        (when-not (.hasAttribute frame "data-requested")
+                          (.setAttribute frame "data-requested" "true")
+                          (dispatch! [:word-layout (assoc target :path path :revision revision) frame]))))
+           :src (str "/docx-preview.html#" revision)}))
+      (el/span {} (str "Preview · " (count rows) " of " total " entries"
+                       (when (#{:xlsx :ods} format) " · formulas shown as written")))
       (grid ["Location" "Content"] (map (juxt :name :text) rows)))))
 
 (defn review [{:keys [changes affected moves parts]} current]

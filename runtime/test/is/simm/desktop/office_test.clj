@@ -4,6 +4,10 @@
             [datahike.api :as d]
             [geschichte.code :as code]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.package :as package]
+            [is.simm.desktop.sheet :as sheet]
+            [is.simm.desktop.memory-query :as memory-query]
+            [sci.core :as sci]
             [is.simm.desktop.office :as office])
   (:import [java.io ByteArrayOutputStream]
            [org.apache.poi.xssf.usermodel XSSFWorkbook]
@@ -125,4 +129,88 @@
               (is (:receipt (save pdf)))
               (is (:binary (files/document conn {:path "File.pdf"})))
               (is (= (:base64 pdf) (:base64 (files/download conn {:path "File.pdf"}))))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest workbook-study
+  (let [raw (workbook)
+        result (sheet/analyze raw {:ranges ["Budget!B5"] :inputs {"Budget!B1" 0.21}})]
+    (is (= ["Budget"] (:sheets result)) result)
+    (is (= ["Budget!B1"] (get-in result [:cells 1 :inputs])))
+    (is (= ["Budget!B5"] (get-in result [:cells 0 :dependents])))
+    (is (= [19.0 21.0] (mapv #(get-in result [:changes 1 % :v]) [:before :after])))
+    (is (= :invalid-request (:error (sheet/analyze raw {:inputs {"B1" "formula"}}))))
+    (is (= "0.19" (get-in (office/inspect "Budget.xlsx" raw) [:entries 0 :text])))))
+
+(deftest workbook-forks
+  (let [parent (sci/init {})
+        raw (workbook)
+        scenario (fn [ctx n]
+                   (sci/eval-string* ctx
+                     (str "(get-in (office/analyze wb {:inputs {\"B1\" " n
+                          "} :ranges [\"B5\"]}) [:cells 1 :value :v])")))]
+    (try
+      (memory-query/inject! parent nil)
+      (sci/add-namespace! parent 'fixture {'bytes (fn [] raw)})
+      (sci/eval-string* parent "(require '[simmis.office :as office]) (def wb (office/workbook (fixture/bytes)))")
+      (let [child (sci/fork parent)]
+        (try
+          (is (identical? (sci/eval-string* parent "wb") (sci/eval-string* child "wb")))
+          (is (= 21.0 (scenario child 0.21)))
+          (is (= 32.0 (scenario parent 0.32)))
+          (is (= 19.0 (sci/eval-string* child "(get-in (office/analyze wb {:ranges [\"B5\"]}) [:cells 0 :value :v])")))
+          (finally (sci/retire! child))))
+      (is (= 18.0 (scenario parent 0.18)))
+      (finally (sci/retire! parent)))))
+
+(defn- packed [parts]
+  (package/write-parts (into {} (map (fn [[k v]] [k (.getBytes ^String v "UTF-8")])) parts)))
+
+(defn- odf [kind body]
+  (packed {"mimetype" (str "application/vnd.oasis.opendocument." kind)
+           "META-INF/manifest.xml" "<manifest/>"
+           "content.xml" (str "<office:document-content xmlns:office='o' xmlns:draw='d' xmlns:table='t' xmlns:text='tx'>"
+                              "<office:body>" body "</office:body></office:document-content>")
+           "Pictures/source.png" "untouched"}))
+
+(defn- slides []
+  (packed {"ppt/presentation.xml" "<p:presentation xmlns:p='p' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'><p:sldIdLst><p:sldId id='256' r:id='rId1'/></p:sldIdLst></p:presentation>"
+           "ppt/_rels/presentation.xml.rels" "<Relationships><Relationship Id='rId1' Target='slides/slide1.xml'/></Relationships>"
+           "ppt/slides/slide1.xml" "<p:sld xmlns:p='p' xmlns:a='a'><a:p><a:r><a:t>Old plan</a:t></a:r></a:p></p:sld>"}))
+
+(defn documents []
+  [["Brief.docx" (document)]
+                      ["Slides.pptx" (slides)]
+                      ["Brief.odt" (odf "text" "<text:p>Old plan</text:p>")]
+                      ["Slides.odp" (odf "presentation" "<draw:page draw:name='One'><text:p>Old plan</text:p></draw:page>")]
+                      ["Data.ods" (odf "spreadsheet" "<table:table table:name='Main'><table:table-row><table:table-cell office:value-type='string'><text:p>Old plan</text:p></table:table-cell></table:table-row></table:table>")]])
+
+(deftest structural-edits
+  (doseq [[path raw] (documents)]
+    (let [row (first (package/runs raw))
+          edited (package/correct raw row "New plan")
+          parts (package/read-parts edited)]
+      (is (= "Old plan" (:text row)) path)
+      (is (= "New plan" (:text (first (package/runs edited)))) path)
+      (is (= "New plan" (get-in (office/inspect path edited) [:entries 0 :text])) path)
+      (is (thrown? Exception (package/correct edited row "stale")))
+      (doseq [[part bytes] (dissoc (package/read-parts raw) (:part row))]
+        (is (java.util.Arrays/equals ^bytes bytes ^bytes (parts part)) part)))))
+
+(deftest correction-receipts
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "correct-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try
+      (files/with-store root "team"
+        (fn [conn]
+          (let [save #(files/save! conn "owner" %)
+                file "Plan.docx"
+                _ (save (upload conn file (document)))
+                row (get-in (files/document conn {:path file}) [:office :runs 0])
+                cmd {:basis (files/head conn) :command (str (random-uuid)) :path file
+                     :correction (assoc row :replacement "Revised")}
+                receipt (save cmd)]
+            (is (= receipt (save cmd)))
+            (is (= "Revised" (get-in (files/document conn {:path file}) [:office :runs 0 :text])))
+            (is (thrown? Exception (save (assoc-in cmd [:correction :replacement] "Other"))))
+            (is (thrown? Exception (save (assoc cmd :command (str (random-uuid)))))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
