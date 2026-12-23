@@ -201,7 +201,7 @@
           (when-let [{:keys [actor mcp]} (active host token)]
             (let [result (case uri
                            "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
-                                                         (:rooms (ops/invoke! host actor :rooms {}))
+                                                         (ops/visible-rooms host actor)
                                                          (:meeting host) (get (:people host) actor) data)
                            "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                            "/directory" (replica/read! host actor data)
@@ -392,8 +392,12 @@
                 leases (atom {})
                 sessions (atom {})
                 signal! (partial ops/call-presence! workspace)
+                session-host (assoc workspace :sessions sessions)
+                attending? (fn [{:keys [session actor room]}]
+                             (and (= actor (:actor (active session-host session)))
+                                  (some #{room} (ops/visible-rooms workspace actor))))
                 expire! (when issue #(locking (:state workspace)
-                                       (attendance/expire! leases signal! (fn [token] (get @sessions token)))))
+                                       (attendance/expire! leases signal! attending?)))
                 receive! (partial ops/receive-meeting! workspace (partial meeting/conference-id (:actor account)))]
             (with-open [watcher (meeting/watch! inbox receive! expire!)]
               (serve! (assoc workspace :meeting issue :narrate (local-narrator) :captions? (some? inbox)

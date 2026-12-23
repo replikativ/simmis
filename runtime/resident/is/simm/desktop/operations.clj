@@ -225,7 +225,7 @@
 (defn- permitted-action? [host actor op action writer?]
   (or (can? host actor action)
       ;; File mutations still require :decide on the exact path in file-operation!.
-      (and (contract/file-ops op) (not= op :evaluate) @writer?)))
+      (and (contract/file-ops op) (not (#{:evaluate :git-status :git-sync} op)) @writer?)))
 
 (defn available-tools [host actor]
   ;; A personal room can outlive access to the shared room.
@@ -271,6 +271,12 @@
                                (if admin? 0 (access/revision @(:state host) actor)) admin?)]
     {:catalog catalog :scope scope :visible rooms :admin? admin?}))
 
+(defn visible-rooms
+  "Room ids at the current admission cut, without loading reviews or settings."
+  [host actor]
+  (when (can? host actor :signed-in)
+    (:visible (directory-view host actor))))
+
 (defn- call-event! [desk call event data]
   (journal/record! desk fold (merge {:op :call-event :call call :event event
                                      :at (System/currentTimeMillis)} data))
@@ -286,7 +292,7 @@
               live (:live-call s)]
           (case event
             :joined
-            (when (and (can? desk actor :read) (some #{room} (:visible (directory-view host actor))))
+            (when (and (can? desk actor :read) (some #{room} (visible-rooms host actor)))
               (let [id (or live (str (random-uuid)))
                     name (get (:people host) actor)]
                 (when-not live (conversation/start-call! desk id))
@@ -890,9 +896,9 @@
         human (directory-view host actor)
         ;; A proposal-only mount cannot publish. The reviewer must hold
         ;; independent authority over the original project or owned Memory.
-        _ (if-let [source (get-in catalog [:memories memory :source])]
+        _ (if-let [source (get-in human [:catalog :memories memory :source])]
             (memory/admit (:catalog human) (:scope human) source target :decide)
-            (require! (and (:admin? human) (= actor (get-in catalog [:memories memory :owner]))) :denied))
+            (require! (and (:admin? human) (= actor (get-in human [:catalog :memories memory :owner]))) :denied))
         conn ((:file-conn host) memory)
         prior (files/review-decision conn actor id cut)
         lineage (proposal/lineage state workspace-proposal)

@@ -2,6 +2,8 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [datahike.api :as d]
             [dvergr.system.db :as system]
+            [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.directory :as directory]
             [is.simm.desktop.organization :as org]
             [is.simm.memory :as memory]))
 
@@ -243,3 +245,43 @@
     (let [version #(get-in (view :owner) [:catalog :version]) before (version)]
       (run! :owner :create-memory :id (random-uuid) :title "One more")
       (is (= (inc before) (version))))))
+
+(deftest agent-authority-follows-both-people
+  (let [r (str room) target [(str native) :main]
+        owner (str (ids :owner)) requester (str (ids :member))
+        assignment {:id "assistant" :owner owner :active true}
+        scope #(discovery/scope r assignment 1
+                                {owner (:scope (view :owner)) requester (:scope (view :member))})
+        catalog #(:catalog (view :owner))
+        admitted #(memory/admit (catalog) (scope) r target :propose)
+        before (admitted)]
+    (refused :denied (memory/admit (catalog) (scope) r target :decide))
+    (run! :owner :remove-member :room room :person (ids :member))
+    (refused :denied (admitted))
+    (run! :owner :add-member :room room :person (ids :member))
+    (is (= (:generation before) (:generation (admitted))))
+    (refused :stale (memory/recheck! (catalog) (scope) before))
+    (let [again (admitted)]
+      (run! :admin :set-status :person (ids :member) :status :suspended)
+      (refused :denied (admitted))
+      (run! :admin :set-status :person (ids :member) :status :active)
+      (refused :stale (memory/recheck! (catalog) (scope) again)))))
+
+(deftest desktop-directory-preserves-room-and-standalone-authority
+  (let [desktop (fn [k]
+                  (let [{:keys [catalog scope]} (view k)]
+                    (directory/describe catalog scope (keys (:rooms catalog)) true)))
+        project #(some (fn [r] (when (= (str room) (:id r)) r)) (:directory (desktop %)))
+        own #(into {} (map (juxt :id :generation)) (:owned (desktop %)))
+        native-row #(some (fn [m] (when (:native? m) m)) (:memories (project %)))
+        generation (get (own :owner) (str shared))]
+    (is (= #{(str shared) (str private)} (set (keys (own :owner)))))
+    (is (pos-int? generation))
+    (is (:rename? (native-row :owner)))
+    (is (false? (:rename? (native-row :member))))
+    (is (empty? (own :admin)))
+    (is (nil? (project :admin)))
+    (run! :owner :transfer :resource [:memory shared] :person (ids :member))
+    (is (nil? (get (own :owner) (str shared))))
+    (run! :member :transfer :resource [:memory shared] :person (ids :owner))
+    (is (< generation (get (own :owner) (str shared))))))

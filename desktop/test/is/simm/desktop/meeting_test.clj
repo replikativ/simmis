@@ -28,3 +28,18 @@
     (attendance/expire! leases signal! (constantly true))
     (is (= [:joined :joined :finished] (mapv last @events)))
     (is (empty? @leases))))
+
+(deftest withdrawal-retires-only-the-lost-room
+  (let [leases (atom {}) events (atom [])
+        signal! #(swap! events conj [%1 %2 %3])
+        send! #(attendance/presence! leases signal! "session" "actor" ["a" "b"]
+                                     (constantly {:src "preview"}) "Name" %)]
+    (doseq [room ["a" "b"]]
+      (let [ticket (:ticket (send! {:room room}))]
+        (is (:ok (send! {:event "joined" :room room :ticket ticket})))))
+    (attendance/expire! leases signal! #(= "b" (:room %)))
+    (is (= ["b"] (map :room (vals @leases))))
+    (is (= ["a" "actor" :finished] (last @events)))
+    (attendance/expire! leases signal! (constantly false))
+    (is (empty? @leases))
+    (is (= ["b" "actor" :finished] (last @events)))))

@@ -383,7 +383,7 @@
   [db actor]
   (when (can? db actor :signed-in :organization)
     (let [{:simmis.organization/keys [id version]} (d/entity db self)
-          rooms (:rooms (directory db actor))
+          {:keys [rooms memories]} (directory db actor)
           epoch (:simmis.party/epoch (person db actor))
           paths (for [{room-id :id :keys [memories]} rooms, m memories]
                   (assoc m :room (str room-id) :target [(str (:id m)) :main]))]
@@ -397,6 +397,7 @@
                {:organization (str id) :version version
                 :rooms (into {} (map (fn [r] [(str (:id r)) {:title (:title r) :native (str (:memory r))
                                                              :personal? (:personal? r)
+                                                             :manage? (:manage? r)
                                                              :default [(str (:memory r)) :main]}])) rooms)
                 :memories (into {} (map (fn [m]
                                           (let [e (memory db (:id m))
@@ -405,9 +406,12 @@
                                             ;; The source room of a shared Memory
                                             ;; may be private to its owner.
                                             [(str (:id m)) (cond-> {:title (:title m)}
-                                                             (owns? e :system/owner actor) (assoc :owner (str actor))
+                                                             ;; Native Memories always use their room grant. Only
+                                                             ;; standalone ownership admits a path without a room.
+                                                             (and (nil? source) (owns? e :system/owner actor))
+                                                             (assoc :owner (str actor) :generation (inc epoch))
                                                              (and source (can? db actor :read [:room source])) (assoc :source (str source)))])))
-                                (:memories (directory db actor)))}
+                                memories)}
                paths)
        :scope {:organization (str id) :actor (str actor)
                :grants (into {} (map (fn [{:keys [room target rights]}]

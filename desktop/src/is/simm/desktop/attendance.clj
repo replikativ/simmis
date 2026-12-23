@@ -41,6 +41,6 @@
       :else denied)))
 
 (defn expire! [leases signal! active?]
-  (doseq [[id {:keys [until session]}] @leases
-          :when (or (<= until (System/currentTimeMillis)) (not (active? session)))]
+  (doseq [[id {:keys [until] :as lease}] @leases
+          :when (or (<= until (System/currentTimeMillis)) (not (active? lease)))]
     (leave! leases signal! id)))

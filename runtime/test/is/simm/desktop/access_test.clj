@@ -1,6 +1,7 @@
 (ns is.simm.desktop.access-test
   (:require [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.directory :as directory]
             [is.simm.desktop.mcp :as mcp]))
 
 (defn- host []
@@ -42,3 +43,19 @@
     (refresh)
     (is (empty? (names)))
     (is (= :denied (:error (ops/invoke! desk "reader" :search {:query "team"}))))))
+
+(deftest shared-write-is-not-room-administration
+  (let [studio (-> (host) (assoc :people {"owner" "Reviewer"}))
+        desk (assoc (host) :studio studio)
+        catalog (directory/change (directory/seed "owner")
+                                  {:op :link-memory :basis 0 :destination "team"
+                                   :memory "studio" :mode "attach" :permission "write"})]
+    (swap! (:state studio) assoc :catalog catalog)
+    (let [names (set (map :name (ops/available-tools desk "reader")))]
+      (is (= ["team"] (ops/visible-rooms desk "reader")))
+      (is (names "simmis_save-file"))
+      (doseq [op [:evaluate :git-status :git-sync]]
+        (is (not (names (str "simmis_" (name op)))))
+        (is (= :denied (:error (ops/invoke! desk "reader" op {:room "team"}))))))
+    (swap! (:state desk) assoc-in [:relationships "reader" "direct"] {:active false :revision 1})
+    (is (empty? (ops/visible-rooms desk "reader")))))

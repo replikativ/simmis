@@ -86,7 +86,7 @@
      (->> (memory/paths catalog scope {:room id})
           (map (fn [{[memory] :target :keys [generation default? rights]}]
                  {:id memory :native? (= memory native)
-                  :rename? (boolean (and admin? (= memory native)
+                  :rename? (boolean (and (get-in catalog [:rooms id :manage?] admin?) (= memory native)
                                           (not (get-in catalog [:rooms id :personal?]))))
                   :title (get-in catalog [:memories memory :title])
                   :files-only? (nil? (get-in catalog [:memories memory :source]))
