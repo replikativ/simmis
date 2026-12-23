@@ -8,8 +8,8 @@
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.replikativ/dvergr {:mvn/version "0.2.425"}
-        org.replikativ/datahike {:mvn/version "0.8.2039"}
-        org.replikativ/geschichte {:mvn/version "0.1.68" :exclusions [org.replikativ/datahike]}
+        org.replikativ/datahike {:mvn/version "0.8.2046"}
+        org.replikativ/geschichte {:mvn/version "0.1.76" :exclusions [org.replikativ/datahike]}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}
         org.replikativ/rechentafel {:mvn/version "0.1.11"}

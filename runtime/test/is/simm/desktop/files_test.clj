@@ -7,7 +7,7 @@
             [is.simm.desktop.search-index :as finder]
             [is.simm.desktop.memory-query :as mq]
             [is.simm.desktop.knowledge :as kg]
-            [is.simm.documents.markdown :as markdown]
+            [geschichte.markdown :as markdown]
             [is.simm.desktop.block-editor :as block]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.outline :as outline]
