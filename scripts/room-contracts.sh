@@ -51,6 +51,7 @@ run() (
       clojure -M:test -e "(require 'clojure.test 'is.simm.simulation.coding.rss-test)
         (let [result (clojure.test/run-tests 'is.simm.simulation.coding.rss-test)]
           (System/exit (if (and (pos? (:test result)) (clojure.test/successful? result)) 0 1)))" ;;
+    formal) cd formal; clojure -M:check ;;
     resident) cd runtime; clojure -M:test -m is.simm.desktop.suite ;;
     resident-browser) ./scripts/test-desktop.sh ;;
     simulation) cd runtime; clojure -M:test -m is.simm.simulation.suite ;;
@@ -63,7 +64,7 @@ run() (
 groups=()
 for selection in "${@:-baseline}"; do
   case "$selection" in
-    baseline) groups+=(memory schemas simulation programs coding experiments resident resident-browser) ;;
+    baseline) groups+=(formal memory schemas simulation programs coding experiments resident resident-browser) ;;
     *) groups+=("$selection") ;;
   esac
 done

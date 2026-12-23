@@ -122,3 +122,9 @@
   (case (cons e es ih)
     (intro bound)
     (exact (ih (claim-slot h e) (slot-step h e bound)))))
+
+(a/theorem publication-requires-review [r :- Bool, b :- Nat, h :- Nat, c :- Nat, s :- Nat]
+  (=> (= (publish-cut r b h c s) true)
+      (And (= r false) (And (= b h) (= c s))))
+  (cases r)
+  (all_goals (simp [publish-cut])))

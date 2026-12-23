@@ -52,8 +52,8 @@ jobs:
       - checkout
       - run: *install-runtime-cli
       - run:
-          name: Check room source, access paths, Guide replay and Memory commits
-          command: ./scripts/room-contracts.sh resident
+          name: Check formal contracts, room access, replay and Memory publication
+          command: ./scripts/room-contracts.sh formal resident
           no_output_timeout: 15m
       - browser-tools/install_chrome
       - node/install:
@@ -64,6 +64,10 @@ jobs:
             npm ci --prefix desktop
             ./scripts/room-contracts.sh resident-browser
           no_output_timeout: 20m
+      - run:
+          name: Exercise chat, wiki consent and automation controls on a fresh profile
+          command: ./scripts/test-desktop.sh --built --composer
+          no_output_timeout: 10m
 
 workflows:
   verify:

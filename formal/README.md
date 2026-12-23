@@ -21,6 +21,15 @@ a sibling spindel-distributed checkout and runs a JVM
 | Authorization | `dispatch-requires-authority` says a dispatch increment requires live mode, the effective right and a matching generation. |
 | Fork isolation | `fork-isolated` says no finite sequence of policy changes, nested forks and dispatch attempts after a fork can increment its inherited count of live business admissions. |
 | [Workflow admission](../doc/workflows.md) | For one occurrence initially at zero or one admission, `slot-at-most-once` bounds every finite trace by one. `claimed-stays-claimed` preserves a recorded admission across policy changes, retries and forks. |
+| Memory publication | `publication-requires-review` requires an unused command, the reviewed parent revision and the reviewed source checkpoint for a new publication. |
+
+The [adoption test](../runtime/test/is/simm/desktop/adoption_test.clj)
+compares the executable gate with changes to a real Memory head. It retries
+each command after independently varying the parent and source, including
+a Datahike change that leaves the source file revision untouched. This
+models strict adoption of one valid overlay under a fixed reviewer and
+command. It assumes serialized publication and excludes explicit rebasing,
+receipt authentication and transaction durability.
 
 Each occurrence needs a stable key and persistent, serialized receipt. The
 slot proofs assume both. They do not cover selecting keys or moving a cursor.

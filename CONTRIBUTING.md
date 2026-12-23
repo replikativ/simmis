@@ -7,19 +7,19 @@ Follow the [local setup](README.md#start-locally) first. For interactive changes
 | [desktop](desktop/) | Browser client, JVM server and local development tools |
 | [runtime](runtime/) | Room programs, host operations and domain examples |
 | [starter](starter/) | Offline template for new room Memories |
-| [formal](formal/README.md) | Standalone checks for access changes, observation and dispatch |
+| [formal](formal/README.md) | Model checks for access, observation, dispatch and publication |
 
 ## Test a change
 
 Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chromium executable if it is outside your path.
 
 ```sh
-./scripts/room-contracts.sh resident       # Server and room behavior
+./scripts/room-contracts.sh formal resident  # Proofs, server and room behavior
 ./scripts/test-desktop.sh         # Optimized desktop, browser and MCP
 ./scripts/room-contracts.sh                # Full local suite, including the two above
 ```
 
-The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build.
+The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build. With that build, `./scripts/test-desktop.sh --built --composer` exercises chat, room listening and wiki automation controls on a fresh profile.
 
 ## Package a room template
 
