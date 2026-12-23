@@ -639,38 +639,3 @@ input::placeholder {
 .source-editor .cm-cursor { border-left-color: currentColor; }
 .source-editor .cm-focused { outline: 2px solid var(--mono-border); outline-offset: -2px; }
 .nav-sidebar { position: relative; }
-/* Intake example */
-.intake-view { container-type: inline-size; color: var(--mono-text-primary); }
-.intake-view .tasks-header { flex-wrap: wrap; gap: 10px; }
-.intake-view h3 { font-size: 14px; margin: 0 0 14px; font-weight: 600; }
-.intake-note, .intake-queue p, .intake-assessment p, .intake-row span {
-  font-size: 13px; line-height: 1.5; color: var(--mono-text-secondary);
-}
-.intake-grid { display: grid; grid-template-columns: minmax(165px, 1fr) minmax(0, 2.3fr);
-  max-width: 1024px; gap: 24px; margin-top: 24px; }
-.intake-row { display: grid; text-align: left; gap: 3px; width: 100%; padding: 10px;
-  color: inherit; background: transparent; border: 1px solid transparent;
-  border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; }
-.intake-row:hover, .intake-row.selected { background: var(--mono-bg-elevated); }
-.intake-row.selected { border-color: var(--mono-border); }
-.intake-editor { min-width: 0; }
-.intake-field { display: grid; gap: 6px; font-size: 13px; margin-bottom: 16px; }
-.intake-field input, .intake-field textarea { font: inherit; font-size: 14px;
-  width: 100%; padding: 10px 12px; background: var(--mono-bg-base);
-  color: inherit; border: 1px solid var(--mono-border); border-radius: 6px;
-  resize: vertical; line-height: 1.5; box-sizing: border-box; }
-.intake-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.intake-view button:disabled { opacity: .5; cursor: default; }
-.intake-assessment { background: var(--mono-bg-surface); border: 1px solid var(--mono-border);
-  font-size: 14px; padding: 16px; border-radius: 8px; margin-top: 20px; }
-.intake-assessment p { margin: 6px 0; }
-.intake-assessment .intake-actions { margin-top: 14px; }
-@container (max-width: 550px) {
-  .intake-grid { grid-template-columns: 1fr; gap: 16px; }
-  .intake-queue { max-height: 154px; overflow: auto; }
-}
-.intake-history { margin: 16px 0; font-size: 13px; }
-.intake-history summary { cursor: pointer; }
-.intake-history ol { list-style: none; padding: 0; }
-.intake-history li { display: flex; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--mono-border-subtle); }
-.intake-history code { color: var(--mono-text-secondary); }

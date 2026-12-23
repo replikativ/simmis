@@ -7,8 +7,6 @@
             [is.simm.examples.team-host :as team]
             [is.simm.examples.invoice :as invoice]
             [is.simm.examples.invoice.review :as review]
-            [is.simm.desktop.intake-test]
-            [is.simm.desktop.observation-test]
             [is.simm.simulation.room-test]
             [is.simm.simulation :as simulation]
             [org.replikativ.spindel.core :as sp]
@@ -410,6 +408,5 @@
 (defn -main []
   (let [result (t/run-tests 'is.simm.rooms.programs-test 'is.simm.intake.room-test
                             'is.simm.intake.process-test 'is.simm.intake.ui-test
-                            'is.simm.desktop.intake-test 'is.simm.desktop.observation-test
                             'is.simm.simulation.room-test)]
     (System/exit (if (t/successful? result) 0 1))))

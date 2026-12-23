@@ -6,7 +6,6 @@
             [is.simm.desktop.chat.capture :as capture]
             [is.simm.desktop.workspace.preview :as preview]
             [cljs.reader :as edn]
-            [is.simm.desktop.examples.enquiries :as q]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.navigation :as nav]
             [is.simm.desktop.sync.session :as session]
@@ -130,7 +129,6 @@
                      (clear!)
                      (enter! session)
                      (swap! state update :enquiries merge drafts))
-                   (q/gap? (:enquiries @state) result) (do ((:reset! previews)) :resync)
                    :else (do
                            ((:synced! previews))
                            (when-let [room (get-in @state [:capture :room])]
@@ -141,42 +139,24 @@
                                     (swap! link assoc :membership-revision (:membership-revision result))))
                            (swap! state #(-> % (assoc :status :online :notice nil)
                                            (call/reconcile (:directory result))
-                                           (update :enquiries q/project result)
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
                                                                      :workspace-reviews (:workspace-reviews result)
-                                                                     :accounting nil :simulation nil :briefing nil :search nil :activity nil :study nil :evaluation nil :version nil
+                                                                     :accounting nil :briefing nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
                                                                                  (= (:owned result) (get-in % [:enquiries :owned])))
                                                                               (get-in % [:enquiries :names])
                                                                               (nav/labels (:directory result) (:owned result)))}
-                                                   (select-keys result [:actions :loaded :rooms :directory :owned :browsers :pages :documents :version :study :evaluation :accounting :simulation :activity :search :briefing])))))))))
+                                                   (select-keys result [:actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing])))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
-              (let [saved (read-item js/localStorage (str "simmis.layout." actor))
-                    pending (read-item js/sessionStorage (str "simmis.pending." actor))]
+              (let [saved (read-item js/localStorage (str "simmis.layout." actor))]
                 (reset! state {:actor name :layout (from-location (layout/restore saved))
-                               :status :connecting :enquiries (cond-> {:waiting (read-item js/sessionStorage (str "simmis.team." (:actor @link)))}
-                                                                pending (assoc :pending pending))}))
+                               :status :connecting :enquiries {:waiting (read-item js/sessionStorage (str "simmis.team." (:actor @link)))}}))
               (.replaceState js/history nil "" (layout/href (:layout @state)))
               (refresh!))
-            (send! [action displayed]
-              (let [qs (:enquiries @state)]
-                (when-not (:sending? qs)
-                  (when-let [cmd (q/command qs action displayed (str (random-uuid)))]
-                    (let [k (str "simmis.pending." (:actor @link))]
-                      (if-not (save! js/sessionStorage k cmd)
-                        (swap! state assoc-in [:enquiries :error] :storage)
-                        (do
-                          (swap! state update :enquiries assoc :pending cmd :sending? true :error nil)
-                          ((:send! transport) (:token @link) cmd
-                           (fn [result]
-                             (swap! state update :enquiries q/complete cmd result)
-                             (when-not (get-in @state [:enquiries :pending])
-                               (save! js/sessionStorage k nil))
-                             (when (:error result) (refresh!)))))))))))
-            (act! [action source & [done!]]
+                        (act! [action source & [done!]]
               (let [{:keys [waiting working? origin]} (:enquiries @state)
                     pane (or source origin
                              (when (#{:create-room :create-memory} (:op action))
@@ -274,7 +254,6 @@
                 :filter (swap! state assoc :filter x)
                 :create (swap! state assoc :creating x)
                 :tree (swap! state update :enquiries session/change-tree x y)
-                :branch (do (dispatch! [:draft :parent x]) (dispatch! [:layout :open :campaigns]))
                 :upload (upload! x y)
                 :act (when-not (get-in @state [:enquiries :upload]) (act! x y))
                 ;; Text may be newer than the last visible change of controls.
@@ -344,7 +323,6 @@
                               (if family?
                                 {:family (or (:family result) {:root y :unavailable? true})}
                                 result))))))
-                :scorecard (swap! state assoc-in [:enquiries :scorecard-id] x)
                 :reply (let [draft (get-in @state [:enquiries :drafts x])]
                          (dispatch! [:draft x (if y (assoc draft :reply y) (dissoc draft :reply))]))
                 (:typing :draft)
@@ -352,11 +330,7 @@
                        (if (map? y)
                          (assoc y :draft-id (random-uuid) :native-input? (= op :typing))
                          y))
-                :change (swap! state assoc-in [:enquiries :draft x] y)
-                :edit (swap! state update :enquiries q/edit x)
-                :inspect (do (dispatch! [:edit x]) (dispatch! [:layout :open :intake]))
-                :refresh (refresh!)
-                :send (send! x y)))
+                :refresh (refresh!)))
             (popstate [_] (when @link
                             (swap! state
                                    (fn [s]
