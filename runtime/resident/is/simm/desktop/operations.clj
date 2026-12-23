@@ -201,7 +201,11 @@
 
 (def can? access/can?)
 
-(defn- directory-view [host actor] (directory/view host actor))
+(defn- directory-view
+  "What this person may reach. A room whose installation was interrupted is
+   left out until it is recovered, so it cannot break a listing of the others."
+  [{:keys [lookup] :as host} actor]
+  (update (directory/view host actor) :visible #(filterv lookup %)))
 
 (defn available-tools [host actor]
   ;; Everyone owns at least their private room, so every room command is of use
@@ -290,12 +294,10 @@
   (let [view (directory-view host actor)
         reviews (review-index host actor (:visible view))
         permissions (fn [{:keys [id personal?] :as room}]
-                      ;; A room still being installed has no desk yet.
-                      (let [desk (room-host host id) s (some-> desk :state deref) owner? (can? desk actor :admin)]
+                      (let [desk (room-host host id) s @(:state desk) owner? (can? desk actor :admin)]
                         (assoc room
-                               :open? (some? desk)
                                :offer-captions? (:offer-captions? s) :call-version (:call-version s 0)
-                               :book (when desk (books/visible desk actor))
+                               :book (books/visible desk actor)
                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :manage-links? (and owner? (not personal?)))))]
@@ -305,7 +307,7 @@
       (seq reviews) (assoc :workspace-reviews reviews))))
 
 (defn- briefing [host actor {:keys [offset] :or {offset 0}}]
-  (let [rooms (->> (:visible (directory-view host actor)) (filter #(room-host host %)) sort (drop offset) (take 13))]
+  (let [rooms (->> (:visible (directory-view host actor)) sort (drop offset) (take 13))]
     (cond-> {:rows (->> (take 12 rooms)
                         (mapcat (fn [room]
                                   (let [desk (room-host host room)]

@@ -174,7 +174,7 @@
 (defn- keep-an-admin [db id]
   (check (seq (remove #{id} (admins db))) :last-admin))
 
-(def reserved-handles #{"guide" "owner" "team" "everyone"})
+(def reserved-handles #{"guide" "team" "everyone"})
 
 (defn- handle
   "A free handle derived from a name. People share one namespace, so a mention

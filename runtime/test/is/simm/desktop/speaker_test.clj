@@ -14,14 +14,16 @@
                 "Can @guide help?" "@other @guide" "@everyone" ""]]
     (is (= :team (speaker/address text)))))
 
+(def ^:private room (str (random-uuid)))
+
 (defn- with-guide [path f]
-  (ledger/with-profile path
-    (fn [control run]
+  (ledger/with-room path room "Guide"
+    (fn [control]
       (let [guide (speaker/open! control)
-            balance (r/run-balance control run)]
+            balance (r/balance control)]
         (try
           (f guide control)
-          (is (= balance (r/run-balance control run)))
+          (is (= balance (r/balance control)))
           (finally (speaker/close! guide)))))))
 
 (deftest addressed-replies-survive-reopen

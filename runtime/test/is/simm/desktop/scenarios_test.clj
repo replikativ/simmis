@@ -33,8 +33,8 @@
                (do! host sam :add-member {:room project :person admin})
                (is (= ["Hello @sam-partner"] (texts host admin project))))
              (testing "members propose, the owner decides"
-               (is (:manage-room? (c/room host sam project)))
-               (is (not (:manage-room? (c/room host kim project))))
+               (is (:manage-room? (c/entry host sam project)))
+               (is (not (:manage-room? (c/entry host kim project))))
                (is (= :denied (refused host kim :save-file (assoc wiki :path "Plan.md" :basis "empty" :text "# Plan"))))
                (is (= :denied (refused host kim :add-agent {:room project :basis 0 :name "Mira" :handle "mira" :persona "researcher" :policy "manual"})))
                (let [basis (:revision (ops/invoke! host sam :files wiki))]
@@ -44,7 +44,7 @@
                (let [notes (get-in (do! host kim :create-memory {:title "Kim's notes"}) [:receipt :id])]
                  (is (= :denied (refused host sam :link-memory {:destination project :memory notes :mode "attach"})))
                  (do! host kim :link-memory {:destination project :memory notes :mode "attach" :permission "propose"})
-                 (let [shared (some #(when (= notes (:id %)) %) (:memories (c/room host sam project)))]
+                 (let [shared (some #(when (= notes (:id %)) %) (:memories (c/entry host sam project)))]
                    (is (= ["Kim's notes" "propose"] ((juxt :title :permission) shared)))
                    (is (not (:error (ops/invoke! host sam :files {:room project :memory notes :generation (:generation shared)}))))
                    (do! host kim :link-memory {:destination project :memory notes :mode "detach"})
@@ -55,7 +55,7 @@
            (fn [host]
              (let [{:keys [sam kim project wiki]} @seen]
                (is (= ["Hello @sam-partner"] (texts host kim project)))
-               (is (= "Launch" (:title (c/room host sam project))))
+               (is (= "Launch" (:title (c/entry host sam project))))
                (is (re-find #"# Plan" (get-in (ops/invoke! host kim :files (assoc wiki :path "Plan.md")) [:document :text])))
                (is (= 1 (count (filter #(= "@var" (:handle %))
                                        (:agents (ops/invoke! host sam :workspace {:room (c/home host sam)}))))))))))))))
@@ -88,6 +88,10 @@
                           [op (into (cond-> (select-keys (merge ids target) (keys props))
                                       (= op :transfer) (dissoc :memory))
                                     (for [k required :when (not (or (ids k) (target k)))] [k (sample (props k))]))])]
+           (testing "the owner finds it"
+             (let [found (pr-str (:groups (ops/invoke! host sam :search {:query words})))]
+               (doseq [id [hidden home message]] (is (re-find (re-pattern id) found)))
+               (is (re-find #"Numbers\.md" found))))
            (doseq [outsider [admin kim]]
              (testing (if (= outsider admin) "an admin" "another person")
                (doseq [[op args] attempts :let [reply (ops/invoke! host outsider op args)]]

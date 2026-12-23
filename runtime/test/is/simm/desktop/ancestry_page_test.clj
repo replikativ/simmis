@@ -4,7 +4,7 @@
             [datahike.api :as d]
             [geschichte.repo :as repo]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.ledger :as ledger]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.operations :as ops]))
 
 (defn- publish-graph! [conn n]
@@ -23,23 +23,18 @@
     (mapv str ids)))
 
 (deftest independent-history-windows
-  (let [dir (.toFile (java.nio.file.Files/createTempDirectory "ancestry" (make-array java.nio.file.attribute.FileAttribute 0)))
-        owner (str (random-uuid)) peer (str (random-uuid))]
-    (try
-      (ledger/with-studio dir
-        (fn [room]
-          (ops/with-workspace room nil owner {owner "Owner" peer "Reader"} nil (constantly nil)
-            (fn [desk]
-              (files/with-store dir "team"
-                (fn [conn]
+  (c/with-rooms {:peers ["Reader"]}
+    (fn [{owner :owner [peer] :peers open :open}]
+      (open
+       (fn [host]
+                (let [conn ((:file-conn host) c/memory)]
                   (let [ids (publish-graph! conn 252)
                         expected (mapv (comp str :geschichte.commit/id) (repo/log conn {:limit 300}))
-                        host (assoc desk :studio desk :file-conn (constantly conn))
-                        args {:room "team" :memory "team" :generation 1}
+                        args {:room c/room :memory c/memory :generation 1}
                         fetch #(ops/invoke! host owner :file-history (cond-> args % (assoc :page %)))
                         reviews (vec (repeatedly 205 #(str (random-uuid))))
                         denied (atom #{})]
-                    (swap! (:state host) assoc-in [:memory-reviews "team"] reviews)
+                    (swap! (:state host) assoc-in [:memory-reviews c/memory] reviews)
                     (with-redefs [ops/review-summary (fn [_ _ _ _ id] (when-not (@denied id) {:review id}))]
                       (let [a (fetch nil) page (:older-commits a)]
                         (is (string? page) (pr-str (keys a)))
@@ -68,12 +63,11 @@
                           (is (nil? (:older-proposals c))))
                         (reset! (:history-pages host) [])
                         (is (= :stale (:error (fetch page)))))))))))))
-      (finally (doseq [file (reverse (file-seq dir))] (io/delete-file file true))))))
 
 (deftest indexed-changes-match-logical-trees
   (let [dir (.toFile (java.nio.file.Files/createTempDirectory "changes" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (try
-      (files/with-store dir "team"
+      (files/with-store dir (str (random-uuid))
         (fn [conn]
           (let [write! #(repo/write! conn %1 (.getBytes ^String %2 "UTF-8"))
                 save! #(do (repo/stage-all! conn) (repo/commit! conn {:message "save"}) (files/head conn))]

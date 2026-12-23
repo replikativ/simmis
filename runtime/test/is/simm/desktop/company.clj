@@ -4,7 +4,11 @@
   (:require [clojure.java.io :as io]
             [datahike.api :as d]
             [dvergr.system.db :as system]
+            [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.directory :as directory]
+            [is.simm.desktop.files :as files]
             [is.simm.desktop.instance :as instance]
+            [is.simm.desktop.ledger :as ledger]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]))
 
@@ -18,7 +22,7 @@
 
 (defn with-organization
   "An organization in memory with its first admin, whose id is `admin`."
-  [admin f]
+  [admin name f]
   (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
     (d/create-database config)
     (let [conn (d/connect config)]
@@ -26,7 +30,7 @@
         (d/transact conn system/schema)
         (organization/install! conn)
         (organization/bootstrap! conn {:id (parse-uuid admin) :home (random-uuid) :memory (random-uuid)
-                                       :name "Ada Admin" :email "ada@example.invalid" :password-hash "set"})
+                                       :name name :email "ada@example.invalid" :password-hash "set"})
         (f conn)
         (finally (d/release conn) (d/delete-database config))))))
 
@@ -46,12 +50,14 @@
 (defn room! [host actor title] (get-in (do! host actor :create-room {:title title}) [:receipt :id]))
 
 (defn directory [host actor] (:directory (ops/invoke! host actor :rooms {})))
-(defn room [host actor room-id] (some #(when (= room-id (:id %)) %) (directory host actor)))
+(defn entry
+  "How a room appears in one person's listing."
+  [host actor room-id] (some #(when (= room-id (:id %)) %) (directory host actor)))
 (defn home [host actor] (:id (some #(when (:personal? %) %) (directory host actor))))
 (defn native
   "Arguments naming the room's own Memory."
   [host actor room-id]
-  (let [m (some #(when (:native? %) %) (:memories (room host actor room-id)))]
+  (let [m (some #(when (:native? %) %) (:memories (entry host actor room-id)))]
     {:room room-id :memory (:id m) :generation (:generation m)}))
 
 (defn with-company
@@ -62,7 +68,59 @@
    (with-directory
      (fn [root]
        (let [admin (id)]
-         (with-organization admin
+         (with-organization admin "Ada Admin"
            (fn [conn]
              (let [open (fn [g] (instance/with-instance root (merge {:organization conn :budgets {:home 1000000 :project 1000000}} options) g))]
                (f {:admin admin :organization conn :root root :open open})))))))))
+
+;; Tests of one part of a room need no private rooms, assistants or starter
+;; files. Open just the named rooms, with fixed ids, over the same operations.
+
+(def room "10000000-0000-4000-8000-000000000001")
+(def memory (str (directory/native (parse-uuid room))))
+(def other-room "10000000-0000-4000-8000-000000000002")
+(def other-memory (str (directory/native (parse-uuid other-room))))
+
+(defn as
+  "Commands of one person, in `room` unless they name another."
+  [host actor]
+  (fn [op args]
+    (ops/invoke! host actor op
+                 (cond-> args
+                   (and (not (:room args)) (or (contract/room-required op) (#{:receipt :recover} op)))
+                   (assoc :room (:room-id host))))))
+
+(defn- open-desk [root conn {:keys [id title] :as room} serve]
+  (ledger/with-room root id title
+    (fn [control]
+      (ops/with-workspace control {:organization conn :room room :notify! (constantly nil)} serve))))
+
+(defn with-rooms
+  "Call `(f {:owner :peers :organization :root :open})`. `(open g)` opens the
+   rooms again on the same data and calls `g` with a host that is also the desk
+   of the first room."
+  [{:keys [owner-name peers rooms] :or {owner-name "Owner" rooms [room]}} f]
+  (with-directory
+    (fn [root]
+      (let [owner (id)]
+        (with-organization owner owner-name
+          (fn [conn]
+            (let [change! (fn [request] (str (organization/change! conn (parse-uuid owner) (assoc request :command (random-uuid)))))
+                  peers (vec (for [name peers]
+                               (change! {:op :add-person :id (random-uuid) :home (random-uuid) :memory (random-uuid)
+                                         :name name :email (str (id) "@example.invalid") :role :user})))
+                  stored (for [r rooms] {:id r :title "Project" :memory (str (directory/native (parse-uuid r)))})]
+              (doseq [r stored]
+                (change! {:op :create-room :id (parse-uuid (:id r)) :memory (parse-uuid (:memory r)) :title (:title r)}))
+              (doseq [p peers] (change! {:op :add-member :room (parse-uuid (first rooms)) :person (parse-uuid p)}))
+              (f {:owner owner :peers peers :organization conn :root root
+                  :open (fn [g]
+                          (files/with-stores root
+                            (fn [lookup]
+                              ((fn step [[r & more] desks]
+                                 (if r
+                                   (open-desk root conn r #(step more (assoc desks (:id r) %)))
+                                   (let [host (merge (desks (first rooms))
+                                                     {:fence (Object.) :file-conn lookup :lookup desks :desks (constantly desks)})]
+                                     (ops/with-memory-tools host #(g host)))))
+                               stored {}))))}))))))))

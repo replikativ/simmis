@@ -137,7 +137,7 @@
 (defn with-shop! [root f]
   (when-not (.mkdir (io/file root))
     (throw (ex-info "Choose a new experiment directory" {})))
-  (ledger/with-private root (str (random-uuid)) "Shipping model"
+  (ledger/with-room root (str (random-uuid)) "Shipping model"
     (fn [room]
       (registry/register! room)
       (binding [allowance/*grants* [{:id :initial :microdollars 100000}]]
@@ -221,7 +221,7 @@
   (let [read! #(edn/read-string (slurp (io/file root %)))
         study (read! "study.edn")
         room-id (subs (name (:room (read! "repair.edn"))) (count "private-"))]
-    (ledger/with-private root room-id "Shipping model"
+    (ledger/with-room root room-id "Shipping model"
       (fn [room]
         (registry/register! room)
         (files/with-store root "team"

@@ -3,7 +3,7 @@
             [clojure.test :refer [deftest is]]
             [dvergr.runtime.clock :as clock]
             [is.simm.desktop.automation :as automation]
-            [is.simm.desktop.ledger :as ledger]
+            [is.simm.desktop.company :as c]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.research :as research]
             [dvergr.runtime.ctx :as ctx]
@@ -18,15 +18,11 @@
           :else (throw (ex-info "No monitor progress" {})))))
 
 (deftest recurring-local-observations
-  (let [dir (.toFile (Files/createTempDirectory "simmis-monitor-" (make-array FileAttribute 0)))
-        user (str (random-uuid))
-        other (str (random-uuid))
-        open (fn [f] (ledger/with-studio dir
-                       (fn [room] (ops/with-workspace room nil user {user "Owner" other "Reader"}
-                                                       nil (constantly nil) f))))
-        command #(hash-map :command (str (random-uuid)) :action % :basis %2)
+  (c/with-rooms {:peers ["Reader"]}
+   (fn [{user :owner [other] :peers open :open}]
+  (let [command #(hash-map :room c/room :command (str (random-uuid)) :action % :basis %2)
         start (command "start" 0)]
-    (try
+    (do
       (open
        (fn [host]
          (let [send! #(ops/invoke! host user :set-monitor %)
@@ -68,8 +64,7 @@
              (is (identical? clock (:clock @(:monitor-service host))))
              (is (= [:enabled :stopped] (mapv #(get-in % [:plan :state]) (:activities (automation/view host)))))
              (is (:receipt (stop! (:command second-start)))))
-           (is (nil? @(:monitor-service host))))))
-      (finally (doseq [file (reverse (file-seq dir))] (io/delete-file file))))))
+           (is (nil? @(:monitor-service host)))))))))))
 
 (deftest reviewed-source-is-closed-and-versioned
   (let [world (ctx/world)

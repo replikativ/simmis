@@ -46,7 +46,7 @@
     :add-agent
     (let [handle (str/lower-case handle)]
       (check (and (re-matches #"[a-z][a-z0-9-]{0,30}" handle)
-                  (not (#{"guide" "owner" "team" "everyone"} handle))
+                  (not (#{"guide" "team" "everyone"} handle))
                   (not (re-find #"[\p{Cntrl}]" name))) :invalid)
       (check (< (count (remove :removed (vals roster))) 16) :invalid)
       (check (not-any? #(and (not (:removed %)) (= (:handle %) (str "@" handle))) (vals roster)) :conflict)
