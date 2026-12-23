@@ -3,7 +3,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.set :as set]
-            [is.simm.documents.markdown :as md]
+            [geschichte.markdown :as md]
             [dvergr.room.continuation :as continuation]
             [dvergr.runtime.clock :as clock]
             [is.simm.desktop.access :as access]

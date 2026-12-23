@@ -3,7 +3,7 @@
    admitted revision. No HTML recognition or UUID inference in the browser."
   (:require [clojure.string :as str]
             [is.simm.documents.blocks :as blocks]
-            [is.simm.documents.markdown :as md]
+            [geschichte.markdown :as md]
             [jsonista.core :as json])
   (:import [java.io StringReader]
            [org.yaml.snakeyaml Yaml LoaderOptions]

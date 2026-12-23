@@ -7,7 +7,7 @@
             [hasch.core :as hasch]
             [is.simm.documents.blocks :as blocks]
             [is.simm.documents.identity :as identity]
-            [is.simm.documents.markdown :as md]
+            [geschichte.markdown :as md]
             [is.simm.documents.metadata :as metadata]))
 
 (defn- check [ok reason]
