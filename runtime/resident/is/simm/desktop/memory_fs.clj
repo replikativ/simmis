@@ -109,7 +109,7 @@
             (keep (fn [{:keys [id native?]}]
                     (when (systems/has? world (system-id id))
                       [(str "/memories/" id)
-                       (mounts/repository (system-id id) {:working-directory? native?})])))
+                       (mounts/repository (system-id id) {:working-directory? native? :git-read? true})])))
             (memories run)))))
 
 (defn admit
