@@ -15,11 +15,14 @@ Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chro
 
 ```sh
 ./scripts/room-contracts.sh formal resident  # Proofs, server and room behavior
-./scripts/test-desktop.sh         # Optimized desktop, browser and MCP
-./scripts/room-contracts.sh                # Full local suite, including the two above
+./scripts/room-contracts.sh evaluations      # Memory, schemas, simulations and experiments
+./scripts/test-desktop.sh                    # Optimized desktop, browser and MCP
+./scripts/room-contracts.sh                  # Local baseline, including the above
 ```
 
-The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build. With that build, `./scripts/test-desktop.sh --built --composer` exercises chat, room listening and wiki automation controls on a fresh profile.
+The evaluations share a JVM. To reproduce one group in isolation, replace `evaluations` with `memory`, `schemas`, `simulation` or `experiments`. The `programs` and `coding` groups each start a separate JVM.
+
+The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build. With that build, `./scripts/test-desktop.sh --built --composer` exercises chat, room listening and wiki automation controls on a fresh profile without repeating the desktop unit tests.
 
 ## Package a room template
 

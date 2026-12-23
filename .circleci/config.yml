@@ -4,21 +4,43 @@ orbs:
   browser-tools: circleci/browser-tools@2.4.2
   node: circleci/node@7.2.1
 
-jobs:
-  runtime-evaluations:
+executors:
+  jdk:
     docker:
       - image: cimg/openjdk:22.0
+
+commands:
+  prepare:
     steps:
       - checkout
-      - run: &install-runtime-cli
+      - run:
           name: Install Clojure CLI 1.12.0.1488
           command: |
             curl -fsSLO https://download.clojure.org/install/linux-install-1.12.0.1488.sh
             chmod +x linux-install-1.12.0.1488.sh
             sudo ./linux-install-1.12.0.1488.sh
-      # These fixtures execute SCI candidates and scripted model responses.
       - run:
-          name: Test runtime evaluations
+          name: Fingerprint Clojure dependencies
+          command: git ls-files -z '*deps.edn' | xargs -0 sha256sum > /tmp/deps.sha256
+      # Each job resolves a different classpath. Avoid racing immutable cache writes.
+      - restore_cache:
+          keys:
+            - m2-v1-{{ .Environment.CIRCLE_JOB }}-{{ checksum "/tmp/deps.sha256" }}
+            - m2-v1-{{ .Environment.CIRCLE_JOB }}-
+  cache-dependencies:
+    steps:
+      - save_cache:
+          key: m2-v1-{{ .Environment.CIRCLE_JOB }}-{{ checksum "/tmp/deps.sha256" }}
+          paths:
+            - ~/.m2/repository
+
+jobs:
+  runtime-evaluations:
+    executor: jdk
+    steps:
+      - prepare
+      - run:
+          name: Check the production runtime classpath and operation catalog
           command: |
             cd runtime
             clojure -X:deps prep
@@ -27,9 +49,10 @@ jobs:
               (assert (not (contains? (ops/catalog) :study)))
               (assert (contains? (ops/catalog) :experiment-history))
               (shutdown-agents) (System/exit 0)"
-            cd ..
-            ./scripts/room-contracts.sh memory schemas simulation
-          no_output_timeout: 15m
+      - run:
+          name: Memory, schemas, simulation, wiki and Juniper experiments
+          command: ./scripts/room-contracts.sh evaluations
+          no_output_timeout: 20m
       - run:
           name: Verify resident programs, replay and synthetic intake
           command: ./scripts/room-contracts.sh programs
@@ -38,39 +61,56 @@ jobs:
           name: Test RSS coding evaluation with a scripted model
           command: ./scripts/room-contracts.sh coding
           no_output_timeout: 15m
+      - cache-dependencies
 
-      - run:
-          name: Check reference Memory, wiki maintenance and Juniper workflow experiments
-          command: ./scripts/room-contracts.sh experiments
-          no_output_timeout: 20m
+  formal:
+    executor: jdk
+    steps:
+      - prepare
+      - run: ./scripts/room-contracts.sh formal
+      - cache-dependencies
 
   resident-desktop:
-    docker:
-      - image: cimg/openjdk:22.0
+    executor: jdk
     resource_class: large
     steps:
-      - checkout
-      - run: *install-runtime-cli
+      - prepare
       - run:
-          name: Check formal contracts, room access, replay and Memory publication
-          command: ./scripts/room-contracts.sh formal resident
+          name: Check room access, replay and Memory publication
+          command: ./scripts/room-contracts.sh resident
           no_output_timeout: 15m
+      - cache-dependencies
+
+  browser:
+    executor: jdk
+    resource_class: large
+    steps:
+      - prepare
       - browser-tools/install_chrome
       - node/install:
           node-version: '22'
+      - restore_cache:
+          keys:
+            - npm-v1-{{ checksum "desktop/package-lock.json" }}
+      - run: npm ci --prefix desktop --prefer-offline
+      - save_cache:
+          key: npm-v1-{{ checksum "desktop/package-lock.json" }}
+          paths:
+            - ~/.npm/_cacache
       - run:
           name: Exercise two signed-in views, interrupted approval and host restart
-          command: |
-            npm ci --prefix desktop
-            ./scripts/room-contracts.sh resident-browser
+          command: ./scripts/room-contracts.sh resident-browser
           no_output_timeout: 20m
       - run:
           name: Exercise chat, wiki consent and automation controls on a fresh profile
           command: ./scripts/test-desktop.sh --built --composer
           no_output_timeout: 10m
+      - cache-dependencies
 
 workflows:
   verify:
     jobs:
       - runtime-evaluations
+      - formal
       - resident-desktop
+      - browser
