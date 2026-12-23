@@ -2460,3 +2460,36 @@
           (let [cards (keep :call (:chat (call :workspace {})))]
             (is (= 1 (count cards)))
             (is (every? (first cards) [:end :captioned? :transcript])))))))))
+
+(deftest git-reads-each-runs-mounted-memory
+  (with-composite
+    (fn [open agent]
+      (open
+        (fn [host call]
+          (doseq [memory ["team" "studio"]]
+            (let [c ((:file-conn host) memory)]
+              (is (:receipt (files/save! c "owner"
+                              {:command (uuid) :basis (files/head c)
+                               :path (str memory ".md") :text memory})))))
+          (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
+                                         :persona "reviewer" :policy "manual"})))
+          (is (:receipt (call :link-memory {:command (uuid) :destination "team" :memory "studio"
+                                           :mode "attach" :permission "propose" :basis 0})))
+          (with-model
+            (fn [{:keys [step results]}]
+              (if (zero? step)
+                (tool-call "shell"
+                  {:command (str "echo scratch > /scratch.md; echo revised > /memories/team/team.md; "
+                                 "cd /memories/team && git status --short && git diff; "
+                                 "cd /memories/studio && git log --oneline")} 0)
+                (first results)))
+            (let [run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Inspect"})
+                              [:receipt :run])]
+              (join! host 60000)
+              (let [{:keys [status answer]} (get-in @(:state host) [:turns run])]
+                (is (= :completed status))
+                (is (str/includes? answer "team.md"))
+                (is (str/includes? answer "+revised"))
+                (is (str/includes? answer "Save studio.md"))
+                (is (not (str/includes? answer "scratch.md")))
+                (is (= "team" (:text (files/document ((:file-conn host) "team") {:path "team.md"}))))))))))))

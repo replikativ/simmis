@@ -102,6 +102,8 @@
 (defn prompt [{:keys [file-conn]} w system authority]
   (str (:content system) "\n\n"
        (memory-fs/working-directory-note authority) "\n"
+       (when (seq (:memories authority))
+         "Use cd /memories/<id> && git status, git diff or git log to inspect a Memory. Leave commits and publication to the host.\n")
        (memory-fs/status-line (if w
                                 (memory-fs/status w file-conn (set (map :id (:memories authority))))
                                 {:fresh? true}))))
