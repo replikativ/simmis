@@ -1,5 +1,6 @@
 (ns is.simm.desktop.client
   (:require [is.simm.desktop.workspace.tab-drag :as drag]
+            [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.workspace.preview :as preview]
             [cljs.reader :as edn]
             [is.simm.desktop.examples.enquiries :as q]
@@ -132,6 +133,7 @@
                              (save! js/sessionStorage session-key
                                     (swap! link assoc :membership-revision (:membership-revision result))))
                            (swap! state #(-> % (assoc :status :online :notice nil)
+                                           (call/reconcile (:directory result))
                                            (update :enquiries q/project result)
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
@@ -213,6 +215,9 @@
                 :logout (do (save! js/sessionStorage signed-out-key true)
                             ((:logout! transport) (:token @link))
                             (clear!))
+                :meeting (call/join! state (:meeting! transport) (:token @link) x)
+                :leave-call (swap! state dissoc :meeting)
+                :toggle-call (swap! state update-in [:meeting :small?] not)
                 :menu (swap! state update :menu? not)
                 :layout (let [[old next] (swap-vals! state
                                             #(session/change-layout (dissoc % :menu? :related)
@@ -358,7 +363,9 @@
             root (sp/with-world world (sp/spin
                      (let [s (iv/get-new (sp/track projection))]
                        (if (:items s)
-                         (el/div {:class "workspace-root"} (sp/await (shell/view s dispatch! marker)))
+                         (el/div {:class "workspace-root"}
+                           (sp/await (shell/view s dispatch! marker))
+                           (call/view s dispatch!))
                          (disconnected s dispatch!)))))
             mount (render/render! (.getElementById js/document "app") root
                                   (browser/make-dom-discharge js/document) {:world world})

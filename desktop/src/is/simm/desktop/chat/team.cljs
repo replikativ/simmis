@@ -57,6 +57,9 @@
         roster (concat (map :name members) (map :handle agents))]
     (el/div {:class "conversation-tools"}
       (when (seq proposals) (reviews/menu proposals dispatch!))
+      (when (:meeting? info)
+        (preview/control :video "Join room call" "Open Jitsi. You can minimize the call while working in other tabs."
+                         #(dispatch! [:meeting (:id info)])))
       (preview/control :calendar "Browse by date" "Find messages and activity on a particular day in this room."
                        #(do (dispatch! [:editor :history {:room (layout/room pane) :source :calendar}])
                             (dispatch! [:layout :open :history])))

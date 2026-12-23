@@ -3,6 +3,7 @@
         org.replikativ/spindel {:mvn/version "0.2.232"}}
  :aliases
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}
+                        org.replikativ/kabel {:mvn/version "0.3.149"}
                         is.simm/examples {:local/root "../runtime/examples"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
   :dev {:extra-paths ["dev"] :jvm-opts ["-Dsimmis.watch=true"]}

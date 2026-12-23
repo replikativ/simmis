@@ -142,6 +142,7 @@
                                   :else (observe! token interest {:cursor cursor :after (:position result) :heads heads}
                                                   apply! (:browsers result)))))))))]
       {:stop! clear!
+       :meeting! (fn [token room reply!] (request! token "/meeting" {:room room} reply!))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
        :login! (fn [credentials reply!] (request! nil "/login" credentials reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
