@@ -1,6 +1,7 @@
 (ns is.simm.desktop.operations
-  "One local workspace. The supervisor binds subjects and the intake owner.
-   Clients cannot select a tenant, wallet, interpreter, source or writer."
+  "Every command of the desktop and MCP. The host holds the organization and
+   the open rooms. Clients cannot select a tenant, wallet, interpreter, source
+   or writer."
   (:require [is.simm.desktop.office :as office]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
@@ -27,6 +28,7 @@
             [dvergr.room.ownership :as own]
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
+            [is.simm.desktop.organization :as organization]
             [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-tools :as memory-tools]
@@ -56,7 +58,6 @@
       (:add-agent :set-agent) (if (:after-run row)
                                  (assoc s :pending-route row)
                                  (agents/change s row))
-      (:create-room :create-memory :rename-memory :link-memory) (update s :catalog directory/change row)
       :install-checklist (assoc s :guide-version position
                                 :checklist {:command command :fields (str/split text #" ")})
       :wiki-skip (assoc-in s [:activities (:activation row) :plan :cursor] (:cursor row))
@@ -71,9 +72,6 @@
                       :transcript (assoc-in s [:calls call :transcript] transcript)))
       :set-call-default (assoc s :offer-captions? enabled :call-version position)
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
-      :access (throw (ex-info "Unscoped access record requires a fresh demo" {:reason :unsupported}))
-      :grant-policy (assoc s :grant-policy {:frozen (:frozen row) :basis position})
-      :membership (access/apply-change s row)
       :wiki-note (-> s (draft/index-submission (:submission row))
                      (assoc-in [:wiki-notes (:message row)] (get-in row [:submission :id])))
       :propose-file (draft/index-submission s (:submission row))
@@ -83,8 +81,8 @@
                    (and (= :propose (:op candidate)) (= decision :approved)) (assoc :page (:text candidate) :basis position)))
       s)))
 
-(def initial {:agent-version 0 :roster {} :guide-enabled true :guide-version 0 :position 0 :relationships {} :basis 0 :pending {}
-              :page "Confirm contact details and a preferred callback time before review."})
+(def initial {:agent-version 0 :roster {} :guide-enabled true :guide-version 0 :position 0 :basis 0 :pending {}
+              :page "Record the room’s working notes here."})
 
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -97,7 +95,7 @@
         suggestion (when (= op :propose-file) ((:prepare-suggestion host) request))
         prior (get-in s [:receipts command])]
     (if prior
-      (do (require! (= request (dissoc prior :position :evidence :native :starter :program :identity :submission :after-run)) :conflict)
+      (do (require! (= request (dissoc prior :position :evidence :program :identity :submission :after-run)) :conflict)
           (own/transact! (:conn host) (:ticket host) [])
           {:receipt prior})
       (do
@@ -125,15 +123,6 @@
                                           (some #{route} (get-in host [:models :routes])))) :denied)
                        (when-not (#{"off" "inherit"} route)
                          (require! (turn/route-spec (:models host) route) :unavailable)))
-          :link-memory
-          (let [desk (:mount-destination host)]
-            ;; A fork retains its original interpreter and mounts. Require the
-            ;; manager to finish or explicitly refresh it before changing access.
-            (when (not= "default" (:mode cmd))
-              (require! (not (or (some-> desk :models :active deref)
-                                 (:endpoint @(:notebook desk))
-                                 (seq (ws/workspaces (:control desk))))) :busy)))
-          (:create-room :create-memory :rename-memory) nil ; directory/change validates before append
           (:wiki-note :propose-file) nil ; the caller rechecks the path before preparing a fork
           :propose (require! (= basis (:basis s)) :stale)
           :install-checklist
@@ -143,8 +132,6 @@
                            (every? #(re-matches #"[a-z][a-z0-9-]{0,31}" %) fields)) :invalid))
           :set-call-default (require! (= basis (:call-version s 0)) :stale)
           :set-guide (require! (= basis (:guide-version s)) :stale)
-          :grant-policy (require! (= basis (:basis (access/grant-policy s))) :stale)
-          :membership (access/validate! host s cmd)
           :resolve (let [candidate (get-in s [:pending proposal])]
                      (require! (and candidate (or (= decision :rejected) (= (:basis s) (:basis candidate)))) :stale)))
         (let [row (case op
@@ -170,7 +157,6 @@
                                            (nil? (:pending-route s))) :busy)
                             (assoc prepared :after-run run))
                         prepared))
-                    :create-room (assoc request :native (str (random-uuid)) :starter (bootstrap/prepare!))
                     :wiki-note (assoc request :submission ((:submit-note host) request (automation/wiki-note host (assoc request :room (:wiki-room host)))))
                     :propose-file (assoc request :submission (suggestion))
                     request)]
@@ -185,22 +171,22 @@
      :outstanding (mapv #(-> % (update :id str) (update :schedule str) (update :agent-id str)
                              (update :definition str) (update :intended inst-ms)) outstanding)}))
 
-(defn- observe [{:keys [state control run owner people source] :as host} args]
+(defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
     (cond-> (assoc (merge (conversation/window host args) (select-keys s [:page :basis :checklist]))
                    :sharing (agents/sharing s) :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
                    :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
                    :people people
-                   :members (agents/members owner people s)
-                   :agent-version (:agent-version s) :manage-agents? (= owner (:actor args))
+                   :members members
+                   :agent-version (:agent-version s) :manage-agents? (:admin? args)
                    :agents (into [{:name speaker/label :handle "@guide" :policy :addressed
                              :active (:guide-enabled s) :operations []}] (map #(if (:admin? args)
                                                      (assoc (agents/effective s %) :template (agents/template-prompts (:persona %))
                                                               :preferred (get-in host [:models :preferences (:persona %)]))
                                                      (dissoc % :instructions))
                                                    (agents/visible s)))
-                   :recent (->> (vals (:receipts s)) (remove #(or (#{:membership :grant-policy :monitor-tick :observation-result} (:op %)) (contract/directory-ops (:op %)))) (sort-by :position)
+                   :recent (->> (vals (:receipts s)) (remove #(#{:monitor-tick :observation-result} (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
       (:admin? args) (assoc :automations (automations host))
       (and (:admin? args) (:models host)) (assoc :models (turn/view host))
@@ -215,60 +201,26 @@
 
 (def can? access/can?)
 
-(declare directory-view)
-
-(defn- shared-writer? [host actor]
-  (let [{:keys [catalog scope]} (directory-view host actor)]
-    (boolean (some #(contains? (:rights %) :decide) (memory/paths catalog scope {:room "team"})))))
-
-(defn- permitted-action? [host actor op action writer?]
-  (or (can? host actor action)
-      ;; File mutations still require :decide on the exact path in file-operation!.
-      (and (contract/file-ops op) (not= op :evaluate) @writer?)))
+(defn- directory-view [host actor] (directory/view host actor))
 
 (defn available-tools [host actor]
-  ;; A personal room can outlive access to the shared room.
-  (let [writer? (delay (shared-writer? host actor))]
-    (for [[op [description action props required]] (catalog)
-          :when (and (can? host actor :signed-in)
-                     (or (permitted-action? host actor op action writer?)
-                         (and (contract/room-ops op) (get-in host [:personal actor])
-                              (#{:read :contribute :manage-agents} action))))]
-      {:name (str "simmis_" (name op)) :description description
-       :inputSchema (contract/object props required)})))
+  ;; Everyone owns at least their private room, so every room command is of use
+  ;; somewhere. Where exactly is decided on each call.
+  (for [[op [description action props required]] (catalog)
+        :when (and (can? host actor :signed-in)
+                   (or (contract/room-ops op) (can? host actor action)))]
+    {:name (str "simmis_" (name op)) :description description
+     :inputSchema (contract/object props required)}))
 
-(defn- basic-rooms [host actor]
-  (cond-> []
-    (can? host actor :read) (conj "team")
-    (and (:studio host) (can? (:studio host) actor :read)) (conj "studio")))
+(defn- room-host
+  "The open room with its current people, or nil."
+  [host id]
+  (when-let [desk (and (string? id) ((:lookup host) id))]
+    (access/describe desk)))
 
-(defn- room-host [host id]
-  (case id
-    "team" host
-    "studio" (:studio host)
-    (when-let [lookup (:lookup host)] (lookup id))))
+(defn directory-version [{:keys [organization]}] (organization/version @organization))
 
-(defn directory-version [host]
-  (when-let [studio (:studio host)]
-    (when (can? studio (:owner host) :read) (:version (:catalog @(:state studio))))))
-
-(defn- directory-owner? [host actor]
-  (and (some? (directory-version host)) (= actor (:owner host)) (can? host actor :admin)
-       (some-> (:studio host) (can? actor :admin))))
-
-(defn- directory-view [host actor]
-  (let [admin? (directory-owner? host actor)
-        ;; All readers see the current titles. Only visible paths leave the server.
-        catalog (or (some-> host :studio :state deref :catalog)
-                    (directory/seed (:owner host)))
-        personal (get-in host [:personal actor])
-        catalog (if personal (directory/with-personal catalog actor personal) catalog)
-        rooms (into (cond-> (basic-rooms host actor) personal (conj personal))
-                    (filter #(when-let [room (room-host host %)] (can? room actor :read)))
-                    (when admin? (:created catalog)))
-        scope (directory/scope catalog actor rooms
-                               (if admin? 0 (access/revision @(:state host) actor)) admin?)]
-    {:catalog catalog :scope scope :visible rooms :admin? admin?}))
+(defn- native [catalog room] (get-in catalog [:rooms room :native]))
 
 (defn- call-event! [desk call event data]
   (journal/record! desk fold (merge {:op :call-event :call call :event event
@@ -278,14 +230,14 @@
 (defn call-presence!
   "The desktop owns expiring device leases. Only transitions enter the room journal."
   [host room actor event]
-  (locking (:state host)
+  (locking (:fence host)
     (when-let [desk (room-host host room)]
       (locking (:state desk)
         (let [s @(:state desk)
               live (:live-call s)]
           (case event
             :joined
-            (when (and (can? desk actor :read) (some #{room} (:visible (directory-view host actor))))
+            (when (can? desk actor :read)
               (let [id (or live (str (random-uuid)))
                     name (get (:people host) actor)]
                 (when-not live (conversation/start-call! desk id))
@@ -300,13 +252,11 @@
   "Trusted completed-conference delivery only. No desktop command can
    select the meeting author, destination, or provider event identity."
   [host conference-id {:keys [conference start parts]}]
-  (locking (:state host)
-    (let [matches (for [actor (keys (:people host))
-                        :when (can? host actor :signed-in)
-                        room (:visible (directory-view host actor))
+  (locking (:fence host)
+    (let [matches (for [[room _] ((:desks host))
                         :when (= conference (conference-id room))
                         :let [desk (room-host host room)]
-                        :when (and (= actor (:owner desk)) (can? desk actor :contribute))]
+                        :when (can? desk (:owner desk) :contribute)]
                     desk)]
       (require! (= 1 (count matches)) :denied)
       (let [desk (first matches)
@@ -326,33 +276,36 @@
 
 (declare review-index)
 
-(defn- settings [host actor]
-  ;; Neither a room role nor a system role implies the other. Never expose
-  ;; provider credentials, filesystem paths or a catalog of other accounts.
-  (cond-> {:personal {:name (get (:people host) actor)}}
-    (can? host actor :admin) (assoc :memberships (access/roster host))
-    (directory-owner? host actor) (assoc :organization {:manage-directory? true})
-    (and actor (= actor (:operator host))) (assoc :system {:template (:template host)
-                                                               :grant-policy (access/grant-policy @(:state host))})))
+(defn- settings [{:keys [organization template]} actor]
+  ;; Never expose provider credentials, filesystem paths or, to people who are
+  ;; not admins, anyone's address or status.
+  (let [db @organization id (access/id actor)
+        people (mapv #(update % :id str) (organization/people db id))]
+    (cond-> {:personal (select-keys (some #(when (= actor (:id %)) %) people) [:name :handle])
+             :people (mapv #(select-keys % [:id :name :handle]) people)}
+      (organization/can? db id :manage-people :organization)
+      (assoc :organization {:people people} :system {:template template}))))
 
 (defn- describe [host actor]
-  (let [{:keys [catalog scope visible admin?]} (directory-view host actor)
-        reviews (review-index host actor visible)
+  (let [view (directory-view host actor)
+        reviews (review-index host actor (:visible view))
         permissions (fn [{:keys [id personal?] :as room}]
-                      (assoc room
-                             :offer-captions? (:offer-captions? @(:state (room-host host id)))
-                             :call-version (:call-version @(:state (room-host host id)) 0)
-                             :book (books/visible (room-host host id) actor)
-                             :run-history? (boolean (some-> (room-host host id) (can? actor :admin)))
-                             :manage-room? (boolean (some-> (room-host host id) (can? actor :manage-agents)))
-                             :manage-links? (boolean (and admin? (not personal?) (some-> (room-host host id) (can? actor :admin))))))]
-    (cond-> (-> (directory/describe catalog scope visible admin?)
+                      ;; A room still being installed has no desk yet.
+                      (let [desk (room-host host id) s (some-> desk :state deref) owner? (can? desk actor :admin)]
+                        (assoc room
+                               :open? (some? desk)
+                               :offer-captions? (:offer-captions? s) :call-version (:call-version s 0)
+                               :book (when desk (books/visible desk actor))
+                               :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
+                               :run-history? owner? :manage-room? owner?
+                               :manage-links? (and owner? (not personal?)))))]
+    (cond-> (-> (directory/describe view)
                 (update :directory #(mapv permissions %))
                 (assoc :settings (settings host actor)))
       (seq reviews) (assoc :workspace-reviews reviews))))
 
 (defn- briefing [host actor {:keys [offset] :or {offset 0}}]
-  (let [rooms (take 13 (drop offset (sort (:visible (directory-view host actor)))))]
+  (let [rooms (->> (:visible (directory-view host actor)) (filter #(room-host host %)) sort (drop offset) (take 13))]
     (cond-> {:rows (->> (take 12 rooms)
                         (mapcat (fn [room]
                                   (let [desk (room-host host room)]
@@ -364,12 +317,12 @@
 
 (defn- calendar-journal [host actor room {:keys [memory generation]} interval]
   (let [{:keys [catalog scope]} (directory-view host actor)]
-    (require! (= memory (get-in catalog [:rooms room :native])) :denied)
+    (require! (= memory (native catalog room)) :denied)
     (require! (= generation (:generation (memory/admit catalog scope room [memory :main] :read))) :stale)
     (period/journal-view ((:file-conn host) memory) room interval)))
 
 (defn- find-visible [host actor cmd]
-  (let [{:keys [catalog scope admin?]} (directory-view host actor)]
+  (let [{:keys [catalog scope]} (directory-view host actor)]
     (search/page
      (describe host actor) cmd
      (fn [id messages? runs? terms by]
@@ -380,17 +333,18 @@
              (and runs? (can? desk actor :admin)) (assoc :runs (:rows (turn/history desk {})))))))
      (fn [{:keys [room id generation]} terms]
        (let [basis (if room (memory/admit catalog scope room [id :main] :read)
-                       (get-in catalog [:memories id]))]
+                       {:generation directory/owned-generation})]
          (require! (and (= generation (:generation basis))
-                        (or room (and admin? (= actor (:owner basis))))) :denied)
+                        (or room (access/memory-can? host actor :manage id))) :denied)
          (files/search ((:file-conn host) id) terms nil))))))
 
 (defn- document [host actor {:keys [room memory generation]}]
-  (let [{:keys [catalog scope visible]} (directory-view host actor)
+  (let [{:keys [catalog scope]} (directory-view host actor)
         basis (memory/admit catalog scope room [memory :main] :read)]
     (require! (= generation (:generation basis)) :stale)
-    (if-let [source ((set visible) (get-in catalog [:memories memory :source]))]
-      (assoc (select-keys @(:state (room-host host source)) [:page :basis])
+    ;; The view names a source room only to someone who can read it.
+    (if-let [source (room-host host (get-in catalog [:memories memory :source]))]
+      (assoc (select-keys @(:state source) [:page :basis])
              :room room :memory memory :generation generation)
       {:room room :memory memory :generation generation :files-only? true})))
 
@@ -433,26 +387,26 @@
                                                (drop-while #(not= % (:review (nth forks 100))) reviews)))))))
 
 (defn- file-operation! [host actor {:keys [op room memory generation revision path command] :as cmd}]
-  (let [{:keys [catalog scope admin?]} (directory-view host actor)
-        entry (get-in catalog [:memories memory])
+  (let [{:keys [catalog scope]} (directory-view host actor)
         action (if (#{:file-history :files :wiki :knowledge} op) :read :decide)
         basis (if room
                 (memory/admit catalog scope room [memory :main] action)
-                (do (require! (and admin? (= actor (:owner entry))) :denied) entry))]
+                (do (require! (access/memory-can? host actor :manage memory) :denied)
+                    {:generation directory/owned-generation}))]
     (require! (= generation (:generation basis)) :stale)
     (let [conn ((:file-conn host) memory)]
       (case op
         :evaluate
         (let [target (room-host host room)
               authorize! (fn []
-                           (locking (:state host)
-                             (require! (and target (= memory (get-in catalog [:rooms room :native]))
-                                            (can? target actor :admin) (can? host actor :admin)) :denied)))]
+                           (locking (:fence host)
+                             (require! (and target (= memory (native catalog room))
+                                            (can? target actor :admin)) :denied)))]
           (authorize!)
           (notebook/submit!
            (assoc target :wiki-query
                   (fn [query]
-                    (locking (:state host)
+                    (locking (:fence host)
                       (authorize!)
                       (file-operation! host actor
                                        (merge query {:op :wiki :room room :memory memory
@@ -530,18 +484,24 @@
       {:root id :limited? (= 32 (count visible))
        :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))
 
-(defn- execute! [{:keys [state] :as host} actor op args]
-  (locking state
+(def ^:private host-ops
+  "Commands about no single room. Files and documents are authorized by the
+   exact Memory path they name."
+  (into contract/file-ops #{:document :rooms :briefing :search :preview-markdown}))
+
+(defn- execute! [{:keys [state fence] :as host} actor op args]
+  (locking (or state fence)
     (try
       (let [[_ action props required] (get (catalog) op)]
-        ;; Memory reads are authorized by the exact mount in document/file-operation!.
-        (require! (and action (permitted-action? host actor op
-                                                  (if (#{:document :knowledge :files :wiki :file-history} op) :signed-in action)
-                                                  (delay (shared-writer? host actor)))) :denied)
+        (require! (and action (can? host actor (if (host-ops op) :signed-in
+                                                   (if (= :signed-in action) :read action)))) :denied)
         (let [args (cond-> args
                      (#{:approved :rejected} (:decision args)) (update :decision name))]
           (require! (contract/valid? (contract/object props required) args) :invalid)
-          (let [cmd (cond-> (assoc args :op op) (:decision args) (update :decision keyword))]
+          (let [cmd (cond-> (assoc args :op op)
+                      ;; The room is the context, not part of what it records.
+                      (not (or (host-ops op) (#{:repl :adopt-draft :propose-file :import-transcript} op))) (dissoc :room)
+                      (:decision args) (update :decision keyword))]
             (case op
               :rooms (describe host actor)
               :briefing (briefing host actor cmd)
@@ -617,7 +577,7 @@
                               (conversation/comment! host actor (:command cmd) row (:text cmd))))
                           (conversation/post! host actor cmd)))
               :book-report (books/read-report host actor cmd)
-              (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :propose :wiki-note :propose-file :resolve :membership :grant-policy :create-room :create-memory :rename-memory :link-memory)
+              (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :propose :wiki-note :propose-file :resolve)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
@@ -630,20 +590,15 @@
                       result)))))))
       (catch Exception e {:error (or (:reason (ex-data e)) :unavailable)}))))
 
-(defn- reserved-id? [{:keys [personal]} id]
-  ;; Creation commands also name stores. Never let a directory entry alias
-  ;; a private store, even if its identifier is known.
-  (some (fn [[actor room]] (or (= id room) (= id (agents/notes actor)))) personal))
-
 (defn- cited-file [host actor room destination uri]
   ;; Local operator delegation may select an attached file. Provider
   ;; disclosure still requires the room's own native Memory.
-  (locking (:state host)
+  (locking (:fence host)
     (let [[_ memory gen revision encoded]
           (re-matches #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" uri)
-          {:keys [catalog scope admin?]} (directory-view host actor)]
-      (require! (and admin? memory
-                     (or (= :repl destination) (= memory (get-in catalog [:rooms room :native])))
+          {:keys [catalog scope]} (directory-view host actor)]
+      (require! (and memory
+                     (or (= :repl destination) (= memory (native catalog room)))
                      (can? (room-host host room) actor :admin)) :denied)
       (let [basis (memory/admit catalog scope room [memory :main] :read)
             path (java.net.URLDecoder/decode encoded "UTF-8")]
@@ -669,16 +624,14 @@
 (defn- agent-catalog
   "The attached Memories agent can find in room when actor starts its Run."
   [host actor room agent]
-  (locking (:state host)
+  (locking (:fence host)
     (let [{:keys [catalog scope]} (agent-scope host actor room agent)]
       (discovery/catalog catalog scope room
                          (fn [memory] (some-> (:file-conn host) (apply [memory]) discovery/summary))))))
 
 (defn- room-of [host control-id]
-  ;; The Simmis room whose Dvergr control room this is, among those the host serves.
-  (let [created (some-> host :studio :state deref :catalog :created)]
-    (some #(when (= control-id (some-> (room-host host %) :control :id)) %)
-          (distinct (concat ["team" "studio"] (vals (:personal host)) created)))))
+  ;; The room whose Dvergr control room this is, among those the host serves.
+  (some (fn [[id desk]] (when (= control-id (:id (:control desk))) id)) ((:desks host))))
 
 (defn- memory-read [conn op {:keys [path folder search revision after_path identity] :as input}]
   (case op
@@ -721,7 +674,7 @@
       (if-let [id (get-in turn [:maintenance :memory])]
         (do
           (require! (and (= :enabled (get-in state [:activities (:activation turn) :plan :state]))
-                         (= id (get-in scope [:catalog :rooms room :native]))) :denied)
+                         (= id (native (:catalog scope) room))) :denied)
           (let [target [id :main]
                 admission (memory/admit (:catalog scope) (:scope scope) room target :propose)
                 pinned (first (get-in turn [:memory-authority :memories]))]
@@ -740,7 +693,7 @@
     (let [control-id (or (:room-id run) (:id control-room))
           run-id (or (:run-id run) run-id)]
       (when-let [room (room-of host control-id)]
-        (locking (:state host)
+        (locking (:fence host)
           (let [{owner :actor turn :turn} (run-scope host control-id run-id)]
             (if run
               ;; SCI has no tool-call actor. Bind it to the active desktop
@@ -755,7 +708,7 @@
               (do (require! run :denied)
                   @(:conn (room-host host room)))
               (let [[grant basis]
-                    (locking (:state host)
+                    (locking (:fence host)
                       (let [{:keys [catalog scope room turn]} (run-scope host control-id run-id)
                             basis (get-in turn [:maintenance :basis])]
                         (require! (or (nil? basis) (nil? (:revision input)) (= basis (:revision input))) :stale)
@@ -776,17 +729,17 @@
   {:memories
    (fn [{:keys [run-id room-id]}]
      (when (room-of host room-id)
-       (locking (:state host)
+       (locking (:fence host)
          (when (run-principals host room-id run-id)
            (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
              (mapv (fn [{[id] :target}]
-                     {:id id :native? (= id (get-in catalog [:rooms room :native]))})
+                     {:id id :native? (= id (native catalog room))})
                    (memory/paths catalog scope {:room room})))))))
    :allowed?
    (fn [{:keys [run-id room-id]} id action]
      (boolean
       (when (room-of host room-id)
-        (locking (:state host)
+        (locking (:fence host)
           (try
             (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
               (memory/admit catalog scope room [id :main] action)
@@ -810,12 +763,12 @@
   [host room endpoint fresh?]
   (let [desk (room-host host room)
         control (:control desk)
-        memories (locking (:state host)
+        memories (locking (:fence host)
                    (let [{:keys [catalog scope]} (directory-view host (:owner desk))]
                      (mapv (comp first :target) (memory/paths catalog scope {:room room}))))]
     (memory-fs/attach! control (:file-conn host) memories
                        (fn [id]
-                         {:room room :target [id :main] :fence (:state host)
+                         {:room room :target [id :main] :fence (:fence host)
                           :current (fn [_] (throw (ex-info "Adoption from a workspace is not open" {:reason :denied})))
                           :decision (constantly nil)}))
     ((if fresh? ws/open! ws/default!) control endpoint)))
@@ -825,11 +778,11 @@
   ;; and later use to the same assignment version and attachment.
   (let [target [(:memory input) :main]
         current (fn [principal]
-                  (locking (:state host)
-                    (let [{:keys [catalog scope admin?]} (directory-view host actor)
+                  (locking (:fence host)
+                    (let [{:keys [catalog scope]} (directory-view host actor)
                           {:keys [roster agent-version]} @(:state desk)
                           assignment (roster agent)]
-                      (require! (and admin? (= agent principal) (:active assignment)
+                      (require! (and (= agent principal) (:active assignment)
                                      (= actor (:owner assignment)) (can? desk actor :admin)) :denied)
                       (let [basis (memory/admit catalog scope room target :decide)]
                         (require! (= (:generation input) (:generation basis)) :stale)
@@ -838,7 +791,7 @@
                                  :grants {[room target] {:rights #{:read :propose}
                                                         :epoch (:epoch basis)
                                                         :revision [actor (:revision basis) agent-version]}}}}))))]
-    {:lookup (:file-conn host) :fence (:state host) :room room :target target :current current}))
+    {:lookup (:file-conn host) :fence (:fence host) :room room :target target :current current}))
 
 (defn- workspace-review
   "Read and decide under the same directory and desk locks as admission.
@@ -863,11 +816,9 @@
         _ (require! (and (= (:generation access) (:generation grant))
                          (= (:grant access) (select-keys grant [:epoch :revision]))) :stale)
         human (directory-view host actor)
-        ;; A proposal-only mount cannot publish. The reviewer must hold
-        ;; independent authority over the original project or owned Memory.
-        _ (if-let [source (get-in catalog [:memories memory :source])]
-            (memory/admit (:catalog human) (:scope human) source target :decide)
-            (require! (and (:admin? human) (= actor (get-in catalog [:memories memory :owner]))) :denied))
+        ;; A proposal-only mount cannot publish. The reviewer needs their own
+        ;; authority to decide about this Memory.
+        _ (require! (access/memory-can? host actor :decide memory) :denied)
         conn ((:file-conn host) memory)
         prior (files/review-decision conn actor id cut)
         lineage (proposal/lineage state workspace-proposal)
@@ -997,7 +948,7 @@
   "Follow just this page's durable keys, independently of the directory's
    recent decisions. A Memory reader need not be a reviewer of the room."
   [host actor op args result]
-  (let [room (get args :room "team")
+  (let [room (:room args)
         desk (room-host host room)]
     (if (or (:error result) (nil? desk) (not (can? desk actor :admin))
             (and (= op :file-history) (nil? (:room args))))
@@ -1040,36 +991,96 @@
             :file-history (update result :history #(mapv enrich %))
             (update result :rows #(mapv enrich %))))))))
 
-(defn- link-authorized? [host actor {:keys [destination memory]}]
-  (let [{:keys [catalog]} (directory-view host actor)
-        {:keys [owner source]} (get-in catalog [:memories memory])
-        manages? #(when-let [desk (room-host host %)] (can? desk actor :admin))]
-    (and (get-in catalog [:rooms destination]) (manages? destination)
-         (if source (manages? source) (= actor owner)))))
-
 (defn- wiki-destination [host actor room]
   (let [{:keys [catalog scope]} (directory-view host actor)
-        id (get-in catalog [:rooms room :native])]
+        id (native catalog room)]
     (require! (and id (not (get-in catalog [:rooms room :personal?]))) :denied)
     (assoc (select-keys (memory/admit catalog scope room [id :main] :propose)
                         [:generation :epoch :revision]) :memory id)))
 
+(defn- busy? [desk]
+  (boolean (or (some-> desk :models :active deref) (:endpoint @(:notebook desk))
+               (seq (ws/workspaces (:control desk))))))
+
+(def ^:private invitation-days 7)
+
+(defn- secret []
+  (let [bytes (byte-array 32)]
+    (.nextBytes (java.security.SecureRandom.) bytes)
+    (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder)) bytes)))
+
+(defn digest
+  "How the secret of an invitation is stored. It is long and random, so a plain
+   hash is enough."
+  [text]
+  (when (string? text)
+    (.formatHex (java.util.HexFormat/of)
+                (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes ^String text "UTF-8")))))
+
+(defn open-room! [{:keys [organization open!]} id]
+  (when-let [room (some #(when (= id (:id %)) %) (organization/rooms @organization))]
+    (open! (-> room (update :id str) (update :memory str) (update :owner str)))))
+
+(defn- organize!
+  "Change people, rooms or Memories. The organization authorizes and records
+   the command. Then open what it created."
+  [{:keys [organization notify!] :as host} actor op args]
+  (try
+    (let [[_ action props required] (get (catalog) op)]
+      (require! (can? host actor action) :denied)
+      (require! (contract/valid? (contract/object props required) args) :invalid)
+      (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
+      (let [cmd (assoc args :op op)
+            known? (organization/receipt? @organization (access/id (:command args)))
+            token (when (and (#{:add-person :invite} op) (not known?)) (secret))
+            until (java.util.Date. (+ (System/currentTimeMillis) (* invitation-days 86400000)))]
+        ;; A fork keeps its interpreter and mounts. Finish or refresh it before
+        ;; changing which Memories the room reaches.
+        (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?))
+          (when-let [desk ((:lookup host) (:destination args))]
+            (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
+        (let [id (organization/change! organization (access/id actor)
+                   (cond-> (directory/request cmd)
+                     token (assoc :invite {:secret-hash (digest token) :until until})))]
+          (try
+            (case op
+              :create-room (open-room! host id)
+              :add-person (open-room! host (organization/home @organization id))
+              nil)
+            (finally (notify!)))
+          (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}
+            token (assoc :invitation token)))))
+    (catch Exception e {:error (or (organization/reason e) :unavailable)})))
+
+(defn- recover!
+  "Whether this person's organization command took effect. Recovery also opens
+   the room it created if that was interrupted."
+  [{:keys [organization notify!] :as host} actor op {:keys [command]}]
+  (try
+    (let [{:keys [op-name result by]} (organization/receipt? @organization (access/id command))
+          mine? (and (some? by) (= actor (str by)))]
+      (when (and mine? (= op :recover) (= op-name :create-room) (not ((:lookup host) (str result))))
+        (open-room! host result)
+        (notify!))
+      {:recorded mine?})
+    (catch Exception _ {:error :unavailable})))
+
 (defn invoke! [host actor op args]
-  ;; The team monitor orders all admissions with membership changes. The
+  ;; The fence orders every admission with changes to the organization. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
-  (locking (:state host)
-    (let [admin-op? (contract/directory-ops op)
-          path-op? (or (contract/file-ops op) (= :document op))
-          target (cond admin-op? (:studio host)
-                       path-op? host
-                       (= "team" (get args :room "team")) host
-                       (some? (directory-version host)) (room-host host (:room args)))]
-      (if (and (map? args) target (can? host actor :signed-in)
-               (or (not admin-op?) (directory-owner? host actor))
-               (or (not= op :link-memory) (link-authorized? host actor args))
-               (not (and (#{:create-room :create-memory} op) (reserved-id? host (:command args))))
-               (or (not (contains? args :room)) (contract/room-ops op)))
-        (let [room (get args :room "team")
+  (locking (:fence host)
+    (let [path-op? (or (contract/file-ops op) (= :document op))
+          target (if (host-ops op) host (room-host host (:room args)))]
+      (cond
+        (not (and (map? args) (get (catalog) op) (can? host actor :signed-in))) {:error :denied}
+        (contract/organization-ops op) (organize! host actor op args)
+        (and (#{:receipt :recover} op) (nil? (:room args)))
+        (if (contract/valid? (contract/object {:command contract/id-field} [:command]) args)
+          (recover! host actor op args)
+          {:error :invalid})
+        (or (nil? target) (and (contains? args :room) (not (contract/room-ops op)))) {:error :denied}
+        :else
+        (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
               context (cond-> target
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room))
@@ -1087,56 +1098,37 @@
                                              (require! (= generation (:generation grant)) :stale)
                                              (require! (not (get-in catalog [:rooms room :personal?])) :denied)
                                              #(draft/suggest! ((:file-conn host) memory) actor grant cmd))))
-                        (= op :link-memory) (assoc :mount-destination (room-host host (:destination args)))
-                        ;; The catalog lives on the studio journal. Team readers
-                        ;; also need a fresh projection when their paths change.
-                        (or (and (= op :link-memory) (= "team" (:destination args)))
-                            (and (= op :rename-memory)
-                                 (get-in @(:state target) [:catalog :rooms "team" :links [(:memory args) :main]])))
-                        (assoc :notify! (:notify! host))
                         (#{:workspace :execution :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model :repl} op)
-                        (assoc :read-source #(cited-file host actor (:room args) op %))
+                        (assoc :read-source #(cited-file host actor room op %))
                         (#{:agent-memories :model-context :ask-model} op)
-                        (assoc :discover #(agent-catalog host actor (get args :room "team") %))
+                        (assoc :discover #(agent-catalog host actor room %))
                         (= :ask-model op)
                         (assoc :wiki-cursor (::cursor host)
                                :approved-summary (fn [memory item]
                                                    (when (= memory (get-in @(:state target) [:turns (:last-run item) :maintenance :memory]))
                                                      (approved-summary host target actor room item)))
-                               :workspace! #(agent-workspace host (get args :room "team") % (or (:activation args) (:review args))))
+                               :workspace! #(agent-workspace host room % (or (:activation args) (:review args))))
                         (#{:post :workspace :workspace-review :decide-workspace :ask-model :model-context} op)
-                        (assoc :workspace-review #(workspace-review host target actor (get args :room "team") %))
+                        (assoc :workspace-review #(workspace-review host target actor room %))
                         (#{:repl :adopt-draft} op)
-                        (assoc :draft-config #(draft-config host target actor (:room args) %))
+                        (assoc :draft-config #(draft-config host target actor room %))
                         (and (= :repl op) (:draft args))
                         (assoc :evaluate-draft!
                                (fn [source opts]
                                  (draft/evaluate! (:control target)
-                                                  (draft-config host target actor (:room args) source)
+                                                  (draft-config host target actor room source)
                                                   source opts))))
-              reply (execute! context actor op (if (or path-op? (#{:repl :adopt-draft :propose-file :import-transcript} op)) args (dissoc args :room)))
-              result (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
-                       (link-history host actor op args reply)
-                       reply)]
-          ;; Recover a durable creation intent whose installation was interrupted.
-          (let [intent (when (and (= op :recover) (:recorded result) (identical? target (:studio host)))
-                         (get-in @(:state target) [:receipts (:command args)]))]
-            (if (or (and (= op :create-room) (:receipt result))
-                    (and (= :create-room (:op intent)) (not (room-host host (:command args)))))
-              (try
-                ((:install! host) (:command args) (:title (or intent args)))
-                ((:notify! target))
-                result
-                (catch Exception _ {:error :unavailable}))
-              result)))
-        {:error :denied}))))
+              reply (execute! context actor op args)]
+          (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
+            (link-history host actor op args reply)
+            reply))))))
 
 (defn drive-wiki!
   "Drive one bounded batch from the room clock. No model IO inside either
    fence. Admission journals the cursor and Run together before launch."
   [root {:keys [state delivery monitor-service] :as desk} id clock]
-  (locking (:state root)
+  (locking (:fence root)
     (locking state
       (let [s @state
             {:keys [principal desktop-room follow cursor destination] :as plan}
@@ -1165,30 +1157,31 @@
                                           :command (str (hasch/uuid [::wiki id cursor ids]))})]
                       (or (:error reply) :running)))))))))))
 
-(defn with-workspace [control run owner people dispatch! notify! serve & [policy]]
-  (let [conn (get-in control [:store :conn])
-        workflow (hasch/uuid [::workspace owner])]
+(defn with-workspace
+  "Serve one open room. `room` names it, `organization` decides who may enter,
+   and `notify!` wakes the people watching it."
+  [control {:keys [organization notify! drive-wiki!] :as config} serve]
+  (let [{room-id :id memory :memory home? :home?} (:room config)
+        conn (get-in control [:store :conn])
+        workflow (hasch/uuid [::workspace])]
     (journal/install! conn)
     (conversation/install-time-index! conn)
     (agents/install! conn)
-    (access/install! conn)
     (own/install! conn)
     (let [ticket (own/acquire! conn workflow (hasch/uuid [::workspace 1]) (own/active @conn workflow))
           state (atom initial)
           delivery (delivery/owner state)
-          desk {:drive-wiki! (:drive-wiki! policy) :monitor-service (atom nil) :limited? (:limited? policy) :history-pages (atom []) :projection (fn [s row] (or (agents/projection s row) (access/projection s row))) :ticket ticket :workflow workflow :conn conn :notebook (atom {}) :evaluation (atom {})}]
+          desk (access/describe
+                {:drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                 :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
+                 :projection agents/projection :ticket ticket :workflow workflow :conn conn
+                 :notebook (atom {}) :evaluation (atom {})})]
       (try
-        (reset! state (reduce fold (cond-> initial
-                                     (= :desktop-studio (:id control))
-                                     (assoc :catalog (directory/seed owner) :page "Record the hypothesis, baseline and evidence for each experiment.")
-                                     (and (nil? run) (not= :desktop-studio (:id control)))
-                                     (assoc :page "Record the room’s working notes here."))
-                              (journal/events desk)))
-        (let [models (turn/open! control notify!)
+        (reset! state (reduce fold initial (journal/events desk)))
+        (let [models (turn/open! control notify! home?)
               guide (speaker/open! control)
-              host (assoc desk :guide guide :control control :run run :owner owner :people people
-                          :models models :state state :delivery delivery
-                          :dispatch! dispatch! :notify! notify!)]
+              host (assoc desk :guide guide :control control
+                          :models models :state state :notify! notify!)]
           (try
             (when-let [live (:live-call @state)]
               (call-event! host live :finished {}))

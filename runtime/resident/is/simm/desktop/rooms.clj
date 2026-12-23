@@ -1,23 +1,18 @@
 (ns is.simm.desktop.rooms
-  "One owned Dvergr lifetime per installed private room. The directory journal
-   is authoritative. Recover an interrupted installation by opening the same
-   store again before publishing the room."
-  (:require [is.simm.desktop.bootstrap :as bootstrap]
-            [is.simm.desktop.ledger :as ledger])
+  "One owned Dvergr lifetime per open room. The organization is authoritative.
+   Recover an interrupted installation by opening the same store again before
+   publishing the room."
+  (:require [is.simm.desktop.ledger :as ledger])
   (:import [java.util.concurrent CompletableFuture]))
 
-(defn sourced [lookup id native expected desk]
-  (assoc desk :room-id id :native-id native
-         :source (bootstrap/ensure! (lookup native) id expected)))
-
-(defn- open! [path id title with-desk initialize]
+(defn- open! [path {:keys [id title] :as room} with-desk]
   (let [ready (CompletableFuture.) stop (promise) done (CompletableFuture.)
         _ (Thread/startVirtualThread
            (fn []
              (try
-               (ledger/with-private path id title
-                 (fn [room]
-                   (with-desk room (fn [desk] (.complete ready (initialize id desk)) @stop))))
+               (ledger/with-room path id title
+                 (fn [control]
+                   (with-desk control room (fn [desk] (.complete ready desk) @stop))))
                (.complete done nil)
                (catch Throwable error
                  (.complete ready error)
@@ -26,15 +21,21 @@
       (when (instance? Throwable desk) (throw desk))
       {:desk desk :stop stop :done done})))
 
-(defn with-registry [path with-desk initialize serve]
+(defn with-registry
+  "Serve {:open! :lookup :desks}. `open!` takes a room of the organization and
+   is idempotent. `with-desk` receives its Dvergr room, the room and a ready
+   callback, and holds everything open until that callback returns."
+  [path with-desk serve]
   (let [owners (atom {})
-        install-for! (fn [id title open-desk]
-                   (locking owners
-                     (when-not (get @owners id)
-                       (let [entry (open! path id title open-desk initialize)]
-                         (swap! owners assoc id entry)))))]
+        open-room! (fn [{:keys [id] :as room}]
+                     (locking owners
+                       (when-not (get @owners id)
+                         (swap! owners assoc id (open! path room with-desk)))
+                       (get-in @owners [id :desk])))]
     (try
-      (serve {:install-for! install-for! :install! #(install-for! %1 %2 with-desk) :lookup #(get-in @owners [% :desk])})
+      (serve {:open! open-room!
+              :lookup #(get-in @owners [% :desk])
+              :desks #(into {} (map (fn [[id entry]] [id (:desk entry)])) @owners)})
       (finally
         (doseq [{:keys [stop]} (vals @owners)] (deliver stop true))
         (let [errors (doall (keep (fn [{:keys [done]}] (.join ^CompletableFuture done)) (vals @owners)))]

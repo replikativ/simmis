@@ -33,7 +33,6 @@
 
 (def routes {"rehearsal" "local-rehearsal" "luna" "codex-subscription-luna-6"})
 (def ^:dynamic *live?* false)
-(def ^:dynamic *personal?* false)
 (def ^:dynamic *extra-models* [])
 (def ^:dynamic *preferences* {})
 
@@ -67,8 +66,8 @@
                                         :evaluation))))))
          (take-last 32) vec)))
 
-(defn open! [control notify!]
-  (when (or (some? allowance/*grants*) *personal?* (= :desktop-studio (:id control)))
+(defn open! [control notify! personal?]
+  (do
     (install!)
     (allowance/provision! control)
     ;; Seed the guide at boot so a passive preview sees the same parent as a hire.
@@ -87,7 +86,7 @@
                                                   (if (= (:run turn) (:run a))
                                                     (update a :recent-tools #(vec (take-last 32 (into % names)))) a)))]
                  (when (not= before after) (notify!))))))))
-      {:preferences *preferences* :personal? *personal?*
+      {:preferences *preferences* :personal? personal?
        :aliases routes
        :routes (into (cond-> ["rehearsal"] *live?* (conj "luna")) *extra-models*)
        :listeners (atom {}) :active active :blocked? (atom false)})))

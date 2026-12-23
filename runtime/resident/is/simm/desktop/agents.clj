@@ -8,7 +8,6 @@
             [dvergr.room.continuation :as continuation]
             [dvergr.room.resident :as resident]
             [hasch.core :as hasch]
-            [is.simm.desktop.access :as access]
             [is.simm.desktop.speaker :as speaker]))
 
 (def source (slurp (io/resource "is/simm/desktop/assistant.sci")))
@@ -22,15 +21,9 @@
 (def personas ["secretary" "researcher" "reviewer"])
 (defn prompt [{:keys [persona instructions]}]
   (str (template-prompts persona) (when (seq instructions) (str "\n" instructions))))
-(defn personal [actor] (str (hasch/uuid [::personal actor])))
-(defn notes [actor] (str (hasch/uuid [::notes actor])))
 (defn default-agent [actor]
   {:command (str (hasch/uuid [::var actor])) :basis 0 :handle "var" :name "Vár"
    :persona "secretary" :policy "contextual"})
-(def studio-agent
-  {:command (str (hasch/uuid [::mira])) :basis 0 :handle "mira" :name "Mira"
-   :persona "researcher" :policy "contextual"})
-
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
@@ -53,7 +46,7 @@
     :add-agent
     (let [handle (str/lower-case handle)]
       (check (and (re-matches #"[a-z][a-z0-9-]{0,30}" handle)
-                  (not (#{"guide" "owner" "colleague" "team" "everyone"} handle))
+                  (not (#{"guide" "owner" "team" "everyone"} handle))
                   (not (re-find #"[\p{Cntrl}]" name))) :invalid)
       (check (< (count (remove :removed (vals roster))) 16) :invalid)
       (check (not-any? #(and (not (:removed %)) (= (:handle %) (str "@" handle))) (vals roster)) :conflict)
@@ -123,13 +116,6 @@
 (defn visible [s]
   (->> (:roster s) vals (remove :removed) (sort-by :handle)
        (mapv #(-> % (dissoc :owner :actor) (update :identity str) (update :program str)))))
-
-(defn members [owner people state]
-  (mapv (fn [[id label]]
-          (let [owner? (= id owner)]
-            {:name label :actor id :handle (if owner? "@owner" "@colleague")
-             :role (if owner? :owner :contributor) :active (or owner? (access/member? state id))}))
-        (sort-by val people)))
 
 (defn- relevant? [persona text]
   (and (re-find #"(?i)(?:\?|^\s*(?:please|can you|could you|help|review|compare|summarize|research)\b)" text)

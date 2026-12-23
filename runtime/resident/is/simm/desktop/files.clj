@@ -72,7 +72,7 @@
       (code/index! conn office/options))))
 
 (defn- open! [root id]
-  (check (or (= id ::review) (#{"team" "studio"} id) (uuid-text? id)) :invalid)
+  (check (or (= id ::review) (uuid-text? id)) :invalid)
   (let [folder (io/file (.getCanonicalFile (io/file root)) (if (= id ::review) "review-blobs" (str "memory-" id)))
         _ (check (= folder (.getCanonicalFile folder)) :invalid)
         path (.getPath folder)

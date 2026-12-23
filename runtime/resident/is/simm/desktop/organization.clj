@@ -453,6 +453,19 @@
                  :owner (:party/id (:room/owner r)) :home? (home? db id)})))
        (sort-by :id) vec))
 
+(defn home [db id] (:room/id (:simmis.party/home (person db id))))
+
+(defn receipt?
+  "The accepted command with this id, or nil."
+  [db command]
+  (when-let [row (when (uuid? command) (d/entity db [:simmis.audit/id command]))]
+    {:op-name (:simmis.audit/op row) :result (:simmis.audit/result row) :by (:simmis.audit/actor row)}))
+
+(defn reason
+  "Why a change was refused. The writer may wrap the original."
+  [e]
+  (some (comp :reason ex-data) (take-while some? (iterate ex-cause e))))
+
 (defn names
   "Display names of everyone who ever had an account, for attributing posts."
   [db]

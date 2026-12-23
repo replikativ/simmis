@@ -1,5 +1,5 @@
 (ns is.simm.desktop.ledger
-  "A local synthetic intake profile. Only the host provisions and funds runs."
+  "The Dvergr room behind each desktop room. Only the host provisions one."
   (:require [clojure.java.io :as io]
             [datahike.api :as dh]
             [dvergr.agent.checkpoint :as checkpoint]
@@ -14,7 +14,6 @@
             [dvergr.room.store.datahike :as ds]
             [dvergr.runtime.ctx :as ctx]
             [hasch.core :as hasch]
-            [is.simm.intake.host :as host]
             [kontor.governance :as governance]))
 
 (defn- provision! [conn profile room-id title scratch]
@@ -30,19 +29,6 @@
     (let [room-store (assoc (checkpoint/embedded-store (ds/make conn)) ::scratch scratch)]
       (run/reconcile-orphaned-runs! {:id room-id :store room-store})
       (d/make-room {:id room-id :ctx (ctx/world) :store room-store}))))
-
-(defn- with-grant [room serve]
-  (let [id (random-uuid)
-        msg (d/message :manager :_runs "Synthetic desktop intake" nil {:role :user})]
-    (d/post! room msg)
-    (run/start! room :manager msg nil {:id id})
-    (try
-      (when-let [units (get (r/balance room) host/unit)]
-        (r/allocate-run! room id nil {host/unit units}))
-      (serve room id)
-      (finally
-        (try (run/finish! id :completed)
-             (finally (lifecycle/close-wallet! room (r/run-wallet-id id))))))))
 
 (defn- with-store
   "The caller holds the profile lock. A stable mint receipt replaces a
@@ -75,24 +61,14 @@
         (finally
           ;; Keep the store open if any of its writers still own work.
           (when-let [stuck (and @ledger (lifecycle/drain! #{@ledger} 30000))]
-            (throw (ex-info "Intake ledger did not drain" {:ledgers stuck})))
+            (throw (ex-info "Room ledger did not drain" {:ledgers stuck})))
           (governance/ungovern! conn)
           (dh/release conn))))))
 
-(defn with-profile [path serve]
-  (with-store path "intake" :desktop-intake "Synthetic intake"
-    (fn [room profile]
-      (r/install-unit! room {:symbol host/unit :precision 0})
-      (r/mint! room {:id (hasch/uuid [::initial-grant profile]) :resources {host/unit 500M}})
-      (with-grant room serve))))
-
-(defn with-studio [path serve]
-  ;; Separate conversation and database. No agent wallet or intake handler.
-  (with-store path "studio" :desktop-studio "Research studio"
-    (fn [room _] (serve room))))
-
-(defn with-private [path id title serve]
-  ;; Opaque, host-validated identifiers only. Never derive a path from a title.
+(defn with-room
+  "Each room has its own database and wallet. The path comes only from the id
+   the organization assigned, never from a title."
+  [path id title serve]
   (let [uuid (parse-uuid id)]
     (when-not (and uuid (= id (str uuid))) (throw (ex-info "Invalid room" {})))
     (with-store path (str "private-" uuid) (keyword (str "private-" uuid)) title
