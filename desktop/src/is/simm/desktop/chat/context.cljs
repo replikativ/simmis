@@ -34,6 +34,7 @@
                        :set-agent "changed an agent assignment"
                        :wiki-note "proposed a wiki note"
                        :set-monitor "changed a room activity"
+                       :set-call-default "changed the call transcription preference"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
                        :resolve (name decision)
                        :experiment "saved a campaign"

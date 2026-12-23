@@ -86,6 +86,9 @@
                  {:command id-field :basis {:type "integer" :minimum 0}
                   :activation id-field :run id-field :agent id-field :route text-field :coverage {:type "string" :enum ["room"]} :action {:type "string" :enum ["now" "follow" "wiki" "approve" "reject" "start" "pause" "resume" "stop"]}}
                  [:command :basis :action]]
+   :set-call-default ["Offer transcription when joining. Participants must still confirm consent." :admin
+                      {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
+                      [:command :enabled :basis]]
    :set-guide ["Enable or pause the bundled Guide at its observed version." :admin
                {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
                [:command :enabled :basis]]
@@ -197,7 +200,7 @@
                  :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
                 [:command :subject :relation :enabled :basis]]})
 
-(def room-ops (into file-ops #{:book-report :shop-study :evaluation-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :benchmark :decide-workflow :scorecard :benchmark-receipt :program :install-checklist :set-monitor :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:book-report :shop-study :evaluation-report :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :benchmark :decide-workflow :scorecard :benchmark-receipt :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
 
 (defn- campaign-operations [study]
   {:study ["Read the recorded synthetic warehouse study." :read {} []]

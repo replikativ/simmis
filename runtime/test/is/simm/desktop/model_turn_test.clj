@@ -2313,3 +2313,32 @@
               (is (= ["Use October" "Check draft" "Checked"] (mapv :text chat)))
               (is (every? #(= root (:thread %)) chat))
               (is (= 3 (get-in (call :workspace {}) [:chat 0 :discussion :replies])))))))))))
+
+(deftest room-call-history
+  (fixture
+   (fn [open _]
+     (let [root (atom nil)]
+       (open
+        (fn [host call]
+          (let [join #(ops/call-presence! host "team" % :joined)
+                settings {:command (uuid) :room "team" :enabled true :basis 0}]
+            (is (nil? (join (uuid))))
+            (is (:receipt (call :set-call-default settings)))
+            (is (= :stale (:error (call :set-call-default (assoc settings :command (uuid))))))
+            (is (= (join (:owner host)) (join (:owner host))))
+            (let [card (last (:chat (call :workspace {})))
+                  start (get-in card [:call :start])
+                  event {:conference "sample" :start (str (java.time.Instant/ofEpochMilli start))
+                         :parts ["One" "Two"]}]
+              (reset! root (:id card))
+              (is (= #{"Owner"} (get-in card [:call :participants])))
+              (is (nil? (get-in card [:call :end])))
+              (ops/call-presence! host "team" (:owner host) :captions)
+              (ops/call-presence! host "team" (:owner host) :finished)
+              (dotimes [_ 2] (ops/receive-meeting! host (constantly "sample") event))
+              (is (= ["One" "Two"] (mapv :text (filter :reply (:chat (call :workspace {:thread @root}))))))))))
+       (open
+        (fn [_ call]
+          (let [cards (keep :call (:chat (call :workspace {})))]
+            (is (= 1 (count cards)))
+            (is (every? (first cards) [:end :captioned? :transcript])))))))))

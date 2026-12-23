@@ -256,6 +256,18 @@ async function roomCall(page) {
   assert.equal(await page.locator('.capture-bar').count(),0);
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
+  const emit = (name, on) => frame.locator('body').evaluate((_, [name,on]) => {
+    const scope='jitsi_meet_external_api_'+new URLSearchParams(location.hash.slice(1)).get('jitsi_meet_external_api_id');
+    parent.postMessage(JSON.stringify({postis:true, scope, method:'message', params:{type:'event',data:{name,on}}}), '*');
+  }, [name,on]);
+  assert.equal(await page.getByText('Call in progress',{exact:true}).count(),0);
+  page.once('dialog', d=>d.accept());
+  await button('Join with transcription').click();
+  await emit('video-conference-joined');
+  await page.getByText(/Waiting for transcription/).waitFor();
+  await emit('transcribing-status-changed',true);
+  await page.getByText(/Transcribing · shared with room/).waitFor();
+  await page.getByText('Call in progress',{exact:true}).waitFor();
   const first = invitations[0];
   assert.ok(first.valid);
   assert.equal(first.path,'/'+first.claims.room);
@@ -281,6 +293,13 @@ async function roomCall(page) {
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   assert.notEqual(invitations[1].path,first.path);
+  await emit('video-conference-joined');
+  await page.getByText('Call in progress',{exact:true}).waitFor();
+  await emit('video-conference-left');
+  await page.locator('.room-call iframe').waitFor({state:'detached'});
+  await page.locator('.meeting-card').filter({hasText:'Call ended'}).filter({hasText:'No transcript'}).waitFor();
+  await button('Join room call').click();
+  await frame.getByText('Conference').waitFor();
   await button('Minimize call').click();
   await button('Sign out').click();
   await page.locator('.room-call iframe').waitFor({state:'detached'});

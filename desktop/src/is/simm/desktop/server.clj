@@ -17,6 +17,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.meeting :as meeting]
+            [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.model-turn :as turn]
@@ -199,8 +200,9 @@
         (locking state
           (when-let [{:keys [actor mcp]} (active host token)]
             (let [result (case uri
-                           "/meeting" (meeting/join (:meeting host) (:rooms (ops/invoke! host actor :rooms {}))
-                                                    actor (get (:people host) actor) data)
+                           "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
+                                                         (:rooms (ops/invoke! host actor :rooms {}))
+                                                         (:meeting host) (get (:people host) actor) data)
                            "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                            "/directory" (replica/read! host actor data)
                            "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
@@ -397,10 +399,15 @@
       (with-team path accounts streams
         (fn [workspace]
           (let [inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
+                leases (atom {})
+                sessions (atom {})
+                signal! (partial ops/call-presence! workspace)
+                expire! (when issue #(locking (:state workspace)
+                                       (attendance/expire! leases signal! (fn [token] (get @sessions token)))))
                 receive! (partial ops/receive-meeting! workspace (partial meeting/conference-id (:actor account)))]
-            (with-open [watcher (meeting/watch! inbox receive!)]
+            (with-open [watcher (meeting/watch! inbox receive! expire!)]
               (serve! (assoc workspace :meeting issue :narrate (local-narrator) :captions? (some? inbox)
-                             :accounts accounts :dev-reviewer dev-reviewer :sessions (atom {}) :streams streams)
+                             :accounts accounts :dev-reviewer dev-reviewer :leases leases :signal! signal! :sessions sessions :streams streams)
                       (parse-long port)
                       (fn [bound]
                         (println (str "Simmis desktop ready at http://127.0.0.1:" bound "/"))

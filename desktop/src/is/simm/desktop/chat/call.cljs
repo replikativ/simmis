@@ -66,27 +66,96 @@
       (dissoc state :meeting)
       state)))
 
+(defn- consent? []
+  (js/confirm "Does everyone agree to transcription? Speech will be shared with the entire room and may go to an enabled wiki model."))
+
+(defn- connect! [state request! token room key src ticket offer?]
+  ;; Use the scoped Jitsi iframe event protocol. Do not execute remote
+  ;; external_api.js in the desktop origin or consume live transcript text.
+  (let [scope-id (js/Date.now)
+        scope (str "jitsi_meet_external_api_" scope-id)
+        origin (.-origin (js/URL. src))
+        current? #(= key (get-in @state [:meeting :ticket]))
+        patch! #(when (current?) (swap! state update :meeting merge %))
+        frame #(some-> (.querySelector js/document ".room-call iframe") .-contentWindow)
+        send! (fn [method params]
+                (when-let [target (frame)]
+                  (.postMessage target (js/JSON.stringify #js {:postis true :scope scope :method method :params params}) origin)))
+        joined? (atom false)
+        wanted? (atom (and offer? (consent?)))
+        captions! (fn []
+                    (patch! {:status :requesting})
+                    (send! "message" #js {:type "event" :data #js {:name "set-subtitles" :data #js [true true]}}))
+        signal! (fn [event]
+                  (request! token {:room room :ticket ticket :event event}
+                            #(when (:error %) (patch! {:unconfirmed? true}))))
+        handle! (fn [data]
+                  (case (.-name data)
+                    "video-conference-joined"
+                    (when (compare-and-set! joined? false true)
+                      (patch! {:joined? true})
+                      (signal! "joined")
+                      (when @wanted? (captions!)))
+                    ("video-conference-left" "video-ready-to-close")
+                    (swap! state dissoc :meeting)
+                    "transcribing-status-changed"
+                    (if (.-on data)
+                      (do (patch! {:status :running}) (signal! "captions"))
+                      (patch! {:status :off}))
+                    nil))
+        listener (fn [e]
+                   (when (and (current?) (= origin (.-origin e)) (identical? (frame) (.-source e))
+                              (string? (.-data e)))
+                     (when-let [msg (try (js/JSON.parse (.-data e)) (catch :default _ nil))]
+                       (when (and (.-postis msg) (= scope (.-scope msg)))
+                         (let [params (.-params msg)]
+                           (case (.-method msg)
+                             "__ready__" (send! "__ready__" params)
+                             "message" (when (and (= "event" (some-> params .-type)) (.-data params))
+                                         (handle! (.-data params)))
+                             nil))))))
+        heartbeat (js/setInterval #(when @joined? (signal! "heartbeat")) 45000)]
+    (.addEventListener js/window "message" listener)
+    (patch! {:src (str src "&jitsi_meet_external_api_id=" scope-id)
+             :status (if @wanted? :queued :off)
+             :enable! #(when (consent?)
+                         (reset! wanted? true)
+                         (if @joined? (captions!) (patch! {:status :queued})))
+             :dispose! (fn []
+                         (.removeEventListener js/window "message" listener)
+                         (js/clearInterval heartbeat)
+                         (signal! "left"))})))
+
 (defn join! [state request! token room]
-  (let [current (:meeting @state)]
+  (let [current (:meeting @state)
+        info (nav/room-info (get-in @state [:enquiries :directory]) room)]
     (cond
       (= room (:room current)) (swap! state assoc-in [:meeting :small?] false)
       (or (nil? current) (js/confirm "Leave the current call and open this room’s call?"))
-      (let [ticket (random-uuid)]
-        (swap! state assoc :meeting {:room room :ticket ticket})
-        (request! token room
-                  (fn [{:keys [src]}]
-                    (when (= ticket (get-in @state [:meeting :ticket]))
-                      (swap! state update :meeting assoc :src src :failed? (nil? src)))))))))
+      (let [key (random-uuid)]
+        (swap! state assoc :meeting {:room room :ticket key})
+        (request! token {:room room}
+                  (fn [{:keys [src ticket]}]
+                    (when (= key (get-in @state [:meeting :ticket]))
+                      (if src
+                        (connect! state request! token room key src ticket (and (:captions? info) (:offer-captions? info)))
+                        (swap! state assoc-in [:meeting :failed?] true)))))))))
 
 (defn view [{:keys [meeting enquiries]} dispatch!]
-  (when-let [{:keys [room src small? failed?]} meeting]
+  (when-let [{:keys [room src small? failed? joined? enable! status unconfirmed?]} meeting]
     (let [info (nav/room-info (:directory enquiries) room)]
       (when (:meeting? info)
         (el/section {:class (str "room-call" (when small? " minimized")) :aria-label "Room call"}
           (el/div {:class "call-bar"}
             (el/strong {} (str (:title info) " · Jitsi"))
-            (when (and (:captions? info) (not small?))
-              (el/element :small {} "With consent, start closed captions in Jitsi. Speech is shared with this room and any enabled wiki agent."))
+            (when unconfirmed? (el/element :small {:role "alert"} "Room history not confirmed"))
+            (when (and (:captions? info) src)
+              (case status
+                :running (el/span {:role "status"} "Transcribing · shared with room")
+                :queued (el/span {:role "status"} "Transcription selected · join below")
+                :requesting (el/span {:role "status"} "Waiting for transcription · check CC in Jitsi")
+                (el/button {:class "thread-action" :on-click enable!}
+                  (if joined? "Start transcription" "Join with transcription"))))
             (el/button {:class "thread-action" :on-click #(dispatch! [:toggle-call])}
               (if small? "Restore call" "Minimize call"))
             (el/button {:class "thread-action" :on-click #(dispatch! [:leave-call])} "Leave call"))

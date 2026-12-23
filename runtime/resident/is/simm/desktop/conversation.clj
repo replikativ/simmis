@@ -92,13 +92,21 @@
 (defn import-transcript! [host actor {:keys [command title text format]}]
   (evidence! host actor command (hasch/uuid [title text format]) (transcript/post-text title text format) nil))
 
-(defn meeting! [desk id parts]
+(defn start-call! [{:keys [control]} call]
+  (speaker/ensure-post! control
+    (assoc (d/message ::meeting :team "Room call" nil
+                      {:role :user :object {:kind ::call :id (parse-uuid call)}})
+           :id (post-id call) :thread-root-id (post-id call))))
+
+(defn meeting! [desk id parts call]
   ;; One visible thread, independently citable and replayable sections.
   (let [command #(str (hasch/uuid [id %]))
         post #(evidence! desk ::meeting (command %1) id %2 %3)
-        first-post (post 0 (first parts) nil)]
+        parent (when call (or (message (:control desk) call)
+                              (throw (ex-info "Call not yet published" {:reason :pending}))))
+        first-post (post 0 (first parts) parent)]
     (if (next parts)
-      (let [root (message (:control desk) (command 0))]
+      (let [root (or parent (message (:control desk) (command 0)))]
         (into [first-post] (map-indexed #(post (inc %1) %2 root) (next parts))))
       [first-post])))
 
@@ -364,6 +372,8 @@
                                    (thread-summary db chat people id))]
                      (cond-> (project control people snapshot visible loaded msg)
                        summary (assoc :discussion summary)
+                       (= ::call (get-in msg [:metadata :object :kind]))
+                       (assoc :call (get-in snapshot [:calls (str (get-in msg [:metadata :object :id]))]))
                        (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))
                        (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))

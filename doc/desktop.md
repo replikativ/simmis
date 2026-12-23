@@ -67,14 +67,30 @@ The desktop removes the frame on sign-out or when it observes loss of
 room access. This cannot invalidate a token already issued or disconnect
 a participant on another client.
 
-Joining does not start a Simmis recording, transcription or agent Run.
+Opening the preview leaves no history. When Jitsi reports a successful
+join, the room gets a call card. It records participating Simmis display
+names and elapsed time, even without captions. It describes presence
+reported by connected desktops, not verified attendance. The last desktop
+leaving closes the card. A lost connection can take up to three minutes
+to expire. Restarting the host closes outstanding cards.
+
+An ordinary join starts no recording or transcription. The room's usual
+wiki policy applies to published conversation history.
 
 ## Meeting notes and screen recordings
 
-When the call bar says captions are connected to the room, get everyone's
-agreement and use **Start closed captions** in Jitsi. When Jigasi finishes
-the transcript, Simmis posts an expandable meeting card automatically.
-Long transcripts continue in that card's thread. The room sees the speech
+With a connected transcriber, get everyone's agreement. Choose **Join
+with transcription** in the Simmis call bar before joining in Jitsi, or
+**Start transcription** during a call. Wait for **Transcribing**. A request
+alone does not confirm that the service started. You can also use Jitsi’s
+closed captions control. In room settings, turn on **Offer transcription
+on join** to prompt everyone joining this room. Declining keeps the ordinary
+join available.
+
+When Jigasi finishes, **View transcript** opens the call thread. Long
+transcripts are split between utterances into posts of up to 12,000
+characters. A completed transcript without a matching call appears as its
+own meeting card. The room sees the speech
 even if only some members attended. An enabled wiki workflow can send it
 to its configured model. Open the linked proposal to verify the proposed
 changes. Speaker labels and recognized words can be incorrect.

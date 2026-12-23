@@ -170,6 +170,17 @@
                   (icons/tool :back "Back to conversation" #(dispatch! [:layout :open (layout/pane :room id)])))
       (when (= "team" id) (settings/access-list memberships true waiting dispatch!))
       (navigation/links state dispatch!)
+      (let [info (navigation/room-info directory id)]
+        (when (and (:captions? info) (ui/allowed? state :set-call-default))
+          (el/div {:class "memory-links"}
+            (el/h3 {} "Calls")
+            (el/element :label {}
+              (el/input {:type "checkbox" :disabled (boolean waiting)
+                         :checked (boolean (:offer-captions? info))
+                         :on-change #(dispatch! [:act {:op :set-call-default :room id
+                                                       :enabled (.. % -target -checked)
+                                                       :basis (:call-version info)}])})
+              " Offer transcription on join · asks for consent each time"))))
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}
           (el/h3 {} "Agents")

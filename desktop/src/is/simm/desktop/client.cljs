@@ -309,6 +309,9 @@
                                            (layout/reconcile (from-location l) directory (get-in s [:enquiries :owned]) (get-in s [:enquiries :settings]))
                                            (from-location l))))))
                             (.replaceState js/history nil "" (layout/href (:layout @state)))))]
+      (add-watch state ::call (fn [_ _ old next]
+                                (when (not= (get-in old [:meeting :ticket]) (get-in next [:meeting :ticket]))
+                                  (when-let [close! (get-in old [:meeting :dispose!])] (close!)))))
       (add-watch state ::project
                  (fn [_ _ old next]
                    (let [typing? (session/typing? old next)
@@ -381,6 +384,7 @@
             mount (render/render! (.getElementById js/document "app") root
                                   (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]
+                       (swap! state dissoc :meeting)
                        (capture/discard! state)
                        (when-not (.-persisted event)
                          (.removeEventListener js/window "pagehide" dispose!)
@@ -390,6 +394,7 @@
                          (when goog.DEBUG (reset! refresh-view nil))
                          (stop-drag!)
                          ((:dispose! previews))
+                         (remove-watch state ::call)
                          (remove-watch state ::project)
                          (render/unmount! mount)
                          (sp/release! root)

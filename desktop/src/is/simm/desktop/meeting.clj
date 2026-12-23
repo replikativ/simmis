@@ -32,11 +32,6 @@
             {:src (str (.resolve uri (str "/" conference)) "?jwt=" token
                        "#config.disableDeepLinking=true")}))))))
 
-(defn join [issue rooms actor display {:keys [room] :as request}]
-  (if (and issue (= request {:room room}) (string? room) (some #{room} rooms))
-    (issue room actor display)
-    {:error :denied}))
-
 (defn- candidates [root]
   ;; Jigasi writes transcript*.json into a per-conference directory. Never
   ;; follow mounts supplied as links or route from filenames or utterances.
@@ -65,17 +60,17 @@
               (binding [*out* *err*] (println "Meeting delivery pending" (or (:reason (ex-data e)) (class e)))))
             (swap! seen assoc path {:failed version})))))))
 
-(defn watch! [path deliver!]
-  (if-not path
+(defn watch! [path deliver! expire!]
+  (if-not expire!
     (reify java.io.Closeable (close [_]))
-    (let [root (.toPath (io/file path))
+    (let [root (some-> path io/file .toPath)
           seen (atom {})
           worker (java.util.concurrent.Executors/newSingleThreadScheduledExecutor)]
-      (when-not (.isDirectory (.toFile root))
+      (when (and root (not (.isDirectory (.toFile root))))
         (throw (ex-info "SIMMIS_TRANSCRIPTS_DIR must be a private Jigasi output directory" {})))
       (.scheduleWithFixedDelay worker
         ^Runnable (fn []
-                    (try (scan! root seen deliver!)
+                    (try (expire!) (when root (scan! root seen deliver!))
                          (catch Exception e
                            (binding [*out* *err*] (println "Meeting inbox unavailable" (class e))))))
         0 5 java.util.concurrent.TimeUnit/SECONDS)

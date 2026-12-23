@@ -87,6 +87,21 @@
         member (str (:handle member) " · " (str/capitalize (name (:role member))))
         :else (or handle "Room participant")))))
 
+(defn- call-card [pane dispatch! id {:keys [participants start end captioned? transcript]}]
+  (el/div {:class "meeting-card"}
+    (el/strong {} (if end (str "Call ended · " (max 1 (js/Math.ceil (/ (- end start) 60000))) " min")
+                      "Call in progress"))
+    (el/span {} (str " · " (str/join ", " (sort participants))))
+    (when-not end
+      (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (layout/room pane)])} "Join call"))
+    (if transcript
+      (el/button {:class "thread-action" :on-click #(reviews/open-thread! dispatch! pane id)} "View transcript")
+      (el/element :small {} (cond
+                              (and end captioned?) " · No transcript received yet"
+                              end " · No transcript"
+                              captioned? " · Transcription started"
+                              :else "")))))
+
 (defn- meeting-card [dispatch! text review wiki-run]
   (let [[title body] (str/split text #"\n" 2)
         [_ start end part] (re-matches #"Meeting · (\S+) – (\S+)(.*)" title)
@@ -176,7 +191,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind transcript? wiki-run own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
                     (let [study (when (= id (:message card)) card)
                           cards (by-message id)
                           [discussion-id summary] (summaries id)]
@@ -202,6 +217,7 @@
                         (timeline/activity work)
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
                         (cond
+                          call (call-card pane dispatch! id call)
                           transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
                           study (shop/inline (layout/room pane) study dispatch!)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
