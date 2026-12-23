@@ -75,6 +75,10 @@
                 [:memory :generation :path :kind :command :basis]]
    :save-file ["Supply text or base64 at the observed revision. Text up to 32 KiB, documents, images and archives up to 1 MiB. Use create-only to prevent replacement." :admin
                (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 32768 :minLength 0)
+                       :correction (object {:part text-field :index {:type "integer" :minimum 0}
+                                           :text (assoc text-field :maxLength 8192)
+                                           :replacement (assoc text-field :minLength 0 :maxLength 8192)}
+                                          [:part :index :text :replacement])
                       :base64 (assoc text-field :maxLength 1398104 :minLength 0) :create-only {:type "boolean"}
                       :command id-field :basis text-field) [:memory :generation :path :command :basis]]
    :file-receipt ["Check a file command after interruption." :admin

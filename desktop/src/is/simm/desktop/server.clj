@@ -34,6 +34,10 @@
   (case uri
     "/" ["text/html" "index.html"]
     "/js/worker.js" ["application/javascript" "target/directory/worker.js"]
+    "/docx-preview.html" ["text/html" "docx-preview.html"]
+    "/docx-preview-frame.js" ["application/javascript" "docx-preview-frame.js"]
+    "/vendor/docx/jszip.min.js" ["application/javascript" "node_modules/jszip/dist/jszip.min.js"]
+    "/vendor/docx/docx-preview.min.js" ["application/javascript" "node_modules/docx-preview/dist/docx-preview.min.js"]
     "/logo.png" ["image/png" "logo.png"]
     "/main.css" ["text/css" "base.css"]
     "/fonts/space-grotesk.woff2" ["font/woff2" "fonts/space-grotesk.woff2"]

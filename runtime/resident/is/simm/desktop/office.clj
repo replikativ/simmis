@@ -2,6 +2,7 @@
   "Office files use Geschichte's semantic reader and normal Memory commits.
    Editors operate on caller-owned bytes. They never open a path or run formulas."
   (:require [clojure.string :as str]
+            [is.simm.desktop.package :as package]
             [datahike.blob :as blob]
             [geschichte.code :as code]
             [geschichte.code.office :as reader]
@@ -9,12 +10,13 @@
   (:import [java.io ByteArrayInputStream ByteArrayOutputStream]
            [org.apache.poi.ss.usermodel CellType]
            [org.apache.poi.ss.util CellReference]
-           [org.apache.poi.xssf.usermodel XSSFWorkbook]
-           [org.apache.poi.xwpf.usermodel XWPFDocument]))
+           [org.apache.poi.xssf.usermodel XSSFWorkbook]))
 
 (def options {:readers [reader/reader]})
 (def max-bytes (* 1024 1024))
-(defn office? [path] (boolean (and path (re-find #"(?i)\.(xlsx|docx)$" path))))
+(defn format-of [path]
+  (some->> path (re-find #"(?i)\.(xlsx|docx|pptx|odt|ods|odp)$") second str/lower-case keyword))
+(defn office? [path] (boolean (format-of path)))
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -25,8 +27,13 @@
   (let [{:keys [forms error parts]}
         (try ((:read reader/reader) path raw)
              (catch Exception _ (throw (ex-info "Unreadable Office file" {:reason :invalid}))))]
-    (check (contains? parts (if (str/ends-with? (str/lower-case path) ".xlsx")
-                              "xl/workbook.xml" "word/document.xml")) :invalid)
+    (let [format (format-of path)
+          root ({:xlsx "xl/workbook.xml" :docx "word/document.xml" :pptx "ppt/presentation.xml"} format)
+          odf ({:odt "text" :ods "spreadsheet" :odp "presentation"} format)]
+      (check (if root (contains? parts root)
+                 (and odf (contains? parts "content.xml")
+                      (= (str "application/vnd.oasis.opendocument." odf)
+                         (some-> (get (package/read-parts raw) "mimetype") (String. "UTF-8"))))) :invalid))
     ;; Cap the expanded semantic payload independently of compressed size.
     (check (and (not error) (<= (count forms) 5000)
                 (<= (reduce + (map #(+ (count (:name %)) (count (:text %))) forms)) max-bytes)) :limit)
@@ -53,8 +60,15 @@
   (if (and s (> (count s) 240)) (str (subs s 0 240) "…") s))
 
 (defn preview [path raw]
-  (let [forms (read! path raw)]
-    {:total (count forms) :rows (mapv #(-> (select-keys % [:name :kind :text]) (update :text excerpt))
+  (let [forms (read! path raw)
+        format (format-of path)
+        runs (when (#{:docx :pptx :odt :odp} format)
+               (take 300 (filter #(<= (count (:text %)) 8192) (package/runs raw))))]
+    {:format format
+     :runs (when runs (->> runs
+                      (reductions (fn [[n _] run] [(+ n (count (:text run))) run]) [0 nil])
+                      rest (take-while #(<= (first %) 32768)) (mapv second)))
+     :total (count forms) :rows (mapv #(-> (select-keys % [:name :kind :text]) (update :text excerpt))
                                      (take 100 forms))}))
 
 (defn review [archive {:keys [path before after]}]
@@ -80,12 +94,17 @@
       (.setForceFormulaRecalculation book true)
       (encode book "edit.xlsx"))))
 
+(defn inspect
+  ([path raw] (inspect path raw 0))
+  ([path raw offset]
+   (check (and (integer? offset) (<= 0 offset 5000)) :invalid)
+   (let [forms (read! path raw)]
+     {:parts (vec (sort (keys (package/read-parts raw))))
+      :total (count forms)
+      :entries (mapv #(select-keys % [:kind :name :text :defines :uses]) (take 100 (drop offset forms)))})))
+
 (defn replace-text [raw old replacement]
-  (check (and (string? old) (not (str/blank? old)) (string? replacement)
-              (<= (count replacement) 8192)) :invalid)
-  (with-open [doc (XWPFDocument. (ByteArrayInputStream. (validate! "edit.docx" raw)))]
-    (let [matches (for [p (.getParagraphs doc) run (.getRuns p)
-                        :when (= old (.getText run 0))] run)]
-      (check (= 1 (count matches)) :invalid)
-      (.setText (first matches) replacement 0)
-      (encode doc "edit.docx"))))
+  (check (and (string? old) (not (str/blank? old))) :invalid)
+  (let [matches (filter #(= old (:text %)) (package/runs raw))]
+    (check (= 1 (count matches)) :invalid)
+    (package/correct raw (first matches) replacement)))

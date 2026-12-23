@@ -185,7 +185,7 @@
                     cmd (or waiting (cond-> action
                                       (and (not= :import (:op action)) (nil? (:command action))) (assoc :command (str (random-uuid)))))]
                 (when (and (not working?) (if waiting (= action :retry) (map? action)))
-                  (if-not (save! js/sessionStorage k (if (:base64 cmd) (session/interrupted cmd) cmd))
+                  (if-not (save! js/sessionStorage k (if (or (:base64 cmd) (:correction cmd)) (session/interrupted cmd) cmd))
                     (do (swap! state assoc-in [:enquiries :issue] :storage) (when done! (done! {:error :storage})))
                     (do
                       (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane
@@ -275,12 +275,19 @@
                     (swap! state update-in [:enquiries :cell-runs x]
                            #(vec (take 5 (cons [command (:cell y)] %))))
                     (act! {:op :repl :command command :room (layout/room x) :text (:code y)} x)))
-                :download
+                (:download :word-layout)
                 ((:send! transport) (:token @link) (assoc x :op :files :download true)
                  (fn [{:keys [document error]}]
                    (if (and (:base64 document) (= (:path x) (:path document))
                             (= (:revision x) (:revision document)))
-                     (transfer/download! document)
+                     (if (= :download op)
+                       (transfer/download! document)
+                       (when (and (.-isConnected y) (= (:revision x) (.getAttribute y "data-revision")))
+                         (let [bytes (js/Uint8Array.from (js/atob (:base64 document)) #(.charCodeAt % 0))
+                               buf (.-buffer bytes)]
+                           (.postMessage (.-contentWindow y)
+                                         #js {:type "simmis:docx-load" :id (:revision x) :bytes buf}
+                                         "*" #js [buf]))))
                      (swap! state assoc-in [:enquiries :issue] (or error :unavailable)))))
                 (:cite :append-file)
                 (let [draft (get-in @state [:enquiries :drafts x])
