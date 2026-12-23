@@ -1,6 +1,6 @@
 (ns is.simm.schema.managed-test
   (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is run-tests successful?]]
+            [clojure.test :refer [deftest is]]
             [datahike.api :as d]
             [datahike.versioning :as v]
             [is.simm.desktop.files :as files]
@@ -212,6 +212,3 @@
             (is (= after (get-in latest [:rows alice]))))
           (finally (d/release reopened))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
-
-(defn -main []
-  (System/exit (if (successful? (run-tests 'is.simm.schema.crm-test 'is.simm.schema.managed-test)) 0 1)))

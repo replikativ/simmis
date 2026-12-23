@@ -33,19 +33,8 @@ run() (
         exit 1
       fi
       wait "$first" ;;
-    memory)
-      cd runtime
-      clojure -M:test -e "(require 'is.simm.memory-test)
-        (System/exit (if (clojure.test/successful? (clojure.test/run-tests 'is.simm.memory-test)) 0 1))" ;;
-    schemas) cd runtime; clojure -M:test -m is.simm.schema.managed-test ;;
-    experiments)
-      cd runtime
-      clojure -M:test -e "(require 'clojure.test)
-        (let [suites '[is.simm.reference-memory-test is.simm.wiki-eval-test
-                       is.simm.workflow-eval-test is.simm.shop-test]]
-          (run! require suites)
-          (let [result (apply clojure.test/run-tests suites)]
-            (System/exit (if (and (pos? (:test result)) (clojure.test/successful? result)) 0 1))))" ;;
+    evaluations) cd runtime; clojure -M:test -m is.simm.suite ;;
+    memory|schemas|simulation|experiments) cd runtime; clojure -M:test -m is.simm.suite "$1" ;;
     coding)
       cd runtime/coding
       clojure -M:test -e "(require 'clojure.test 'is.simm.simulation.coding.rss-test)
@@ -54,7 +43,6 @@ run() (
     formal) cd formal; clojure -M:check ;;
     resident) cd runtime; clojure -M:test -m is.simm.desktop.suite ;;
     resident-browser) ./scripts/test-desktop.sh ;;
-    simulation) cd runtime; clojure -M:test -m is.simm.simulation.suite ;;
     programs) cd runtime; ./resident/run.sh programs ;;
     restart) cd runtime; ./resident/intake.sh restart ;;
     team) cd runtime; ./resident/run.sh team ;;
@@ -64,14 +52,14 @@ run() (
 groups=()
 for selection in "${@:-baseline}"; do
   case "$selection" in
-    baseline) groups+=(formal memory schemas simulation programs coding experiments resident resident-browser) ;;
+    baseline) groups+=(formal evaluations programs coding resident resident-browser) ;;
     *) groups+=("$selection") ;;
   esac
 done
 failed=()
 for group in "${groups[@]}"; do
   set +e
-  run "$group"
+  time run "$group"
   result=$?
   set -e
   if (( result )); then failed+=("$group(exit=$result)"); fi
