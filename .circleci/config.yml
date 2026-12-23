@@ -8,9 +8,6 @@ executors:
   jdk:
     docker:
       - image: cimg/openjdk:22.0
-    environment:
-      # Short-lived test JVMs spend much of their life compiling Clojure.
-      JAVA_TOOL_OPTIONS: "-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=256m"
 
 commands:
   prepare:
