@@ -653,8 +653,14 @@
 .room-preferences { max-width:760px; margin-inline:auto; overflow-wrap:anywhere; }
 .room-preferences p { color:var(--mono-text-secondary); }
 .settings-row, .settings-rename { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.settings-password { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.settings-password h3, .settings-password p { flex-basis:100%; margin-bottom:0; }
+.invitation { margin:8px 0 18px; padding:12px; border:1px solid var(--mono-border); border-radius:8px; background:var(--mono-bg-overlay); }
+.invitation input { flex:1; min-width:220px; }
+.access-list > h3 { margin-top:22px; }
+.access-list .file-toolbar { margin-top:8px; }
 .settings-row { justify-content:space-between; border-bottom:1px solid var(--mono-border); padding:8px 0; }
-.settings-rename input, .room-preferences select { min-width:0; max-width:100%; padding:5px; border:1px solid var(--mono-border); border-radius:5px; color:inherit; background:var(--mono-bg-base); }
+.room-preferences input:not([type=checkbox]), .room-preferences select { min-width:0; max-width:100%; padding:5px; border:1px solid var(--mono-border); border-radius:5px; color:inherit; background:var(--mono-bg-base); }
 
 /* Ordinary actions are neutral. Focus and selection carry the accent. */
 .room-desktop .desk-action, .room-desktop .room-preferences button:not(.shell-tool) {

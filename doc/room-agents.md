@@ -41,7 +41,7 @@ The optional external route is enabled at server launch with
 `SIMMIS_LUNA=1 ./scripts/desktop.sh --built`. Use an authorized
 Dvergr native Codex subscription on the server and fictional data only.
 Prefer signed-in sessions. Enabling development auto-login alongside Luna
-lets any local client use the reviewer’s grant. Direct mentions use the saved selection.
+lets any local client spend the budget of the admin’s rooms. Direct mentions use the saved selection.
 Set `SIMMIS_MODELS` to a comma-separated allowlist of exact Dvergr model IDs
 to offer additional routes. The host must have the providers configured.
 To verify a route, inspect provider calls and returned funds on
@@ -55,8 +55,9 @@ Run UUID and a fresh command UUID. `simmis_workspace` returns enabled routes,
 the room budget in microdollars and up to twelve recent Runs under `models`. Each
 published request and answer also points back to its Run.
 
-The demo funds the reviewer's personal room and Studio once per profile
-with USD 10 each. The host controls funding. A Run can end before its
+Each room has its own budget, set by `SIMMIS_ROOM_BUDGETS` when the server
+starts. The local launcher allows USD 10 per room. Without the setting a room
+has no money for live models. A Run can end before its
 wallet settles. Inspect its receipt before deciding to retry.
 
 ## Rehearse a request
@@ -67,17 +68,17 @@ still be pending. Keep the command and Run IDs when building a client.
 
 ```clojure
 (let [call (partial ops/invoke! host actor)
-      studio {:room "studio"}
-      view (call :workspace studio)
+      desk {:room room-id}
+      view (call :workspace desk)
       mira (first (filter #(and (:active %) (= "@mira" (:handle %))) (:agents view)))
-      request (assoc studio :agent (:id mira) :command (str (random-uuid))
+      request (assoc desk :agent (:id mira) :command (str (random-uuid))
                      :route "rehearsal" :text "Compare two fictional cohorts.")
       preview (call :model-context (dissoc request :command))
       ack (if-let [digest (get-in preview [:context :digest])]
             (call :ask-model (assoc request :context-digest digest))
             preview)
       id (get-in ack [:receipt :run])]
-  (if id (call :model-run (assoc studio :run id)) ack))
+  (if id (call :model-run (assoc desk :run id)) ack))
 ```
 
 Use `simmis_model-context` with the request fields except `command` for

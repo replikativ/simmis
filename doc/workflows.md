@@ -7,10 +7,10 @@ Activity** for both active plans and individual Runs.
 
 ## Try recurring research
 
-Ask Mira in Research studio, “Suggest checking Vancouver weather hourly.”
+Ask a room agent, “Suggest checking Vancouver weather hourly.”
 The `suggest_automation` tool records one proposal for the current Run.
 Review it directly on the agent’s reply or open **Room context →
-Activity → Automations**. Only a room administrator can approve or dismiss
+Activity → Automations**. Only the room’s owner can approve or dismiss
 a published suggestion. The review shows the exact source URL, cadence and
 number of checks. No schedule runs on suggestion. A one-off web lookup is
 separate and may run during an ordinary conversation.
@@ -25,7 +25,7 @@ preserves the remaining checks and resume waits a full interval.
 Every new completed or failed check produces a room message threaded
 under the original suggestion. The author is Room automation. Source
 text is plain text, with no agent mentions or executable actions. The
-request sends no room content and makes no model call. The admin card
+request sends no room content and makes no model call. The owner’s card
 shows the latest result and folds older checks behind a disclosure.
 
 ## Approve a suggestion from Clojure
@@ -36,11 +36,11 @@ the exact Run ID you have reviewed and `reviewed-basis` to the monitor
 basis shown alongside it. Keep `command` for retry.
 
 ```clojure
-(get-in (ops/invoke! host actor :workspace {:room "studio"})
+(get-in (ops/invoke! host actor :workspace {:room room-id})
         [:automations :monitor])
 (def command (str (random-uuid)))
 (ops/invoke! host actor :set-monitor
-  {:room "studio" :action "approve" :run reviewed-run
+  {:room room-id :action "approve" :run reviewed-run
    :command command :basis reviewed-basis})
 ```
 
@@ -86,7 +86,7 @@ in Activity. Verify claims against their cited evidence before adopting.
 
 A published wiki result carries its activation ID. Its inline controls
 and Activity operate on the same live plan. A stopped activation cannot
-control its replacement. Only administrators see schedule controls.
+control its replacement. Only the room’s owner sees schedule controls.
 Manual review has no running state or Pause action.
 
 Pause stops new admissions. Resume starts at the latest room post, so
@@ -103,9 +103,9 @@ or the existing post or character limit. The review includes the journal
 in the same project fork as any edited subjects. For example, the adopted
 Memory can contain these ordinary Markdown pages.
 
-- `Journal/studio/2026/12/21.md` cites original messages and links edited subjects.
-- `Journal/studio/2026/12.md` summarizes developments and links daily pages.
-- `Journal/studio/2026.md` summarizes broader themes and links monthly pages.
+- `Journal/<room>/2026/12/21.md` cites original messages and links edited subjects.
+- `Journal/<room>/2026/12.md` summarizes developments and links daily pages.
+- `Journal/<room>/2026.md` summarizes broader themes and links monthly pages.
 
 See [proposals](proposals.md) for adoption and [experiments](experiments.md)
 for evaluating wiki behavior on fictional messages.

@@ -138,7 +138,7 @@ embedded objects or external connections.
 
 ## Edit and run a notebook
 
-Open a Markdown file in a room's own Memory as the reviewer. Click directly
+Open a Markdown file in the own Memory of a room you own. Click directly
 in a Clojure cell or a paragraph to edit it. Click another region to continue
 in the same draft, including the prose below a cell. One editor is active at a
 time. Switching regions starts a new native undo history. Save commits the
