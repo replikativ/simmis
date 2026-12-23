@@ -99,10 +99,12 @@
 (def ^:private session-ms 28800000)
 
 (defn- open-session!
-  "Call under the fence with someone whose password was just checked."
-  [{:keys [sessions] :as host} {:keys [id name]}]
+  "Call under the fence with someone whose password was just checked. It may
+   have changed since."
+  [{:keys [sessions organization] :as host} {:keys [id name password-hash]}]
   (let [actor (str id) token (str (random-uuid)) now (System/currentTimeMillis)]
-    (if (ops/can? host actor :signed-in)
+    (if (and (ops/can? host actor :signed-in) password-hash
+             (= password-hash (organization/password-hash @organization id)))
       (do (swap! sessions (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
                                          (str "Bearer " token)
                                          {:actor actor :until (+ now session-ms) :epoch (epoch host actor)
@@ -110,16 +112,30 @@
           {:token token :actor actor :name name})
       {:error :login})))
 
-(defn- login! [{:keys [organization limiter dev-login fence] :as host} uri data]
+(defn- client-address
+  "Where a request came from, as told by the proxy. Only the proxy uses the
+   public name, and it appends the address it saw itself. One IPv6 customer
+   has many addresses, so those count by network."
+  [{:keys [authority]} ^HttpExchange exchange]
+  (let [headers (.getRequestHeaders exchange)
+        ip (when (and authority (= authority (.getFirst headers "Host")))
+             (some-> (last (.get headers "X-Forwarded-For")) (str/split #",") last str/trim))]
+    (cond
+      (str/blank? ip) nil
+      (re-matches #"[0-9a-fA-F:.]*:[0-9a-fA-F:.]*" ip)
+      (vec (take 8 (.getAddress (java.net.InetAddress/getByName ip))))
+      :else ip)))
+
+(defn- login! [{:keys [organization limiter dev-login fence] :as host} address uri data]
   ;; Hash before taking the fence.
   (let [person (cond (= uri "/join") (accounts/join! organization data)
                      (and dev-login (= data {:dev-login (:token dev-login)}))
                      (organization/account @organization (:email dev-login))
-                     :else (accounts/sign-in organization limiter data))]
+                     :else (accounts/sign-in organization limiter address data))]
     (if (:id person) (locking fence (open-session! host person)) person)))
 
-(defn- change-password! [{:keys [organization sessions fence]} token actor data]
-  (let [reply (accounts/change-password! organization (parse-uuid actor) data)]
+(defn- change-password! [{:keys [organization limiter sessions fence]} address token actor data]
+  (let [reply (accounts/change-password! organization limiter address (parse-uuid actor) data)]
     ;; Whoever else is signed in with the old password is signed out.
     (when (:changed reply)
       (locking fence
@@ -202,15 +218,15 @@
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
       (#{"/login" "/join"} uri)
-      (let [{:keys [error] :as result} (login! host uri data)]
-        (reply! exchange (case error nil 200 :limit 429 :password 400 401) result))
+      (let [{:keys [error] :as result} (login! host (client-address host exchange) uri data)]
+        (reply! exchange (case error nil 200 :limit 429 :busy 503 :password 400 401) result))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
       (= uri "/logout")
       (do (locking fence (swap! sessions dissoc token))
           (channel/invalidate! (stream-of host signed-in))
           (reply! exchange 200 {}))
       (= uri "/password")
-      (let [{:keys [error] :as result} (change-password! host token signed-in data)]
+      (let [{:keys [error] :as result} (change-password! host (client-address host exchange) token signed-in data)]
         (reply! exchange (if error 400 200) result))
       (= uri "/observe")
       ;; Wait outside admission. Only observe after reacquiring current rights.
@@ -268,7 +284,7 @@
         (if-let [[mime path] (asset uri)]
           (let [file (io/file path)]
             (if (.isFile file)
-              (if (and (= uri "/") (:dev-login host))
+              (if (and (= uri "/") (:dev-login host) (= origin (str "http://" local)))
                 (respond! exchange 200 mime
                           (.getBytes (str/replace-first (slurp file :encoding "UTF-8") "<head>"
                                                         (str "<head><meta name=\"dev-login\" content=\""
@@ -346,8 +362,10 @@
         (throw (ex-info "SIMMIS_URL must be an https address without a path" {})))
       {:authority (.getAuthority uri) :origin (str "https://" (.getAuthority uri))})))
 
-(defn- dev-login [{:keys [email]}]
+(defn- dev-login [{:keys [email]} address]
   (when (= "1" (System/getenv "SIMMIS_DEV_AUTOLOGIN"))
+    (when address
+      (throw (ex-info "SIMMIS_DEV_AUTOLOGIN would let anyone who opens SIMMIS_URL in as an admin. Unset one of them." {})))
     (when-not (and email (str/ends-with? email ".invalid"))
       (throw (ex-info "Auto-login requires a fictional local account" {})))
     (println "Development auto-login enabled. Anyone on this computer can use the local admin account.")
@@ -362,6 +380,7 @@
         issue (meeting/issuer #(System/getenv %) id)
         {:keys [luna? models] :as options} (options)
         address (address)
+        dev-login (dev-login account address)
         streams (atom {})
         stop (promise)
         closed (promise)]
@@ -392,7 +411,7 @@
                 (with-open [watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address
                                  {:meeting issue :narrate (local-narrator) :captions? (some? inbox)
-                                  :limiter (accounts/limiter) :dev-login (dev-login account)
+                                  :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams})
                           (parse-long port)
                           (fn [bound]

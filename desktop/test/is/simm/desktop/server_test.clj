@@ -102,20 +102,61 @@
                 (is (= 200 (:status (post "/logout" (:token ada) {}))))
                 (is (= 401 (:status (post "/observe" (:token ada) {}))))))))))))
 
+(deftest a-password-changed-during-sign-in
+  (with-server
+    (fn [post]
+      (let [login #(post "/login" nil {:email "ada@example.invalid" :password %})
+            token (:token (login "correct horse")) checked (promise) resume (promise)
+            matches? accounts/matches?
+            late (with-redefs [accounts/matches? (fn [password stored]
+                                                   (let [ok (matches? password stored)]
+                                                     (when-not (realized? checked) (deliver checked true) (deref resume 30000 nil))
+                                                     ok))]
+                   (let [late (future (login "correct horse"))]
+                     (is (deref checked 30000 false))
+                     (is (:changed (post "/password" token {:current "correct horse" :password "battery staple"})))
+                     (deliver resume true)
+                     @late))]
+        (is (= [:login 401] ((juxt :error :status) late)))
+        (is (= 200 (:status (login "battery staple"))))))))
+
+(deftest who-is-asking
+  (let [address (fn [host from]
+                  (#'server/client-address {:authority "simmis.example"}
+                   (proxy [com.sun.net.httpserver.HttpExchange] []
+                     (getRequestHeaders [] (doto (com.sun.net.httpserver.Headers.)
+                                             (.add "Host" host) (.add "X-Forwarded-For" from))))))]
+    (is (= "203.0.113.7" (address "simmis.example" "10.0.0.1, 203.0.113.7")) "only what the proxy itself saw")
+    (is (nil? (address "127.0.0.1:47295" "203.0.113.7")) "nobody else is believed")
+    (is (= (address "simmis.example" "2001:db8:1:2::1") (address "simmis.example" "2001:db8:1:2:ffff::9")))
+    (is (not= (address "simmis.example" "2001:db8:1:2::1") (address "simmis.example" "2001:db8:1:3::1")))))
+
 (deftest guessing-is-limited
-  (let [limiter (accounts/limiter) config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+  (let [limiter (accounts/limiter)
+        [config elsewhere] (repeatedly 2 (fn [] {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}))]
     (d/create-database config)
-    (let [conn (d/connect config)
-          try! #(accounts/sign-in conn limiter {:email %1 :password %2})]
+    (d/create-database elsewhere)
+    (let [conn (d/connect config) crowd (d/connect elsewhere)
+          try! #(accounts/sign-in conn limiter %1 {:email %2 :password "anything at all"})
+          errors #(frequencies (map :error (pmap (fn [_] (try! %1 %2)) (range %3))))]
       (try
-        (d/transact conn system/schema)
-        (organization/install! conn)
+        (doseq [c [conn crowd]] (d/transact c system/schema) (organization/install! c))
         (is (string? (accounts/ensure-admin! conn {:email "sam@example.invalid" :name "Sam"})) "no password gives an invitation")
-        (is (= {:error :login} (try! "sam@example.invalid" "anything at all")) "nobody signs in before joining")
-        (dotimes [_ 9] (try! "Sam@example.invalid" "anything at all"))
-        (is (= {:error :limit} (try! "sam@example.invalid" "anything at all")))
-        (is (= {:error :login} (try! "ada@example.invalid" "anything at all")) "others are not affected")
-        (finally (d/release conn) (d/delete-database config))))))
+        (is (= {:error :login} (try! "here" "sam@example.invalid")) "nobody signs in before joining")
+        (testing "attempts made at once count as much as one after another"
+          ;; Exercise concurrent admission independently of the hash queue's timeout.
+          (with-redefs [accounts/matches? (constantly false)]
+            (is (= {:login 9 :limit 6} (errors "here" "Sam@example.invalid" 15)))))
+        (is (= {:error :login} (try! "here" "ada@example.invalid")) "other accounts are not affected")
+        (is (= {:error :login} (try! "there" "sam@example.invalid")) "nor is the same person elsewhere")
+        (testing "trying many accounts from one address is limited too"
+          (is (= {:login 39 :limit 3} (frequencies (map #(:error (try! "here" (str % "@example.invalid"))) (range 42))))))
+        (testing "but not signing in often"
+          (organization/bootstrap! crowd {:id (random-uuid) :home (random-uuid) :memory (random-uuid) :name "Kim"
+                                          :email "kim@example.invalid" :password-hash "stored"})
+          (with-redefs [accounts/matches? (constantly true)]
+            (is (every? :id (repeatedly 60 #(accounts/sign-in crowd limiter "office" {:email "kim@example.invalid" :password "x"}))))))
+        (finally (run! d/release [conn crowd]) (run! d/delete-database [config elsewhere]))))))
 
 (defn -main []
   (let [result (t/run-tests 'is.simm.desktop.server-test)]

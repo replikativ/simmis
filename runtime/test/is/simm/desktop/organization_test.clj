@@ -18,6 +18,8 @@
   {:id (ids k) :home (random-uuid) :memory (random-uuid) :name (name k)
    :email (str (name k) "@example.invalid") :role (if (#{:admin :admin2} k) :admin :user)})
 
+(defn- joined [k] (cond-> (account k) (not (#{:outsider :nobody} k)) (assoc :password-hash "set")))
+
 (defn- run! [k op & {:as args}]
   (org/change! *conn* (ids k) (merge {:op op :command (random-uuid)} args)))
 
@@ -40,8 +42,8 @@
           (org/install! conn)
           (org/install! conn)
           (binding [*conn* conn]
-            (org/bootstrap! conn (account :admin))
-            (doseq [k (rest names)] (run! :admin :add-person :id (ids k) (dissoc (account k) :id)))
+            (org/bootstrap! conn (joined :admin))
+            (doseq [k (rest names)] (run! :admin :add-person :id (ids k) (dissoc (joined k) :id)))
             (run! :owner :create-room :id room :memory native :title "Project")
             (run! :owner :create-memory :id shared :title "Shared")
             (run! :owner :create-memory :id private :title "Private")
@@ -330,3 +332,9 @@
       (refused :denied (admitted))
       (run! :admin :set-status :person (ids :member) :status :active)
       (refused :stale (memory/recheck! (catalog) (scope) again)))))
+
+(deftest rooms-are-limited-per-person
+  (let [create #(run! :member :create-room :id (random-uuid) :memory (random-uuid) :title "One more")]
+    (dotimes [_ 49] (create)) ; and their private room
+    (refused :room-limit (create))
+    (is (uuid? (run! :outsider :create-room :id (random-uuid) :memory (random-uuid) :title "First")))))

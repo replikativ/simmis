@@ -1,7 +1,8 @@
 (ns is.simm.desktop.model-turn
   "Explicit, bounded room hires. The supervisor owns the routes and grant.
    Journal the intent before egress and the answer before public delivery."
-  (:require [clojure.string :as str]
+  (:require [is.simm.desktop.access :as access]
+            [clojure.string :as str]
             [dvergr.activity :as activity]
             [dvergr.agent.checkpoint :as checkpoint]
             [replikativ.logging :as log]
@@ -206,8 +207,13 @@
                   (assoc (d/message (keyword actor) nil text nil meta) :thread-root-id id))]
         (speaker/ensure-post! room (d/with-recipients (assoc msg :id id) #{:team endpoint}))))))
 
+(defn- entitled?
+  "Whether the person a Run works for still decides in this room."
+  [host turn]
+  (access/can? host (:actor turn) :admin))
+
 (defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
-  (when (and (= status :completed) (not (:silent? turn)) (not published?))
+  (when (and (= status :completed) (not (:silent? turn)) (not published?) (entitled? host turn))
     (let [parent (request! control turn)
           reply (d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)})]
       (speaker/ensure-post! control (assoc reply :id (parse-uuid response)))
@@ -454,6 +460,16 @@
 (defn- cancel! [control {:keys [stop? run]}]
   (reset! stop? true)
   (program/cancel! control (parse-uuid run)))
+
+(defn stop-unentitled!
+  "End the active Run if its person was suspended or handed the room over.
+   Its tools are refused by themselves, but it would keep spending."
+  [{:keys [models state control] :as host}]
+  (when models
+    (locking state
+      (when-let [{:keys [run finishing?] :as active} @(:active models)]
+        (when-not (or finishing? (entitled? host (get-in @state [:turns run])))
+          (cancel! control active))))))
 
 (defn retire! [{:keys [models control state]} agent]
   (when models

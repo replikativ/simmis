@@ -1,22 +1,26 @@
 (ns is.simm.desktop.accounts
   "Passwords, sign-in and the first admin. The organization stores only hashes.
-   Hashing is slow on purpose, so never call these while holding the fence."
+   Hashing is slow on purpose, so never call these while holding the fence.
+   They answer {:error :busy} when too many are waiting for a hash."
   (:require [clojure.string :as str]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization])
   (:import [java.security MessageDigest SecureRandom]
            [java.util HexFormat]
-           [java.util.concurrent Semaphore]
+           [java.util.concurrent Semaphore TimeUnit]
            [javax.crypto SecretKeyFactory]
            [javax.crypto.spec PBEKeySpec]))
 
 (def ^:private iterations 600000)
 
-;; Unauthenticated requests can ask for a hash. Bound the cores they may use.
-(def ^:private hashing (Semaphore. 2))
+;; Unauthenticated requests can ask for a hash. Bound the cores they may use
+;; and how long anyone queues behind them.
+(def ^:private hashing (Semaphore. 2 true))
+(def ^:private patience-ms 5000)
 
 (defn- derive-key ^bytes [^String password ^bytes salt rounds]
-  (.acquire ^Semaphore hashing)
+  (when-not (.tryAcquire ^Semaphore hashing patience-ms TimeUnit/MILLISECONDS)
+    (throw (ex-info "Too many sign-ins at once" {:reason :busy})))
   (try
     (let [spec (PBEKeySpec. (.toCharArray password) salt (int rounds) 256)]
       (try (.getEncoded (.generateSecret (SecretKeyFactory/getInstance "PBKDF2WithHmacSHA256") spec))
@@ -46,38 +50,61 @@
           (MessageDigest/isEqual (derive-key password (.parseHex hex salt) (parse-long rounds)) (.parseHex hex expected))
           (some? stored)))))
 
-;; Guessing. Counted per address, whether or not it has an account.
+;; Guessing. An attempt counts before its password is checked, so attempts made
+;; at the same time cannot outrun the limit. They are counted per account and
+;; address together, so a stranger cannot lock someone else out, and per address
+;; over all accounts. Without a proxy every request has the same address, nil,
+;; and only the first count applies.
 
 (def ^:private window-ms 900000)
 (def ^:private tries 10)
+(def ^:private tries-per-address 50)
 (def ^:private remembered 10000)
 
 (defn limiter [] (atom {}))
 
-(defn- recent [failures now] (filterv #(< (- now window-ms) %) failures))
+(defn- recent [attempts now] (filterv #(< (- now window-ms) %) attempts))
 
-(defn- limited? [limiter key]
-  (<= tries (count (recent (get @limiter key) (System/currentTimeMillis)))))
+(defn- attempt!
+  "Count an attempt and answer whether it is still within the limits."
+  [limiter address account]
+  (let [now (System/currentTimeMillis)
+        limits (cond-> {[address account] tries} address (assoc [address] tries-per-address))
+        free? (fn [m] (every? (fn [[k n]] (< (count (recent (get m k) now)) n)) limits))
+        [before _] (swap-vals! limiter
+                     (fn [m]
+                       (if-not (free? m) m
+                         (let [m (if (< (count m) remembered) m
+                                     (into {} (filter #(seq (recent (val %) now))) m))]
+                           (reduce #(update %1 %2 (fn [v] (conj (recent v now) now))) m (keys limits))))))]
+    (free? before)))
 
-(defn- failed! [limiter key]
-  (let [now (System/currentTimeMillis)]
-    (swap! limiter (fn [m]
-                     (let [m (if (< (count m) remembered) m
-                                 (into {} (filter #(seq (recent (val %) now))) m))]
-                       (assoc m key (conj (recent (get m key) now) now)))))))
+(defn- succeeded!
+  "Forget the failures of this account here. An office that shares an address
+   may sign in as often as it likes, so this attempt does not count either."
+  [limiter address account]
+  (swap! limiter (fn [m] (cond-> (dissoc m [address account])
+                           (seq (get m [address])) (update [address] pop)))))
+
+(defmacro ^:private or-busy [& body]
+  `(try ~@body
+        (catch clojure.lang.ExceptionInfo e#
+          (if (= :busy (:reason (ex-data e#))) {:error :busy} (throw e#)))))
 
 (defn sign-in
-  "The person with this email and password as {:id :name}, or {:error reason}."
-  [organization limiter {:keys [email password]}]
+  "The person with this email and password as {:id :name :password-hash}, or
+   {:error reason}. `address` is where the request came from, if known."
+  [organization limiter address {:keys [email password]}]
   (if-not (and (string? email) (string? password) (<= (count email) 254))
     {:error :login}
     (let [key (str/lower-case (str/trim email))]
-      (if (limited? limiter key)
+      (if-not (attempt! limiter address key)
         {:error :limit}
-        (let [{:keys [password-hash] :as account} (organization/account @organization key)]
-          (if (matches? password password-hash)
-            (do (swap! limiter dissoc key) (dissoc account :password-hash))
-            (do (failed! limiter key) {:error :login})))))))
+        (or-busy
+          (let [{:keys [password-hash] :as account} (organization/account @organization key)]
+            (if (matches? password password-hash)
+              (do (succeeded! limiter address key) account)
+              {:error :login})))))))
 
 (defn join!
   "Turn a one-time invitation into an account that can sign in."
@@ -86,17 +113,27 @@
     (not (password? password)) {:error :password}
     (not (organization/invited? @organization (ops/digest invitation))) {:error :invitation}
     :else
-    (try
-      (let [id (organization/join! organization (ops/digest invitation) (hash-password password))]
-        {:id id :name (get (organization/names @organization) id)})
-      (catch Exception e {:error (if (= :denied (organization/reason e)) :invitation :unavailable)}))))
+    (or-busy
+      (let [hash (hash-password password)]
+        (try
+          (let [id (organization/join! organization (ops/digest invitation) hash)]
+            {:id id :name (get (organization/names @organization) id) :password-hash hash})
+          (catch Exception e {:error (if (= :denied (organization/reason e)) :invitation :unavailable)}))))))
 
-(defn change-password! [organization id {:keys [current password]}]
+(defn change-password! [organization limiter address id {:keys [current password]}]
   (let [stored (organization/password-hash @organization id)]
     (cond
       (not (password? password)) {:error :password}
-      (not (matches? current stored)) {:error :login}
-      :else (do (organization/set-password! organization id stored (hash-password password)) {:changed true}))))
+      ;; Whoever finds an open session must not get to guess here either.
+      (not (attempt! limiter address id)) {:error :limit}
+      :else
+      (or-busy
+        (if (matches? current stored)
+          (let [hash (hash-password password)]
+            (succeeded! limiter address id)
+            (organization/set-password! organization id stored hash)
+            {:changed true})
+          {:error :login})))))
 
 (defn ensure-admin!
   "Create the first admin of a new instance from {:email :name :password}.

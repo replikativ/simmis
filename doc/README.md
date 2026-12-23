@@ -1,6 +1,6 @@
 # Simmis guides
 
-[Start the desktop](../README.md#start-locally) to try the examples with two fictional accounts. For a separate Clojure process, start with [Room programs](room-programs.md).
+[Start the desktop](../README.md#start-locally) and optionally [install sample rooms](../examples/). For a separate Clojure process, start with [Room programs](room-programs.md).
 
 ## Work with a team
 

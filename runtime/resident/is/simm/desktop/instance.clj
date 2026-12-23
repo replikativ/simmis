@@ -22,8 +22,8 @@
 
 (defn- add-assistant! [host {:keys [id owner home?]} desk]
   (when (and home? (zero? (:agent-version @(:state desk))))
-    ;; Nobody can reach this room until it is published, and whoever is creating
-    ;; it waits for this thread while holding the host's fence. Use another.
+    ;; The registry does not list this room yet, so nobody else can reach it
+    ;; and it needs no order with other commands.
     (let [reply (ops/invoke! (assoc host :fence (Object.) :lookup {id desk} :desks (constantly {id desk}))
                              owner :add-agent (assoc (agents/default-agent owner) :room id))]
       (when-not (:receipt reply)
@@ -44,7 +44,7 @@
     (files/with-stores path
       (fn [file-conn]
         (let [base {:organization organization :fence (Object.) :file-conn file-conn
-                    :template (bootstrap/prepare!)
+                    :template (bootstrap/prepare!) :history-pages (atom [])
                     :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}
               with-desk
               (fn [control {:keys [id memory] :as room} ready!]

@@ -43,9 +43,10 @@
 (defn- refusal [error]
   (case error
     :login "Check your email and password."
-    :invitation "This invitation was already used or has expired. Ask an admin for a new one."
+    :invitation "This invitation was already used or has expired. If you have chosen a password, sign in with your email. Otherwise ask an admin for a new link."
     :password "Use at least 10 characters."
     :limit "Too many attempts. Try again in 15 minutes."
+    :busy "Too many people are signing in. Try again in a moment."
     "The desktop is unavailable."))
 
 (defn- read-item [storage k]
@@ -191,7 +192,7 @@
                          (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
                                                           :migration-required :invalid-id :invalid-field :invalid-identity
-                                                          :last-admin :joined :private :owner :no-access} error)))]
+                                                          :last-admin :joined :not-joined :room-limit :private :owner :no-access} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)

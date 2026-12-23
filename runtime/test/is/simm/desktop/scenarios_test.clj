@@ -5,7 +5,9 @@
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.instance :as instance]
-            [is.simm.desktop.operations :as ops]))
+            [is.simm.desktop.model-turn :as turn]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.organization :as organization]))
 
 (defn- texts [host actor room] (mapv :text (:chat (ops/invoke! host actor :workspace {:room room}))))
 
@@ -149,3 +151,152 @@
                   (is (re-find #"Orchard" (get-in (ops/invoke! host admin :files (assoc wiki :path "Plan.md")) [:document :text])))
                   (is (re-find (re-pattern home) (pr-str (:groups (ops/invoke! host admin :search {:query "move"})))))
                   (is (re-find #"Plan\.md" (pr-str (:groups (ops/invoke! host admin :search {:query "orchard"}))))))))))))))
+
+(defn- workspace [host actor room] (ops/invoke! host actor :workspace {:room room}))
+(defn- finish! [host room]
+  (when-let [worker (:worker @(get-in ((:lookup host) room) [:models :active]))]
+    (is (not= :late (deref worker 60000 :late)))))
+(defn- add-agent! [host actor room handle]
+  (get-in (do! host actor :add-agent {:room room :basis (:agent-version (workspace host actor room))
+                                      :name "Mira" :handle handle :persona "researcher" :policy "manual"})
+          [:receipt :command]))
+(defn- ask! [host actor room agent]
+  (get-in (do! host actor :ask-model {:room room :agent agent :route "rehearsal" :text "Summarize the plan"})
+          [:receipt :run]))
+
+(deftest nothing-is-shared-before-someone-joined
+  ;; Until then an admin can sign in as them.
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [sam (c/add-person! host admin "Sam") project (c/room! host sam "Launch")
+               pending (get-in (do! host admin :add-person {:name "Kim" :email "kim@example.invalid"}) [:receipt :id])
+               offered #(set (map :id (get-in (ops/invoke! host sam :rooms {}) [:settings :people])))]
+           (is (= :not-joined (refused host sam :add-member {:room project :person pending})))
+           (is (= #{sam admin} (offered)))
+           (organization/join! (:organization host)
+                               (ops/digest (:invitation (do! host admin :invite {:person pending}))) "set")
+           (is (= #{sam admin pending} (offered)))
+           (is (:receipt (do! host sam :add-member {:room project :person pending})))
+           (is (= :joined (refused host admin :invite {:person pending})))
+           (testing "what a private room remembers cannot be lent either"
+             (is (= :private (refused host sam :link-memory {:destination project :mode "attach"
+                                                             :memory (:memory (c/native host sam (c/home host sam)))}))))))))))
+
+(deftest a-handle-means-one-party
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [sam (c/add-person! host admin "Sam") project (c/room! host sam "Launch")
+               add {:room project :basis 0 :name "Mira" :handle "sam" :persona "researcher" :policy "mention"}]
+           (is (= :conflict (refused host sam :add-agent add)))
+           (do! host sam :add-agent (assoc add :handle "mira"))
+           (let [mira (c/add-person! host admin "Mira")]
+             (do! host sam :add-member {:room project :person mira})
+             (testing "a person who comes later is the one mentioned"
+               (do! host sam :post {:room project :text "Hello @mira"})
+               (is (= ["Hello @mira"] (texts host mira project)))))
+           (testing "someone called Var still gets their assistant"
+             (let [var (c/add-person! host admin "Var")]
+               (is (some #(= "@var" (:handle %)) (:agents (workspace host var (c/home host var)))))))))))))
+
+(deftest work-ends-with-the-right-to-start-it
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim")]
+           (doseq [[how change!] {"suspending" (fn [_] (do! host admin :set-status {:person sam :status "suspended"}))
+                                  "handing over" #(do! host sam :transfer {:room % :person kim})}
+                   :let [project (c/room! host sam how) agent (add-agent! host sam project "mira")
+                         state (:state ((:lookup host) project))
+                         started (promise) resume (promise)]]
+             (testing how
+               (with-redefs [turn/perform! (fn [_ _ stop?]
+                                             (deliver started stop?)
+                                             (deref resume 30000 nil)
+                                             {:status :completed :answer "Too late"})]
+                 (do! host sam :add-member {:room project :person kim})
+                 (let [run (ask! host sam project agent) stop? (deref started 30000 (atom nil))]
+                   (is (false? @stop?))
+                   (do! host kim :post {:room project :text "Unrelated"})
+                   (is (false? @stop?))
+                   (change! project)
+                   (is (true? @stop?))
+                   (deliver resume true)
+                   (finish! host project)
+                   (is (not (get-in @state [:turns run :published?])))
+                   (is (= ["Unrelated"] (texts host kim project))))))
+             (when (= how "suspending") (do! host admin :set-status {:person sam :status "active"})))))))))
+
+(deftest agents-stay-with-the-room
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim")
+               project (c/room! host sam "Launch") agent (add-agent! host sam project "mira")
+               note #(get-in (do! host kim :create-memory {:title %}) [:receipt :id])
+               [notes plans] (map note ["Notes" "Plans"])
+               link #(merge {:destination project :memory %1 :mode "attach"} %2)
+               names #(set (map :title (:memories (c/entry host kim project))))]
+           (do! host sam :add-member {:room project :person kim})
+           (doseq [m [notes plans]] (do! host kim :link-memory (link m {:permission "propose"})))
+           (ask! host sam project agent)
+           (finish! host project)
+           (testing "someone can always take back what they lent"
+             (is (= :busy (refused host kim :link-memory (link notes {:permission "write"}))))
+             (do! host kim :link-memory (link notes {:permission "read"}))
+             (do! host kim :link-memory (link plans {:mode "detach"}))
+             (is (= #{"Launch" "Notes"} (names)))
+             (is (= #{notes (:memory (c/native host sam project))}
+                    (set (map :id (:memories (ops/invoke! host sam :agent-memories {:room project :agent agent})))))))
+           (testing "the agent still works in the workspace it has"
+             (let [run (ask! host sam project agent)]
+               (finish! host project)
+               (is (= :completed (get-in @(:state ((:lookup host) project)) [:turns run :status])))))
+           (testing "the next owner takes over the agents"
+             (do! host sam :transfer {:room project :person kim})
+             (do! host sam :remove-member {:room project :person sam})
+             (is (= 2 (count (:memories (ops/invoke! host kim :agent-memories {:room project :agent agent})))))
+             (let [run (ask! host kim project agent)]
+               (finish! host project)
+               (is (= :completed (get-in @(:state ((:lookup host) project)) [:turns run :status]))))
+             (let [{:keys [position workspaces]} (:models (workspace host kim project))]
+               (do! host kim :refresh-workspace {:room project :agent agent :basis position :workspace (workspaces agent)}))
+             (do! host kim :link-memory (link plans {:permission "write"})))))))))
+
+(deftest a-long-history-has-pages
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [wiki (c/native host admin (c/home host admin))
+               page #(ops/invoke! host admin :file-history (merge wiki %))]
+           (dotimes [n 60]
+             (do! host admin :save-file (assoc wiki :path "Plan.md" :text (str "Draft " n)
+                                               :basis (:revision (ops/invoke! host admin :files wiki)))))
+           (let [revisions (loop [args {} seen []]
+                             (let [{:keys [history next error]} (page args) seen (into seen (map :revision) history)]
+                               (is (nil? error))
+                               (if (and next (< (count seen) 1000)) (recur {:page next} seen) seen)))]
+             (is (<= 60 (count revisions)))
+             (is (apply distinct? revisions)))))))))
+
+(deftest opening-a-room-keeps-nobody-waiting
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [entered (promise) resume (promise) command (c/id)
+               slow (update host :open! (fn [open!] (fn [room] (deliver entered true) (deref resume 30000 nil) (open! room))))
+               create #(ops/invoke! % admin :create-room {:command command :title "Launch"})
+               reply (future (create slow))]
+           (is (deref entered 30000 false))
+           (is (= 1 (count (deref (future (c/directory host admin)) 10000 nil))) "not listed before it is open")
+           (deliver resume true)
+           (is (= command (get-in @reply [:receipt :id])))
+           (is (= @reply (create host)))
+           (is (= 2 (count (c/directory host admin))))))))))

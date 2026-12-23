@@ -26,9 +26,10 @@
    is idempotent. `with-desk` receives its Dvergr room, the room and a ready
    callback, and holds everything open until that callback returns."
   [path with-desk serve]
-  (let [owners (atom {})
+  (let [owners (atom {}) closed? (atom false)
         open-room! (fn [{:keys [id] :as room}]
                      (locking owners
+                       (when @closed? (throw (ex-info "The instance is closing" {:reason :unavailable})))
                        (when-not (get @owners id)
                          (swap! owners assoc id (open! path room with-desk)))
                        (get-in @owners [id :desk])))]
@@ -37,6 +38,8 @@
               :lookup #(get-in @owners [% :desk])
               :desks #(into {} (map (fn [[id entry]] [id (:desk entry)])) @owners)})
       (finally
+        ;; Wait for a room that is still opening, then admit no more.
+        (locking owners (reset! closed? true))
         (doseq [{:keys [stop]} (vals @owners)] (deliver stop true))
         (let [errors (doall (keep (fn [{:keys [done]}] (.join ^CompletableFuture done)) (vals @owners)))]
           (when (seq errors) (throw (first errors))))))))

@@ -9,7 +9,8 @@ Direct ownership omits the room. A parent in the sidebar grants no rights.
 A change to an attachment can invalidate an existing route. Reopen the
 directory and clear stale results when authorization changes.
 
-The local desktop has one organization and a fixed set of demo accounts.
+Each instance serves one organization. [Invite people](desktop.md#people-and-rooms)
+and wait for them to join before adding them to rooms.
 Keep personal preferences, organization membership, room assignments and
 system policy separate. A user with access to a Memory can read the
 whole Memory. Place confidential data in a separately authorized store.
