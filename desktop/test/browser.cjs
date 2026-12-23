@@ -7,19 +7,7 @@ const home = process.env.XDG_STATE_HOME || process.env.HOME + '/.local/state';
 const config = fs.readFileSync(home + '/simmis/team-desktop/account.edn', 'utf8');
 
 const {execFileSync} = require('node:child_process');
-function mcp(calls, reviewer = false) {
-  const messages = [
-    {id:1, method:'initialize', params:{protocolVersion:'2025-11-25', capabilities:{}, clientInfo:{name:'desktop-test',version:'1'}}},
-    {method:'notifications/initialized'},
-    ...calls.map(([name, args], i) => ({id:i+2, method:'tools/call', params:{name:'simmis_' + name, arguments:args}}))
-  ];
-  const input = messages.map(m => JSON.stringify({jsonrpc:'2.0', ...m})).join('\n') + '\n';
-  const output = execFileSync('./scripts/desktop-mcp.py', reviewer ? ['--reviewer'] : [], {input, encoding:'utf8'});
-  const replies = output.trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(replies.length, calls.length + 1);
-  return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
-}
-
+const mcp = require('../../runtime/examples/mcp.cjs');
 
 async function tabAction(page, label, action) {
   await page.locator('.tab-bar').getByRole('button',{name:label, exact:true}).first().click({button:'right'});

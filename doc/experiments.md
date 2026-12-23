@@ -91,3 +91,37 @@ The [builder](../runtime/examples/is/simm/shop/repair.sci) tries changes
 to capacity and backlog handling. Passing candidates face a second set
 of cases before the host stages a proposed edit. This example adopts
 that edit explicitly.
+
+## Try a fictional company in the desktop
+
+Start a local desktop with a fresh profile. In a second terminal, use the
+same `XDG_STATE_HOME` and `SIMMIS_DESKTOP_PORT` as the running host. Run one
+of these commands from the project root with Node 22 or later.
+
+```sh
+node runtime/examples/scenarios.cjs juniper
+node runtime/examples/scenarios.cjs immigration
+node runtime/examples/scenarios.cjs research
+```
+
+Use `all` for all three. These commands use the local reviewer's MCP bridge.
+They create private rooms, post fictional messages, write linked pages and
+submit one proposal per room. They do not approve proposals, evaluate code,
+enable providers or change access. Anyone later given access will see the
+example content. Use an isolated profile for experiments.
+
+| Room | Try it |
+|---|---|
+| Juniper House | Run the cell in Stock.md. Compare the cost of two trays with Forecast.xlsx and Supplier.md and inspect the proposed order. |
+| Maple Law · Intake | Compare the proposed contact with Intake.md. Adopt it, then follow the backlink from Intake.md to the customer record. |
+| Research · Wiki evaluation | Run Protocol.md and open Cases.md. Both editors score two out of three. Review the change that separates different mistakes. |
+
+Open **Proposals** to inspect the changes. The example scripts make the
+submissions as the reviewer. The scores and inputs are fictional. For a
+measured evaluation use the wiki bundle above.
+
+Rerunning a scenario resumes missing steps using command receipts. It leaves
+edited files and previous decisions in place. To start over, use a new
+profile. To test installation, review, lost acknowledgements and replay
+across a host restart, run `./scripts/test-desktop.sh --built --scenarios`
+after building the desktop. This test uses a temporary profile and Chromium.

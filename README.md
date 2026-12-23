@@ -23,6 +23,8 @@ The first build and JVM startup can take several minutes. The launcher prints th
 
 ## Try it without a model account
 
+You can also [load a fictional shop, intake practice or research team](doc/experiments.md#try-a-fictional-company-in-the-desktop) through MCP.
+
 ### Review a change together
 
 1. Sign in as the reviewer. Open **Team room** and use the document icon to open its Memory.

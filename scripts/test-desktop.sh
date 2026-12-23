@@ -62,7 +62,15 @@ if [[ ${2:-} == --wiki ]]; then
   export SIMMIS_GIT_REMOTES="$profile/git.edn"
   echo '{"team" {:url "https://example.invalid/notes.git" :branch "notes"}}' >"$SIMMIS_GIT_REMOTES"
 fi
-if [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then
+if [[ ${2:-} == --scenarios ]]; then
+  export SIMMIS_SCENARIO_TEST="$profile"
+  start
+  node desktop/test/scenarios.cjs
+  stop
+  start
+  node desktop/test/scenarios.cjs --restore
+  stop
+elif [[ ${2:-} == --wiki || ${2:-} == --composer ]]; then
   start
   node desktop/test/browser.cjs "$2"
   stop
