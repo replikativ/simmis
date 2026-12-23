@@ -2,7 +2,9 @@
 // are intercepted locally. The runtime tests exercise the actual journal.
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
+const {company} = require('./company.cjs');
 (async () => {
+  const {STUDIO} = await company();
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
   try {
     const page = await browser.newPage();
@@ -46,7 +48,7 @@ const assert = require('node:assert/strict');
     assert.equal(writes.length,1);
     assert.match(writes[0],/:op :set-monitor/);
     assert.match(writes[0],/:action "approve"/);
-    assert.match(writes[0],/:room "studio"/);
+    assert.ok(writes[0].includes(':room "'+STUDIO+'"'));
     assert.ok(writes[0].includes(id));
     const wiki = page.locator('.conversation-log .schedule').filter({hasText:'Wiki ready'});
     await wiki.getByText('Awaiting review').waitFor();

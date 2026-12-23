@@ -122,7 +122,7 @@
     (cond
       (or (= room "owned") (some #(and (= room (:id %)) (:manage-room? %)) directory))
       (into (vec actions) manage-actions)
-      (writable? directory pane)
+      (and room (writable? directory pane))
       (into (vec actions) (filter (into #{} (map #(str "simmis_" (name %))) file-writes)) manage-actions)
       :else actions)))
 

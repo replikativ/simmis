@@ -4,7 +4,7 @@
   (:require [clojure.string :as str]))
 
 (def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
-                         :settings "Settings" :organization "Organization" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"})
+                         :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"})
 
 (def perspectives [:feed :inbox :proposals :history :accounting])
 (def home :inbox)

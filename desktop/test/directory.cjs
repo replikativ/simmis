@@ -1,4 +1,4 @@
-// Dedicated read-only, fictional profile with automatic reviewer login.
+// Dedicated read-only, fictional profile with automatic sign-in.
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
 (async () => {

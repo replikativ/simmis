@@ -36,7 +36,7 @@
           (fn [{:keys [actor name handle role]}]
             (let [owner? (= :owner role)
                   button (partial act dispatch! waiting)]
-              (ui/row actor
+              (el/div {:key actor :class "settings-row"}
                 (el/div {} (el/strong {} name) (el/p {} (str handle " · " (if owner? "Owner" "Member"))))
                 (when (and manage-room? (not owner?))
                   (el/div {}
@@ -87,7 +87,7 @@
 (defn- account [me waiting dispatch! {:keys [id name handle email role status joined?]}]
   (let [admin? (= :admin role) active? (= :active status)
         button (partial act dispatch! waiting)]
-    (ui/row id
+    (el/div {:key id :class "settings-row"}
       (el/div {}
         (el/strong {} (str name (when (= id me) " (you)")))
         (el/p {} (str/join " · " (remove nil? [(str "@" handle) email (when admin? "Admin")

@@ -35,9 +35,8 @@
           (el/label {:class "login-field"} "Email"
             (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"})))
         (el/label {:class "login-field"} "Password"
-          (el/input (cond-> {:id "login-password" :name "password" :type "password" :required true
-                             :autocomplete (if join "new-password" "current-password")}
-                      join (assoc :minlength 10 :maxlength 200))))
+          (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
+                     :autocomplete (if join "new-password" "current-password")}))
         (when notice (el/p {:role "alert" :class "login-error"} notice))
         (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} (if join "Join" "Sign in"))))))
 

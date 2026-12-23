@@ -10,8 +10,8 @@
 
 (defn- report-view [{:keys [kind columns rows]}]
   (let [peak (when (= kind :bars) (apply max (map second rows)))
-        cell (fn [value]
-               (el/element :td {}
+        cell (fn [n value]
+               (el/element :td {:key (str n)}
                  (when (and peak (number? value))
                    (el/div {:class "report-track" :aria-hidden "true"}
                      (el/div {:style {:width (str (if (pos? peak) (* 100 (/ value peak)) 0) "%")}})))
@@ -19,9 +19,9 @@
     (el/div {:class "property-table notebook-report"}
       (el/element :table {}
         (el/element :thead {}
-          (el/element :tr {} (mapv #(el/element :th {:scope "col"} %) columns)))
+          (el/element :tr {} (into [] (map-indexed (fn [n title] (el/element :th {:key (str n) :scope "col"} title))) columns)))
         (el/element :tbody {}
-          (mapv (fn [row] (el/element :tr {} (mapv cell row))) rows))))))
+          (into [] (map-indexed (fn [n row] (el/element :tr {:key (str n)} (into [] (map-indexed cell) row)))) rows))))))
 
 (defn- component [item]
   (case (:kind item)

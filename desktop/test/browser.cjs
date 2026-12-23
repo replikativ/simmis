@@ -2,24 +2,17 @@
 const {chromium} = require('playwright-core');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295');
-const home = process.env.XDG_STATE_HOME || process.env.HOME + '/.local/state';
-const config = fs.readFileSync(home + '/simmis/team-desktop/account.edn', 'utf8');
-
 const {execFileSync} = require('node:child_process');
-function mcp(calls, reviewer = false) {
-  const messages = [
-    {id:1, method:'initialize', params:{protocolVersion:'2025-11-25', capabilities:{}, clientInfo:{name:'desktop-test',version:'1'}}},
-    {method:'notifications/initialized'},
-    ...calls.map(([name, args], i) => ({id:i+2, method:'tools/call', params:{name:'simmis_' + name, arguments:args}}))
-  ];
-  const input = messages.map(m => JSON.stringify({jsonrpc:'2.0', ...m})).join('\n') + '\n';
-  const output = execFileSync('./scripts/desktop-mcp.py', reviewer ? ['--reviewer'] : [], {input, encoding:'utf8'});
-  const replies = output.trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(replies.length, calls.length + 1);
-  return replies.slice(1).map(r => JSON.parse(r.result.content[0].text));
-}
+const {origin, account, mcp, company} = require('./company.cjs');
+// Rooms and Memories have different ids. Set once the company exists.
+let TEAM, STUDIO, TEAM_FILES, STUDIO_FILES, GENERATION, colleague;
 
+async function signIn(page, file) {
+  const {email, password} = account(file);
+  await page.locator('#login-email').fill(email);
+  await page.locator('#login-password').fill(password);
+  await page.locator('#login-password').press('Enter');
+}
 
 async function tabAction(page, label, action) {
   await page.locator('.tab-bar').getByRole('button',{name:label, exact:true}).first().click({button:'right'});
@@ -99,13 +92,13 @@ async function navigationProbe(page) {
 }
 
 async function composerTest(page) {
-  const [workspace]=mcp([['workspace',{room:'studio'}]],true);
+  const [workspace]=mcp([['workspace',{room:STUDIO}]],true);
   if (workspace.chat.length<50) {
-    const calls=Array.from({length:50},(_,i)=>['post',{room:'studio',command:require('node:crypto').randomUUID(),
+    const calls=Array.from({length:50},(_,i)=>['post',{room:STUDIO,command:require('node:crypto').randomUUID(),
       text:'Composer fixture **entry '+i+'**'+(' with a variable height paragraph and some text.').repeat(1+i%9)}]);
     assert.ok(mcp(calls,true).every(r=>r.receipt));
   }
-  await page.goto(origin+'/?workspace=room.studio');
+  await page.goto(origin+'/?workspace=room.'+STUDIO);
   const input=page.getByLabel('Team message');
   await page.locator('[data-message]').nth(49).waitFor();
   await page.waitForFunction(()=>document.querySelectorAll('.message-body[style*="content-visibility"]').length>=49);
@@ -195,12 +188,9 @@ async function composerTest(page) {
 async function roomCall(page) {
   // Exercise the host and Spindel lifecycle offline. No media permissions.
   const crypto = require('node:crypto');
-  const peer = fs.readFileSync(home + '/simmis/team-desktop/colleague.edn','utf8');
-  const session = await page.request.post(origin+'/login', {
-    headers:{Origin:origin}, data:{email:'colleague@example.invalid',password:peer.match(/:password "([^"]+)"/)[1]}
-  });
+  const session = await page.request.post(origin+'/login', {headers:{Origin:origin}, data:account('colleague.edn')});
   const headers = {Origin:origin,Authorization:'Bearer '+(await session.json()).token,'Content-Type':'application/edn'};
-  const denied = await page.request.post(origin+'/meeting',{headers,data:'{:room "studio"}'});
+  const denied = await page.request.post(origin+'/meeting',{headers,data:'{:room "'+STUDIO+'"}'});
   assert.equal((await denied.text()).includes(':error :denied'),true);
   await page.request.post(origin+'/logout',{headers,data:'{}'});
   const invitations = [];
@@ -271,7 +261,7 @@ async function roomCall(page) {
   const first = invitations[0];
   assert.ok(first.valid);
   assert.equal(first.path,'/'+first.claims.room);
-  assert.equal(first.claims.context.user.id,config.match(/:actor "([^"]+)"/)[1]);
+  assert.equal(first.claims.context.user.id,mcp([['rooms',{}]],true)[0].settings.personal.id);
   assert.equal(first.claims.exp-first.claims.nbf,310);
   const file = process.env.SIMMIS_TRANSCRIPTS_DIR+'/transcript_sample.json';
   const meeting = {room_name:first.claims.room+'@muc.meet.jitsi',start_time:'2024-01-01T09:00:00Z',
@@ -322,7 +312,7 @@ async function wikiActivity(page) {
   const synthesize=card.getByRole('button',{name:'Propose update with @mira'});
   page.once('dialog', d=>d.dismiss());
   await synthesize.click();
-  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].models.runs.length,1);
+  assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].models.runs.length,1);
   page.once('dialog', d=>d.accept());
   await synthesize.click();
   await page.locator('[data-message]').getByText('No wiki changes submitted.',{exact:true}).first().waitFor();
@@ -340,7 +330,7 @@ async function wikiActivity(page) {
   const start=panel.getByRole('button',{name:'Follow room with @mira'});
   page.once('dialog', d=>d.dismiss());
   await start.click();
-  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].automations.monitor.activities
+  assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].automations.monitor.activities
     .filter(a=>a.plan.kind==='wiki' && a.plan.state==='enabled').length,0);
   page.once('dialog', d=>d.accept());
   await start.click();
@@ -372,7 +362,7 @@ async function listeningTest(page) {
   await page.getByRole('button',{name:'Share in room',exact:true}).click();
   const shared=page.locator('[data-message]').filter({hasText:'Friday deadline'});
   await shared.waitFor();
-  const view=()=>mcp([['workspace',{room:'studio'}]],true)[0];
+  const view=()=>mcp([['workspace',{room:STUDIO}]],true)[0];
   assert.equal(view().models.runs.length,0);
   await input.fill('@mira when is the deadline?');
   await input.press('Enter');
@@ -398,7 +388,7 @@ async function attachedRooms(page) {
 
 async function contactReview(page) {
   const uuid = require('node:crypto').randomUUID;
-  const ref = {room:'studio', memory:'studio', generation:2};
+  const ref = {room:STUDIO, memory:STUDIO_FILES, generation:GENERATION};
   const call = (op, args) => mcp([[op, args]], true)[0];
   const path = 'Entities/' + uuid() + '.md';
   const basis = call('files', ref).head;
@@ -420,9 +410,9 @@ async function contactReview(page) {
   assert.ok(call('decide-workspace', {room:ref.room, run:update.command, review:second,
     command:second, decision:'approved'}).receipt);
   assert.equal(call('wiki', {...ref,path}).values['customer/status'],'Updated');
-  const citation = 'simmis:memory/studio/2/' + record.revision + '/' + encodeURIComponent(path);
+  const citation = 'simmis:memory/'+STUDIO_FILES+'/'+GENERATION+'/' + record.revision + '/' + encodeURIComponent(path);
   assert.ok(call('post', {room:ref.room, command:uuid(), text:'Contact reviewed '+citation}).receipt);
-  await page.goto(origin+'/?workspace=room.studio');
+  await page.goto(origin+'/?workspace=room.'+STUDIO);
   await page.getByRole('button',{name:'Preview record',exact:true}).click();
   const card = page.locator('.inline-record');
   await card.getByText('Elena Example',{exact:true}).waitFor();
@@ -444,7 +434,7 @@ async function contactReview(page) {
     '```', ''].join('\n');
   assert.ok(call('save-file',{...ref, path:'Overview.md', basis:call('files',ref).head,
     command:uuid(), text}).receipt);
-  await page.goto(origin+'/?workspace=memory.studio!!Overview.md');
+  await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!Overview.md');
   await page.getByRole('button',{name:/Run cell/}).click();
   const output = page.locator('.saved-cell .notebook-stack');
   await output.locator('.collection-card').getByText('Summary',{exact:true}).waitFor();
@@ -500,14 +490,14 @@ async function navigationTyping(page) {
 }
 
 async function assignmentDraft(page) {
-  const room='studio', ref={room,memory:'studio',generation:2};
+  const room=STUDIO, ref={room,memory:STUDIO_FILES,generation:GENERATION};
   const name='Draft-'+require('node:crypto').randomUUID()+'.md';
   const call=(op,args)=>mcp([[op,{room,...args}]],true)[0];
   const agent=call('workspace',{}).agents.find(a=>a.handle==='@mira').id;
   const basis=call('files',ref).head;
   const created=call('save-file',{...ref,path:name,basis,text:'Before review',command:require('node:crypto').randomUUID()});
   assert.ok(created.receipt);
-  await page.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(name));
+  await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(name));
   await page.getByText('Before review',{exact:true}).first().waitFor();
   const context=page.getByRole('button',{name:'Document context'});
   if(await context.getAttribute('aria-expanded')!=='true') await context.click();
@@ -550,11 +540,11 @@ async function assignmentDraft(page) {
 
 async function transcript(p) {
   const uuid=()=>require('node:crypto').randomUUID();
-  const post=text=>['post',{room:'studio',command:uuid(),text}];
+  const post=text=>['post',{room:STUDIO,command:uuid(),text}];
   const label='Transcript '+uuid().slice(0,6);
   const receipts=mcp(Array.from({length:54},(_,i)=>post(label+' **entry '+i+'**')),true);
   assert.ok(receipts.every(r=>r.receipt));
-  await p.goto(origin+'/?workspace=room.studio');
+  await p.goto(origin+'/?workspace=room.'+STUDIO);
   const box=p.locator('.conversation-scroll').first();
   const rows=box.locator('[data-message]');
   await rows.getByText('entry 53',{exact:true}).waitFor();
@@ -582,14 +572,14 @@ async function transcript(p) {
   const search=composer.getByLabel('Search files to cite');
   await search.fill('Calculation');await search.press('Enter');
   await composer.getByRole('button',{name:'Experiments/Calculation.md',exact:true}).click();
-  assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/studio\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
+  assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/[0-9a-f-]{36}\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
   await composer.getByRole('button',{name:'Attach file'}).click();
   const [chooser] = await Promise.all([p.waitForEvent('filechooser'),
     composer.getByRole('button',{name:'Upload and attach'}).click()]);
   await chooser.setFiles({name:'Plan.txt',mimeType:'text/plain',buffer:Buffer.from('One small step')});
   await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
-  assert.match(await composer.locator('textarea').inputValue(),/Calculation.md\nsimmis:memory\/studio\//);
-  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
+  assert.match(await composer.locator('textarea').inputValue(),/Calculation.md\nsimmis:memory\/[0-9a-f-]{36}\//);
+  assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].chat.at(-1).text,label+' live');
   const dropped=await p.evaluateHandle(()=>{
     const transfer=new DataTransfer();
     for(const name of ['First.txt','Second.txt']) transfer.items.add(new File(['Demo'],name,{type:'text/plain'}));
@@ -599,8 +589,8 @@ async function transcript(p) {
   await composer.dispatchEvent('dragover',{dataTransfer:dropped});
   await composer.dispatchEvent('drop',{dataTransfer:dropped});
   await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Second.txt'));
-  assert.match(await composer.locator('textarea').inputValue(),/First.txt\nsimmis:memory\/studio\//);
-  assert.equal(mcp([['workspace',{room:'studio'}]],true)[0].chat.at(-1).text,label+' live');
+  assert.match(await composer.locator('textarea').inputValue(),/First.txt\nsimmis:memory\/[0-9a-f-]{36}\//);
+  assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].chat.at(-1).text,label+' live');
   const browse=p.getByLabel('Browse Research studio',{exact:true});
   if ((await browse.getAttribute('aria-expanded'))!=='true') await browse.click();
   await p.locator('.directory [data-file="Plan.txt"]').dragTo(composer.locator('textarea'));
@@ -610,11 +600,11 @@ async function transcript(p) {
 
 async function notebook(p,restored,open) {
   const path='Experiments/Calculation.md';
-  const ref={room:'studio',memory:'studio',generation:2};
+  const ref={room:STUDIO,memory:STUDIO_FILES,generation:GENERATION};
   const head=mcp([['files',ref]],true)[0].head;
   const text='# Test\n\nText **bold**\n\n```clojure\n(def x 40)\n(simmis.report/bars ["Status" "Count"] [["Ready" x] ["Review" 2]])\n(+ x 2)\n```';
   if (restored) {
-    const [workspace]=mcp([['workspace',{room:'studio'}]],true);
+    const [workspace]=mcp([['workspace',{room:STUDIO}]],true);
     assert.deepEqual(workspace.executions.map(x=>x.value),['41','42','43','42']);
     assert.ok(workspace.executions[1].basis);
     assert.ok(workspace.executions.slice(2).every(run=>!run.basis && !run.unit));
@@ -623,7 +613,7 @@ async function notebook(p,restored,open) {
     return;
   }
   const ack=mcp([['save-file',{...ref,basis:head,path,text:text.replace('def x 40','def x 39'),command:require('crypto').randomUUID()}]],true)[0];assert.ok(ack.receipt,JSON.stringify(ack));
-  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
+  await p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(path));
   await p.locator('.editable-prose strong').filter({hasText:'bold'}).first().click();
   const src=p.locator('.source-editor[data-language="inline"] .cm-content');
   await src.waitFor();
@@ -720,7 +710,7 @@ async function notebook(p,restored,open) {
   const outline='# Outline\n\n- First\n- Next\n  - Child';
   const [save]=mcp([['save-file',{...ref,basis:result.head,path:listPath,text:outline,command:require('crypto').randomUUID()}]],true);
   assert.ok(save.receipt,JSON.stringify(save));
-  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(listPath));
+  await p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(listPath));
   await p.getByText('Next',{exact:true}).click();
   const list=p.locator('.source-editor[data-language="inline"] .cm-content');
   await list.press('Control+Home');await list.press('ArrowDown');await list.press('End');
@@ -741,7 +731,7 @@ async function notebook(p,restored,open) {
   const [created]=mcp([['save-file',{...ref,path:multi,text:original,basis:mcp([['files',ref]],true)[0].head,
     command:require('crypto').randomUUID()}]],true);
   assert.ok(created.receipt);
-  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(multi));
+  await p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(multi));
   const preview=p.locator('.saved-cell .cm-content');
   await preview.click();await code.press('Control+End');await p.keyboard.insertText(' ;; draft');
   await p.getByText('After the cell.',{exact:true}).click();
@@ -771,7 +761,7 @@ async function backToNote(p,ref) {
   const call=(op,args)=>mcp([[op,{...ref,...args}]],true)[0];
   const text='# Return\n\n<!-- simmis:block '+require('crypto').randomUUID()+' -->\n\nVisible.\n\n<!-- /simmis:block -->\n';
   assert.ok(call('save-file',{basis:call('files',{}).head,command:require('crypto').randomUUID(),path,text}).receipt);
-  await p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(path));
+  await p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(path));
   const hit=name=>p.getByRole('button',{name,exact:true}).first().click();
   const menu=()=>p.locator('summary[aria-label="Document actions"]').first().click();
   const note=p.locator('.notebook-page');
@@ -810,7 +800,7 @@ async function blocks(p,ref) {
   write('save-file',{path:dest,text:'# Results\n\nTarget.'});
   if (!call('files',{}).files.some(f=>f.path==='Schema/managed.edn'))
     write('install-crm',{path:'Schema/managed.edn'});
-  const go=file=>p.goto(origin+'/?workspace=memory.studio!!'+encodeURIComponent(file));
+  const go=file=>p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(file));
   await go(path);
   const button=name=>p.getByRole('button',{name,exact:true}).first();
   const hit=name=>button(name).click();
@@ -848,17 +838,17 @@ async function blocks(p,ref) {
   assert.ok(read(dest).document.text.includes(id));assert.ok(!read(path).document.text.includes(id));
   assert.equal(call('files',{locate:id,'as-of':prior['published-at']}).document.path,path);
   assert.equal(call('files',{locate:id}).document.path,dest);
-  await p.goto(origin+'/?workspace='+encodeURIComponent('memory.studio!'+prior.revision+'^'+id+'!'+dest));
+  await p.goto(origin+'/?workspace='+encodeURIComponent('memory.'+STUDIO+'!'+prior.revision+'^'+id+'!'+dest));
   await p.getByText('Historical revision',{exact:true}).first().waitFor();
   await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
   await p.reload();
   await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
   await hit('Return to latest');
   await p.locator('.document-title').getByText('Results',{exact:true}).waitFor();
-  const studio=mcp([['workspace',{room:'studio'}]],true)[0];
+  const studio=mcp([['workspace',{room:STUDIO}]],true)[0];
   const msg=studio.chat.at(-1).id;
   const execution=studio.executions[0].command;
-  write('save-file',{path:'Blocks/Link.md',text:'Read [[Blocks/Results.md#^'+id+'|the method]].\n\n[See conversation](simmis:message/studio/'+msg+') [See receipt](simmis:execution/studio/'+execution+')'});
+  write('save-file',{path:'Blocks/Link.md',text:'Read [[Blocks/Results.md#^'+id+'|the method]].\n\n[See conversation](simmis:message/'+STUDIO+'/'+msg+') [See receipt](simmis:execution/'+STUDIO+'/'+execution+')'});
   await go('Blocks/Link.md');await hit('See conversation');
   await p.locator('[data-message="'+msg+'"].anchored').waitFor();
   await go('Blocks/Link.md');await hit('See receipt');
@@ -938,13 +928,13 @@ async function collaboration(page, restored) {
   if (!restored) {
     await page.getByText('+ Add memory',{exact:true}).click();
     await page.getByLabel('Memory name').fill(title);
-    await page.getByLabel('Parent Memory').selectOption('studio');
+    await page.getByLabel('Parent Memory').selectOption(STUDIO_FILES);
     await click('Create Memory');
   }
   await link(title).click();
   const {id, generation, parent} = call('rooms').owned.find(m => m.title === title);
   const ref = {memory:id,generation};
-  assert.equal(parent,'studio');
+  assert.equal(parent,STUDIO_FILES);
   assert.equal(mcp([['files',ref]])[0].error,'denied');
   if (restored) {
     const {files} = call('files',ref);
@@ -956,7 +946,7 @@ async function collaboration(page, restored) {
     assert.equal(call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain.table.rows[0].title,'Elena Example');
     await page.locator('.file-tree').getByRole('button',{name:'Welcome.md',exact:true}).click();
     await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
-    assert.equal(call('workspace',{room:'studio'}).chat.filter(m=>m.text.includes('Research plan')).length,1);
+    assert.equal(call('workspace',{room:STUDIO}).chat.filter(m=>m.text.includes('Research plan')).length,1);
     console.log('Recovered standalone files, typed record and Guide turn');
     return;
   }
@@ -1077,11 +1067,11 @@ async function collaboration(page, restored) {
   assert.equal(call('files',{...ref,path:person}).document.incoming[0].field,'Client');
   assert.equal(mcp([['files',{...ref,path:person}]])[0].error,'denied');
   console.log('Managed CRM record, saved customer table, linked matter and MCP evidence passed');
-  const attach = mode => call('link-memory',{command:uuid(),memory:id,destination:'studio',
-      mode,basis:call('rooms').version});
+  const attach = mode => call('link-memory',{command:uuid(),memory:id,destination:STUDIO,
+      mode});
   assert.ok(attach('attach').receipt);
-  const path = call('rooms').directory.find(r=>r.id==='studio').memories.find(m=>m.id===id);
-  const via = {room:'studio', memory:id, generation:path.generation};
+  const path = call('rooms').directory.find(r=>r.id===STUDIO).memories.find(m=>m.id===id);
+  const via = {room:STUDIO, memory:id, generation:path.generation};
   assert.equal(call('save-file',{...first,...via,command:uuid()}).error,'denied');
   await link(title+' · Research studio').click();
   await ready('Notes.md');
@@ -1126,13 +1116,13 @@ async function collaboration(page, restored) {
   await studioPane.getByRole('button',{name:'Room settings',exact:true}).click();
   await inspect.click();
   await page.locator('.room-source pre').filter({hasText:'room/commit'}).waitFor();
-  const source = call('source',{room:'studio'});
+  const source = call('source',{room:STUDIO});
   assert.ok(source.files.includes('user.clj'));
-  assert.equal(call("files",{room:"studio",memory:"studio",generation:2,revision:source.revision,path:"user.clj"}).document.text,call("source",{room:"studio",path:"user.clj",revision:source.revision}).text);
+  assert.equal(call("files",{room:STUDIO,memory:STUDIO_FILES,generation:GENERATION,revision:source.revision,path:"user.clj"}).document.text,call("source",{room:STUDIO,path:"user.clj",revision:source.revision}).text);
   await page.locator('.room-advanced > summary').click();
   await page.getByText(/Installed template ·/).click();
   await click('user.clj');
-  await page.locator('.room-source pre').filter({hasText:call('source',{room:'studio',path:'user.clj',revision:source.revision}).text.slice(0,20)}).waitFor();
+  await page.locator('.room-source pre').filter({hasText:call('source',{room:STUDIO,path:'user.clj',revision:source.revision}).text.slice(0,20)}).waitFor();
   await page.getByText('Guide checklist',{exact:true}).first().click();
   await page.getByLabel('Required checklist keys').first().fill('contact summary');
   page.once('dialog', dialog=>dialog.accept());
@@ -1140,7 +1130,7 @@ async function collaboration(page, restored) {
   await page.getByText('Try @guide check contact summary',{exact:true}).first().waitFor();
   await click('Pause Guide');
   await ready('Enable Guide');
-  assert.equal(call('post',{room:'studio',command:uuid(),text:'@guide help'}).error,'paused');
+  assert.equal(call('post',{room:STUDIO,command:uuid(),text:'@guide help'}).error,'paused');
   await click('Enable Guide');
   await ready('Pause Guide');
   await click('Back to conversation');
@@ -1175,7 +1165,7 @@ async function collaboration(page, restored) {
   await threadPane.getByLabel('Team message').fill('Implicit thread reply');
   await threadPane.getByRole('button',{name:'Post message'}).click();
   await threadPane.getByText('Implicit thread reply',{exact:true}).waitFor();
-  const messages = call('workspace',{room:'studio'}).chat;
+  const messages = call('workspace',{room:STUDIO}).chat;
   assert.equal(messages.find(m=>m.text==='Implicit thread reply').reply, messages.find(m=>m.text===rootText).id);
   await click('Open room');
   await click('Join columns');
@@ -1187,11 +1177,11 @@ async function sharedMemory(page, restored) {
   const click = name => page.getByRole('button', {name,exact:true}).first().click();
   const [before] = mcp([['rooms',{}]],true);
   if (!restored) {
-    await page.getByText('+ Add team',{exact:true}).click();
+    await page.getByText('+ Add room',{exact:true}).click();
     assert.equal(await page.getByLabel('Parent room').inputValue(),'');
     await click('Add child under Team room');
-    await page.getByLabel('Parent room').locator('option[value=team]:checked').waitFor({state:'attached'});
-    assert.equal(await page.getByLabel('Parent room').inputValue(),'team');
+    await page.getByLabel('Parent room').locator('option[value="'+TEAM+'"]:checked').waitFor({state:'attached'});
+    assert.equal(await page.getByLabel('Parent room').inputValue(),TEAM);
     await page.getByLabel('Room name').fill('Case review');
     await click('Create room');
   }
@@ -1199,13 +1189,12 @@ async function sharedMemory(page, restored) {
   const [roster] = mcp([['rooms',{}]],true);
   const room = roster.directory.find(r => r.title === 'Case review').id;
   const child = roster.directory.find(r=>r.id===room);
-  assert.equal(child.parent,'team');
+  assert.equal(child.parent,TEAM);
   assert.equal(child.memories.find(m=>m['native?']).title,restored?'Case files':'Case review');
-  assert.equal(roster.settings.organization['manage-directory?'],true);
-  const [created,team] = mcp([['workspace',{room}],['workspace',{room:'team'}]],true);
+  assert.equal(roster.settings.organization.people.length,3);
+  const [created,team] = mcp([['workspace',{room}],['workspace',{room:TEAM}]],true);
   for (const desk of [created,team]) {
-    assert.equal(desk.models.funded,0);
-    assert.equal(desk.models.microdollars,0);
+    assert.equal(desk.models.funded,10000000);
     assert.deepEqual(desk.models.routes,['rehearsal']);
   }
   assert.notEqual(child.native,room);
@@ -1220,33 +1209,32 @@ async function sharedMemory(page, restored) {
   const [visible, forbidden] = mcp([['rooms',{}],['workspace',{room}]]);
   assert.equal(visible.settings.system,undefined);
   assert.equal(visible.settings.organization,undefined);
-  assert.equal(visible.settings.memberships,undefined);
-  const teamView=visible.directory.find(r=>r.id==='team');
+  assert.deepEqual(visible.settings.people.map(p=>p.name),['Admin','Robin Vale','Team colleague']);
+  assert.ok(!JSON.stringify(visible.settings).includes('@example.invalid'));
+  const teamView=visible.directory.find(r=>r.id===TEAM);
   assert.equal(teamView['manage-room?'],false);
-  assert.equal(teamView['manage-links?'],false);
   assert.equal(teamView.memories[0]['rename?'],false);
   assert.equal(visible.directory.find(r=>r['personal?'])['manage-room?'],true);
-  assert.deepEqual(visible.rooms,['team',visible.directory.find(r=>r['personal?']).id]);
+  assert.deepEqual(new Set(visible.rooms),new Set([TEAM,visible.directory.find(r=>r['personal?']).id]));
   assert.equal(forbidden.error,'denied');
   if (restored) {
     assert.equal(child.memories.length,2);
-    const shared = roster.directory.find(r=>r.id==='studio').memories.find(m=>m.id===child.native);
+    const shared = roster.directory.find(r=>r.id===STUDIO).memories.find(m=>m.id===child.native);
     assert.equal(shared['read-only?'],true);
-    const [document] = mcp([['document',{room:'studio',memory:shared.id,generation:shared.generation}]],true);
+    const [document] = mcp([['document',{room:STUDIO,memory:shared.id,generation:shared.generation}]],true);
     assert.match(document.page,/working notes/);
     await link('Team room · Case review').click();
     await page.getByText('Working notes are read only in this room').waitFor();
     return;
   }
-  const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',parent:'team',basis:before.version}],
-                               ['receipt',{command:room,room:'studio'}]],true);
+  const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',parent:TEAM}],
+                               ['receipt',{command:room}]],true);
   assert.equal(again.receipt.command,room);
   assert.equal(receipt.recorded,true);
-  assert.equal(again.receipt.native,child.native);
-  assert.equal(again.receipt.starter.commit,created.source.commit);
+  assert.equal(again.receipt.id,room);
   const [wrong, missing, own] = mcp([
-    ['create-room',{command:room,title:'Case review',parent:'studio',basis:before.version}],
-    ['create-room',{command:require('node:crypto').randomUUID(),title:'Orphan',parent:'missing',basis:roster.version}],
+    ['create-room',{command:room,title:'Case review',parent:STUDIO}],
+    ['create-room',{command:require('node:crypto').randomUUID(),title:'Orphan',parent:require('node:crypto').randomUUID()}],
     ['document',{room,memory:child.native,generation:child.memories[0].generation}]],true);
   assert.equal(wrong.error,'conflict');
   assert.equal(missing.error,'denied');
@@ -1261,7 +1249,6 @@ async function sharedMemory(page, restored) {
   await settings.getByText('Personal settings').waitFor();
   assert.equal(await settings.locator('.settings-rename,.access-list').count(),0);
   assert.equal(await settings.getByText('Template for new rooms').count(),0);
-  assert.equal(child['manage-links?'],true);
   assert.equal(child['manage-room?'],true);
   await settings.getByLabel('Appearance').selectOption('dark');
   await page.locator('html[data-theme="dark"]').waitFor();
@@ -1311,15 +1298,16 @@ async function sharedMemory(page, restored) {
   await page.getByText('Working notes are read only in this room').waitFor();
   assert.equal(await page.getByLabel('Working notes revision').count(),0);
   const [current] = mcp([['rooms',{}]],true);
-  const path = current.directory.find(r=>r.id===room).memories.find(m=>m.id==='team');
-  const args = {room,memory:'team',generation:path.generation};
+  const path = current.directory.find(r=>r.id===room).memories.find(m=>m.id===TEAM_FILES);
+  const args = {room,memory:TEAM_FILES,generation:path.generation};
   const [read] = mcp([['document',args]],true);
   assert.equal(read.page,'Confirm the callback time before assessment.');
   assert.equal(mcp([['document',args]])[0].error,'denied');
   await click('Pin Team room · Case review');
   await click('Memory settings');
   await settings.getByText('Read only through Case review.').waitFor();
-  assert.equal(await settings.locator('.settings-rename').count(),0);
+  // Its owner may rename it from anywhere it is attached.
+  assert.equal(await settings.locator('.settings-rename').count(),1);
   await link('Case review').click();
   await click('Room settings');
   page.once('dialog',d=>d.accept());
@@ -1347,7 +1335,7 @@ async function sharedMemory(page, restored) {
   await click('Join columns');
   const [latest] = mcp([['rooms',{}]],true);
   const [attached] = mcp([['link-memory',{command:require('node:crypto').randomUUID(),
-    destination:'studio',memory:child.native,mode:'attach',basis:latest.version}]],true);
+    destination:STUDIO,memory:child.native,mode:'attach'}]],true);
   assert.equal(attached.receipt.memory,child.native);
   console.log('Private creation, MCP replay, explicit sharing, grant changes and three columns passed');
 }
@@ -1365,7 +1353,7 @@ async function checkAssignmentPanel(page) {
 }
 
 async function studioRun(page, restored) {
-  const room = 'studio';
+  const room = STUDIO;
   const call = (name,args) => mcp([[name,{room,...args}]],true)[0];
   if (!restored) {
     const view = call('workspace',{});
@@ -1396,9 +1384,9 @@ async function studioRun(page, restored) {
     const detached = view.chat.find(x=>x.text.startsWith('simmis:memory/')).text.trim();
     assert.equal(call('ask-model',{agent,route:'rehearsal',text:'Check',citation:detached,
       command:require('node:crypto').randomUUID()}).error,'denied');
-    const {generation}=mcp([['rooms',{}]],true)[0].directory.find(r=>r.id==='studio').memories.find(m=>m.id==='studio');
-    const {head}=call('files',{memory:'studio',generation});
-    const citation='simmis:memory/studio/'+generation+'/'+head+'/Experiments%2FCalculation.md';
+    const {generation}=mcp([['rooms',{}]],true)[0].directory.find(r=>r.id===STUDIO).memories.find(m=>m.id===STUDIO_FILES);
+    const {head}=call('files',{memory:STUDIO_FILES,generation});
+    const citation='simmis:memory/'+STUDIO_FILES+'/'+generation+'/'+head+'/Experiments%2FCalculation.md';
     await page.getByRole('button',{name:'Room context',exact:true}).click();
     // Explicit pinned reads remain available to programmatic callers.
     const request=call('ask-model',{agent,route:'rehearsal',citation,
@@ -1443,7 +1431,7 @@ async function studioRun(page, restored) {
   assert.equal(receipt.context['prompt-id'],receipt.harness['prompt-id']);
   assert.equal(receipt['published?'],true);
   await page.locator('a.nav-item').filter({hasText:'Timelines'}).click();
-  await page.getByLabel('History room').selectOption('studio');
+  await page.getByLabel('History room').selectOption(STUDIO);
   const history = page.locator('.activity-view');
   await page.getByLabel('Timeline source').selectOption('timeline');
   const overview=history.locator('.memory-timeline');
@@ -1460,7 +1448,7 @@ async function studioRun(page, restored) {
   assert.ok(await history.locator('code[title="'+receipt.run+'"]').count());
   await history.getByRole('button',{name:'Graph'}).click();
   await history.locator('.ancestry-dot.main').waitFor();
-  const head=call('file-history',{memory:'studio',generation:mcp([['rooms',{}]],true)[0].directory.find(r=>r.id==='studio').memories.find(m=>m.id==='studio').generation});
+  const head=call('file-history',{memory:STUDIO_FILES,generation:mcp([['rooms',{}]],true)[0].directory.find(r=>r.id===STUDIO).memories.find(m=>m.id===STUDIO_FILES).generation});
   assert.equal(await history.locator('.ancestry-row').first().getAttribute('data-revision'),head.revision);
   await history.locator('a[href*="revision"]').first().click();
   await page.getByText('Historical revision',{exact:true}).first().waitFor();
@@ -1550,7 +1538,7 @@ async function assistants(page, restored) {
   if (!restored) {
     const command = () => require('node:crypto').randomUUID();
     const change = {agent:theirs.agents.find(a=>a.handle==='@var').id,basis:theirs['agent-version'],policy:'manual'};
-    const [denied,changed] = mcp([['set-agent',{...change,room:'team',command:command()}],
+    const [denied,changed] = mcp([['set-agent',{...change,room:TEAM,command:command()}],
                                  ['set-agent',{...change,room:peer.id,command:command()}]]);
     assert.equal(denied.error,'denied');
     assert.ok(changed.receipt);
@@ -1558,6 +1546,54 @@ async function assistants(page, restored) {
   assert.equal(workspace(peer,false).agents.find(a=>a.handle==='@var').policy,'manual');
   assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').policy,'contextual');
   console.log('Per-user assistants, mention completion and selective local reply passed');
+}
+
+// An admin adds someone, who chooses a password through the link they were sent.
+async function invitation(page, context, button) {
+  await page.getByLabel("Person's name").fill('Robin Vale');
+  await page.getByLabel("Person's email").fill('robin@example.invalid');
+  await button('Create account').click();
+  const link = await page.getByLabel('Invitation link',{exact:true}).inputValue();
+  assert.ok(link.startsWith(origin+'/#join='));
+  // Only the admin's screen ever held it.
+  assert.ok(!await page.evaluate(token => JSON.stringify([{...sessionStorage},{...localStorage}]).includes(token), link.split('=')[1]));
+  await button('Done').click();
+  await page.getByLabel('Invitation link',{exact:true}).waitFor({state:'detached'});
+  const other = await (await context.browser().newContext()).newPage();
+  const password = require('node:crypto').randomBytes(12).toString('hex');
+  try {
+    await other.goto(link);
+    assert.equal(new URL(other.url()).hash,'');
+    await other.locator('#login-password').fill(password);
+    await other.getByRole('button',{name:'Join',exact:true}).click();
+    await other.getByRole('link',{name:'My assistants',exact:true}).waitFor();
+    assert.equal(await other.getByRole('link',{name:'Team room',exact:true}).count(),0);
+    // A changed password replaces the first one.
+    await other.getByRole('button',{name:'Settings',exact:true}).click();
+    const next = password + 'x';
+    await other.getByLabel('Current password').fill('not this one');
+    await other.getByLabel('New password').fill(next);
+    await other.getByRole('button',{name:'Change password'}).click();
+    await other.getByText('The current password is not right.').waitFor();
+    await other.getByLabel('Current password').fill(password);
+    await other.getByLabel('New password').fill(next);
+    await other.getByRole('button',{name:'Change password'}).click();
+    await other.getByText(/Password changed/).waitFor();
+    await other.getByRole('button',{name:'Sign out'}).click();
+    await other.locator('#login-email').fill('robin@example.invalid');
+    await other.locator('#login-password').fill(next);
+    await other.locator('#login-password').press('Enter');
+    await other.getByRole('link',{name:'My assistants',exact:true}).waitFor();
+    await other.getByRole('button',{name:'Sign out'}).click();
+    await other.locator('#login-email').waitFor();
+    await other.goto('about:blank');
+    await other.goto(link);
+    await other.locator('#login-password').fill('another password');
+    await other.getByRole('button',{name:'Join',exact:true}).click();
+    await other.getByText(/already used or has expired/).waitFor();
+  } finally { await other.context().close(); }
+  await page.locator('.settings-row').filter({hasText:'robin@example.invalid'}).waitFor();
+  console.log('Invitation, own password, password change and single use passed');
 }
 
 async function team(context, page, button, restored) {
@@ -1617,7 +1653,7 @@ async function team(context, page, button, restored) {
   } else {
     await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
   }
-  const [studio] = mcp([['workspace',{room:'studio'}]],true);
+  const [studio] = mcp([['workspace',{room:STUDIO}]],true);
   assert.equal(studio.chat.length,restored ? 7 : 1);
   if (restored) {
     const [,citation,question,answer,reply] = studio.chat;
@@ -1630,35 +1666,36 @@ async function team(context, page, button, restored) {
     assert.equal(answer.author,'Guide · local');
   }
   assert.equal(studio.chat[0].text,privateNote);
-  const [roster, refused, teamView] = mcp([['rooms',{}],['workspace',{room:'studio'}],['workspace',{}]]);
-  assert.deepEqual(roster.rooms,['team',roster.directory.find(r=>r['personal?']).id]);
+  const [roster, refused, teamView] = mcp([['rooms',{}],['workspace',{room:STUDIO}],['workspace',{room:TEAM}]]);
+  assert.deepEqual(new Set(roster.rooms),new Set([TEAM,roster.directory.find(r=>r['personal?']).id]));
   assert.equal(refused.error,'denied');
   assert.ok(!JSON.stringify(teamView).includes(privateNote));
   console.log('Private studio, independent drafts and scoped MCP access passed');
   await nav(page, 'Team room');
   if (!restored) {
-    const colleague = fs.readFileSync(home + '/simmis/team-desktop/colleague.edn', 'utf8');
     const peer = await context.newPage();
-    await peer.goto(origin + '/?workspace=room');
-    await peer.locator('#login-email').fill('colleague@example.invalid');
-    await peer.locator('#login-password').fill(colleague.match(/:password "([^"]+)"/)[1]);
-    await peer.getByText('Sign in', {exact:true}).click();
+    await peer.goto(origin + '/?workspace=room.' + TEAM);
+    await signIn(peer, 'colleague.edn');
     await peer.getByLabel('Team message').waitFor();
     assert.equal(await peer.getByRole('link',{name:'Research studio'}).count(), 0);
     await peer.getByRole('button',{name:'Settings',exact:true}).click();
     await peer.getByLabel('Appearance').waitFor();
     assert.equal(await peer.locator('.settings-rename').count(),0);
     assert.equal(await peer.getByText('Template for new rooms').count(),0);
-    assert.equal(await peer.getByRole('button',{name:/^(Organization|System) settings$/}).count(),0);
+    assert.equal(await peer.getByRole('button',{name:/^(People|System settings)$/}).count(),0);
     await nav(peer,'Team room');
     await peer.getByLabel('Team message').waitFor();
-    assert.equal(await peer.getByRole('button',{name:'Room settings',exact:true}).count(),0);
+    // A member sees who is here, but manages nothing.
+    await peer.getByRole('button',{name:'Room settings',exact:true}).click();
+    await peer.getByRole('button',{name:'Leave · Team room',exact:true}).waitFor();
+    assert.equal(await peer.locator('.room-settings').getByText(/^(Make owner|Remove|Add to room|Add an agent)$/).count(),0);
+    await peer.getByRole('button',{name:'Back to conversation',exact:true}).click();
     await peer.getByRole('button',{name:'Close Settings',exact:true}).click();
     await peer.getByRole("button",{name:"Close Inbox",exact:true}).click();
     await peer.getByRole("button",{name:"Close Inbox",exact:true}).waitFor({state:"detached"});
     // Restore an unauthorized deep link over a saved team tab. Reconciliation
     // must retire the old subscription and resume the surviving room.
-    await peer.goto(origin + '/?workspace=room.studio');
+    await peer.goto(origin + '/?workspace=room.'+STUDIO);
     await peer.reload();
     await peer.getByLabel('Team message').waitFor();
     assert.equal(await peer.getByText(privateNote,{exact:true}).count(), 0);
@@ -1672,9 +1709,7 @@ async function team(context, page, button, restored) {
     await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
     await peer.getByText('Retry post', {exact:true}).waitFor();
     await peer.getByRole('button', {name:'Sign out',exact:true}).click();
-    await peer.locator('#login-email').fill('colleague@example.invalid');
-    await peer.locator('#login-password').fill(colleague.match(/:password "([^"]+)"/)[1]);
-    await peer.getByText('Sign in', {exact:true}).click();
+    await signIn(peer, 'colleague.edn');
     await peer.getByText('Check interrupted command', {exact:true}).click();
     await peer.getByText('The interrupted command was recorded.').waitFor();
     await nav(peer, 'Team room · Memory');
@@ -1690,16 +1725,16 @@ async function team(context, page, button, restored) {
     }, {times:1});
     await button('Approve proposal').click();
     await peer.locator('.team-note').filter({hasText:checklist}).first().waitFor();
-    const beforeRetry = mcp([['workspace', {}]])[0];
+    const beforeRetry = mcp([['workspace',{room:TEAM}]])[0];
     assert.equal(beforeRetry.page, checklist);
     const retryApproval = button('Retry resolve');
     await retryApproval.click();
     await retryApproval.waitFor({state:'detached'});
-    assert.equal(mcp([['workspace', {}]])[0].basis, beforeRetry.basis);
+    assert.equal(mcp([['workspace',{room:TEAM}]])[0].basis, beforeRetry.basis);
     assert.equal(await peer.getByText('Approve proposal', {exact:true}).count(), 0);
     await peer.getByRole('button',{name:'Pin Team room · Memory',exact:true}).click();
     await nav(page, 'Team room');
-    assert.equal(await button('Withdraw colleague access').count(),0);
+    assert.equal(await button('Remove · Team colleague').count(),0);
     await button('Room settings').click();
     assert.equal(await page.locator('.room-settings .btn-primary').count(),0);
     await page.getByText('Attach Memory',{exact:true}).click();
@@ -1712,8 +1747,8 @@ async function team(context, page, button, restored) {
     const access=page.getByLabel('Access to Research studio',{exact:true});
     assert.equal(await access.inputValue(),'read');
     const [grant]=mcp([['rooms',{}]]);
-    assert.ok(!grant.rooms.includes('studio'));
-    const old=grant.directory.find(r=>r.id==='team').memories.find(m=>m.id==='studio');
+    assert.ok(!grant.rooms.includes(STUDIO));
+    const old=grant.directory.find(r=>r.id===TEAM).memories.find(m=>m.id===STUDIO_FILES);
     page.once('dialog',dialog=>dialog.accept());
     await access.selectOption('propose');
     await peer.getByRole('button',{name:'Close Research studio · Team room',exact:true}).waitFor({state:'detached'});
@@ -1763,7 +1798,7 @@ async function team(context, page, button, restored) {
     await peer.getByRole('button',{name:'Close Research studio · Team room',exact:true}).waitFor({state:'detached'});
     await sharedLink.click();
     await peer.getByRole('button',{name:'New file',exact:true}).waitFor();
-    assert.equal(mcp([['files',{room:'team',memory:'studio',generation:old.generation}]])[0].error,'stale');
+    assert.equal(mcp([['files',{room:TEAM,memory:STUDIO_FILES,generation:old.generation}]])[0].error,'stale');
     page.once('dialog',dialog=>dialog.accept());
     await button('Detach Research studio').click();
     await sharedLink.waitFor({state:'detached'});
@@ -1772,6 +1807,11 @@ async function team(context, page, button, restored) {
     const change = async label => {
       page.once('dialog', dialog=>dialog.accept());
       await button(label+' · Team colleague').click();
+    };
+    const add = async () => {
+      page.once('dialog', dialog=>dialog.accept());
+      await page.getByLabel('Person to add').selectOption(colleague);
+      await button('Add to room').click();
     };
     // Hold an already decoded response. Switching subscriptions aborts the
     // network request, but a late completion must also be ignored after regrant.
@@ -1792,13 +1832,13 @@ async function team(context, page, button, restored) {
     await peer.waitForFunction(() => typeof window.releaseOldListing === 'function');
     await nav(peer, 'My assistants');
     await peer.getByLabel('Team message').waitFor();
-    await change('Remove direct access');
+    await change('Remove');
     await peer.getByRole('link',{name:'Team room',exact:true}).waitFor({state:'detached'});
     await nav(peer,'My assistants');
     await peer.getByLabel('Team message').waitFor();
     assert.equal(await peer.getByRole('button',{name:'Unpin Team room · Memory'}).count(),0);
     await peer.getByLabel('Team message').fill('Private draft retained');
-    await change('Grant direct access');
+    await add();
     await peer.getByRole('link',{name:'Team room',exact:true}).waitFor();
     await peer.evaluate(async () => {
       window.releaseOldListing();
@@ -1810,22 +1850,18 @@ async function team(context, page, button, restored) {
     assert.equal(await peer.getByLabel('Team message').inputValue(),'Private draft retained');
     await button('System settings').click();
     await page.getByText('Template for new rooms').waitFor();
-    page.once('dialog', dialog=>dialog.accept());
-    await button('Pause grants').click();
-    await button('Resume grants').waitFor();
-    await button('Organization settings').click();
-    assert.ok(await button('Add to Shared team · Team colleague').isDisabled());
-    await button('System settings').click();
-    page.once('dialog', dialog=>dialog.accept());
-    await button('Resume grants').click();
-    await button('Pause grants').waitFor();
-    await button('Organization settings').click();
-    await change('Suspend account');
-    await peer.locator('#login-email').waitFor();
-    await change('Restore account');
-    await button('Suspend account · Team colleague').waitFor();
-    await button('Close Organization').click();
     await button('Close System').click();
+    await button('People').click();
+    await change('Suspend');
+    await peer.locator('#login-email').waitFor();
+    await signIn(peer, 'colleague.edn');
+    await peer.getByText('Check your email and password.').waitFor();
+    await button('Restore · Team colleague').click();
+    await button('Suspend · Team colleague').waitFor();
+    await signIn(peer, 'colleague.edn');
+    await peer.getByRole('link',{name:'Team room',exact:true}).waitFor();
+    await invitation(page, context, button);
+    await button('Close People').click();
     await peer.close();
     console.log('Colleague chat, Memory proposal, approval and pinned withdrawal passed');
   } else {
@@ -1833,7 +1869,7 @@ async function team(context, page, button, restored) {
     await nav(page, 'Team room · Memory');
     await page.getByText(checklist, {exact:true}).first().waitFor();
   }
-  const [snapshot] = mcp([['workspace', {}]]);
+  const [snapshot] = mcp([['workspace',{room:TEAM}]]);
   assert.equal(snapshot.page, checklist);
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.evaluate(() => ['IBM Plex Sans', 'Space Grotesk'].every(name =>
@@ -1847,6 +1883,7 @@ async function team(context, page, button, restored) {
 }
 
 (async () => {
+  ({TEAM, STUDIO, TEAM_FILES, STUDIO_FILES, GENERATION, colleague} = await company());
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
   const context = await browser.newContext({viewport: {width: 1420, height: 980}});
   const errors = [];
@@ -1854,9 +1891,9 @@ async function team(context, page, button, restored) {
     p.on('pageerror', e => errors.push(e.message));
     // Spindel catches rendering errors before they can reach pageerror.
     p.on('console', m => {
-      if (m.text().includes(':render/error')) {
+      if (/:render\/error|::addr-collision/.test(m.text())) {
         errors.push('Spindel render error');
-        console.error(m.text().slice(0, 240));
+        console.error(m.text().replace(/^.*discharge /,'').replaceAll('\n',' ').slice(0, 260));
       }
     });
   });
@@ -1867,16 +1904,12 @@ async function team(context, page, button, restored) {
   let disconnected = true;
   async function open(p) {
     await p.goto(origin + '/?workspace=inbox');
-    assert.equal(await p.locator('meta[name=dev-reviewer]').count(),0);
-    const actor = config.match(/:actor "([^"]+)"/)[1];
-    const status = await p.evaluate(async id => (await fetch('/login', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({'dev-reviewer':id})
-    })).status,actor);
+    assert.equal(await p.locator('meta[name=dev-login]').count(),0);
+    const status = await p.evaluate(async () => (await fetch('/login', {
+      method:'POST', headers:{'Content-Type':'application/edn'}, body:'{:dev-login nil}'
+    })).status);
     assert.equal(status,401);
-    await p.locator('#login-email').fill('intake@example.invalid');
-    await p.locator('#login-password').fill(config.match(/:password "([^"]+)"/)[1]);
-    await p.locator('#login-password').press('Enter');
+    await signIn(p, 'account.edn');
     if (disconnected) {
       await p.getByText('Offline', {exact: true}).waitFor();
       disconnected = false;
@@ -1930,7 +1963,7 @@ async function team(context, page, button, restored) {
     await notebook(page, process.argv.includes('--restore'), open);
     if (process.argv.includes('--restore')) await transcript(page);
     else {
-      const studio={room:'studio',memory:'studio',generation:2};
+      const studio={room:STUDIO,memory:STUDIO_FILES,generation:GENERATION};
       await blocks(page,studio);
       await backToNote(page,studio);
     }

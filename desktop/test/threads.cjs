@@ -1,8 +1,10 @@
 // Read-only navigation in a populated studio. No messages or model calls.
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
+const {company} = require('./company.cjs');
 const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295');
 (async () => {
+  const {STUDIO} = await company();
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     const page = await browser.newPage({viewport:{width:1440, height:760}});
@@ -10,7 +12,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', r => { if (r.url().endsWith('/command')) errors.push('Unexpected command'); });
     page.setDefaultTimeout(12000);
-    await page.goto(origin + '/?workspace=room.studio');
+    await page.goto(origin + '/?workspace=room.'+STUDIO);
     const room = page.locator('section.column').first();
     const log = room.locator('.conversation-scroll');
     const input = room.getByLabel('Team message');

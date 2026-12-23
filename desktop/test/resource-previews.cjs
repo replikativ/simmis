@@ -1,8 +1,10 @@
 // Read-only rehearsal against the fictional Research studio and CRM fixture.
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
+const {company} = require('./company.cjs');
 const url = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295') + '/?workspace=';
 (async () => {
+  const {STUDIO} = await company();
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     const p = await browser.newPage({viewport:{width:1180,height:780}});
@@ -31,16 +33,16 @@ const url = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295') +
       }
       await hide();
     };
-    await p.goto(url+'room.studio');
+    await p.goto(url+'room.'+STUDIO);
     await p.locator('.message-avatar').first().waitFor();
     await peek(p.locator('.nav-status'),/127\.0\.0\.1.*Last sync/s);
-    await peek(p.locator('.nav-item[href="?workspace=room.studio"]'),/Default/);
-    await peek(p.locator('.nav-item[href="?workspace=memory.studio"]'),/Memory in/);
+    await peek(p.locator('.nav-item[href="?workspace=room.'+STUDIO+'"]'),/Default/);
+    await peek(p.locator('.nav-item[href="?workspace=memory.'+STUDIO+'"]'),/Memory in/);
     await peek(p.locator('.message-avatar[data-peek*="@mira"]').last(),/researcher/);
     assert.equal(reads.length,0);
     await peek(p.locator('.thread-summary').last(),/weather/i);
     assert.equal(reads.length,1);
-    await p.goto(url+'memory.studio');
+    await p.goto(url+'memory.'+STUDIO);
     await peek(p.locator('.file-browser [data-file^="Entities/"]').first(),/Elena Example.*Status/s);
     await peek(p.locator('.file-browser [data-file="Research/Next-test.md"]'),/Outreach pilot/);
     // Moving within a wide file row should not trigger a read. Once the
@@ -63,7 +65,7 @@ const url = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295') +
     assert.ok(await tip.isHidden());
     await next.click();
     await p.locator('.document-title').filter({hasText:'Outreach pilot'}).waitFor();
-    await p.goto(url+'memory.studio!!Research%2FNext-test.md');
+    await p.goto(url+'memory.'+STUDIO+'!!Research%2FNext-test.md');
     const link = p.locator('.wiki-link').first();
     await link.waitFor();
     const before = reads.length;

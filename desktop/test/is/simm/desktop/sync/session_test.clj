@@ -372,4 +372,5 @@
     (is (= #{"simmis_post" "simmis_save-file" "simmis_set-agent"} (offered (layout/pane :room "mine"))))
     (is (= #{"simmis_post"} (offered (layout/pane :room "theirs"))))
     (is (= #{"simmis_post"} (offered [:memory "theirs" 0 "read" 1])))
+    (is (= #{"simmis_post"} (offered :inbox)))
     (is (= #{"simmis_post" "simmis_save-file"} (offered [:memory "theirs" 0 "shared" 1])))))
