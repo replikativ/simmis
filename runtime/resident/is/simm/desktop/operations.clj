@@ -1,7 +1,8 @@
 (ns is.simm.desktop.operations
   "One local workspace. The supervisor binds subjects and the intake owner.
    Clients cannot select a tenant, wallet, interpreter, source or writer."
-  (:require [is.simm.desktop.campaign :as campaign]
+  (:require [is.simm.desktop.office :as office]
+            [is.simm.desktop.campaign :as campaign]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
@@ -931,7 +932,7 @@
               (require! (= :approved parent-state) :stale))
             (journal/acknowledge-duplicate! desk)
             (case decision
-              :approved (draft/publish-workspace! conn actor workspace-proposal onto)
+              :approved (draft/publish-workspace! conn actor (assoc workspace-proposal :lookup (:file-conn host)) onto)
               :rejected (files/reject-adoption! conn actor id cut))))
         ((:notify! desk))
         {:receipt {:command id :run run :decision decision}})
@@ -968,7 +969,11 @@
                        (mapv #(select-keys % [:id :author :text :time])
                              (:chat (conversation/window desk {:thread thread :actor actor :limit 6}))))
                      :wiki-impact (:wiki-impact workspace-proposal)
-                     :comparisons (mapv (partial comparison/review-file source (assoc main :basis (:basis cut))) notes)
+                     :comparisons (mapv (fn [note]
+                                          (if (office/office? (:path note))
+                                            (office/review (files/archive-store (:file-conn host)) note)
+                                            (comparison/review-file source (assoc main :basis (:basis cut)) note)))
+                                        notes)
                      :main main
                      :live (cond busy? {:status :busy}
                                  live (assoc (draft/comparison live notes) :status :open)

@@ -11,6 +11,58 @@ Ordinary Markdown and wiki links are portable. Obsidian won't enforce
 the Simmis schema or perform a Simmis move. There is no automatic GitHub
 vault sync. See [link queries and revisions](linking.md).
 
+## Review an Excel or Word change
+
+Open **All files → Import Office file** in a writable Memory. Choose an
+`.xlsx` or `.docx` up to 1 MiB. Import saves a revision under the original
+filename. The preview shows up to 100 entries, with long text shortened.
+Choose **Prepare download → Save original** for the exact file at that revision.
+Through MCP use `simmis_save-file` with `base64` instead of `text`, and
+`simmis_files` with `download: true` for the bytes.
+
+For example, import `Budget.xlsx` into a room's project Memory. Ask an
+agent to change the numeric value in `Budget!B1` from 0.19 to 0.21. The
+agent works in its fork. **Proposals** shows the old and new values and
+which indexed formulas refer to changed cells. Check the changed package
+parts too. Approval adopts the entire binary, including content outside
+the semantic comparison. Review files from trusted sources only.
+
+In the agent REPL, query the published snapshot and write to the mounted
+file in the Run. Replace the example Memory ID with the attached ID.
+
+```clojure
+(require '[simmis.memory :as mem] '[datahike.api :as d]
+         '[babashka.fs :as fs] '[simmis.office :as office])
+
+(let [db (:db (mem/open "team"))]
+  (d/q '[:find ?name ?value ?dependent
+         :where [?file :code.file/path "Budget.xlsx"]
+                [?file :code.file/forms ?cell]
+                [?cell :code.form/name ?name]
+                [?cell :code.form/text ?value]
+                [?cell :code.form/defines ?key]
+                [?file :code.file/forms ?other]
+                [?other :code.form/uses ?key]
+                [?other :code.form/name ?dependent]] db))
+
+(let [path "/memories/team/Budget.xlsx"]
+  (fs/write-bytes path (office/set-number (fs/read-all-bytes path)
+                                         "Budget" "B1" 0.21))
+  :ready-for-review)
+```
+
+For Word, `(office/replace-text bytes old new)` replaces one unique,
+exact text run in a body paragraph. A sentence split across styles may
+span several runs. Excel edits require an existing numeric cell. Simmis
+does not evaluate formulas or render Office layouts. Open the downloaded
+workbook in a spreadsheet application to recalculate it.
+
+The index and file revision publish together. Unadopted changes never
+appear in this query. The reader rejects incomplete indexes, more than
+5,000 entries or over 1,048,576 characters of indexed names and text.
+The preview and review describe indexed content. They do not assess
+embedded objects or external connections.
+
 ## Edit and run a notebook
 
 Open a Markdown file in a room's own Memory as the reviewer. Click directly

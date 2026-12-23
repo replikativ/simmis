@@ -173,7 +173,7 @@
       (record-request q pane)
       (when-let [request (when-not (panes/memory-settings? pane) (file-request (:directory q) pane))]
         (let [{:keys [entity] :as editor} (editor-for q pane)]
-          (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
+          (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path :download]))
             (:block (panes/resource pane)) (assoc :locate (:block (panes/resource pane)))
             (and (not (:revision editor)) (get-in editor [:block :id])) (assoc :block-id (get-in editor [:block :id]))
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))

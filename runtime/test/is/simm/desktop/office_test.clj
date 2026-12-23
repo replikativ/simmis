@@ -1,0 +1,101 @@
+(ns is.simm.desktop.office-test
+  (:require [clojure.test :refer [deftest is]]
+            [clojure.java.io :as io]
+            [datahike.api :as d]
+            [geschichte.code :as code]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.office :as office])
+  (:import [java.io ByteArrayOutputStream]
+           [org.apache.poi.xssf.usermodel XSSFWorkbook]
+           [org.apache.poi.xwpf.usermodel XWPFDocument]))
+
+(defn workbook []
+  (with-open [book (XSSFWorkbook.)]
+    (let [sheet (.createSheet book "Budget")
+          out (ByteArrayOutputStream.)]
+      (.setCellValue (.createCell (.createRow sheet 0) 1) 0.19)
+      (.setCellFormula (.createCell (.createRow sheet 4) 1) "B1*100")
+      (.write book out)
+      (.toByteArray out))))
+
+(defn document []
+  (with-open [doc (XWPFDocument.)]
+    (let [out (ByteArrayOutputStream.)]
+      (.setText (.createRun (.createParagraph doc)) "Old plan")
+      (.write doc out)
+      (.toByteArray out))))
+
+(defn upload [conn path raw]
+  {:command (str (random-uuid)) :basis (files/head conn) :path path
+   :base64 (.encodeToString (java.util.Base64/getEncoder) raw)})
+
+(defn dependencies [db]
+  (d/q '[:find ?input ?value ?formula
+         :where [?file :code.file/path "Budget.xlsx"]
+                [?file :code.file/forms ?cell]
+                [?cell :code.form/name ?input]
+                [?cell :code.form/text ?value]
+                [?cell :code.form/defines ?key]
+                [?file :code.file/forms ?other]
+                [?other :code.form/uses ?key]
+                [?other :code.form/name ?formula]] db))
+
+(deftest semantic-publication
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "office-test-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try
+      (files/with-store root "team"
+        (fn [conn]
+          (let [file "Plan.docx"
+                original (document)
+                edit (office/replace-text original "Old plan" "New plan")
+                save #(files/save! conn "owner" %)
+                request (upload conn file original)
+                receipt (save request)
+                revision (get-in receipt [:receipt :revision])
+                read-text (fn [r] (get-in (files/browse conn {:path file :revision r})
+                                          [:document :office :rows 0 :text]))]
+            (is (= "Old plan" (read-text revision)))
+            (is (= receipt (save request)))
+            (is (thrown? Exception (save (assoc request :base64 "AAAA"))))
+            (is (thrown? Exception (save (upload conn file (workbook)))))
+            (is (thrown? Exception (save (upload conn file (byte-array (inc office/max-bytes))))))
+            (is (thrown? Exception (save (assoc (dissoc request :base64) :command (str (random-uuid)) :text "invalid"))))
+            (is (= revision (files/head conn)))
+            (is (thrown? Exception (office/set-number (workbook) "Budget" "B5" 1)))
+            (is (thrown? Exception (office/replace-text original "Missing" "Other")))
+            (save (upload conn file edit))
+            (is (= "New plan" (read-text (files/head conn))))
+            (is (= "Old plan" (read-text revision)))
+            (is (nil? (files/source conn file revision)))
+            (is (= (files/head conn)
+                   (str (get-in (d/entity @conn [:code.ref/name "refs/heads/main"])
+                                [:code.ref/commit :geschichte.commit/id])))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest failed-index-never-publishes
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory
+                       "office-fault-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try
+      (files/with-store root "team"
+        (fn [conn]
+          (let [file "Budget.xlsx"
+                cmd (upload conn file (workbook))
+                save #(files/save! conn "owner" cmd)]
+            (with-redefs [code/commit-tx (constantly nil)]
+              (is (thrown? clojure.lang.ExceptionInfo (save))))
+            (is (= "empty" (files/head conn)))
+            (is (empty? (dependencies @conn)))
+            (is (not (files/receipt conn "owner" (:command cmd))))
+            (is (:receipt (save)))
+            (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (dependencies @conn)))
+            (let [snapshot @conn
+                  head (files/head conn)
+                  archive (files/document conn {:path file :download true})]
+              (is (= (:base64 cmd) (:base64 archive)))
+              (is (not (contains? (files/document conn {:path file}) :base64)))
+              (is (thrown? clojure.lang.ExceptionInfo
+                           (files/save! conn "owner" (assoc cmd :command (str (random-uuid))))))
+              (is (= head (files/head conn)))
+              (is (= (d/commit-id snapshot) (d/commit-id @conn)))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

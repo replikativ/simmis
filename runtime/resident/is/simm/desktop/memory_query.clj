@@ -1,7 +1,8 @@
 (ns is.simm.desktop.memory-query
   "Room and published Memory databases as native Datahike query inputs. The interpreter
    retains identifiers only. Resolve the live Run on every source use."
-  (:require [datahike.api :as d]
+  (:require [is.simm.desktop.office :as office]
+            [datahike.api :as d]
             [dvergr.sandbox.ns.datahike :as sdh]
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
@@ -72,6 +73,8 @@
 
 (defn inject! [ctx _]
   (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source}
+                                    'simmis.office {'set-number office/set-number
+                                                    'replace-text office/replace-text}
                                     'is.simm.memory-query {'rules memory-query/rules}
                                     'is.simm.room-query {'rules room-query/rules
                                                          'db room-db}}}))
@@ -87,4 +90,6 @@
          " Join independent snapshots via :in $a $b with [$a ...] and [$b ...]. Use stable IDs or IRIs, never cross-DB entity numbers."
          " For full-text joins (require '[dvergr.search.secondary :as ft]) then pass (ft/search db :finder/fulltext text) to d/q as :in $ [[?e ?score]]. Ranked candidates are limited before joining."
          " (require '[is.simm.memory-query :as wiki]) and use :in $ % with db wiki/rules. Pass :fields as ?fields for (property ?row ?fields :party/name ?name) or (claim-evidence ?claim ?fields ?source ?locator ?revision). Inspect wiki/rules for page, outline and link joins. bound-target matches stored UUID links only."
+         " Office: join [?file :code.file/path ?path] [?file :code.file/forms ?f] [?f :code.form/name ?cell] [?f :code.form/text ?text]. For direct dependencies join [?f :code.form/defines ?id] [?dependent :code.form/uses ?id]."
+         " (require '[simmis.office :as office] '[babashka.fs :as fs]). Use fs/read-all-bytes on the mounted path, then (office/set-number bytes \"Budget\" \"B1\" 0.21) for an existing numeric XLSX cell or (office/replace-text bytes old new) for one exact DOCX text run. Save returned bytes with fs/write-bytes to the same path for review. Never print bytes. Formulas are not evaluated."
          " Unadopted edits are files only.")))

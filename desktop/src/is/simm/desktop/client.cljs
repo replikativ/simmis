@@ -179,7 +179,7 @@
                     cmd (or waiting (cond-> action
                                       (and (not= :import (:op action)) (nil? (:command action))) (assoc :command (str (random-uuid)))))]
                 (when (and (not working?) (if waiting (= action :retry) (map? action)))
-                  (if-not (save! js/sessionStorage k cmd)
+                  (if-not (save! js/sessionStorage k (if (:base64 cmd) (session/interrupted cmd) cmd))
                     (swap! state assoc-in [:enquiries :issue] :storage)
                     (do
                       (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane

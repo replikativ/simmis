@@ -804,6 +804,29 @@ async function blocks(p,ref) {
   console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
 }
 
+async function officeImport(page, call, ref) {
+  const bytes = execFileSync('python3', ['-c', `
+import io, sys, zipfile
+out = io.BytesIO()
+with zipfile.ZipFile(out, 'w') as z:
+    z.writestr('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    z.writestr('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    z.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Juniper shop forecast</w:t></w:r></w:p></w:body></w:document>')
+sys.stdout.buffer.write(out.getvalue())`]);
+  const name = 'Forecast.docx';
+  await page.getByText('Import Office file', {exact:true}).click();
+  await page.locator('.file-browser input[type=file]').setInputFiles({name, mimeType:'application/octet-stream', buffer:bytes});
+  await page.locator('.office-table').getByText('Juniper shop forecast',{exact:true}).waitFor();
+  assert.equal(call('files',{...ref,path:name}).document.base64, undefined);
+  assert.equal(mcp([['files',{...ref,path:name,download:true}]])[0].error, 'denied');
+  await page.getByRole('button',{name:'Prepare download'}).click();
+  const save = page.getByRole('link',{name:'Save original'});
+  const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  assert.deepEqual(fs.readFileSync(await download.path()), bytes);
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  console.log('Office import, preview, access and exact download passed');
+}
+
 async function collaboration(page, restored) {
   const uuid = require('node:crypto').randomUUID;
   const call = (name,args={}) => mcp([[name,args]],true)[0];
@@ -824,6 +847,8 @@ async function collaboration(page, restored) {
   assert.equal(mcp([['files',ref]])[0].error,'denied');
   if (restored) {
     const {files} = call('files',ref);
+    assert.ok(files.some(f => f.path === 'Forecast.docx'));
+    assert.equal(call('files',{...ref,path:'Forecast.docx'}).document.office.rows[0].text,'Juniper shop forecast');
     const record = files.find(f => f.path.startsWith('Records/'));
     assert.equal(call('files',{...ref,path:record.path}).document.form.values.client,'Priya Example');
     assert.equal(call('files',{...ref,path:'Types/project.md'}).document.table.rows[0].values.name[0],'Initial contact');
@@ -840,6 +865,7 @@ async function collaboration(page, restored) {
   assert.deepEqual(put,call('save-file',first));
   assert.deepEqual(call('files',{...ref,'if-head':put.receipt.revision}),{'unchanged?':true});
   await ready('Notes.md');
+  await officeImport(page, call, ref);
   await click('New file');
   await page.getByLabel('File path').fill('Procedures/Welcome.md');
   await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes|Team notes]] and `[[Notes]]`');
@@ -978,7 +1004,9 @@ async function collaboration(page, restored) {
   assert.ok(attach('detach').receipt);
   await link(title+' · Research studio').waitFor({state:'detached'});
   assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
-  assert.equal(call('files',ref).files.length,9);
+  const remaining = call('files',ref).files;
+  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,9);
+  assert.equal(remaining.filter(f => f.path === 'Forecast.docx').length,1);
   console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
   await link('Research studio').click();
   const studioPane = page.locator('.pane-frame').filter({has:page.getByRole('heading',{name:'Research studio',exact:true})});

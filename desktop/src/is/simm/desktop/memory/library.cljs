@@ -1,6 +1,7 @@
 (ns is.simm.desktop.memory.library
   "A file editor belongs to one pane and one admitted Memory path."
   (:require [clojure.string :as str]
+            [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.review.reviews :as reviews]
@@ -199,7 +200,7 @@
             (el/summary {:aria-label "Document actions" :title "Document actions"} "•••")
             (el/div {:class "file-tree"
                      :on-click #(set! (.-open (.closest (.-currentTarget %) "details")) false)}
-              (when-not readonly?
+              (when-not (or readonly? (:office document))
                 (el/button {:disabled locked? :on-click #(begin! false)} "Edit file"))
               (when suggest?
                 (el/button {:disabled locked? :on-click #(begin! false)} "Propose edit"))
@@ -225,6 +226,8 @@
         (when (and (not addressed?) ready? (not readonly?))
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
+        (when (and (not addressed?) ready? (not readonly?))
+          (office/upload revision paths locked? write!))
         (when (or selected error)
           (el/button {:disabled locked? :on-click latest!} "Return to latest")))
       (when (and error (some editor [:as-type :property :after-path]))
@@ -315,6 +318,8 @@
                                                   (render! (subs (:text original) 0 start)
                                                            (subs (:text original) end) evaluate!))}))
                       :else (render! "" "" nil))))))
+            (:office document)
+            (office/preview document #(select! (assoc editor :download true)))
             (:domain document)
             (el/div {:class "file-editor"}
               (if (and (:source? editor) (:record-source document))

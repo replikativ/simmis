@@ -933,3 +933,9 @@
 .room-call iframe { flex: 1; width: 100%; border: 0; }
 .room-call.minimized { inset: auto 12px 12px auto; max-width: calc(100% - 24px); }
 .room-call.minimized iframe { display: none; }
+
+.office-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.office-table th, .office-table td {
+  padding: .5rem; text-align: left; vertical-align: top; white-space: pre-wrap;
+  overflow-wrap: anywhere; border-bottom: 1px solid var(--border, #8884);
+}
