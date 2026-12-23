@@ -3,6 +3,7 @@
             [datahike.api :as d]
             [dvergr.system.db :as system]
             [is.simm.desktop.organization :as org]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.memory :as memory]))
 
 (def ^:dynamic *conn* nil)
@@ -310,6 +311,27 @@
       (is (= shared (:default (room-of :member room))))
       (run! :owner :detach :room room :memory shared)
       (is (= native (:default (room-of :member room)))))))
+
+(deftest agent-authority-follows-both-people
+  (let [r (str room) target [(str native) :main]
+        owner (str (ids :owner)) requester (str (ids :member))
+        assignment {:id "assistant" :owner owner :active true}
+        scope #(discovery/scope r assignment 1
+                                {owner (:scope (view :owner)) requester (:scope (view :member))})
+        catalog #(:catalog (view :owner))
+        admitted #(memory/admit (catalog) (scope) r target :propose)
+        before (admitted)]
+    (refused :denied (memory/admit (catalog) (scope) r target :decide))
+    (run! :owner :remove-member :room room :person (ids :member))
+    (refused :denied (admitted))
+    (run! :owner :add-member :room room :person (ids :member))
+    (is (= (:generation before) (:generation (admitted))))
+    (refused :stale (memory/recheck! (catalog) (scope) before))
+    (let [again (admitted)]
+      (run! :admin :set-status :person (ids :member) :status :suspended)
+      (refused :denied (admitted))
+      (run! :admin :set-status :person (ids :member) :status :active)
+      (refused :stale (memory/recheck! (catalog) (scope) again)))))
 
 (deftest rooms-are-limited-per-person
   (let [create #(run! :member :create-room :id (random-uuid) :memory (random-uuid) :title "One more")]

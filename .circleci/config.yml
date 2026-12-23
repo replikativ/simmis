@@ -47,7 +47,10 @@ jobs:
             clojure -M -e "(require 'is.simm.desktop.operations 'is.simm.rooms.team-host 'is.simm.rooms.evolution-host)
               (require '[is.simm.desktop.contract :as contract])
               (assert (contains? contract/catalog :workspace))
-              (assert (nil? (clojure.java.io/resource \"is/simm/shop\")))
+              (doseq [resource [\"is/simm/shop/company.edn\" \"is/simm/examples/funding.clj\"
+                                \"is/simm/intake/room.clj\" \"is/simm/evals/wiki-maintenance/checker.clj\"
+                                \"is/simm/desktop/company.clj\"]]
+                (assert (nil? (clojure.java.io/resource resource)) resource))
               (shutdown-agents) (System/exit 0)"
       - run:
           name: Memory, schemas, simulation, wiki and Juniper experiments

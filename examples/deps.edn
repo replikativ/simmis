@@ -1,0 +1,5 @@
+{:paths ["src"]
+ :deps {is.simm/runtime {:local/root "../runtime"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {is.simm/runtime-tests {:local/root "../runtime/test"}
+                               is.simm/formal {:local/root "../formal"}}}}}

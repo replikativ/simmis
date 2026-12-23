@@ -36,7 +36,7 @@
    cut: its owner's, and the requester's when someone else starts the Run.
    Each right must be held by every principal. Only an active assignment
    gets grants. The grant revision includes every principal's revision and
-   the assignment version, so a change to any of them invalidates a basis
+   epoch and the assignment version, so a change to any invalidates a basis
    admitted before it."
   [room {:keys [id owner active removed]} agent-version principals]
   (let [owner-scope (get principals owner)]
@@ -53,7 +53,12 @@
                                             #{})]
                             :when (:read allowed)]
                         [k (assoc grant :rights allowed
-                                  :revision [(into (sorted-map) (map (fn [[a s]] [a (get-in s [:grants k :revision])])) principals)
+                                  ;; The owner's epoch is already on grant. A requester can
+                                  ;; leave and rejoin while the mount and owner stay unchanged.
+                                  :revision [(into (sorted-map)
+                                                   (for [[actor scope] principals
+                                                         :let [{:keys [epoch revision]} (get-in scope [:grants k])]]
+                                                     [actor (if (= owner actor) revision [epoch revision])]))
                                              agent-version])]))}))
 
 (defn- top-folder [path]

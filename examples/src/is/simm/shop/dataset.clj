@@ -60,8 +60,10 @@
      (str prefix "gold.edn") (pr-str gold)
      (str prefix "fake.edn") (pr-str script)}))
 
+(defn wiki-bundle [] (room/read-dir "evals/wiki-maintenance"))
+
 (defn- compile-suite [history splits]
-  (let [base (:files (room/read-dir "resident/is/simm/evals/wiki-maintenance"))
+  (let [base (:files (wiki-bundle))
         cases (mapv example history (cycle [:dispute :correction :repeat :correction]))
         reference (:output (first cases))
         calibration {:case (:id (first history)) :reference reference

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export DVERGR_HOME="$root/home"

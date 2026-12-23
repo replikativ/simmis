@@ -88,6 +88,11 @@
                (= (:epoch session) (epoch host actor)) (ops/can? host actor :signed-in))
       session)))
 
+(defn- call-membership [{:keys [lookup organization]} actor room]
+  (when-let [desk (and (access/id room) (lookup room))]
+    (when (access/can? desk actor :read)
+      (organization/membership-epoch @organization (access/id room) (access/id actor)))))
+
 (defn- stream-of [{:keys [streams]} actor]
   (get (swap! streams update actor #(or % (channel/stream))) actor))
 
@@ -237,7 +242,7 @@
           (when-let [{:keys [actor mcp]} (active host token)]
             (let [result (case uri
                            "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
-                                                         (:rooms (ops/invoke! host actor :rooms {}))
+                                                         (call-membership host actor (:room data))
                                                          (:meeting host) (get (access/people host) actor) data)
                            "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                            "/directory" (replica/read! host actor data)
@@ -396,8 +401,12 @@
                     leases (atom {})
                     sessions (atom {})
                     signal! (partial ops/call-presence! instance)
+                    session-host (assoc instance :sessions sessions)
+                    attending? (fn [{:keys [actor room session membership]}]
+                                 (and (= actor (:actor (active session-host session)))
+                                      (= membership (call-membership instance actor room))))
                     expire! (when issue #(locking (:fence instance)
-                                           (attendance/expire! leases signal! (fn [token] (get @sessions token)))))
+                                           (attendance/expire! leases signal! attending?)))
                     receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
                 (with-open [watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address

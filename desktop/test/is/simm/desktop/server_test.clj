@@ -144,7 +144,9 @@
         (is (string? (accounts/ensure-admin! conn {:email "sam@example.invalid" :name "Sam"})) "no password gives an invitation")
         (is (= {:error :login} (try! "here" "sam@example.invalid")) "nobody signs in before joining")
         (testing "attempts made at once count as much as one after another"
-          (is (= {:login 9 :limit 6} (errors "here" "Sam@example.invalid" 15))))
+          ;; Exercise concurrent admission independently of the hash queue's timeout.
+          (with-redefs [accounts/matches? (constantly false)]
+            (is (= {:login 9 :limit 6} (errors "here" "Sam@example.invalid" 15)))))
         (is (= {:error :login} (try! "here" "ada@example.invalid")) "other accounts are not affected")
         (is (= {:error :login} (try! "there" "sam@example.invalid")) "nor is the same person elsewhere")
         (testing "trying many accounts from one address is limited too"

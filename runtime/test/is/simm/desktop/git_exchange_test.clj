@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [clojure.test :refer [is deftest testing]]
             [datahike.api :as d]
+            [geschichte.git.http :as http]
             [geschichte.git.http-backend :as backend]
             [geschichte.git.store :as store]
             [geschichte.repo :as repo]
@@ -47,25 +48,37 @@
                               :direction direction :expected expected}
                  (fn [checkpoint f] (is (= checkpoint (d/commit-id @live))) (f))))
 
-(deftest round-trip
+(deftest authenticated-round-trip
   (stores
-    (fn [live other remote]
-      (save! other "Readme.md" "one")
-      (let [preview (exchange live remote :pull)]
-        (is (= :review (:status preview)))
-        (is (= ["Readme.md"] (mapv :path (:changes preview))))
-        (is (= "empty" (files/head live)))
-        (is (= :adopted (:status (exchange live remote :pull preview)))))
-      (is (= "one" (files/source live "Readme.md" (files/head live))))
-      (is (= :current (:status (exchange live remote :pull))))
-      (save! live "Local.md" "two")
-      (let [preview (exchange live remote :push)]
-        (is (= :review (:status preview)))
-        (is (= ["Local.md"] (mapv :path (:changes preview))))
-        (is (nil? (repo/read other "Local.md")))
-        (is (= :pushed (:status (exchange live remote :push preview)))))
-      (is (= "two" (files/source other "Local.md" (files/head other))))
-      (is (= :current (:status (exchange live remote :push)))))))
+    (fn [live other endpoint]
+      (let [credential (atom nil)
+            remote (sync/destination (fn [k] (when (= k "SIMMIS_GIT_AUTH_TEST") @credential))
+                                     {:url (:url endpoint) :branch (str/replace-first (:ref endpoint) "refs/heads/" "")
+                                      :authorization-env "SIMMIS_GIT_AUTH_TEST" :push? true})]
+        (with-redefs [http/send-http
+                      (fn [request]
+                        (is (some? @credential))
+                        (is (= @credential (get-in request [:headers "Authorization"])))
+                        ((:send endpoint) request))]
+          (is (thrown? Exception ((:send remote) {})))
+          (reset! credential "Basic synthetic-read")
+          (save! other "Readme.md" "one")
+          (let [preview (exchange live remote :pull)]
+            (is (= :review (:status preview)))
+            (is (= ["Readme.md"] (mapv :path (:changes preview))))
+            (is (= "empty" (files/head live)))
+            (is (= :adopted (:status (exchange live remote :pull preview)))))
+          (is (= "one" (files/source live "Readme.md" (files/head live))))
+          (is (= :current (:status (exchange live remote :pull))))
+          (reset! credential "Basic synthetic-write")
+          (save! live "Local.md" "two")
+          (let [preview (exchange live remote :push)]
+            (is (= :review (:status preview)))
+            (is (= ["Local.md"] (mapv :path (:changes preview))))
+            (is (nil? (repo/read other "Local.md")))
+            (is (= :pushed (:status (exchange live remote :push preview)))))
+          (is (= "two" (files/source other "Local.md" (files/head other))))
+          (is (= :current (:status (exchange live remote :push)))))))))
 
 (deftest divergent-and-stale
   (stores

@@ -211,8 +211,20 @@ posting operation. Agents read the same reports through `simmis_book-report`.
 | `SIMMIS_ROOM_GRANTS` | Further funds by room id. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 
-Everything an instance keeps is in its profile directory. Stop the server before
-copying or moving it.
+### Back up and restore an instance
+
+Stop the server and wait for `Simmis desktop closed`. Copy the entire
+`${XDG_STATE_HOME:-$HOME/.local/state}/simmis/desktop` directory, preserving
+permissions. Protect the backup like the live instance. It includes the
+initial admin account, private room content and Memory history.
+
+Restore the copy under a fresh state root at `simmis/desktop`. Set
+`XDG_STATE_HOME` to that root before starting the same release. Supply
+external configuration separately, including the public URL, Git remote
+configuration and provider settings. For a rehearsal keep the copy isolated
+from live integrations. Verify sign-in, membership, a file revision and a
+previous decision before directing traffic to a replacement. Avoid running
+two copies of the same organization with live workflows enabled.
 
 ## Sign in automatically while developing
 

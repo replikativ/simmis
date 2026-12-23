@@ -5,7 +5,8 @@ Follow the [local setup](README.md#start-locally) first. For interactive changes
 | Directory | What lives here |
 |---|---|
 | [desktop](desktop/) | Browser client, JVM server and local development tools |
-| [runtime](runtime/) | Room programs, host operations and domain examples |
+| [runtime](runtime/) | Room programs and host operations |
+| [examples](examples/) | Optional scenarios, evaluation bundles and their integration tests |
 | [starter](starter/) | Offline template for new room Memories |
 | [formal](formal/README.md) | Model checks for access, observation, dispatch and publication |
 
@@ -53,8 +54,9 @@ Implement its handler in the runtime and exercise authorization, stale
 requests and retries through [the host](runtime/resident/is/simm/desktop/operations.clj).
 The browser and MCP share dispatch and validation.
 
-The desktop server doesn't load the [examples](runtime/examples/). Use
-`clojure -M:examples` in `runtime/` to work with them, including Juniper House.
+The [examples project](examples/) depends on the runtime. Its `:test` alias
+adds the integration suites and shared runtime test helpers. Neither the
+production runtime nor its `:test` alias loads the examples.
 
 ## Licensing
 

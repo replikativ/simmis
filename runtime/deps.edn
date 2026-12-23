@@ -24,6 +24,5 @@
                          :extra-deps {org.replikativ/foerster-raster {:mvn/version "0.1.15"}}
                          :jvm-opts ["--enable-preview" "--enable-native-access=ALL-UNNAMED" "--add-modules=jdk.incubator.vector"
                                     "-Xss8m" "-XX:ReservedCodeCacheSize=512m" "-Xmx3g"]}
-           :examples {:extra-paths ["examples"]}
-           :test {:extra-paths ["test" "examples"]
+           :test {:extra-paths ["test"]
                   :extra-deps {is.simm/formal {:local/root "../formal"}}}}}

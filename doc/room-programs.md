@@ -39,7 +39,7 @@ Read the [program](../runtime/resident/is/simm/rooms/team.clj) alongside
 the [host](../runtime/resident/is/simm/rooms/host.clj). Try changing the
 return value of the mock `:execute` operation above. Observe both the
 response and the state recorded after each input. For an example with
-a business decision see [invoice](../runtime/examples/is/simm/rooms/invoice.clj).
+a business decision see [invoice](../examples/src/is/simm/rooms/invoice.clj).
 
 Treat external effects separately from program state. Store the request
 identity before dispatch. Record the outcome and advance the durable

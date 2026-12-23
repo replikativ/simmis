@@ -468,7 +468,8 @@ Awaiting receipt"))
      (files/with-store root (id)
        (fn [c]
          (let [save! #(files/save! c "owner" (edit (files/head c) %1 %2))
-               task (slurp (io/resource "is/simm/evals/wiki-maintenance/workflow.edn"))
+               task (pr-str {:title "Test" :task "Copy /docs/case.md to /out/result.md"
+                             :profile "developer" :params {} :capture ["/out"] :outputs ["/out/result.md"]})
                folder "workflows/demo/"]
            (is (thrown? Exception (workflow/from-memory @c "../demo")))
            (is (thrown? Exception (workflow/from-memory @c "demo")))

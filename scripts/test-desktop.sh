@@ -55,8 +55,8 @@ start() {
 if [[ ${1:-} != --built ]]; then
   ./scripts/build.sh release
 fi
-# The focused composer pass reuses the full run's build and unit checks.
-if [[ ${2:-} != --composer ]]; then
+# The focused composer and scenario passes reuse the full run's build and unit checks.
+if [[ ${2:-} != --composer && ${2:-} != --scenarios ]]; then
   (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
 fi
@@ -81,10 +81,21 @@ elif [[ ${2:-} == --autologin || ${2:-} == --directory ]]; then
   stop
 else
   start
-  (cd desktop && node test/word.cjs)
-  node desktop/test/browser.cjs
+  if [[ ${2:-} == --scenarios ]]; then
+    rehearsal=(node examples/test/scenarios.cjs)
+  else
+    (cd desktop && node test/word.cjs)
+    rehearsal=(node desktop/test/browser.cjs)
+  fi
+  SIMMIS_SCENARIO_TEST="$XDG_STATE_HOME" "${rehearsal[@]}"
   stop
+  # Restore a cold copy under a different root. Leave the original path
+  # absent so an absolute store path cannot silently pass this test.
+  export XDG_STATE_HOME="$profile/restore"
+  mkdir "$XDG_STATE_HOME"
+  mv "$profile/simmis" "$profile/backup"
+  cp -a "$profile/backup" "$XDG_STATE_HOME/simmis"
   start
-  node desktop/test/browser.cjs --restore
+  SIMMIS_SCENARIO_TEST="$XDG_STATE_HOME" "${rehearsal[@]}" --restore
   stop
 fi

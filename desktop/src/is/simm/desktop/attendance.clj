@@ -1,8 +1,8 @@
 (ns is.simm.desktop.attendance
   "Session-bound room call attendance. The server holds the admission lock.")
 
-(defn- join [issue rooms actor display {:keys [room] :as request}]
-  (if (and issue (= request {:room room}) (string? room) (some #{room} rooms))
+(defn- join [issue membership actor display {:keys [room] :as request}]
+  (if (and issue (= request {:room room}) (string? room) (some? membership))
     (issue room actor display)
     {:error :denied}))
 
@@ -15,20 +15,20 @@
       (signal! room actor :finished))
     (swap! leases dissoc ticket)))
 
-(defn presence! [leases signal! session actor rooms issue display {:keys [room ticket event] :as data}]
+(defn presence! [leases signal! session actor membership issue display {:keys [room ticket event] :as data}]
   (let [now (System/currentTimeMillis)
         lease (get @leases ticket)
         denied {:error :denied}]
     (cond
       (= data {:room room})
-      (let [invite (join issue rooms actor display data)]
+      (let [invite (join issue membership actor display data)]
         (if (:src invite)
           (let [id (str (random-uuid))]
-            (swap! leases assoc id {:room room :actor actor :session session :until (+ now 300000)})
+            (swap! leases assoc id {:room room :actor actor :session session :membership membership :until (+ now 300000)})
             (assoc invite :ticket id))
           denied))
       (not (and lease (= session (:session lease)) (= actor (:actor lease))
-                (= room (:room lease)) (some #{room} rooms) (< now (:until lease)))) denied
+                (= room (:room lease)) (= membership (:membership lease)) (< now (:until lease)))) denied
       (= event "left") (do (leave! leases signal! ticket) {:ok true})
       (and (= event "joined") (not (:joined? lease)))
       (if (signal! room actor :joined)
@@ -41,6 +41,6 @@
       :else denied)))
 
 (defn expire! [leases signal! active?]
-  (doseq [[id {:keys [until session]}] @leases
-          :when (or (<= until (System/currentTimeMillis)) (not (active? session)))]
+  (doseq [[id {:keys [until] :as lease}] @leases
+          :when (or (<= until (System/currentTimeMillis)) (not (active? lease)))]
     (leave! leases signal! id)))

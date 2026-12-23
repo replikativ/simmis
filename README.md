@@ -23,6 +23,8 @@ The first build and JVM startup can take several minutes. The launcher prints th
 
 ## Try it without a model account
 
+To start with fictional data, [install a sample room](examples/) through MCP.
+
 ### Review a change together
 
 1. Sign in with the account in `account.edn`. You are the first admin. Choose **+ Add room** and create one, such as *Orders*.
@@ -37,6 +39,20 @@ For a file review, use **Propose edit** in the file’s actions menu. Open **Pro
 Open **My assistants**, a private room everyone has. In **Room settings**, set **Room model** to **Local rehearsal**. Return to the conversation and send `@var summarize the meeting`. Open **Room context → Activity → Runs** to inspect the Run and its budget.
 
 Rehearsal returns a scripted response and costs nothing. It lets you exercise dispatch and inspect the result without sending a prompt outside the machine. [Live model routes](doc/room-agents.md) require separate configuration. A provider may receive older room messages, internal Run traces and content from authorized Memories.
+
+## Use the runtime from Clojure
+
+A local project can depend on the runtime directly. Point `:local/root` at
+the runtime directory in a checkout and keep the sibling `starter/` project
+available. The runtime has no dependency on the desktop client or examples.
+
+```clojure
+{:deps {is.simm/runtime {:local/root "../simmis/runtime"}}}
+```
+
+For a Git dependency use the repository URL, a pinned commit SHA and
+`:deps/root "runtime"`. See [room programs](doc/room-programs.md) for a
+REPL walkthrough.
 
 ## How the pieces fit
 

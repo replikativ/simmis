@@ -5,7 +5,7 @@ result does not deploy a change.
 
 ## Replay a collaborative experiment
 
-Run `./runtime/examples/experiment-replay.sh` with JDK 22, Clojure CLI and Python 3.
+Run `./examples/experiment-replay.sh` with JDK 22, Clojure CLI and Python 3.
 Open the printed file locally. No browser login, server, remote model or live
 application profile is required. The run uses temporary storage and publishes
 a self-contained report only after its assertions pass. Each successful run
@@ -17,12 +17,12 @@ view or point the rehearsal at real client data.
 
 ## Evaluate wiki maintenance
 
-Use the [wiki bundle](../runtime/resident/is/simm/evals/wiki-maintenance)
+Use the [wiki bundle](../examples/evals/wiki-maintenance)
 to compare outputs on fixed cases. Include cases where leaving the wiki
 alone is correct. A bundle evaluates its own tool profile. Test the live
 schedule, permissions and prompt separately.
 
-From the Simmis runtime directory, start a separate REPL with
+From the `examples/` directory, start a separate REPL with
 `clojure -M:test`. Use a new Dvergr home for experiments. Never point this
 at a desktop profile. The following example uses scripted answers and
 does not contact a model provider.
@@ -31,7 +31,7 @@ does not contact a model provider.
 (require '[dvergr.catalog.room :as room]
          '[is.simm.workflow-eval :as ev])
 
-(def wiki (room/read-dir "resident/is/simm/evals/wiki-maintenance"))
+(def wiki (room/read-dir "evals/wiki-maintenance"))
 (def opts {:home "target/wiki-replay"
            :models ["fake/replay"] :fake-models? true :split "development"
            :source :development :budget-dollars 0.20
@@ -47,7 +47,7 @@ the retained experiment. The CLI accepts a bundle directory and an EDN
 file holding the same options. It runs in a separate process.
 
 ```bash
-clojure -M:test -m is.simm.workflow-eval resident/is/simm/evals/wiki-maintenance options.edn
+clojure -M:test -m is.simm.workflow-eval evals/wiki-maintenance options.edn
 ```
 
 ## Authoring in an authorized Memory
@@ -74,20 +74,20 @@ material when testing with a model provider.
 
 ## Reproduce a shipping forecast repair
 
-From `runtime/` with JDK 22, run
+From `examples/` with JDK 22, run
 
 ```sh
 clojure -M:test -e "(require 'is.simm.shop-test) (let [r (clojure.test/run-tests 'is.simm.shop-test)] (System/exit (if (clojure.test/successful? r) 0 1)))"
 ```
 
-The [test](../runtime/test/is/simm/shop_test.clj) uses a disposable room
-and file-backed Memory. [The monitor](../runtime/examples/is/simm/shop/watch.sci)
+The [test](../examples/test/is/simm/shop_test.clj) uses a disposable room
+and file-backed Memory. [The monitor](../examples/src/is/simm/shop/watch.sci)
 records a forecast before accepting a later observation. The host is
 responsible for authenticating and ordering the evidence. A hit resets
 the miss count. Two consecutive misses hold the monitor for review.
 This threshold is a demonstration policy, not a statistical drift test.
 
-The [builder](../runtime/examples/is/simm/shop/repair.sci) tries changes
+The [builder](../examples/src/is/simm/shop/repair.sci) tries changes
 to capacity and backlog handling. Passing candidates face a second set
 of cases before the host stages a proposed edit. This example adopts
 that edit explicitly.
