@@ -295,13 +295,19 @@
 
 (declare review-index)
 
+(defn- spent-in
+  "One line of a person's bill. A room they left keeps its line, not its name."
+  [db person {:keys [room] :as row}]
+  (cond-> (update row :room str)
+    (organization/can? db person :read [:room room]) (assoc :title (organization/title db room))))
+
 (defn- settings [{:keys [organization template]} actor]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
-                              :credit (update (credit/statement db id) :rooms (fn [rows] (mapv #(update % :room str) rows))))
+                              :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/can? db id :manage-people :organization)

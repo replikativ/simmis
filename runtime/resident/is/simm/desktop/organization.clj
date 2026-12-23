@@ -528,6 +528,8 @@
                  :owner (:party/id (:room/owner r)) :home? (home? db id)})))
        (sort-by :id) vec))
 
+(defn title [db id] (:room/name (room db id)))
+
 (defn home [db id] (:room/id (:simmis.party/home (person db id))))
 
 (defn receipt?

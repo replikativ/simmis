@@ -165,7 +165,7 @@
     (el/p {} "Everyone gets a private room with an assistant that nobody else can open, admins included.")
     (company-credit credit waiting dispatch!)))
 
-(defn- my-credit [{:keys [allowance used own available held rooms]} directory]
+(defn- my-credit [{:keys [allowance used own available held rooms]}]
   (el/div {}
     (el/h3 {} "Credit for agents")
     (el/p {} (el/strong {} (str (dollars available) " left")) " for agents in the rooms you own.")
@@ -176,9 +176,9 @@
     (when (seq rooms)
       (el/details {}
         (el/summary {} "Spent this month by room")
-        (mapv (fn [{:keys [room spent]}]
+        (mapv (fn [{:keys [room title spent]}]
                 (el/div {:key room :class "settings-row"}
-                  (el/span {} (or (:title (navigation/room-info directory room)) "A room you no longer have"))
+                  (el/span {} (or title "A room you are no longer in"))
                   (el/span {} (dollars spent))))
               rooms)))
     (el/p {} "Admins see how much of your allowance you used, not in which rooms.")))
@@ -243,7 +243,7 @@
                           "Manage attachment"))))) rooms)
           (el/p {} "No attached rooms visible."))))))
 
-(defn view [{:keys [personal system theme password-reply directory] :as state} dispatch! perspective]
+(defn view [{:keys [personal system theme password-reply] :as state} dispatch! perspective]
   (case perspective
     :settings
     (panel "Personal settings" nil
@@ -254,7 +254,7 @@
           (mapv (fn [[k label]]
                   (el/element :option {:key k :value (name k) :selected (= k theme)} label))
                 [[:system "Use device theme"] [:light "Light"] [:dark "Dark"]])))
-      (when-let [credit (:credit personal)] (my-credit credit directory))
+      (when-let [credit (:credit personal)] (my-credit credit))
       (password password-reply dispatch!))
     :organization
     (panel "People" (command-status/view state dispatch!)

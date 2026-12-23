@@ -78,13 +78,16 @@
   [{:simmis.hold/keys [open? company spent]}]
   (if open? company (min company spent)))
 
+(defn- limit [db person]
+  (or (:simmis.party/allowance (d/entity db [:party/id person]))
+      (:simmis.organization/allowance (d/entity db [:simmis.organization/key :self])) 0))
+
 (defn statement
   "One person's money this month. Only they may see all of it."
   [db person]
   (let [month (this-month)
         rows (holds db person month)
-        limit (or (:simmis.party/allowance (d/entity db [:party/id person]))
-                  (:simmis.organization/allowance (d/entity db [:simmis.organization/key :self])) 0)
+        limit (limit db person)
         used (reduce + (map from-company rows))
         left (max 0 (min (- limit used) (balance db company)))
         own (balance db (own person))]
@@ -99,8 +102,9 @@
   "What an admin may know about one person: their limit and how much of it is
    used. Not where, and not what they pay for themselves."
   [db person]
-  (assoc (select-keys (statement db person) [:allowance :used])
-         :own-limit? (some? (:simmis.party/allowance (d/entity db [:party/id person])))))
+  {:allowance (limit db person)
+   :used (reduce + (map from-company (holds db person (this-month))))
+   :own-limit? (some? (:simmis.party/allowance (d/entity db [:party/id person])))})
 
 (defn overview [db]
   {:month (this-month) :company (balance db company)

@@ -316,7 +316,7 @@
            (testing "the bill says how much, not where"
              (credit/hold! (:organization host) {:id (parse-uuid agent) :person (parse-uuid sam) :room (parse-uuid room) :most 250000})
              (credit/settle! (:organization host) (parse-uuid agent) 250000)
-             (is (= [{:room room :spent 250000}] (:rooms (money sam))))
+             (is (= [{:room room :title "Acquisition" :spent 250000}] (:rooms (money sam))))
              (let [{:keys [people credit]} (get-in (ops/invoke! host admin :rooms {}) [:settings :organization])]
                (is (= {:allowance 1000000 :used 250000 :own-limit? true} (:credit (some #(when (= sam (:id %)) %) people))))
                (is (not (re-find (re-pattern room) (pr-str people credit)))))
