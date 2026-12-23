@@ -31,7 +31,7 @@
         busy! (fn [op]
                 (reset! pending op)
                 (set! (.-inert frame) (boolean op))
-                (set! (.-disabled save) (boolean op))
+                (set! (.-disabled save) (boolean (or op (not @dirty?))))
                 (set! (.-disabled copy) (boolean op))
                 (set! (.-disabled close) (= op :save)))
         warn! (fn [e] (when @dirty? (.preventDefault e) (set! (.-returnValue e) "")))]
@@ -65,8 +65,11 @@
                 (.postMessage port "serialize")))
             (receive! [data]
               (cond
-                (= "ready" data) (fail! "")
-                (= "dirty" data) (do (reset! dirty? true) (message! "Unsaved edits"))
+                (= "ready" data) (fail! "Editing a local draft")
+                (= "dirty" data) (when-not @pending
+                                   (reset! dirty? true)
+                                   (set! (.-disabled save) false)
+                                   (message! "Unsaved edits"))
                 (= "failed" data) (fail! "Cannot export these edits.")
                 (= "error" data) (do (busy! :failed) (message! "Editor unavailable. Close to return to preview."))
                 (and (instance? js/ArrayBuffer data) (#{:save :copy} @pending))
@@ -96,6 +99,10 @@
         (.setAttribute dialog "aria-label" (str "Edit " path))
         (.setAttribute frame "sandbox" "allow-scripts")
         (.setAttribute frame "title" "Word editor")
+        (.setAttribute status "role" "status")
+        (set! (.-className save) "word-save")
+        (set! (.-title save) "Save to Memory and return to preview")
+        (set! (.-title copy) "Keep a local copy without updating Memory")
         (.append bar (element "strong" path) status copy save close)
         (.append dialog bar frame)
         (set! (.-onclick close) cancel!)

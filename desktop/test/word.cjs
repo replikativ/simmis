@@ -108,6 +108,9 @@ async function test() {
     await reopened.locator('[aria-label=Bold][aria-pressed=false]').waitFor();
     await reopened.getByRole('button',{name:'Redo'}).click();
     await reopened.locator('[aria-label=Bold][aria-pressed=true]').waitFor();
+    await reopened.getByRole('button',{name:'Align center'}).click();
+    await reopened.locator('[aria-label="Align center"][aria-pressed=true]').waitFor();
+    await reopened.getByRole('button',{name:'Increase font size'}).click();
     assert.deepEqual(errors,[]);
     console.log('DOCX edit, package preservation and reopen passed');
   } finally { await browser.close(); }

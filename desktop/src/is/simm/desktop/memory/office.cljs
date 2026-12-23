@@ -58,19 +58,27 @@
                 (cond-> [] before (conj ["before" "Original"]) after (conj ["after" "Proposed"]))))))))
 
 (defn preview [{:keys [office path revision]} target pane dispatch! write! locked? editor select!]
-  (let [{:keys [rows total format runs]} office]
-    (el/div {:class "file-editor"}
-      (when (and write! (= format :docx))
-        (el/button {:class "thread-action" :disabled locked?
-                    :on-click #(dispatch! [:edit-word pane (assoc target :path path :revision revision)])}
-                   "Edit document"))
-      (when (and write! (seq runs))
-        (corrections runs path revision write! locked? editor select!))
-      (when (= format :docx)
-        (word-layout (assoc target :path path :revision revision) dispatch!))
-      (el/span {} (str "Preview · " (count rows) " of " total " entries"
-                       (when (#{:xlsx :ods} format) " · formulas shown as written")))
-      (grid ["Location" "Content"] (map (juxt :name :text) rows)))))
+  (let [{:keys [rows total format runs]} office
+        correct (when (and write! (seq runs))
+                  (corrections runs path revision write! locked? editor select!))]
+    (if (= format :docx)
+      (el/div {:class "file-editor word-document"}
+        (el/div {:class "word-actions"}
+          (el/span {} "Word preview")
+          (when write!
+            (el/button {:disabled (or locked? (boolean (:correction editor)))
+                        :on-click #(dispatch! [:edit-word pane (assoc target :path path :revision revision)])}
+                       "Edit document")))
+        (word-layout (assoc target :path path :revision revision) dispatch!)
+        correct
+        (el/details {}
+          (el/summary {} "Extracted text")
+          (grid ["Location" "Content"] (map (juxt :name :text) rows))))
+      (el/div {:class "file-editor"}
+        correct
+        (el/span {} (str "Preview · " (count rows) " of " total " entries"
+                         (when (#{:xlsx :ods} format) " · formulas shown as written")))
+        (grid ["Location" "Content"] (map (juxt :name :text) rows))))))
 
 (defn review [{:keys [changes affected moves parts]} current]
   (el/div {}

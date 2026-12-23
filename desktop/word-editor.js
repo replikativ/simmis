@@ -18,23 +18,28 @@ addEventListener('message', event => {
     editor.on('error', () => status('error'));
     editor.load(new Uint8Array(event.data));
     const buttons = [];
-    for (const action of ['undo', 'redo', 'bold', 'italic', 'underline']) {
-      const mark = action !== 'undo' && action !== 'redo';
-      const command = mark ? {type:'toggleMark', mark:action} : {type:action};
+    function button(label, glyph, command, toggle = false) {
       const b = document.createElement('button');
-      b.title = action[0].toUpperCase() + action.slice(1);
-      b.setAttribute('aria-label', b.title);
-      b.textContent = {undo:'↶',redo:'↷',bold:'B',italic:'I',underline:'U'}[action];
-      if (action === 'bold') b.style.fontWeight = 'bold';
-      if (action === 'italic') b.style.fontStyle = 'italic';
-      if (action === 'underline') b.style.textDecoration = 'underline';
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.textContent = glyph;
       b.onmousedown = e => e.preventDefault();
       b.onclick = () => editor.exec(command);
       tools.append(b);
       buttons.push(() => {
         b.disabled = !editor.can(command).ok;
-        if (mark) b.setAttribute('aria-pressed', String(editor.isActive(command)));
+        if (toggle) b.setAttribute('aria-pressed', String(editor.isActive(command)));
       });
+    }
+    button('Undo', '↶', {type:'undo'});
+    button('Redo', '↷', {type:'redo'});
+    button('Decrease font size', 'A−', {type:'decreaseFontSize'});
+    button('Increase font size', 'A+', {type:'increaseFontSize'});
+    for (const label of ['Bold', 'Italic', 'Underline']) {
+      button(label, label[0], {type:'toggleMark', mark:label.toLowerCase()}, true);
+    }
+    for (const align of ['left', 'center', 'right']) {
+      button('Align ' + align, '', {type:'setAlignment', align}, true);
     }
     const refresh = () => buttons.forEach(update => update());
     editor.on('selectionChange', refresh);
