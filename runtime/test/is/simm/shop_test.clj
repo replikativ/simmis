@@ -15,7 +15,6 @@
             [dvergr.runtime.ctx :as ctx]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.draft :as draft]
-            [is.simm.desktop.operations :as ops]
             [is.simm.shop.dataset :as dataset]
             [is.simm.shop.autonomous :as auto]
             [is.simm.shop.workflow :as workflow]
@@ -134,21 +133,6 @@
       (is (= :request-model-review (:action (observe 4 650))))
       (is (= :held (predict 5)))
       (finally (resident/close! program)))))
-
-(deftest authorized-comparisons
-  (let [data {:format :simmis/paired-v1 :title "First" :rows [{}]}
-        second-report (assoc data :title "Second")
-        catalog (ops/comparisons [data second-report])
-        desk {:owner "owner" :people {"owner" "Owner" "member" "Member"}
-              :state (atom {}) :delivery {:closed? (atom false)} :comparisons catalog}
-        call #(ops/invoke! desk %1 :evaluation-report %2)
-        id (:id (second catalog))]
-    (is (= :denied (:error (call "member" {}))))
-    (is (= data (:comparison (call "owner" {}))))
-    (is (= second-report (:comparison (call "owner" {:report id}))))
-    (is (= id (:id (first (ops/comparisons [second-report data])))))
-    (is (= :missing (:error (call "owner" {:report (str (random-uuid))}))))
-    (is (every? #(= #{:title :id} (set (keys %))) (:reports (call "owner" {}))))))
 
 (defn with-shop! [root f]
   (when-not (.mkdir (io/file root))

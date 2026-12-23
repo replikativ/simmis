@@ -53,10 +53,8 @@ Implement its handler in the runtime and exercise authorization, stale
 requests and retries through [the host](runtime/resident/is/simm/desktop/operations.clj).
 The browser and MCP share dispatch and validation.
 
-The desktop server includes [examples](runtime/examples/) on its classpath.
-Plain `clojure -M` in `runtime/` omits the warehouse dataset and Juniper House.
-Use `clojure -M:examples` there to include both. Historical experiment
-receipts remain readable without the warehouse data.
+The desktop server doesn't load the [examples](runtime/examples/). Use
+`clojure -M:examples` in `runtime/` to work with them, including Juniper House.
 
 ## Licensing
 

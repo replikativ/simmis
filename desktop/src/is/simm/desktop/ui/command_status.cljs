@@ -16,7 +16,7 @@
       (when upload (el/span {:role "status"} (str "Uploading · " upload)))
       (when (and waiting (not working?))
         (el/button {:class "btn desk-action" :on-click #(dispatch! [:act :retry])}
-          (if (#{:recover :receipt :file-receipt :benchmark-receipt} (:op waiting))
+          (if (#{:recover :receipt :file-receipt} (:op waiting))
             "Check interrupted command"
             (str "Retry " (name (:op waiting))))))
       (when recovered
