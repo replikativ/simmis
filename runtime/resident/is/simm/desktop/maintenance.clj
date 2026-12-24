@@ -151,20 +151,27 @@
                    [path (change-links {:before text :after text})])]
     (digest/validate! journal sources (into changes existing))))
 
-(defn assess [{:keys [memory basis posts journal snapshot]} proposals]
-  (if (empty? proposals)
+(defn assess
+  "Check what a Run wrote to the wiki. `written` are its changes per Memory, each
+   with `:notes`, the texts before and after. Returns the answer of the Run."
+  [{:keys [memory basis posts journal snapshot]} written]
+  (if (empty? written)
     {:answer "No wiki changes submitted."}
-    (let [{:keys [access cut notes]} (first proposals)]
-      (check (and (= 1 (count proposals)) (= memory (:id access)) (= basis (:basis cut))) :stale)
+    (let [{:keys [notes] :as change} (first written)]
+      (check (and (= 1 (count written)) (= memory (:memory change)) (= basis (:basis change))) :stale)
       (check (every? #(and (str/ends-with? (:path %) ".md") (not (str/blank? (:after %)))) notes) :invalid)
       (let [by-link (into {} (map (juxt :link :id)) posts)
-            links (into {} (for [note notes] [(:path note) (change-links note)]))
-            evidence (fn [{:keys [path] :as page}]
-                       (assoc page :sources (vec (sort (keep by-link (:added (links path)))))))]
+            links (into {} (for [note notes] [(:path note) (change-links note)]))]
         (check (= (set (keys by-link)) (into #{} (mapcat :added) (vals links))) :missing-source)
         (when journal (validate-journal! snapshot basis journal (set (keys by-link)) links))
-        {:answer (str "Wiki update ready for review · " (count notes) " file(s), " (count posts) " source(s).")
-         :workspace-proposals [(update (first proposals) :wiki-impact #(mapv evidence %))]}))))
+        {:answer (str "Wiki update ready for review · " (count notes) " file(s), " (count posts) " source(s).")}))))
+
+(defn sources-added
+  "The messages that a new version of a page refers to and the old one did not."
+  [before after]
+  (let [of #(if % (:sources (references (outline/parse %))) #{})]
+    (into [] (keep #(second (re-find #"^simmis:message/(?:[^/]+/)*([0-9a-f-]{36})" %)))
+          (sort (set/difference (of after) (of before))))))
 
 (defn binding-of [s models agent]
   (let [a (agents/effective s (get-in s [:roster agent]))]
@@ -204,13 +211,15 @@
         (> (+ size (:size row)) limits/wiki-batch-chars) (if cursor {:cursor cursor :ids ids} {:blocked :limit})
         :else (recur more (+ size (:size row)) (conj ids id) (:cursor row) (:day row))))))
 
-(defn waiting [s models conn plan]
-  (let [turn (get-in s [:turns (:last-run plan)])
-        review (get-in s [:review-cuts (first (:reviews turn))])]
+(defn waiting
+  "Why the next batch cannot start yet, or nil. `open?` says whether a proposal
+   still waits for its decision."
+  [s models open? plan]
+  (let [turn (get-in s [:turns (:last-run plan)])]
     (cond
       (not= (:follow plan) (binding-of s models (get-in plan [:follow :agent]))) :configuration
       (nil? turn) nil
       (#{:running :stopping} (:status turn)) :running
       (or (not= :completed (:status turn)) (:review-unavailable turn)
           (not= :merged (:settlement-status turn))) :deferred
-      (and review (not (files/review-decision conn (:principal plan) (:id review) (:cut review)))) :review)))
+      (some open? (:reviews turn)) :review)))

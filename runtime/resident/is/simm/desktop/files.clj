@@ -97,6 +97,13 @@
         name (some-> name-of (apply [actor]) (str/replace #"[\p{Cntrl}<>]+" " ") str/trim not-empty)]
     (if name (str name " <" actor "@people.simmis.invalid>") actor)))
 
+(defn slug
+  "A short form of `text` for addresses and branches."
+  [text]
+  (let [plain (-> (java.text.Normalizer/normalize (or text "") java.text.Normalizer$Form/NFD)
+                  (str/replace #"\p{M}" "") str/lower-case (str/replace #"[^a-z0-9]+" "-"))]
+    (str/replace (subs plain 0 (min 40 (count plain))) #"^-+|-+$" "")))
+
 (defn author-id
   "The person whom `author` named, or else the name the commit gives."
   [author]
@@ -294,12 +301,6 @@
   [snapshot path revision]
   (when (and (not (binary? path)) (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
     (decode (repo/read-at snapshot (parse-uuid revision) path))))
-
-(defn review-value [snapshot path revision]
-  (if (office/office? path)
-    (when-not (= revision "empty")
-      (office/descriptor (repo/read-at snapshot (parse-uuid revision) path)))
-    (source snapshot path revision)))
 
 (defn- install-search! [conn]
   ;; Existing published trees are indexed once under the exclusive store
@@ -588,10 +589,6 @@
        (= (hasch/uuid [reviewer (adoption-command command cut)])
           (:file-save/digest (d/entity @conn [:file-save/id (parse-uuid command)])))))
 
-(defn adoption-revision [conn reviewer command cut]
-  (when (adopted? conn reviewer command cut)
-    (some-> (d/entity @conn [:file-save/id (parse-uuid command)]) :file-save/revision str)))
-
 (defn review-decision
   "Approval and rejection compete for the same unique Memory receipt.
    A rejection records the reviewer and cut without changing the Git head."
@@ -601,14 +598,6 @@
       (adopted? conn actor id cut) :approved
       (= (hasch/uuid [actor :rejected id cut]) (:file-save/digest prior)) :rejected
       :else (throw (ex-info "Conflicting review receipt" {:reason :conflict})))))
-
-(defn reject-adoption! [conn actor id cut]
-  (locking conn
-    (if-let [prior (review-decision conn actor id cut)]
-      (check (= :rejected prior) :conflict)
-      (d/transact conn [{:file-save/id (parse-uuid id) :file-save/actor actor
-                         :file-save/digest (hasch/uuid [actor :rejected id cut])
-                         :file-save/adoption (pr-str {:decision :rejected :cut cut})}]))))
 
 (defn publish-adoption!
   "Host only. The reviewed cut identifies the whole change, including deletions.

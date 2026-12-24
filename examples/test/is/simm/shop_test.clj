@@ -16,6 +16,7 @@
             [dvergr.room.resident :as resident]
             [dvergr.room.store.memory :as memory]
             [dvergr.runtime.ctx :as ctx]
+            [is.simm.desktop.branches :as branches]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.draft :as draft]
             [is.simm.shop.dataset :as dataset]
@@ -68,6 +69,13 @@
     (files/save! conn "owner" {:basis (files/head conn) :command (str (random-uuid))
                                :path path :text text})))
 
+(defn- accept! [conn edit]
+  (branches/with-service (constantly conn) nil
+    (fn [service]
+      (let [{:keys [id tip]} (branches/propose! service c/memory "owner"
+                                                (update edit :files #(into {} (for [[path text] %] [path (files/write-bytes path text)]))))]
+        (branches/accept! service c/memory "owner" id tip "Accept the program" (fn [publish!] (publish!)))))))
+
 (deftest shop-repair
   (let [root (.toFile (Files/createTempDirectory "shop-" (make-array FileAttribute 0)))
         room (d/make-room {:id :shop-repair :ctx (ctx/world) :store (memory/make)})]
@@ -97,16 +105,16 @@
                 (let [proposal (shop/review! room conn access admission)
                       source (get-in (episode/attempt room selected) [:attempt/agent :agent/program :source])]
                   (is (thrown? Exception
-                        (draft/suggest-program! conn "owner" (assoc access :rights #{:read})
+                        (draft/program-edit conn "owner" (assoc access :rights #{:read})
                           {:command (str (random-uuid)) :memory c/memory :basis basis
                            :path shop/path :text source})))
-                  (is (= basis (get-in proposal [:cut :basis])))
-                  (is (= (str selected) (get-in proposal [:cut :run])))
-                  (is (= source (get-in proposal [:notes 0 :after])))
+                  (is (= basis (get-in proposal [:from :revision])))
+                  (is (= selected (:id proposal)))
+                  (is (= source (get-in proposal [:files shop/path])))
                   (is (= basis (files/head conn)))
                   (is (= shop/starter (files/source conn shop/path basis)))
                   ;; Explicit simulated reviewer action, in this disposable shop only.
-                  (draft/publish-workspace! conn "owner" proposal nil)
+                  (accept! conn proposal)
                   (is (= source (files/source conn shop/path (files/head conn))))
                   (is (thrown? Exception (shop/review! room conn access admission)))
                   (is (thrown? Exception (shop/investigate! room @conn access signal)))
@@ -200,7 +208,7 @@
           (is (:passed? first-edit))
           (is (false? (get-in first-edit [:validation :passed?])))
           (is (get-in second-edit [:validation :passed?]))
-          (is (= correct (get-in result [:proposal :notes 0 :after])))
+          (is (= correct (get-in result [:proposal :files shop/path])))
           (is (:unchanged? result))
           (is (= 99600M (:balance result)))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
@@ -291,7 +299,7 @@
           (is (= (:announcement study) (:announcement (report! root "shop-test-author"))))
           (is (= 5 @calls))
           (is (thrown? Exception (company/display-report (assoc-in study [:report :simulation] (random-uuid)))))
-          (is (thrown? Exception (company/display-report (assoc-in study [:report :proposal :notes 0 :after] "changed"))))
+          (is (thrown? Exception (company/display-report (update-in study [:report :proposal :files] update-vals (constantly "changed")))))
           (is (= "demand" (get-in report [:quiet :category])))
           (is (= "dispatch" (get-in report [:baseline :category])))
           (is (= 18 (count (get-in report [:projection :plans]))))

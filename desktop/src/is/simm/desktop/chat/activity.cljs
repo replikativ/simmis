@@ -6,6 +6,7 @@
             [is.simm.desktop.ui.routes :as routes]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.review.reviews :as reviews]
+            [is.simm.desktop.sync.session :as session]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- instant [ms] (.toLocaleString (js/Date. ms)))
@@ -257,10 +258,10 @@
         (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/settings-tab pane)])}
           "Agent participation settings")))))
 
-(defn view [{:keys [pane editor workspace workspace-reviews names] :as state} dispatch! guide-controls]
+(defn view [{:keys [pane editor workspace] :as state} dispatch! guide-controls]
   (let [room (layout/room pane)
         selected (:activity-tab editor :runs)
-        pending (filterv #(and (= room (:room %)) (nil? (:decision %))) workspace-reviews)
+        pending (session/awaiting (session/room-proposals state room))
         scripts (filterv #(and (:proposal %) (:published? %) (nil? (:review %)))
                          (get-in workspace [:models :runs]))
         suggestions (get-in workspace [:automations :monitor :suggestions])
@@ -289,11 +290,7 @@
               (when (seq suggestions)
                 (el/button {:on-click #(dispatch! [:editor pane (assoc editor :activity-tab :automations)])}
                   (str "Review automation suggestions · " (count suggestions))))
-              (mapv (fn [{:keys [basis] :as row}]
-                      (el/div {:key (:review row)}
-                        (reviews/card dispatch! names row)
-                        (el/element :small {:title basis} (str "Base " (subs basis 0 (min 7 (count basis)))))))
-                    pending)
+              (mapv #(reviews/card dispatch! %) pending)
               (mapv #(models/review state dispatch! %) scripts))))
         (if (and (:models workspace) (:manage-agents? workspace))
           (models/history state dispatch!)

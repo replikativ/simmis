@@ -400,36 +400,41 @@ async function contactReview(page) {
     text:JSON.stringify({roles:['customer'], set:{'party/name':'Elena Example',
       'person/email':'elena@example.invalid', 'customer/status':'Active'},
       card:['customer/status'], body:'Discuss next steps.'}) };
-  const review = call('propose-file', draft).receipt.review;
+  const proposal = call('propose-file', draft).receipt.proposal;
+  const proposed = id => call('rooms', {}).proposals.find(p => p.id === id);
+  const accept = row => ({memory:row.memory, proposal:row.id, tip:row.tip, decision:'accepted', command:uuid()});
   assert.equal(call('wiki', ref).rows.length, 0);
   // Lose the acknowledgement after the server commits. Both clients
   // must be able to retry without publishing another revision.
-  await page.goto(origin + '/?workspace=room.' + ref.room + '!review:' + review);
+  const row = proposed(proposal);
+  await page.goto(origin + '/?workspace=proposal.' + row.memory + '.' + row.id);
+  await page.getByRole('button',{name:'Accept',exact:true}).waitFor();
+  let lost=false;
   await page.route('**/command', async route => {
-    assert.match(route.request().postData(), /:decide-workspace/);
+    // The page also reads the proposal with this address.
+    if (lost || !route.request().postData().includes(':decide-proposal')) return route.continue();
+    lost=true;
     const committed = await route.fetch();
     assert.equal(committed.status(), 200);
     await route.abort();
-  }, {times:1});
-  await page.getByRole('button',{name:'Adopt changes'}).click();
-  const retry = page.getByRole('button',{name:'Retry decide-workspace'});
+  });
+  await page.getByRole('button',{name:'Accept',exact:true}).click();
+  const retry = page.getByRole('button',{name:'Retry decide-proposal'});
   await retry.waitFor();
   const adopted = call('files',ref).head;
   assert.notEqual(adopted,draft.basis);
-  assert.ok(call('decide-workspace', {room:ref.room, run:draft.command, review,
-    command:review, decision:'approved'}).receipt);
+  assert.ok(call('decide-proposal', accept(row)).receipt);
   await retry.click();
   await retry.waitFor({state:'detached'});
-  await page.getByText('Adopted',{exact:true}).first().waitFor();
+  await page.locator('.review-meta').getByText('Accepted',{exact:true}).waitFor();
   assert.equal(call('files',ref).head,adopted);
   const record = call('wiki', {...ref,path});
   assert.equal(record.values['party/name'],'Elena Example');
   assert.equal(mcp([['wiki',{...ref,path}]])[0].error,'denied');
   const update = { ...draft, command:uuid(), basis:record.revision, kind:'patch',
     text:JSON.stringify({set:{'customer/status':'Updated'}}) };
-  const second = call('propose-file', update).receipt.review;
-  assert.ok(call('decide-workspace', {room:ref.room, run:update.command, review:second,
-    command:second, decision:'approved'}).receipt);
+  const second = call('propose-file', update).receipt.proposal;
+  assert.ok(call('decide-proposal', accept(proposed(second))).receipt);
   assert.equal(call('wiki', {...ref,path}).values['customer/status'],'Updated');
   const citation = 'simmis:memory/'+STUDIO_FILES+'/'+GENERATION+'/' + record.revision + '/' + encodeURIComponent(path);
   assert.ok(call('post', {room:ref.room, command:uuid(), text:'Contact reviewed '+citation}).receipt);
@@ -1803,10 +1808,9 @@ async function team(context, page, button, restored) {
     await nav(page,'Proposals');
     await page.locator('.proposal-link').filter({hasText:'AGENTS.md'}).click();
     await page.locator('.review-versions').getByText(/A peer suggestion/).waitFor();
-    const reviewPane = page.locator('.pane-frame').filter({has:page.locator('.workspace-comparison')});
+    const reviewPane = page.locator('.workspace-comparison');
     assert.equal(await reviewPane.locator('.message-composer,.conversation,.pane-context').count(),0);
     await page.locator('.nav-item.active').getByText('Proposals',{exact:true}).waitFor();
-    await reviewPane.locator('.review-ancestry').waitFor({state:'hidden'});
     const versions=reviewPane.locator('.review-versions');
     await versions.locator('.patch-add').getByText(/A peer suggestion/).waitFor();
     for (const mode of ['Split','Blocks','Three-way','Source','Unified']) {
@@ -1817,16 +1821,16 @@ async function team(context, page, button, restored) {
       if (mode==='Split' || mode==='Unified')
         await versions.locator('.patch-add code').filter({hasText:/A peer suggestion/}).waitFor();
     }
-    await reviewPane.getByText('Source and revisions').click();
-    await reviewPane.locator('.review-ancestry').waitFor();
+    await reviewPane.getByText('1 commit',{exact:true}).click();
+    await reviewPane.locator('.schedule-result code').waitFor();
     await button('Reject').click();
-    await page.locator('.workspace-comparison').getByText('Rejected',{exact:true}).waitFor();
+    await reviewPane.locator('.review-meta').getByText('Rejected',{exact:true}).waitFor();
     await page.locator('.workspace-comparison').getByText('View ancestry',{exact:true}).click();
     const branch = page.locator('.ancestry-fork').filter({hasText:'AGENTS.md'});
     await branch.getByText('Rejected',{exact:true}).waitFor();
-    assert.equal(await branch.getByText(/^Published /).count(),0);
+    await branch.getByText(/^Base /).waitFor();
     await branch.getByRole('link',{name:/AGENTS.md/}).click();
-    await page.locator('.workspace-comparison').getByText('Rejected',{exact:true}).waitFor();
+    await reviewPane.locator('.review-meta').getByText('Rejected',{exact:true}).waitFor();
     await reviewPane.getByRole('button',{name:'Back to proposals'}).click();
     await page.locator('.review-queue').waitFor();
     await nav(page,'Team room');
@@ -1914,7 +1918,7 @@ async function team(context, page, button, restored) {
     Array.from(document.fonts).some(face => face.family.includes(name) && face.status === 'loaded'))), true);
   if (restored) {
     await nav(page, 'Proposals');
-    await page.getByRole('heading',{name:'Pending review',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Proposals',exact:true}).waitFor();
     assert.equal(new URL(page.url()).searchParams.get('workspace'),'proposals');
   }
   console.log('Working notes, fonts and MCP state agree');

@@ -59,6 +59,5 @@
         index (into {} (map-indexed (fn [i row] [(:revision row) i]) items))
         position (if point (index point) (or (index latest) (when (seq items) (dec (count items)))))]
     {:items items :position position :selected (get items position)
-     :pending (filterv #(nil? (:decision %)) forks)
-     :rejected (filterv #(= "rejected" (some-> % :decision name)) forks)
-     :adopted (filterv #(= "approved" (some-> % :decision name)) forks)}))
+     :open (filterv #(= :open (:status %)) forks)
+     :declined (filterv #(not= :open (:status %)) forks)}))

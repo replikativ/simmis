@@ -29,8 +29,8 @@ person who creates a room owns it, decides who is in it, which agents take part
 and what is adopted into its Memory. In **Room settings** the owner adds and
 removes people or makes a member the owner. The agents of a room work for its
 owner, so they are handed over with it. A running agent is stopped, and the new
-owner turns on scheduled wiki work again. Proposals nobody decided on lapse. Ask
-the agent to submit its work again. Members can leave. Someone who is
+owner turns on scheduled wiki work again. Open proposals stay open. Members can
+leave. Someone who is
 removed loses everything they reached through the room.
 
 If an owner has been suspended, an admin can hand their rooms to someone who is

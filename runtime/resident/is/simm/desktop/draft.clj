@@ -1,17 +1,14 @@
 (ns is.simm.desktop.draft
-  "File proposals from an operator-delegated note or an assignment workspace.
-   Archive the reviewed bytes with the execution. No live child is needed
-   for review, retry or restart."
-  (:require [is.simm.desktop.office :as office]
-            [datahike.api :as d]
+  "What a person's edit or a delegated evaluation would change in a Memory.
+   Nothing here writes to it: an edit becomes a proposal, and the change of an
+   evaluation is archived with it until somebody adopts it."
+  (:require [clojure.string :as str]
             [dvergr.discourse :as discourse]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.proposal :as proposal]
             [is.simm.desktop.wiki :as wiki]
             [is.simm.desktop.forms :as forms]
-            [is.simm.desktop.properties :as properties]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.memory-mount :as mount]
             [is.simm.desktop.participant :as participant]
@@ -19,8 +16,7 @@
             [is.simm.schema.managed :as managed]
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.yggdrasil :as ygg]
-            [yggdrasil.adapters.geschichte :as gy]
-            [yggdrasil.protocols :as p]))
+            [yggdrasil.adapters.geschichte :as gy]))
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -99,164 +95,42 @@
                  (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path))) :invalid)
         text))))
 
-(defn- version [snapshot revision path]
-  (if (office/office? path)
-    (files/review-value snapshot path revision)
-    (note snapshot revision path)))
+(defn- heading [text]
+  (some-> (re-find #"(?m)^#{1,6}\s+(\S.*)$" (or text "")) second str/trim))
 
-(defn comparison
-  "Only paths from the authorized cut. Identical text need not cross the
-   wire again. A missing or oversized note cannot prevent archived review."
-  [snapshot notes]
-  (let [revision (files/head snapshot)]
-    {:revision revision
-     :files (into {} (for [{:keys [path before after]} notes]
-                       [path (try
-                               (let [text (version snapshot revision path)]
-                                 (cond
-                                   (nil? text) {:state :absent}
-                                   (= text after) {:state :submitted}
-                                   (= text before) {:state :base}
-                                   :else (cond-> {:state :changed} (string? text) (assoc :text text))))
-                               (catch clojure.lang.ExceptionInfo _ {:state :unavailable}))]))}))
+(defn- edit
+  "One edited file as `branches/propose!` takes it. The command names the
+   proposal, so that repeating it makes no second one."
+  [conn actor {:keys [command basis path]} text title]
+  {:id (parse-uuid command) :from {:revision basis} :files {path (files/write-bytes path text)}
+   :title title :message title :branch (str "edits/" (files/slug title)) :author (files/author conn actor)})
 
-(defn- record-facts [snapshot basis notes]
-  (let [definition (delay (managed/read-definition snapshot basis))
-        records (into {} (for [{:keys [path after]} notes
-                               :let [id (managed/record-id path)] :when id]
-                           [id (managed/submitted-record @definition id after)]))]
-    (when (seq records) (managed/record-changes snapshot basis records))))
+(defn suggestion
+  "A person's edit of an ordinary page, or of a record as `wiki/prepare` reads it."
+  [conn actor {:keys [basis path text] :as request}]
+  (check (= basis (files/head conn)) :stale)
+  (if (:kind request)
+    (edit conn actor request (:text (wiki/prepare conn request)) (str (str/capitalize (:kind request)) " a record"))
+    (let [original (do (ordinary! path text) (note conn basis path))]
+      (check (and original (not= text original)) :invalid)
+      (ordinary! path original)
+      (edit conn actor request text (str "Edit " path)))))
 
-(defn archive
-  "Archive a complete change per Memory. Revalidate typed pages against
-   the destination schema at adoption."
-  [run workspace authority [{:keys [memory parent before after basis revision unadopted behind? wiki? lookup]} & more]]
-  (when memory
-    (check (and (not more) (<= (count unadopted) 8)) :limit)
-    (let [access (some #(when (= memory (:id %)) %) (:memories authority))
-          _ (check (contains? (:rights access) :propose) :denied)
-          capture (fn [snapshot rev path]
-                    (if (office/office? path)
-                      (do (check (not wiki?) :invalid)
-                          (files/binary-path! path)
-                          (when-not (= "empty" rev)
-                            (office/retain! (files/archive-store lookup) path (repo/read-at snapshot (parse-uuid rev) path))))
-                      (note snapshot rev path)))
-          notes (mapv (fn [path]
-                        (let [prior (capture before basis path)
-                              text (capture after revision path)]
-                          (check (or prior text) :invalid)
-                          {:path path :before prior :after text})) unadopted)
-          text-notes (remove (comp office/office? :path) notes)
-          _ (check (<= (reduce + (map #(+ (count (:before %)) (count (:after %))) text-notes)) 65536) :limit)
-          ;; Tools commit ordinary files. Compute the graph the reviewed
-          ;; bytes would produce, without changing either repository.
-          _ (record-facts before basis notes)
-          stage (files/revision-db after revision)
-          docs (into {} (for [{:keys [path after]} text-notes]
-                          [path [after (:content (files/revision-entry stage path))]]))
-          projection (d/db-with @before (kg/changes @before docs))
-          cut {:graph (kg/projection-id projection unadopted)
-               :parent (gy/workspace-id (gy/create parent)) :workspace workspace
-               :basis basis :revision revision :run run :digest (hasch/uuid notes)
-               :changes (into {} (map (fn [{:keys [path before after]}] [path (cond (nil? after) :remove before :edit :else :add)]) notes))}]
-      (cond-> {:id (str (hasch/uuid [::review cut access])) :access access :notes notes :cut cut}
-        wiki? (assoc :wiki-impact (mapv (partial kg/link-impact @before projection (set unadopted)) unadopted))))))
+(defn new-note
+  "A page for something that somebody said."
+  [conn actor command message text]
+  (let [path (str "Notes/" message ".md") basis (files/head conn)]
+    (ordinary! path text)
+    (check (nil? (note conn basis path)) :conflict)
+    (edit conn actor {:command command :basis basis :path path} text (or (heading text) "New note"))))
 
-(defn index-submission
-  "Rebuild the room-local Memory index from the same journal as the cuts.
-   No authorization is cached here."
-  [state submission]
-  (proposal/index state submission))
-
-(defn- stage-files! [parent actor access {:keys [command memory basis]} paths write!]
-  (check (= basis (files/head parent)) :stale)
-  (let [overlay (p/overlay (gy/create parent {:system-name "memory"}) {})]
-    (try
-      (let [child (gy/connection overlay)]
-        (write! child)
-        (assoc (archive command (gy/workspace-id overlay) {:memories [access]}
-                        [{:memory memory :parent parent :before parent :after child
-                          :basis basis :revision (files/head child) :unadopted paths}])
-               :author actor :started (System/currentTimeMillis)))
-      (finally (p/discard! overlay)))))
-
-(defn- stage! [parent actor access {:keys [command basis path] :as request} prepared]
-  (stage-files! parent actor access request [path]
-    (fn [child]
-      (if prepared
-        ((:save-record! (managed/operations child actor (fn [_ f] (f)) request))
-         command basis (managed/record-id path) (:record prepared))
-        (files/save! child actor request)))))
-
-(defn- submit!
-  "Give a human edit the same immutable comparison and adoption path as
-   an agent workspace. Only the submitted note survives the temporary fork."
-  [parent actor grant {:keys [command basis path memory text] :as request} new-note?]
-  (check (= basis (files/head parent)) :stale)
-  (let [prepared (when (:kind request) (wiki/prepare parent request))
-        _ (when-not prepared
-            (ordinary! path text)
-            (files/write-bytes path text)
-            (let [original (note parent basis path)]
-              (if new-note?
-                (check (nil? original) :conflict)
-                (do (check (and original (not= text original)) :invalid)
-                    (ordinary! path original)))))
-        access {:id memory :generation (:generation grant) :rights #{:read :propose}
-                :grant (select-keys grant [:epoch :revision])}]
-    (stage! parent actor access request prepared)))
-
-(defn suggest-program!
-  "Host only. Use a freshly authorized Memory grant. Archive one existing
-   program edit for review without giving the child any publication rights."
-  [parent actor access {:keys [command memory basis path text]}]
+(defn program-edit
+  "Host only. Use a freshly authorized Memory grant. One change to an existing
+   program, for review."
+  [conn actor access {:keys [memory basis path text] :as request}]
   (check (and (= memory (:id access)) (every? #(contains? (:rights access) %) [:read :propose])) :denied)
-  (check (= basis (files/head parent)) :stale)
+  (check (= basis (files/head conn)) :stale)
   (check (and (string? path) (.endsWith ^String path ".clj")) :invalid)
-  (files/write-bytes path text)
-  (let [original (note parent basis path)]
-    (check (and original (not= original text)) :invalid))
-  (stage! parent actor access {:command command :memory memory :basis basis :path path :text text} nil))
-
-(defn suggest! [parent actor grant request]
-  (submit! parent actor grant request false))
-
-(defn propose-note! [parent actor grant command memory message text]
-  (submit! parent actor grant {:command command :memory memory :basis (files/head parent)
-                               :path (str "Notes/" message ".md") :text text} true))
-
-(defn publish-workspace! [conn actor {:keys [id cut notes lookup]} onto]
-  (check (= (:digest cut) (hasch/uuid notes)) :stale)
-  (check (= (:parent cut) (gy/workspace-id (gy/create conn))) :stale)
-  (files/publish-adoption!
-   conn actor id cut
-   (fn [snapshot]
-     (let [basis (files/head snapshot)
-           sources (into {} (for [{:keys [path before after]} notes]
-                              (do
-                                (check (= before (version snapshot basis path)) :stale)
-                                [path (if (office/office? path)
-                                        (office/load! (files/archive-store lookup) after)
-                                        after)])))
-           source (partial files/source snapshot)
-           forms (for [{:keys [path before after]} notes
-                       :when (not (office/office? path))]
-                   (if after
-                     (let [form (when (kg/markdown? path) (forms/admit! path after basis source))]
-                       ;; Never validate a reference against a path this
-                       ;; same publication is about to remove.
-                       (doseq [{:keys [id type] :as field} (:fields form)
-                               :when (= "ref" type)
-                               ref (forms/items field (get (:values form) id))]
-                         (check (some? (get sources ref true)) :invalid))
-                       [path form])
-                     (do
-                       (ordinary! path before)
-                       (check (empty? (properties/incoming @snapshot (repo/tree-at snapshot (parse-uuid basis)) path)) :conflict)
-                       [path nil])))
-           validated (vec forms)
-           records (record-facts snapshot basis notes)]
-       [sources (fn [docs]
-                  (into (vec records) (mapcat (fn [[path form]] (properties/facts (second (docs path)) form))) validated))]))
-   onto))
+  (let [original (note conn basis path)]
+    (check (and original (not= original text)) :invalid)
+    (edit conn actor request text (str "Change " path))))

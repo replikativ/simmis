@@ -17,9 +17,9 @@ async function exercise(name,call) {
   assert.ok(page.backlinks.includes(scenarios[name].files[0]));
   const [other] = mcp([['workspace',{room}]],true);
   assert.equal(other.error,'denied','instance administrator has no room membership');
-  const reviews = (await call('rooms',{}))['workspace-reviews'].filter(r => r.room === room);
-  assert.equal(reviews.length,1);
-  assert.equal(reviews[0].run,run);
+  const proposals = (await call('rooms',{})).proposals.filter(p => p.room === room);
+  assert.equal(proposals.length,1);
+  assert.equal(proposals[0].id,run);
   const chat = async () => (await call('workspace',{room})).chat.length;
   const posts = await chat();
   assert.ok(posts > 0);
@@ -31,12 +31,12 @@ async function exercise(name,call) {
     assert.ok(office.rows.some(row => row.name === 'Stock!B8'));
   }
   if (name === 'immigration') {
-    const [{review,decision,paths}] = reviews;
+    const [{id,memory,tip,status,paths}] = proposals;
     if (!restoring) {
-      assert.equal(decision,null);
+      assert.equal(status,'open');
       assert.equal((await call('wiki',ref)).rows.length,0);
-      await call('decide-workspace',{room,run,review,command:review,decision:'approved'});
-    } else assert.equal(decision,'approved');
+      await call('decide-proposal',{memory,proposal:id,tip,decision:'accepted',command:randomUUID()});
+    } else assert.equal(status,'accepted');
     assert.equal((await call('wiki',{...ref,path:paths[0]})).values['party/name'],'Elena Example');
   } else if (!restoring) {
     const command = randomUUID();

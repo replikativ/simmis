@@ -216,11 +216,32 @@
     (is (= (dissoc check :adoption)
            (session/interrupted (assoc command :op :repl :draft true :text "private"))))))
 
-(deftest interrupted-workspace-review-retains-the-exact-decision
-  (let [cmd {:room "studio" :op :decide-workspace :decision :rejected :run "run" :command "cut"}
-        check (assoc cmd :op :workspace-review)]
-    (is (= check (session/interrupted cmd)))
-    (is (= check (session/interrupted check)))))
+(deftest an-open-proposal-is-read-again-when-its-row-changes
+  (let [[memory id other] (repeatedly #(str (random-uuid)))
+        pane (layout/proposal-tab memory id)
+        row {:id id :memory memory :status :open :tip "a" :room "studio" :thread "t"}
+        state {:status :online :layout (layout/step (layout/initial) [:open pane])
+               :enquiries {:proposals [row {:id other :memory memory :status :rejected :room "studio" :thread "t"}]}}
+        request #(get (session/proposal-requests %) pane)
+        data #(:data (first (session/render-items nil %)))
+        opened (assoc-in state [:enquiries :opened pane] {:request (request state) :data {:proposal row} :files {"A.md" :loading}})
+        pushed (assoc-in opened [:enquiries :proposals 0 :tip] "b")]
+    (is (= {:memory memory :proposal id :row row} (request state)))
+    (is (nil? (request (assoc state :status :offline))))
+    (is (nil? (request (assoc state :layout (layout/initial)))))
+    (is (nil? (:proposal (data state))))
+    (is (= {:proposal row} (:proposal (data opened))))
+    (is (= {"A.md" :loading} (:files (data opened))))
+    (is (not= (request opened) (request pushed)))
+    (is (= {:proposal row} (:proposal (data pushed))) "the last one stays while the new one loads")
+    (is (nil? (:proposal (data (assoc-in opened [:enquiries :editors pane :version] 1)))))
+    (is (empty? (get-in (session/change-layout opened layout/step [:close pane]) [:enquiries :opened])))
+    (is (= row (session/thread-proposal (:enquiries state) "studio" "t")))
+    (is (nil? (session/thread-proposal (:enquiries state) "team" "t")))
+    (is (nil? (session/thread-proposal (:enquiries state) "studio" nil)))
+    (is (= [] (session/awaiting [row])))
+    (is (= 1 (count (session/awaiting [(assoc row :decide? true)]))))
+    (is (nil? (session/interrupted {:op :decide-proposal :memory memory :proposal id :command "c"})))))
 
 (deftest messages-to-nobody-need-an-unambiguous-opt-in
   (let [agent (fn [answers & [more]] (merge {:active true :policy "contextual" :answers answers :handle "@mira"} more))

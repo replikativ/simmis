@@ -4,10 +4,11 @@
    or writer."
   (:require [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.git-server :as git-server]
-            [is.simm.desktop.office :as office]
             [clojure.string :as str]
             [replikativ.logging :as log]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.archive :as archive]
+            [is.simm.desktop.branches :as branches]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
             [is.simm.desktop.books :as books]
@@ -23,7 +24,6 @@
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.wiki :as wiki]
-            [is.simm.desktop.comparison :as comparison]
             [is.simm.desktop.block-editor :as block-editor]
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.notebook :as notebook]
@@ -31,6 +31,7 @@
             [dvergr.room.delivery :as delivery]
             [dvergr.scheduler.core :as scheduler]
             [dvergr.room.ownership :as own]
+            [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
             [is.simm.desktop.organization :as organization]
@@ -45,7 +46,6 @@
             [is.simm.desktop.search :as search]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
-            [is.simm.desktop.proposal :as proposal]
             [is.simm.memory :as memory]
             [is.simm.rooms.journal :as journal]))
 
@@ -78,9 +78,9 @@
                       :transcript (assoc-in s [:calls call :transcript] transcript)))
       :set-call-default (assoc s :offer-captions? enabled :call-version position)
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
-      :wiki-note (-> s (draft/index-submission (:submission row))
-                     (assoc-in [:wiki-notes (:message row)] (get-in row [:submission :id])))
-      :propose-file (draft/index-submission s (:submission row))
+      :wiki-note (-> s (archive/index (:submission row))
+                     (assoc-in [:wiki-notes (:message row)] (archive/proposal-of (:submission row))))
+      :propose-file (archive/index s (:submission row))
       :propose (assoc-in s [:pending command] row)
       :resolve (let [candidate (get-in s [:pending proposal])]
                  (cond-> (update s :pending dissoc proposal)
@@ -97,13 +97,20 @@
   (let [s @state
         request (assoc cmd :actor actor)
         ;; Recheck the current attachment even on replay. Only a new
-        ;; command needs to fork the file store and prepare a review.
-        suggestion (when (= op :propose-file) ((:prepare-suggestion host) request))
+        ;; command needs to read the files and prepare a proposal.
+        suggestion (case op
+                     :propose-file ((:prepare-suggestion host) request)
+                     :wiki-note #((:prepare-note host) request (automation/wiki-note host (assoc request :room (:wiki-room host))))
+                     nil)
         prior (get-in s [:receipts command])]
-    (if prior
+    (cond
+      ;; Outside the fence, `suggest!` makes the proposal and then comes back.
+      (and suggestion (not prior) (not (::submission host))) {:plan (suggestion)}
+      prior
       (do (require! (= request (dissoc prior :position :evidence :program :identity :submission :after-run)) :conflict)
           (own/transact! (:conn host) (:ticket host) [])
           {:receipt prior})
+      :else
       (do
         (case op
           :set-monitor nil
@@ -130,7 +137,7 @@
                                           (some #{route} (get-in host [:models :routes])))) :denied)
                        (when-not (#{"off" "inherit"} route)
                          (require! (turn/route-spec (:models host) route) :unavailable)))
-          (:wiki-note :propose-file) nil ; the caller rechecks the path before preparing a fork
+          (:wiki-note :propose-file) nil
           :propose (require! (= basis (:basis s)) :stale)
           :install-checklist
           (let [fields (str/split (:text cmd) #" " -1)]
@@ -164,8 +171,7 @@
                                            (nil? (:pending-route s))) :busy)
                             (assoc prepared :after-run run))
                         prepared))
-                    :wiki-note (assoc request :submission ((:submit-note host) request (automation/wiki-note host (assoc request :room (:wiki-room host)))))
-                    :propose-file (assoc request :submission (suggestion))
+                    (:wiki-note :propose-file) (assoc request :submission (::submission host))
                     request)]
           (try {:receipt (journal/record! host fold row)}
                (finally (notify!))))))))
@@ -203,8 +209,6 @@
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
       (:admin? args) (assoc :automations (automations host))
       true (merge (when-let [view (turn/view host (:actor args))] {:models view}))
-      (and (:admin? args) (:review args))
-      (assoc :selected-review ((:workspace-review host) {:review (:review args)}))
       (and (:admin? args) (:execution args))
       (assoc :selected-execution (draft/projection (:file-conn host) (:actor args)
                                                    (:execution (notebook/lookup host (:actor args) (:execution args)))))
@@ -330,8 +334,7 @@
 
 (defn- describe [host actor]
   (let [view (directory-view host actor)
-        reviews (review-index host actor (:visible view))
-        pushed (git-server/listing host actor)
+        proposals (git-server/listing host actor)
         addressed (partial mapv #(assoc % :git (git-server/address %)))
         permissions (fn [{:keys [id] :as room}]
                       (let [desk (room-host host id) s @(:state desk) owner? (can? desk actor :admin)]
@@ -344,8 +347,7 @@
                 (update :directory #(mapv (fn [room] (update (permissions room) :memories addressed)) %))
                 (update :owned addressed)
                 (assoc :settings (settings host actor)))
-      (seq reviews) (assoc :workspace-reviews reviews)
-      (seq pushed) (assoc :pushed-proposals pushed))))
+      (seq proposals) (assoc :proposals proposals))))
 
 (defn- briefing [host actor {:keys [offset] :or {offset 0}}]
   (let [rooms (->> (:visible (directory-view host actor)) sort (drop offset) (take 13))]
@@ -391,43 +393,32 @@
              :room room :memory memory :generation generation)
       {:room room :memory memory :generation generation :files-only? true})))
 
-(declare review-summary)
-
 (defn- history-page
   "Room-scoped continuations are disposable navigation state. The caller
-   rechecks the mount first. Resolve every review against current rights."
+   rechecks the mount first."
   [{:keys [history-pages] :as host} actor {:keys [room memory generation page]} conn]
-  (let [desk (when room (room-host host room))
-        scope [actor room memory generation]
+  (let [scope [actor room memory generation]
         snapshot (atom @conn)
         latest (files/head snapshot)
-        admin? (and desk (can? desk actor :admin))
         initial (fn []
                   {:scope scope :revision latest
-                   :walk {:frontier (if (= latest "empty") [] [(parse-uuid latest)])}
-                   :reviews (when admin? (get-in @(:state desk) [:memory-reviews memory]))})
+                   :walk {:frontier (if (= latest "empty") [] [(parse-uuid latest)])}})
         position (if page (some #(when (= page (first %)) (second %)) @history-pages) (initial))
         _ (require! (= scope (:scope position)) :stale)
-        {:keys [revision walk reviews]} position
+        {:keys [revision walk]} position
         remember! (fn [pos]
                     ;; Repeated desktop refreshes reuse the same slot. The
                     ;; original head fixes the order, even as main advances.
-                    (let [id (str (hasch/uuid [::page scope revision (get-in pos [:walk :frontier])
-                                               (first (:reviews pos))]))]
+                    (let [id (str (hasch/uuid [::page scope revision (get-in pos [:walk :frontier])]))]
                       (swap! history-pages #(vec (take 64 (cons [id pos] (remove (comp #{id} first) %)))))
                       id))
         {:keys [history next]} (if (= revision "empty") {:history []} (files/history-window snapshot walk))
-        forks (when admin?
-                (locking (:state desk)
-                  (into [] (comp (keep #(review-summary host desk actor room %)) (take 101)) reviews)))]
+        ;; What it could still get, or did not.
+        forks (filterv #(and (= memory (:memory %)) (not= :accepted (:status %))) (git-server/listing host actor))]
     (cond-> {:revision revision :latest latest :history history}
-      (or page next (> (count forks) 100)) (assoc :page (remember! position))
+      (or page next) (assoc :page (remember! position))
       next (assoc :older-commits (remember! (assoc position :walk next)))
-      (seq forks) (assoc :forks (vec (take 100 forks)))
-      (> (count forks) 100)
-      (assoc :more-forks? true
-             :older-proposals (remember! (assoc position :reviews
-                                               (drop-while #(not= % (:review (nth forks 100))) reviews)))))))
+      (seq forks) (assoc :forks forks))))
 
 (defn- git-operation! [host actor {:keys [room memory generation path] :as cmd}]
   ;; Only the owner of a Memory exchanges it with a remote. A writable
@@ -611,7 +602,6 @@
               :document (document host actor cmd)
               :agent-memories ((:discover host) (:agent cmd))
               :model-context (turn/preview host actor cmd)
-              (:workspace-review :decide-workspace) ((:workspace-review host) cmd)
               :model-run (if-let [entry (turn/receipt host (:run cmd))]
                            (cond-> {:run entry}
                              (:family cmd) (assoc :family (run-family (:control host) (:run cmd))))
@@ -645,9 +635,8 @@
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                         (if-let [review (:review cmd)]
                           (do
-                            (require! (and (can? host actor :admin) (not (:reply cmd)) (not (:share cmd))) :denied)
-                            (let [row ((:workspace-review host) {:review review :op ::summary})]
-                              (conversation/comment! host actor (:command cmd) row (:text cmd))))
+                            (require! (not (or (:reply cmd) (:share cmd))) :invalid)
+                            (conversation/comment! host actor (:command cmd) ((:proposal host) review) (:text cmd)))
                           (conversation/post! host actor cmd)))
               :book-report (books/read-report host actor cmd)
               (:create-book :post-entry :reverse-entry)
@@ -662,8 +651,9 @@
                     (when (or (= op :set-monitor) (and (= op :set-room-model) (:agent cmd)))
                       (automation/supervise! host fold))
                     (when (= op :set-agent) (turn/retire! host (:agent cmd)))
-                    (if (#{:wiki-note :propose-file} op)
-                      {:receipt {:command (:command cmd) :review (get-in result [:receipt :submission :id])}}
+                    (if (and (#{:wiki-note :propose-file} op) (:receipt result))
+                      {:receipt {:command (:command cmd) :proposal (archive/proposal-of (get-in result [:receipt :submission]))
+                                 :memory (get-in result [:receipt :submission :memory])}}
                       result)))))))
       (catch Exception e {:error (or (:reason (ex-data e)) :unavailable)}))))
 
@@ -882,204 +872,47 @@
                                                         :revision [actor (:revision basis) agent-version]}}}}))))]
     {:lookup (:file-conn host) :fence (:fence host) :room room :target target :current current}))
 
-(defn- workspace-review
-  "Read and decide under the same directory and desk locks as admission.
-   The client can name a cut, never supply its bytes, payer or reviewer."
-  [host desk actor room {:keys [op run command decision review onto document]}]
-  (let [state @(:state desk)
-        key (or review run)
-        _ (require! key :invalid)
-        proposal-id (if (get-in state [:review-cuts key]) key
-                       (or (get-in state [:receipts key :submission :id])
-                           (first (get-in state [:turns key :reviews]))))
-        {:keys [access id cut notes author] :as workspace-proposal} (get-in state [:review-cuts proposal-id])
-        _ (require! (or (nil? run) (= run (:run cut))) :conflict)
-        run (:run cut)
-        {:keys [agent] :as turn} (get-in state [:turns run])
-        memory (:id access)
-        target [memory :main]
-        _ (require! (and id (can? desk actor :admin) (or author (= :completed (:status turn)))) :denied)
-        {:keys [scope catalog]} (if author (directory-view host author)
-                                    ;; Admitted under the rights of whoever asked for it.
-                                    (delegation host (:actor turn) room agent))
-        grant (memory/admit catalog scope room target :propose)
-        _ (require! (and (= (:generation access) (:generation grant))
-                         (= (:grant access) (select-keys grant [:epoch :revision]))) :stale)
-        human (directory-view host actor)
-        ;; A proposal-only mount cannot publish. The reviewer needs their own
-        ;; authority to decide about this Memory.
-        _ (require! (access/memory-can? host actor :decide memory) :denied)
-        conn ((:file-conn host) memory)
-        prior (files/review-decision conn actor id cut)
-        lineage (proposal/lineage state workspace-proposal)
-        parent (:parent-review lineage)
-        parent-state (when parent
-                       (cond
-                         (get-in state [:successor parent]) :superseded
-                         :else (or (files/review-decision conn actor parent (get-in state [:review-cuts parent :cut])) :pending)))]
-    (when (or command decision) (require! (and decision (= id command)) :conflict))
-    (cond
-      document
-      (let [{:keys [path side]} document
-            note (some #(when (= path (:path %)) %) notes)
-            source (get note (case side "before" :before "after" :after nil))]
-        (require! (and (= op :workspace-review) (not command) source (office/office? path)) :invalid)
-        (memory/admit (:catalog human) (:scope human) room target :read)
-        (memory/admit catalog scope room target :read)
-        (let [raw (office/load! (files/archive-store (:file-conn host)) source)]
-          {:document {:path path :revision id :side side
-                      :base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes raw)}}))
-
-      (= op :decide-workspace)
-      (do
-        (if prior
-          (require! (= prior decision) :conflict)
-          (do
-            (require! (not (:superseded? lineage)) :stale)
-            (require! (not= id (some-> desk :models :active deref :run
-                                       (#(get-in state [:turns % :review])))) :busy)
-            (when (and parent (= decision :approved))
-              (require! (= :approved parent-state) :stale))
-            (journal/acknowledge-duplicate! desk)
-            (case decision
-              :approved (draft/publish-workspace! conn actor (assoc workspace-proposal :lookup (:file-conn host)) onto)
-              :rejected (files/reject-adoption! conn actor id cut))))
-        ((:notify! desk))
-        {:receipt {:command id :run run :decision decision}})
-      command {:recorded (= prior decision)}
-      :else
-      (let [review (cond-> (merge lineage {:id id :run run :memory memory :basis (:basis cut) :revision (:revision cut)
-                            :adopted-revision (when (= prior :approved) (files/adoption-revision conn actor id cut))
-                            :generation (:generation access)
-                            :notes notes :decision prior :parent-state parent-state
-                             :stale? (and (nil? prior) (not= (:basis cut) (files/head conn)))})
-                     (and (not= op ::summary) (speaker/lookup-message (:control desk) (proposal/thread-id workspace-proposal)))
-                     (assoc :thread (str (proposal/thread-id workspace-proposal)))
-                     (and turn (not author)) (assoc :agent (:agent turn) :trigger (:trigger turn) :workspace (:workspace turn))
-                     (and (:published? turn) (not author)) (assoc :response (:response turn)))]
-        (if (= op ::summary)
-          review
-          (let [_ (memory/admit (:catalog human) (:scope human) room target :read)
-                _ (memory/admit catalog scope room target :read)
-                busy? (or (some-> desk :models :active deref) (:endpoint @(:notebook desk)))
-                live (when-not (or author busy?)
-                       (memory-fs/review-snapshot (:control desk) (:endpoint turn) (:workspace cut) memory))]
-            (let [snapshot (atom @conn)
-                  main (draft/comparison snapshot notes)
-                  source (memoize (partial files/source snapshot))]
-              (assoc review
-                     :evaluations
-                     (into [] (keep (fn [{:keys [data] report-id :id}]
-                                      (when (= id (:review data))
-                                        {:report report-id :total (:total data)
-                                         :passed (get-in data [:right :passed])})))
-                           (:comparisons desk))
-                     :discussion
-                     (when-let [thread (:thread review)]
-                       (mapv #(select-keys % [:id :author :text :time])
-                             (:chat (conversation/window desk {:thread thread :actor actor :limit 6}))))
-                     :wiki-impact (:wiki-impact workspace-proposal)
-                     :comparisons (mapv (fn [note]
-                                          (if (office/office? (:path note))
-                                            (office/review (files/archive-store (:file-conn host)) note)
-                                            (comparison/review-file source (assoc main :basis (:basis cut)) note)))
-                                        notes)
-                     :main main
-                     :live (cond busy? {:status :busy}
-                                 live (assoc (draft/comparison live notes) :status :open)
-                                 :else {:status :closed})))))))))
-
-(defn- review-summary [host desk actor room key]
-  ;; The caller holds the room lock and has checked admin access. Revocation
-  ;; hides a link without suppressing unrelated history or the commit itself.
-  (when-let [submission (get-in @(:state desk) [:review-cuts key])]
-    (try
-      (let [review (workspace-review host desk actor room {:op ::summary :review key})
-            turn (if-let [author (:author submission)]
-                   {:handle (get (:people desk) author "Contributor") :started (:started submission)}
-                   (get-in @(:state desk) [:turns (:run review)]))]
-        (merge (select-keys review [:run :workspace :memory :generation :decision :stale? :revision :basis :adopted-revision
-                                    :trigger :response :previous :proposal :parent-review :parent-state :latest :superseded?])
-               (select-keys turn [:handle :started])
-               (when (:discussion-root submission)
-                 (let [s @(:state desk)
-                       original (get-in s [:review-cuts (proposal/root submission) :cut :run])]
-                   {:introduced-by (get-in s [:turns original :response])}))
-               {:room room :review key :discussion-id (str (proposal/thread-id review)) :paths (mapv :path (:notes review))}))
-      (catch clojure.lang.ExceptionInfo e
-        (when-not (:reason (ex-data e)) (throw e))))))
-
-(defn- review-index
-  "Journal replay indexes only proposal Runs. Reuse the detail authorization
-   and durable decision, keeping file contents out of directory snapshots."
-  [host actor rooms]
-  (let [rows (for [room rooms
-                   :let [desk (room-host host room)]
-                   :when (can? desk actor :admin)
-                   key (vals (:review-head @(:state desk)))
-                   :let [summary (locking (:state desk) (review-summary host desk actor room key))]
-                   :when summary]
-               summary)
-        ordered (sort-by (juxt (comp - :started) :run) rows)]
-    (into (filterv (complement :decision) ordered)
-          (take 24 (filter :decision ordered)))))
-
-(defn- approved-summary [host desk actor room item]
-  (let [s @(:state desk)
-        turn (get-in s [:turns (:last-run item)])
-        key (first (:reviews turn))
-        review (when key (review-summary host desk actor room key))]
-    (when (and (= :approved (:decision review))
-               (= (:memory review) (get-in turn [:maintenance :memory])))
-      (rollup/excerpt item (get-in s [:review-cuts key :notes])
-                      (first (get-in turn [:maintenance :journal]))))))
+(defn- approved-summary
+  "What a batch says about itself in the wiki, once its proposal is accepted."
+  [host actor {:keys [turns]} item]
+  (let [{:keys [reviews maintenance]} (turns (:last-run item))
+        {:keys [status revision memory]} (first (git-server/rows host actor (take 1 reviews)))
+        path (first (:journal maintenance))]
+    (when (and path (= :accepted status) (= memory (:memory maintenance)))
+      (let [conn ((:file-conn host) memory)
+            before (some-> (repo/commit-by-id conn (parse-uuid revision)) :geschichte.commit/parents first :geschichte.commit/id str)]
+        (rollup/excerpt item [{:path path :before (when before (files/source conn path before))
+                               :after (files/source conn path revision)}] path)))))
 
 (defn- link-history
   "Follow just this page's durable keys, independently of the directory's
-   recent decisions. A Memory reader need not be a reviewer of the room."
+   recent decisions."
   [host actor op args result]
-  (let [room (:room args)
-        desk (room-host host room)]
-    (if (or (:error result) (nil? desk) (not (can? desk actor :admin))
-            (and (= op :file-history) (nil? (:room args))))
-      result
-      (locking (:state desk)
-        (let [summary (memoize #(review-summary host desk actor room %))
-              changes (fn [row]
-                        (if (= op :file-history)
-                          (let [conn ((:file-conn host) (:memory args))
-                                link (some-> (files/publishing-review conn (:revision row)) summary)]
-                            (when (and (= (:memory args) (:memory link))
-                                       (= (:revision row) (:adopted-revision link)))
-                              [link]))
-                          (let [run (or (:run row) (get-in row [:model-run :run]))]
-                            (keep summary (get-in @(:state desk) [:turns run :reviews])))))
-              visible-run (fn [row]
-                            ;; Receipt IDs must obey the same current access as the
-                            ;; change links, including after an attachment is revoked.
-                            (if (:reviews row)
-                              (let [refs (into [] (keep summary) (:reviews row))]
-                                (cond-> (dissoc row :reviews :workspace-review?)
-                                  (seq refs) (assoc :reviews (mapv :review refs) :workspace-review? true)))
-                              row))
-              enrich (fn [row]
-                       (let [refs (seq (changes row))
-                             author (when (= op :file-history) (get (:people desk) (:author row)))]
-                         (cond-> row
-                           (and (= op :wiki-history) (:node row))
-                           (assoc :summary (approved-summary host desk actor room row))
-                           author (assoc :author-name author)
-                           refs (assoc :changes (vec refs)))))]
-          (case op
-            :workspace (let [s @(:state desk)
-                             root (get-in s [:review-thread (:thread result)])
-                             head (when root (summary (get-in s [:review-head root])))]
-                         (cond-> result
-                           (:models result) (update-in [:models :runs] #(mapv visible-run %))
-                           head (assoc :thread-review head)))
-            :model-run (update result :run (comp enrich visible-run))
-            :file-history (update result :history #(mapv enrich %))
-            (update result :rows #(mapv enrich %))))))))
+  (let [desk (room-host host (:room args))
+        owner? (and desk (can? desk actor :admin))
+        rows (partial git-server/rows host actor)
+        s (when owner? @(:state desk))
+        changes (fn [row]
+                  (if (= op :file-history)
+                    (some->> (files/publishing-review ((:file-conn host) (:memory args)) (:revision row)) vector rows
+                             (filter #(= (:revision row) (:revision %))))
+                    (rows (get-in s [:turns (or (:run row) (get-in row [:model-run :run])) :reviews]))))
+        ;; An id obeys the same rights as the proposal that it names.
+        visible (fn [row] (let [seen (when (:reviews row) (mapv :id (rows (:reviews row))))]
+                            (cond-> (dissoc row :reviews) (seq seen) (assoc :reviews seen))))
+        enrich (fn [row]
+                 (let [refs (seq (changes row))
+                       author (when (= op :file-history) (get (:people desk) (:author row)))]
+                   (cond-> row
+                     (and (= op :wiki-history) (:node row)) (assoc :summary (approved-summary host actor s row))
+                     author (assoc :author-name author)
+                     refs (assoc :changes (vec refs)))))]
+    (cond
+      (or (:error result) (not (or owner? (= op :file-history)))) result
+      (= op :workspace) (cond-> result (:models result) (update-in [:models :runs] #(mapv visible %)))
+      (= op :model-run) (update result :run (comp enrich visible))
+      (= op :file-history) (update result :history #(mapv enrich %))
+      :else (update result :rows #(mapv enrich %)))))
 
 (defn- wiki-destination [host actor room]
   (let [{:keys [catalog scope]} (directory-view host actor)
@@ -1181,22 +1014,21 @@
         :else
         (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
-              context (cond-> target
+              context (cond-> (assoc target ::submission (::submission host))
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room))
                         (#{:set-room-model :set-monitor :wiki-note :ask-model :model-context} op) (assoc :wiki-grant wiki-grant :wiki-room room)
                         (= :wiki-note op)
-                        (assoc :submit-note
+                        (assoc :prepare-note
                                (fn [{:keys [command message]} text]
-                                 (let [{:keys [memory] :as grant} (wiki-grant)]
-                                   (draft/propose-note! ((:file-conn host) memory) actor grant
-                                                        command memory message text))))
+                                 (let [{:keys [memory]} (wiki-grant)]
+                                   (assoc (draft/new-note ((:file-conn host) memory) actor command message text) :memory memory))))
                         (= op :propose-file)
                         (assoc :prepare-suggestion (fn [{:keys [room memory generation] :as cmd}]
                                            (let [{:keys [catalog scope]} (directory-view host actor)
                                                  grant (memory/admit catalog scope room [memory :main] :propose)]
                                              (require! (= generation (:generation grant)) :stale)
                                              (require! (not (get-in catalog [:rooms room :personal?])) :denied)
-                                             #(draft/suggest! ((:file-conn host) memory) actor grant cmd))))
+                                             #(assoc (draft/suggestion ((:file-conn host) memory) actor cmd) :memory memory))))
                         (#{:workspace :execution :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model :repl} op)
                         (assoc :read-source #(cited-file host actor room op %))
@@ -1205,11 +1037,15 @@
                         (= :ask-model op)
                         (assoc :wiki-cursor (::cursor host)
                                :approved-summary (fn [memory item]
-                                                   (when (= memory (get-in @(:state target) [:turns (:last-run item) :maintenance :memory]))
-                                                     (approved-summary host target actor room item)))
+                                                   (let [s @(:state target)]
+                                                     (when (= memory (get-in s [:turns (:last-run item) :maintenance :memory]))
+                                                       (approved-summary host actor s item))))
+                               :propose! (partial git-server/propose! host)
+                               :proposal-files (partial branches/files-of (:branches host))
                                :workspace! (partial agent-workspace host room))
-                        (#{:post :workspace :workspace-review :decide-workspace :ask-model :model-context} op)
-                        (assoc :workspace-review #(workspace-review host target actor room %))
+                        (#{:post :ask-model :model-context} op)
+                        (assoc :proposal #(git-server/in-room host actor room %)
+                               :discuss! #(git-server/discuss! host (git-server/in-room host actor room %)))
                         (#{:repl :adopt-draft} op)
                         (assoc :draft-config #(draft-config host target actor room %))
                         (and (= :repl op) (:draft args))
@@ -1224,10 +1060,23 @@
             reply))))))
 
 (defn slow?
-  "Whether a command reads or merges whole trees. Call it outside the fence, which
-   it enters by itself to check what the person may do and to publish."
+  "Whether a command reads or merges whole trees, or commits to a branch. Call it
+   outside the fence, which it enters by itself to check what the person may do
+   and to publish."
   [op]
-  (contains? contract/proposal-ops op))
+  (or (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
+
+(defn- suggest!
+  "Make a person's edit a proposal. The room checks it, then it is committed to a
+   branch, then the room records it. An interrupted command can be repeated."
+  [host actor op args]
+  (let [{:keys [plan] :as reply} (invoke-room! host actor op args)]
+    (if-not plan
+      reply
+      (let [{:keys [memory]} plan
+            {:keys [id]} (git-server/propose! host actor memory (assoc plan :room (:room args)))]
+        (require! id :invalid)
+        (invoke-room! (assoc host ::submission {:proposal id :memory memory}) actor op args)))))
 
 (defn- proposal-operation! [host actor op args]
   (try
@@ -1235,7 +1084,8 @@
       (require! (contract/valid? (contract/object props required) args) :invalid)
       (case op
         :read-proposal (git-server/read! host actor args)
-        :decide-proposal (git-server/decide! host actor args)))
+        :decide-proposal (git-server/decide! host actor args)
+        (:wiki-note :propose-file) (suggest! host actor op args)))
     (catch Exception e
       (or (some->> (:reason (ex-data e)) (hash-map :error))
           (do (log/error ::proposal-failed "A proposal command failed" {:op op :error (ex-message e)})
@@ -1268,7 +1118,8 @@
           (if-not (and (can? root principal :signed-in) (can? desk principal :admin)
                        (= destination (wiki-destination root principal desktop-room)))
             :denied
-            (or (maintenance/waiting s (:models desk) ((:file-conn root) (:memory destination)) plan)
+            (or (maintenance/waiting s (:models desk)
+                                     #(= :open (:status (branches/row (:branches root) (:memory destination) %))) plan)
                 (let [rows (conversation/room-batch desk cursor)
                       {next-cursor :cursor :keys [ids blocked]} (maintenance/next-batch s rows)]
                   (cond
@@ -1285,10 +1136,20 @@
                                           :command (str (hasch/uuid [::wiki id cursor ids]))})]
                       (or (:error reply) :running)))))))))))
 
+(defn- described
+  "Who made an old proposal, and where."
+  [{:keys [room-id control state]} {:keys [cut author notes discussion-root] :as old}]
+  (let [{:keys [actor handle] :as turn} (get-in @state [:turns (:run cut)])
+        root (if discussion-root (parse-uuid discussion-root) (archive/thread-id old))]
+    (cond-> {:actor (or author actor) :room room-id
+             :title (if turn (turn/subject turn) (str "Edit " (:path (first notes))))}
+      (not author) (assoc :agent (str/replace handle #"^@" "") :run (:run cut))
+      (speaker/lookup-message control root) (assoc :thread (str root)))))
+
 (defn with-workspace
   "Serve one open room. `room` names it, `organization` decides who may enter,
    and `notify!` wakes the people watching it."
-  [control {:keys [organization notify! drive-wiki! books] :as config} serve]
+  [control {:keys [organization notify! drive-wiki! books branches file-conn] :as config} serve]
   (let [{room-id :id memory :memory home? :home?} (:room config)
         conn (get-in control [:store :conn])
         workflow (hasch/uuid [::workspace])]
@@ -1306,6 +1167,10 @@
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
         (reset! state (reduce fold initial (journal/events desk)))
+        (when-let [old (:legacy @state)]
+          (archive/migrate! {:service branches :lookup file-conn :describe (partial described (assoc desk :control control :state state))
+                             :propose! (partial git-server/propose! config)} old)
+          (swap! state dissoc :legacy))
         (let [models (turn/open! control notify! home?)
               guide (speaker/open! control)
               host (assoc desk :guide guide :control control

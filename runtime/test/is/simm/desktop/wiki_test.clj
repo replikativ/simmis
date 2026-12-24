@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [datahike.api :as d]
+            [is.simm.desktop.branches :as branches]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.draft :as draft]
@@ -10,23 +11,33 @@
             [is.simm.memory-query :as graph]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.managed :as managed]
-            [yggdrasil.adapters.geschichte :as gy]
-            [yggdrasil.protocols :as p]
             [jsonista.core :as json])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
-(deftest named-edits-travel-through-archived-proposals
+(defn- with-branches
+  "Call `f` with a store, and functions that propose what `draft` makes of an
+   edit and accept a proposal."
+  [root f]
+  (files/with-store root c/memory
+    (fn [conn]
+      (branches/with-service (constantly conn) []
+        (fn [service]
+          (f conn
+             #(branches/propose! service c/memory "agent" %)
+             (fn [{:keys [id tip]}]
+               (branches/accept! service c/memory "owner" id tip "Accept" (fn [publish!] (publish!))))))))))
+
+(deftest named-edits-travel-through-proposals
   (let [root (.toFile (Files/createTempDirectory "wiki" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root c/memory
-        (fn [conn]
+      (with-branches root
+        (fn [conn propose adopt]
           (let [command #(hash-map :memory c/memory :generation 1 :room c/room
                                    :basis (files/head conn) :command (str (random-uuid)))
                 path (str "Entities/" (random-uuid) ".md")
-                submit #(draft/suggest! conn "agent" {:generation 1}
-                                        (assoc (command) :path path :kind %1 :text (json/write-value-as-string %2)))
-                adopt #(draft/publish-workspace! conn "owner" % nil)
+                submit #(propose (draft/suggestion conn "agent"
+                                   (assoc (command) :path path :kind %1 :text (json/write-value-as-string %2))))
                 _ (coll/write! conn "owner" (assoc (command) :op :install-crm :path "Schema/managed.edn"))
                 empty-cut (files/head conn)
                 create (submit "create" {:roles ["partner" "customer"]
@@ -140,20 +151,6 @@
                   (is (thrown? Exception (managed/parse-record definition id bad)))))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
-(defn- submitted-batch [conn rows]
-  (let [basis (files/head conn)
-        overlay (p/overlay (gy/create conn {:system-name "memory"}) {})
-        sources (into {} (map (juxt :path :text)) rows)]
-    (try
-      (let [child (gy/connection overlay)
-            cmd {:basis basis :command (str (random-uuid)) :path (ffirst sources)}]
-        (files/publish-files! child "agent" cmd (fn [_] [sources (constantly [])]))
-        (draft/archive (:command cmd) (gy/workspace-id overlay)
-                       {:memories [{:id c/memory :rights #{:read :propose}}]}
-                       [{:memory c/memory :parent conn :before conn :after child :basis basis
-                         :revision (files/head child) :unadopted (vec (keys sources))}]))
-      (finally (p/discard! overlay)))))
-
 (defn- linked-claims [db fields reference]
   (d/q '[:find ?party-id ?claim-id ?label
          :in $ $ref % ?fields
@@ -170,8 +167,8 @@
 (deftest evidence-and-references-travel-as-one-cut
   (let [root (.toFile (Files/createTempDirectory "evidence" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root c/memory
-        (fn [conn]
+      (with-branches root
+        (fn [conn propose adopt]
           (let [cmd #(hash-map :command (str (random-uuid)) :basis (files/head conn)
                                :path managed/path :memory c/memory :generation 1 :op %)
                 _ (coll/write! conn "owner" (cmd :install-crm))
@@ -192,7 +189,9 @@
                                             :text (json/write-value-as-string items)})
                 prepare #(wiki/prepare-batch conn basis %)
                 rows (prepare edits)
-                proposal (submitted-batch conn rows)
+                proposal (propose {:from {:revision basis} :title "A claim" :message "A claim" :branch "claim"
+                                   :author "agent <agent@example.invalid>"
+                                   :files (into {} (map (fn [{:keys [path text]}] [path (files/write-bytes path text)])) rows)})
                 read! #(wiki/query conn (assoc %2 :path (managed/record-path %1)))]
             (is (= (map :text rows) (map :text (:files preview))))
             (is (= rows (reverse (prepare (vec (reverse edits))))))
@@ -203,7 +202,7 @@
                                               [:set "claim/sources"] [(str company)]))))))
             (is (= basis (files/head conn)))
             (is (thrown? Exception (read! company {})))
-            (draft/publish-workspace! conn "owner" proposal nil)
+            (adopt proposal)
             (let [rev (files/head conn)
                   tx-time (:published-at (files/publication conn {:revision rev}))
                   commit (str (d/commit-id @conn))
@@ -233,7 +232,7 @@
               (is (= iri (get-in (read! claim {}) [:values "alignment/iri"])))
               (is (= incoming (vec (coll/incoming (:db (managed/reconstruct conn rev)) definition
                                                    (managed/compile-definition definition) company))))
-              (draft/publish-workspace! conn "owner" (draft/suggest! conn "owner" {:generation 1} change) nil)
+              (adopt (propose (draft/suggestion conn "owner" change)))
               ;; An IRI alone does not select an edition. Reassigning the
               ;; claim must not change the subject at the previous commit.
               (files/with-store root c/other-memory

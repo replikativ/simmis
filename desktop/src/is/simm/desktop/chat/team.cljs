@@ -118,22 +118,22 @@
             title))
         (when participants (el/element :small {} participants))
         (el/p {:style {:white-space "pre-wrap" :overflow-wrap "anywhere"}} speech))
-      (cond review (reviews/card dispatch! nil review)
+      (cond review (reviews/card dispatch! review)
             wiki-run (el/element :small {} "Wiki workflow · See Activity")))))
 
 (defn- room-content [{:keys [workspace waiting pane window] :as state} dispatch!]
   (let [{:keys [chat]} workspace
         id (layout/room (:pane state))
         info (navigation/room-info (:directory state) id)
-        proposals (filterv #(= id (:room %)) (:workspace-reviews state))
+        proposals (session/room-proposals state id)
         wiki (activity-panel/wiki-plan workspace)
         ;; Resolve explicit room links. An unqualified wiki name has no
         ;; unique Memory scope in a room with several attachments.
         chat-links {:rooms (set (map :id (:directory state)))
                     :open! #(dispatch! [:follow (layout/pane :room (:room %)) (:resource %)])}
         raw-chat chat
-        by-run (merge (into {} (map (juxt :run identity)) proposals)
-                      (into {} (map (juxt :review identity)) proposals))
+        by-id (into {} (map (juxt :id identity)) proposals)
+        by-run (into {} (for [row (rseq proposals) run (:runs row)] [run row]))
         show! #(dispatch! [:window pane %])
         limit (or (:chat-limit workspace) 50)
         earlier! #(show! (if (< limit 200)
@@ -144,16 +144,15 @@
         root (:root workspace)
         visible (into {} (map (juxt :id identity)) (cond-> chat root (conj root)))
         chat (timeline/room-rows chat root (:anchor workspace))
-        rows (set (map :id chat))
-        ;; Attach the current card to the original answer, even after later
-        ;; Runs replace its submission. A recording has only a thread root.
-        card-row (fn [{:keys [introduced-by discussion-id response]}]
-                   (if root response (some rows [introduced-by discussion-id response])))
-        by-message (group-by card-row proposals)
-        summary-row (into {} (keep (fn [{:keys [discussion-id introduced-by]}]
-                                     (when (rows introduced-by) [discussion-id introduced-by]))) proposals)
-        summaries (into {} (keep (fn [{:keys [id discussion]}]
-                                    (when discussion [(get summary-row id id) [id discussion]]))) raw-chat)
+        ;; A proposal stands under the first answer that is about it. Later
+        ;; versions change the card, and what Simmis says about it is only text.
+        by-message (reduce (fn [found {:keys [id thread model-run] :as message}]
+                             (let [placed (into #{} (comp cat (map :id)) (vals found))
+                                   rows (cond (and (:proposal message) (= id thread)) (keep by-id [(:proposal message)])
+                                              (and model-run (not= id (:trigger model-run)))
+                                              (filter #(some #{(:run model-run)} (:runs %)) proposals))]
+                               (assoc found id (remove (comp placed :id) rows))))
+                           {} chat)
         unanswered (when-not root (session/unanswered (assoc workspace :chat raw-chat)))
         target (some #(when (:default? %) %) (:memories info))]
     [(el/div {:class "conversation-heading"}
@@ -192,9 +191,8 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
-                    (let [cards (by-message id)
-                          [discussion-id summary] (summaries id)]
+            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal] evidence :guide-activity}]
+                    (let [cards (by-message id)]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :tabindex 0 :aria-label author
                                 :data-peek (author-hint workspace author author-kind handle)}
@@ -221,15 +219,16 @@
                           call (call-card pane dispatch! id call)
                           transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
-                          (and (seq cards) (= :automation author-kind) (str/starts-with? text "Proposal · ")) nil
+                          ;; The card says what this post says.
+                          (and proposal (seq cards)) nil
                           (= :automation author-kind) (el/p {:class "schedule-post"} text)
                           :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) chat-links)))
-                        (mapv #(reviews/card dispatch! nil %) cards)
-                        (when (and summary (not root))
-                          (discussion-link pane dispatch! discussion-id summary))
-                        (when-let [review (by-run wiki-review)] (reviews/card dispatch! nil review))
+                        (mapv #(reviews/card dispatch! %) cards)
+                        (when (and discussion (not root))
+                          (discussion-link pane dispatch! id discussion))
+                        (when-let [review (by-id wiki-review)] (reviews/card dispatch! review))
                         (when-not transcript? (library/citation state info id text dispatch!))
-                        (when-not transcript? (reviews/references by-run text dispatch!))
+                        (when-not transcript? (reviews/references proposals text dispatch!))
                         (when (and model-run (= id (:trigger model-run)))
                           (el/div {} (steps/view state dispatch! model-run) (steps/failure state model-run)))
                         (models/stream state dispatch! id)
@@ -261,12 +260,8 @@
         (when root
           (el/div {:class "thread-root" :tabindex -1}
             (el/strong {} (str (:author root) (when (:assignment root) (str " " (:handle root)))))
-            (el/p {} (if (and (:thread-review workspace) (= :automation (:author-kind root)))
-                       (first (get-in workspace [:thread-review :paths]))
-                       (library/message-body info (:text root))))
-            (when-let [review (:thread-review workspace)]
-              (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (reviews/destination review)])}
-                "Open proposal"))
+            (el/p {} (library/message-body info (:text root)))
+            (when-let [row (session/thread-proposal state id (:id root))] (reviews/card dispatch! row))
             (library/citation state info (:id root) (:text root) dispatch!))))]))
 
 (defn view [{:keys [workspace pane composer] :as state} dispatch!]

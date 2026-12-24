@@ -78,7 +78,6 @@
     {:addressed (session/direct-assistant workspace draft
                                          (when-not (and (:thread workspace)
                                                         (= replying (:thread workspace))
-                                                        (not (get-in workspace [:thread-review :decision]))
                                                         (re-find #"^\s*(?:/ask\s+)?@" text)) replying))
      :share (when-not (or (:citation draft) (:route draft) (re-find #"^\s*/|@" text))
               (:sharing workspace))
@@ -112,6 +111,9 @@
         draft (or (get drafts pane) (when memory? {:basis basis :text page}))
         text (or (:text draft) "")
         replying (session/reply-to pane draft)
+        ;; In the thread of an agent's open proposal, a request is for its next version.
+        revising (when-let [{:keys [status space id]} (session/thread-proposal state (layout/room pane) (:thread workspace))]
+                   (when (= [:open :review] [status space]) id))
         parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
         stale? (and memory? (not= basis (:basis draft)))
         {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (when-not memory? (chat-mode workspace draft replying))
@@ -134,8 +136,8 @@
                [:send-chat (merge {:op :ask-model :agent (:id addressed) :route (:route addressed)
                                    :room (layout/room pane)}
                                   (when aside? {:unaddressed true})
-                                  (if-let [review (get-in workspace [:thread-review :review])]
-                                    {:review review}
+                                  (if revising
+                                    {:review revising}
                                     (if-let [thread (:thread workspace)]
                                       {:thread thread} {:direct (:session addressed)}))) pane]
                (cond-> post sharing (assoc-in [1 :share] (:scope sharing))))
@@ -222,5 +224,5 @@
                         :on-click #(dispatch! post)} "Post only"))
           (el/button {:class "btn desk-action" :disabled (boolean disabled?)
                       :on-click #(dispatch! send)}
-            (cond memory? "Propose revision" (and direct? (:thread-review workspace)) "Request changes" (and direct? (not aside?)) (str "Send to " (:name addressed))
+            (cond memory? "Propose revision" (and direct? revising) "Request changes" (and direct? (not aside?)) (str "Send to " (:name addressed))
                   sharing "Share in room" :else "Post message")))))))

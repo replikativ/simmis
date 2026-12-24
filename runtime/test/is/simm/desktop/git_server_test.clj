@@ -64,7 +64,7 @@
 (defn- url [port host actor memory token]
   (let [title (some #(when (= memory (:id %)) (:title %)) (mapcat :memories (c/directory host actor)))]
     (str "http://someone:" token "@127.0.0.1:" port (git-server/address {:id memory :title title}))))
-(defn- proposals [host actor] (:pushed-proposals (ops/invoke! host actor :rooms {})))
+(defn- proposals [host actor] (:proposals (ops/invoke! host actor :rooms {})))
 (defn- proposal! [host actor {:keys [memory id]}]
   (:proposal (c/call! host actor :read-proposal {:memory memory :proposal id})))
 (defn- decide [host actor {:keys [memory id tip]} decision]
@@ -109,7 +109,7 @@
                      (is (= :denied (:error (decide host bob row "accepted"))) "a member may not accept")
                      (let [{:keys [changes commits merge thread]} (proposal! host owner row)]
                        (is (= [{:path "Budget.md" :change :modified :before "# Budget\n\n100\n" :after "# Budget\n\n120\n"}]
-                              (map #(dissoc % :size :comparison) changes)))
+                              (map #(dissoc % :size :comparison :main) changes)))
                        (is (= :lines (:format (:comparison (first changes)))))
                        (is (= ["Budget.md"] (map :path (:changes (:proposal (c/call! host owner :read-proposal
                                                                              {:memory memory :proposal id :path "Budget.md"}))))))
@@ -222,9 +222,14 @@
                    (again!))
                  (testing "a history of its own"
                    (git! wc "Ada" "checkout" "-q" "--orphan" "other")
-                   (commit! wc "Ada" "Elsewhere" {"Other.md" "Other\n"})
-                   (is (str/includes? (push "other") "no commit in common"))
-                   (is (= [:unrelated :unrelated] (state "other"))))
+                   (commit! wc "Ada" "Elsewhere" {"Other.md" "Other\n" "Plan.md" "# Another plan\n"})
+                   (is (str/includes? (push "other") "conflicts with main in Plan.md"))
+                   (is (= [:conflict :conflict] (state "other")))
+                   (git! wc "Ada" "rm" "-q" "Plan.md")
+                   (commit! wc "Ada" "Without the plan" {})
+                   (push "other")
+                   (is (= [nil nil] (state "other")))
+                   (is (= "Other\n" (source host memory "Other.md"))))
                  (is (str/includes? (:said (git wc "Ada" "push" "origin" "HEAD:refs/tags/v1")) "takes only branches"))
                  (is (= "# Plan\n" (source host memory "Plan.md")))
                  (testing "a stranger learns nothing"

@@ -117,21 +117,21 @@
               rows)))
     (el/p {} "Schema revisions shown under each column. Check source for body changes.")))
 
-(defn touched? [{:keys [before]} current]
-  (not= (if (nil? before) :absent :base) (:state current)))
-
-(defn view [{:keys [path before after] :as note} {:keys [ranges blocks properties]} current live stale? mode choose!]
-  (let [blocked? (and stale? (touched? note current))
+(defn view
+  "One changed file. `main` says what the Memory has now, if that matters.
+   `conflict?` is whether that is why the change cannot be merged."
+  [{:keys [before after comparison main] :as note} {:keys [conflict? mode choose!]}]
+  (let [{:keys [ranges blocks properties]} comparison
         fields? (seq (:rows properties))
         modes (cond-> []
                 fields? (conj [:fields "Fields"])
                 (seq ranges) (into [[:unified "Unified"] [:split "Split"]])
                 (seq blocks) (conj [:blocks "Blocks"])
-                current (conj [:three "Three-way"])
+                main (conj [:three "Three-way"])
                 true (conj [:source "Source"]))
         choice (if (some #(= mode (first %)) modes) mode
                    (cond (and fields? (not (:body-changed? properties))) :fields
-                         blocked? :three
+                         (and conflict? main) :three
                          (seq ranges) :unified
                          :else :source))]
     (el/div {:class "review-versions"}
@@ -139,12 +139,8 @@
         (el/p {:class "patch-warning"} "The page body also changed. Review it in Source."))
       (when (:unavailable? properties)
         (el/p {:class "patch-warning"} "Field comparison unavailable. Check the source and schema revisions."))
-      (when blocked?
-        (el/p {:class "patch-warning"}
-          (case (:state current)
-            :unavailable "Current file unavailable. Adoption blocked."
-            :submitted "Main already matches this submission. The original base has changed."
-            "Main changed on this path. Automatic adoption is blocked.")))
+      (when conflict?
+        (el/p {:class "patch-warning"} "Main changed the same part of this file."))
       (el/div {:class "patch-controls"}
         (el/strong {} (cond (nil? before) "Added" (nil? after) "Deleted" :else "Modified"))
         (mapv (fn [[k label]]
@@ -156,14 +152,8 @@
         :blocks (block-view note blocks)
         :three (el/div {:class "patch-sources"}
                  (version "Base" before)
-                 (snapshot "Current main" current note)
+                 (snapshot "Current main" main note)
                  (version "Submitted" after))
         :source (el/div {:class "patch-sources"}
                   (when (some? before) (version "Base" before))
-                  (when (some? after) (version "Submitted" after))))
-      (when (and live (not= :closed (:status live)))
-        (el/details {:class "review-comparison"}
-          (el/summary {} "Live workspace")
-          (if (= :open (:status live))
-            (snapshot "Current draft" (get-in live [:files path]) note)
-            (el/span {} "Workspace busy. Check again when the Run ends.")))))))
+                  (when (some? after) (version "Submitted" after)))))))

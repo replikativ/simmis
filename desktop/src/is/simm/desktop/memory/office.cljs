@@ -33,9 +33,9 @@
                             :on-click #(select! (assoc editor :correction (assoc run :basis revision :replacement text)))}
                   text)) runs)))))
 
-(defn- word-layout [{:keys [path revision side] :as target} dispatch!]
+(defn- word-layout [{:keys [path revision version side] :as target} dispatch!]
   (el/element :iframe
-    {:key (str revision path side) :sandbox "allow-scripts" :title "Word layout" :class "word-layout"
+    {:key (str revision version path side) :sandbox "allow-scripts" :title "Word layout" :class "word-layout"
      :data-revision revision
      :on-load (fn [event]
                 (let [frame (.-currentTarget event)]
@@ -44,7 +44,9 @@
                     (dispatch! [:word-layout target frame]))))
      :src (str "/docx-preview.html#" revision)}))
 
-(defn review-layout [room revision {:keys [path before after]} visible? toggle! dispatch!]
+(defn review-layout
+  "The pages before and after a change. `target` says of which version of a proposal."
+  [target {:keys [path change]} visible? toggle! dispatch!]
   (when (str/ends-with? (str/lower-case path) ".docx")
     (el/div {}
       (el/button {:class "thread-action" :aria-expanded (str (boolean visible?)) :on-click toggle!}
@@ -54,8 +56,8 @@
           (mapv (fn [[side label]]
                   (el/div {:key side}
                     (el/strong {} label)
-                    (word-layout {:room room :path path :revision revision :side side} dispatch!)))
-                (cond-> [] before (conj ["before" "Original"]) after (conj ["after" "Proposed"]))))))))
+                    (word-layout (assoc target :path path :revision (:proposal target) :side side) dispatch!)))
+                (cond-> [] (not= :added change) (conj ["before" "Original"]) (not= :removed change) (conj ["after" "Proposed"]))))))))
 
 (defn preview [{:keys [office path revision]} target pane dispatch! write! locked? editor select!]
   (let [{:keys [rows total format runs]} office
@@ -80,10 +82,8 @@
                          (when (#{:xlsx :ods} format) " · formulas shown as written")))
         (grid ["Location" "Content"] (map (juxt :name :text) rows))))))
 
-(defn review [{:keys [changes affected moves parts]} current]
+(defn review [{:keys [changes affected moves parts]}]
   (el/div {}
-    (when (#{:changed :unavailable} (:state current))
-      (el/p {} "The current file differs from the review base or cannot be verified."))
     (when (seq moves)
       (el/p {} (str/join " · " (map (fn [{:keys [sheet inserted deleted]}]
                                       (str sheet (if inserted " inserted " " deleted ") (or inserted deleted))) moves))))
@@ -101,4 +101,4 @@
       (el/details {}
         (el/summary {} "Changed package parts")
         (el/p {} (str/join ", " parts))))
-    (el/p {} "Approval adopts the entire file, including formatting and embedded content.")))
+    (el/p {} "Accepting takes the entire file, including formatting and embedded content.")))

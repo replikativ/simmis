@@ -86,7 +86,7 @@
   "Exercise the proposed source in an isolated Run. Independently check
    every weekly transition before returning the scenario table."
   [room {:keys [proposal]}]
-  (let [source (get-in proposal [:notes 0 :after])
+  (let [source (get-in proposal [:files shop/path])
         _ (when-not (seq source) (throw (ex-info "No candidate" {})))
         {:keys [planning history]} fixture
         task {:plans (plans planning) :weeks (:weeks planning) :initial (nth (peek history) 4)}
@@ -133,8 +133,8 @@
                      (filter #(= volume (:volume %)) (get-in study [:projection :plans])))}))
 
 (defn write-report!
-  "A separate paid step on the pinned synthetic study. Archive a proposed
-   Markdown file. The host attaches the exact source and owns all links."
+  "A separate paid step on the pinned synthetic study. Returns an edit that
+   proposes a Markdown file. The host attaches the exact source and owns all links."
   [room conn study author]
   (checked-study study)
   (when-not (= (:revision study) (files/head conn))
@@ -147,23 +147,21 @@
             (throw (ex-info "Missing decision note" {})))
         markdown (str "# " (:question data) "\n\n" (str/trim text)
                       "\n\n## Proposed simulator\n\n```clojure\n" (:source data) "\n```\n")
-        proposal (draft/propose-note! conn "analyst" {:generation 1} (str run) "team" run markdown)]
+        proposal (shop/retained (draft/new-note conn "analyst" (str run) run markdown))]
     (assoc (dissoc answer :text) :proposal proposal :simulation (get-in study [:projection :run]))))
 
 (defn report-card [study report]
   (let [{:keys [run basis simulation proposal]} report
-        {:keys [cut notes]} proposal
-        [{:keys [path after]}] notes]
-    (when-not (and (uuid? run) (= basis (:revision study) (:basis cut))
+        [[path after] & more] (seq (:files proposal))]
+    (when-not (and (uuid? run) (= basis (:revision study) (get-in proposal [:from :revision]))
                    (= simulation (get-in study [:projection :run]))
-                   (= (str run) (:run cut)) (= 1 (count notes))
+                   (= run (:id proposal)) (empty? more)
                    (= path (str "Notes/" run ".md"))
-                   (= (:digest cut) (hasch/uuid notes))
                    (string? after) (<= (count after) 32768)
                    (str/starts-with? after (str "# " (get-in study [:baseline :question]) "\n\n"))
                    (str/ends-with? after (str "```clojure\n" (get-in study [:projection :source]) "\n```\n")))
       (throw (ex-info "Report does not match the simulation" {})))
-    {:id (:id proposal) :time (:started proposal) :run run :simulation simulation :revision (:revision cut)
+    {:id (:id proposal) :run run :simulation simulation
      :path path :markdown after :question (get-in study [:baseline :question])
      :answer (first (str/split (subs after (count (str "# " (get-in study [:baseline :question]) "\n\n"))) #"\n\s*\n"))}))
 

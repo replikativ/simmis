@@ -236,27 +236,24 @@
                           text #(get-in (call :files ref) [:document :text])
                           suggest (assoc ref :text "Amended" :basis (files/head conn) :command (id))
                           first-reply (call :propose-file suggest)
-                          review (get-in first-reply [:receipt :review])
-                          decision {:room c/room :review review :run (:command suggest)
-                                    :command review :decision "approved"}
-                          decide #(ops/invoke! host owner :decide-workspace %)]
-                      (is (string? review) (pr-str first-reply))
+                          id (get-in first-reply [:receipt :proposal])
+                          proposal (c/proposal host owner id)
+                          decide #(c/decide! host owner proposal %)]
+                      (is (string? id) (pr-str first-reply))
                       (is (= first-reply (call :propose-file suggest)))
                       (is (= "Shared" (text)))
                       (let [args (assoc path :generation 5)
-                            graph (ops/invoke! host owner :file-history args)]
-                        (is (= [review] (mapv :review (:forks graph))))
-                        (is (= (:basis suggest) (get-in graph [:forks 0 :basis])))
-                        (is (nil? (:forks (call :file-history args)))))
-                      (is (= :denied (:error (call :decide-workspace decision))))
-                      (is (= review (-> (ops/invoke! host owner :rooms {}) :workspace-reviews first :review)))
-                      (is (:receipt (decide decision)))
-                      (is (:receipt (decide decision)))
+                            forks #(mapv :id (:forks %))]
+                        (is (= [id] (forks (ops/invoke! host owner :file-history args))))
+                        (is (= [id] (forks (call :file-history args))) "its author reads it"))
+                      (is (= :denied (:error (c/decide! host peer proposal "accepted"))))
+                      (is (:receipt (decide "accepted")))
+                      (is (:receipt (decide "accepted")))
                       (is (= "Amended" (text)))
-                      (let [[latest prior] (:history (call :file-history (assoc path :generation 5)))]
+                      (let [[latest] (:history (call :file-history (assoc path :generation 5)))]
                         (is (= (files/head conn) (:revision latest)))
-                        (is (= [(:revision prior)] (:parents latest))))
-                      (is (= :conflict (:error (decide (assoc decision :decision "rejected")))))
+                        (is (= 2 (count (:parents latest))) "a merge"))
+                      (is (= :decided (:error (decide "rejected"))))
                       (is (:receipt (manage (link "detach" nil))))
                       (is (= :denied (:error (call :propose-file suggest)))))
                     (is (= :denied (:error (call :files (assoc path :generation 4)))))))))))

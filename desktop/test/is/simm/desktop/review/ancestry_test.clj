@@ -20,7 +20,7 @@
         row (first (:rows (ancestry/graph [cut])))]
     (is (= ["outside"] (:outside row)))
     (is (empty? (:edges row)))
-    (is (= 1 (:width (ancestry/graph [(assoc cut :changes [{:basis "fork"}])]))))
+    (is (= 1 (:width (ancestry/graph [(assoc cut :changes [{:base "fork"}])]))))
     (is (nil? (ancestry/graph [cut cut])))
     (is (nil? (ancestry/graph [(commit "a" "b") (commit "b" "a")])))))
 
@@ -37,15 +37,14 @@
 (deftest timeline-keeps-publication-distinct-from-submission
   (let [data {:latest "head"
               :history [{:revision "head" :time 10} {:revision "a" :time 1} {:revision "z" :time 10}]
-              :forks [{:review "open"} {:review "stale" :stale? true}
-                      {:review "gone" :decision :rejected} {:review "ok" :decision :approved}]}
-        {:keys [items selected position pending rejected adopted]} (ancestry/timeline data nil)]
+              :forks [{:id "new" :status :open} {:id "gone" :status :rejected}
+                      {:id "back" :status :withdrawn}]}
+        {:keys [items selected position open declined]} (ancestry/timeline data nil)]
     (is (= ["a" "head" "z"] (mapv :revision items)))
     (is (= "head" (:revision selected)))
     (is (= 1 position))
-    (is (= ["open" "stale"] (mapv :review pending)))
-    (is (= ["gone"] (mapv :review rejected)))
-    (is (= ["ok"] (mapv :review adopted)))
+    (is (= ["new"] (mapv :id open)))
+    (is (= ["gone" "back"] (mapv :id declined)))
     (is (= "a" (get-in (ancestry/timeline data "a") [:selected :revision])))
     (is (nil? (:selected (ancestry/timeline data "unknown"))))
     (is (nil? (:selected (ancestry/timeline {} nil))))))

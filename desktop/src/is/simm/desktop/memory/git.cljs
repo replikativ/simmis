@@ -12,7 +12,6 @@
     :referenced "The changes remove a page that a record still uses."
     :limit "The exchange exceeds the review limits."
     :special "The changes include a symbolic link or submodule. Only ordinary files are possible."
-    :unrelated "The two histories have no commit in common."
     :missing "No commit found. Check the branch and source."
     :invalid "The changes include an unsupported file, path or history."
     (:stale :remote-changed) "The Memory or branch changed. Preview again."
@@ -57,8 +56,7 @@
                 (cond
                   (:loading? git) (el/p {} "Loading comparison…")
                   detail
-                  (comparison/view detail (:comparison detail) nil nil false (:git-mode git-editor)
-                                   #(edit! {:git-mode %}))
+                  (comparison/view detail {:mode (:git-mode git-editor) :choose! #(edit! {:git-mode %})})
                   :else (el/p {} "Binary change · source preview unavailable."))))
             (el/div {:class "patch-controls"}
               (button "Discard preview" "discard")

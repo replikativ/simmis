@@ -36,7 +36,7 @@
 
 (defn- destination [layout {:keys [names pending] :as enquiries} dispatch! tab caption peer]
   (let [active (layout/focused layout)
-        active? (= tab (cond (:review (layout/resource active)) :proposals
+        active? (= tab (cond (= :proposal (layout/kind active)) :proposals
                              (layout/room active) (assoc active 2 0)
                              :else active))]
     (el/a {:key (layout/route tab) :href (layout/link tab) :aria-label (title names tab)
@@ -52,7 +52,7 @@
       (icon (layout/kind tab))
       (el/span {} (or caption (title names tab)))
       (when (and (= tab :proposals) (pos? pending))
-        (el/strong {:class "nav-count" :title "Pending workspace proposals"} (str pending))))))
+        (el/strong {:class "nav-count" :title "Waiting for your review"} (str pending))))))
 
 (defn- filter-input! [^js box dispatch!]
   ;; Filtering changes the shape of the whole tree. Coalesce the typing

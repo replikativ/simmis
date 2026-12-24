@@ -15,8 +15,8 @@
             [dvergr.discourse.enrichment :as enrichment]
             [dvergr.tools :as tools]
             [is.simm.desktop.model-context :as context]
-            [is.simm.desktop.draft :as draft]
-            [is.simm.desktop.proposal :as proposal]
+            [is.simm.desktop.archive :as archive]
+            [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.coverage :as coverage]
@@ -122,18 +122,18 @@
             s (if (and pending (= run (:after-run pending)))
                 (agents/change (dissoc s :pending-route) (assoc pending :position position))
                 s)
-            proposals (or (:workspace-proposals result)
-                          (when-let [p (:workspace-proposal result)] [p]))
-            s (if (seq proposals) s
+            {:keys [submitted]} (archive/upgrade result)
+            s (if (seq submitted) s
                 (reduce #(update %1 :wiki-runs dissoc (:id %2)) s (get-in s [:turns run :maintenance :posts])))]
-        (reduce (fn [state {:keys [cut] :as proposal}]
+        (reduce (fn [state {:keys [workspace memory] :as submission}]
                   (-> state
-                      (draft/index-submission proposal)
-                      (assoc-in [:review-latest [(:workspace cut) (:parent cut)]] (:digest cut))))
+                      (archive/index submission)
+                      ;; The next Run in this workspace goes on from here.
+                      (cond-> workspace (assoc-in [:submitted [workspace memory]] submission))))
                 (update-in s [:turns run] merge
-                           (cond-> (dissoc result :workspace-proposals :workspace-proposal)
-                             (seq proposals) (assoc :reviews (mapv :id proposals))))
-                proposals))
+                           (cond-> (dissoc result :submitted :workspace-proposals :workspace-proposal)
+                             (seq submitted) (assoc :reviews (into [] (comp (map :proposal) (distinct)) submitted))))
+                submitted))
       :model-published
       (let [{:keys [actor agent session]} (get-in s [:turns run])]
         (cond-> (assoc-in s [:turns run :published?] true)
@@ -153,7 +153,7 @@
         (and (= run id) (seq recent-tools)) (assoc :recent-tools recent-tools)
         (:maintenance turn) (assoc :wiki-sources (mapv :id (get-in turn [:maintenance :posts]))
                                    :wiki-basis (select-keys (:maintenance turn) [:memory :basis :policy :journal]))
-        (seq (:reviews turn)) (assoc :workspace-review? true :reviews (:reviews turn))
+        (seq (:reviews turn)) (assoc :reviews (:reviews turn))
         (:proposal turn) (assoc :review (:execution (notebook/lookup host (:actor turn) id)))
         (:published? turn) (assoc :message (:response turn))))))
 
@@ -350,44 +350,76 @@
      (when (= :review (:run/settlement-status result))
        {:edits :dropped}))))
 
-(defn- archive [host w turn result seed]
+(defn subject
+  "What a proposal and its commits are called: how the request begins."
+  [{:keys [text maintenance]}]
+  (let [line (some->> (str/split-lines (or text "")) (map str/trim) (remove str/blank?) first)]
+    (cond maintenance "Update the wiki"
+          (nil? line) "Changes of a Run"
+          (<= (count line) 100) line
+          :else (str (subs line 0 99) "…"))))
+
+(defn- submit!
+  "Make what a finished Run wrote to its Memories proposals. `seed` says from
+   which proposal it started. Otherwise it continues what its workspace has
+   proposed before. Nothing that it wrote is left out: what cannot be accepted
+   as it is says so in the proposal."
+  [{:keys [file-conn state propose!] :as host} w {:keys [run actor agent handle revision-plan maintenance] :as turn} result seed]
   (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)))
     (try
-      (let [{:keys [changes project]} (memory-fs/review-input w (:file-conn host) (:memory-authority turn))
-            changes (if seed
-                      (keep #(when (= (:memory %) (get-in turn [:revision-plan :memory]))
-                               (memory-fs/revision-change % seed)) changes)
-                      changes)
+      (let [{:keys [changes project]} (memory-fs/review-input w file-conn (:memory-authority turn))
+            workspace (str (:workspace/id w))
+            changes (for [{:keys [memory basis] :as change} changes
+                          :when (or (nil? seed) (= memory (:memory seed)))]
+                      (let [change (if maintenance
+                                     (memory-fs/complete-markdown! w change
+                                       (maintenance/journal-links
+                                        (assoc maintenance :summaries (rollup/render run (:siblings maintenance) (:run/value result)))
+                                        change))
+                                     change)
+                            prior (when-not seed (get-in @state [:submitted [workspace memory]]))]
+                        (check (some #(and (= memory (:id %)) (contains? (:rights %) :propose))
+                                     (get-in turn [:memory-authority :memories])) :denied)
+                        (merge change
+                               {:files (memory-fs/written change (:revision (or seed prior) basis))}
+                               (cond seed {:from {:oid (:tip revision-plan)}
+                                           (if (:stack revision-plan) :builds-on :proposal) (:review revision-plan)}
+                                     prior {:from {:oid (:oid prior)} :proposal (:proposal prior)}
+                                     :else {:from {:revision basis}}))))
+            changes (into [] (filter (comp seq :files)) changes)
             _ (check (<= (count changes) 8) :limit)
-            proposals (for [change changes
-                            :let [change (if-let [batch (:maintenance turn)]
-                                           (memory-fs/complete-markdown! w change (maintenance/journal-links
-                                             (assoc batch :summaries (rollup/render (:run turn) (:siblings batch) (:run/value result)))
-                                             change))
-                                           change)
-                                  {:keys [cut] :as p}
-                                  (draft/archive (:run turn) (:workspace/id w) (:memory-authority turn) [(assoc change :lookup (:file-conn host) :wiki? (boolean (:maintenance turn)))])]
-                            :when (not= (:digest cut)
-                                        (get-in @(:state host) [:review-latest [(:workspace cut) (:parent cut)]]))]
-                        (if seed
-                          (proposal/link p (get-in @(:state host) [:review-cuts (:review turn)]) (:stack turn))
-                          p))]
-        (if-let [batch (:maintenance turn)]
-          (maintenance/assess (assoc batch :snapshot (:before (first changes))) proposals)
-          (cond-> {}
-            project (assoc :project project)
-            (seq proposals)
-            (assoc :workspace-proposals
-                   ;; Only a new, unambiguous conversation can become a review
-                   ;; thread. Existing threads retain their original routing.
-                   (if (and (not (next proposals)) (not seed)
-                            (not (:message turn)) (not (:parent turn)))
-                     [(assoc (first proposals) :discussion-root (:trigger turn))]
-                     (vec proposals))))))
+            answer (when maintenance
+                     (maintenance/assess
+                      (assoc maintenance :snapshot (:before (first changes)))
+                      (for [{:keys [before basis files] :as change} changes]
+                        (assoc change :notes (for [[path bytes] files]
+                                               {:path path :before (files/source before path basis) :after (files/decode bytes)})))))
+            title (subject turn)
+            name (str/replace handle #"^@" "")
+            submitted (into []
+                        (keep (fn [{:keys [memory files from proposal builds-on revision]}]
+                                (when-let [made (propose! actor memory
+                                                  {:from from :files files :proposal proposal :parent (some-> builds-on parse-uuid)
+                                                   :title title :message (str title "\n\nRun " run)
+                                                   :branch (str name "/" (or (not-empty (files/slug title)) "changes"))
+                                                   :agent name :author (str name " <" agent "@agents.simmis.invalid>")
+                                                   :run run :room (:room-id host)
+                                                   ;; Only a new, unambiguous conversation can become a review
+                                                   ;; thread. Existing threads retain their original routing.
+                                                   :thread (when-not (or seed (next changes) (:message turn) (:parent turn))
+                                                             (:trigger turn))})]
+                                  {:proposal (:id made) :memory memory :oid (:tip made) :version (:version made)
+                                   :workspace workspace :revision revision})))
+                        changes)]
+        (cond-> (or answer {})
+          (and project (not maintenance)) (assoc :project project)
+          (seq submitted) (assoc :submitted submitted)))
       (catch Exception e
         ;; A projection failure must not lose an already settled answer.
+        (when-not (:reason (ex-data e))
+          (log/warn ::not-proposed "The changes of a Run could not become a proposal" {:run run :error (ex-message e)}))
         (cond-> {:review-unavailable (or (:reason (ex-data e)) :unavailable)}
-          (:maintenance turn) (assoc :answer "Wiki draft withheld. Check source links and the current Memory revision."))))))
+          maintenance (assoc :answer "Wiki draft withheld. Check source links and the current Memory revision."))))))
 
 (defn- preview! [{:keys [models notify!]} run step delta]
   ;; Only the current step, bounded and transient. The final answer goes
@@ -429,8 +461,9 @@
           w (workspace! endpoint (context/separate? turn))]
       (swap! proposals assoc id nil)
       (try
-        (let [seed (when-let [plan (:revision-plan turn)]
-                     (try (memory-fs/resume-review! w (:file-conn host) @(:state host) plan)
+        (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
+                     (try (assoc plan :revision
+                                 (memory-fs/seed! w (:file-conn host) memory #((:proposal-files host) memory review tip %)))
                           (catch Exception e
                             (throw (ex-info "Cannot prepare proposal" {::preparation true
                                                                        :reason (or (:reason (ex-data e)) :unavailable)} e)))))
@@ -455,10 +488,10 @@
                   (harness/abandon-automatic! control id))
                 (let [reply (merge (outcome result (get @proposals id))
                                    {:presented presented :workspace (str (:workspace/id w))}
-                                   (archive host w turn result seed))]
+                                   (submit! host w turn result seed))]
                   (if (and (:maintenance turn) (= :completed (:status reply)))
                     (assoc reply :silent? (boolean (and (:wiki-cursor turn)
-                                                        (not (:workspace-proposals reply))
+                                                        (not (:submitted reply))
                                                         (not (:review-unavailable reply))
                                                         (= :merged (:run/settlement-status result))))
                                  :answer (if (= :merged (:run/settlement-status result))
@@ -541,20 +574,14 @@
     (cond-> {:session (:session a)}
       prior (assoc :continue-from prior))))
 
-(defn- revision-plan [{:keys [workspace-review state]} {:keys [review stack]}]
-  (let [read! (fn [id] (workspace-review {:review id}))
-        row (read! review)]
-    (check (and (= review (:id row)) (not (:decision row)) (not (:superseded? row))) :stale)
-    (loop [r row ancestors ()]
-      (check (< (count ancestors) 16) :limit)
-      (if (and (:parent-review r) (not= :approved (:parent-state r)))
-        (let [parent (read! (:parent-review r))]
-          (check (and (= :pending (:parent-state r)) (= (:memory parent) (:memory row))
-                      (not (:decision parent)) (not (:superseded? parent))) :stale)
-          (recur parent (conj ancestors (:id parent))))
-        {:review review :stack (boolean stack) :ancestors (vec ancestors)
-         :memory (:memory row) :paths (mapv :path (:notes row))
-         :started? (boolean (:thread row)) :thread (str (proposal/thread-id row))}))))
+(defn- revision-plan
+  "The version of a proposal from which a Run starts, to revise it or to build
+   another one on it."
+  [{:keys [proposal]} {:keys [review stack]}]
+  (let [{:keys [id memory status tip paths space thread-id started?]} (proposal review)]
+    (check (and (= :open status) (= :review space)) :stale)
+    {:review id :stack (boolean stack) :memory memory :tip tip :paths paths
+     :thread thread-id :started? started?}))
 
 (defn- plain-request?
   "What people other than the owner can ask for: their own words to the agent
@@ -580,9 +607,10 @@
         request (if (:review request)
                   (do
                     (check (and text (not (some request [:activation :messages :message :direct :handoff :continue-from :citation]))) :invalid)
-                    (let [plan (revision-plan host request)]
-                      (assoc request :revision-plan plan :parent (:thread plan) :route (or route (:route a)))))
+                    (assoc request :revision-plan (revision-plan host request)
+                                   :route (or route (:route a))))
                   request)
+        request (if-let [thread (get-in request [:revision-plan :thread])] (assoc request :parent thread) request)
         request (if (or (:thread request) (:review request) (:route request)) request
                   (assoc request :route (:route a) :direct (or direct (:session a))))
         {:keys [route direct handoff text]} request]
@@ -644,7 +672,7 @@
                            :response (str (hasch/uuid [::response id]))
                            :started (System/currentTimeMillis))]
             (when (:review row)
-              (proposal/discuss! control (get-in @state [:review-cuts (:review row)])))
+              ((:discuss! host) (:review row)))
             (allowance/open! host)
             (launch! host (try (journal/record! host fold row)
                                (catch Throwable e (allowance/try-settle! host) (throw e))))))

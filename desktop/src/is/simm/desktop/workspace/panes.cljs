@@ -19,6 +19,7 @@
       :history (history/view state dispatch!)
       (let [k (layout/kind perspective)]
         (cond
+          (= :proposal k) (reviews/page (assoc state :pane perspective) dispatch!)
           (layout/memory-settings? perspective) (settings/memory state dispatch! perspective)
           (or (#{:room :feed :inbox} k) (:workspace state))
           (sp/await (frame/view (assoc state :pane perspective) dispatch! k))
