@@ -8,6 +8,7 @@
             [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.memory.explorer :as explorer]
             [clojure.string :as str]
+            [is.simm.desktop.ui.routes :as routes]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn room-info [directory id] (some #(when (= id (:id %)) %) directory))
@@ -57,7 +58,7 @@
                   (el/div {:class "room-children"} (mapv branch sub)))))]
       (mapv branch (children nil)))))
 
-(defn- create [dispatch! waiting op parents creating]
+(defn- create [dispatch! waiting op parents creating room-model]
   (let [room? (= op :create-room)
         label (if room? "Room name" "Memory name")]
     (el/div {:class "directory-create" :key (name op)}
@@ -78,6 +79,8 @@
           (el/element :option {:value "" :selected (nil? (second creating))} "Top level")
           (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id :selected (= id (second creating))} title)) parents))
         (el/span {} "Private even when nested")
+        (when-let [notice (when room? (routes/notice room-model))]
+          (el/span {} notice))
         (el/button {:type "submit" :disabled (boolean waiting)} (if room? "Create room" "Create Memory"))
         (el/button {:type "button" :on-click #(dispatch! [:create nil])} "Cancel"))))))
 
@@ -125,7 +128,7 @@
                                                    (some-> (:room-title %) matches?)
                                                    (some (fn [m] (and (:native? m) (matches? (:title m))))
                                                          (:memories %))) items)))
-                     (when can? (create dispatch! waiting op (remove :personal? items) creating))))))]
+                     (when can? (create dispatch! waiting op (remove :personal? items) creating (:room-model enquiries)))))))]
     (el/div {:class "directory"}
       (when (and waiting (not working?) (#{:create-room :create-memory :rename-memory :link-memory} (:op waiting)))
         (el/button {:on-click #(dispatch! [:act :retry])} "Retry directory change"))

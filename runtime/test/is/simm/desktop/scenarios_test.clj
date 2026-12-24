@@ -1,6 +1,7 @@
 (ns is.simm.desktop.scenarios-test
   "What people do with an instance, from its first admin on."
   (:require [clojure.test :refer [deftest is testing]]
+            [datahike.api :as d]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -321,6 +322,44 @@
                (is (= {:allowance 1000000 :used 250000 :own-limit? true} (:credit (some #(when (= sam (:id %)) %) people))))
                (is (not (re-find (re-pattern room) (pr-str people credit)))))
              (is (nil? (get-in (ops/invoke! host kim :rooms {}) [:settings :organization]))))))))))
+
+(deftest new-rooms-start-with-the-default-model
+  (c/with-company {:models ["claude-code-sonnet"]}
+    (fn [{:keys [admin organization open]}]
+      (let [route #(get-in (ops/invoke! %1 %2 :workspace {:room %3}) [:models :route])
+            shown #(get-in (ops/invoke! %1 %2 :rooms {}) [:settings :room-model])
+            default! #(do! %1 admin :set-default-model {:route %2})
+            rooms (atom {})]
+        (open
+         (fn [host]
+           (let [before (c/room! host admin "Before") sam (c/add-person! host admin "Sam")]
+             (is (nil? (shown host sam)))
+             (is (= :denied (refused host sam :set-default-model {:route "rehearsal"})))
+             (is (= :invalid (refused host admin :set-default-model {:route "gpt-unknown"})))
+             (default! host "rehearsal")
+             (is (= "rehearsal" (shown host sam)) "people see it before they create a room")
+             (let [room (c/room! host sam "Orders") quiet (c/room! host sam "Quiet")
+                   kim (c/add-person! host admin "Kim")]
+               (is (= ["rehearsal" "rehearsal"] [(route host sam room) (route host kim (c/home host kim))]))
+               (testing "rooms that exist keep their own"
+                 (is (= [nil nil] [(route host admin before) (route host sam (c/home host sam))])))
+               (testing "the assistant of a new person answers"
+                 (let [desk (c/home host kim)
+                       agent (first (filter #(= "@var" (:handle %)) (:agents (ops/invoke! host kim :workspace {:room desk}))))]
+                   (is (= "rehearsal" (:route agent)))))
+               (do! host sam :set-room-model {:room quiet :basis (get-in (ops/invoke! host sam :workspace {:room quiet}) [:models :version]) :route "off"})
+               (reset! rooms {:sam sam :room room :quiet quiet :before before})))))
+        (open
+         (fn [host]
+           (let [{:keys [sam room quiet before]} @rooms]
+             (testing "a restart changes nobody's choice"
+               (is (= ["rehearsal" nil nil] [(route host sam room) (route host sam quiet) (route host admin before)])))
+             (default! host "off")
+             (is (nil? (shown host sam)))
+             (is (nil? (route host sam (c/room! host sam "Later"))))
+             (testing "a default no longer offered leaves the room without a model"
+               (d/transact organization [{:simmis.organization/key :self :simmis.organization/room-model "gone"}])
+               (is (nil? (route host sam (c/room! host sam "Still opens"))))))))))))
 
 (deftest opening-a-room-keeps-nobody-waiting
   (c/with-company

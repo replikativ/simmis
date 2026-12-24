@@ -32,7 +32,7 @@
 
 (def organization-writes
   #{:create-room :create-memory :rename-room :rename-memory :link-memory :add-member :remove-member
-    :transfer :add-person :invite :set-role :set-status})
+    :transfer :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
 
 (def file-writes #{:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection})
 
@@ -282,6 +282,8 @@
       :settings (assoc (select-keys q [:password-reply]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
                            :credit (get-in q [:settings :organization :credit])
+                           :routes (get-in q [:settings :organization :routes])
+                           :room-model (get-in q [:settings :room-model])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :proposals (select-keys q [:workspace-reviews :names])
@@ -358,6 +360,7 @@
   (when (= status :online)
     (let [q (select-keys enquiries [:names :directory :owned :version :working? :issue :actions :trees])
           q (assoc q :waiting (some-> (:waiting enquiries) (select-keys [:op]))
+                     :room-model (get-in enquiries [:settings :room-model])
                    :management (panes/management-tabs (:settings enquiries))
                    :pending (count (remove :decision (:workspace-reviews enquiries))))
           prior (:enquiries previous)

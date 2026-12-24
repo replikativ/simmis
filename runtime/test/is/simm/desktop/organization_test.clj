@@ -338,3 +338,22 @@
     (dotimes [_ 49] (create)) ; and their private room
     (refused :room-limit (create))
     (is (uuid? (run! :outsider :create-room :id (random-uuid) :memory (random-uuid) :title "First")))))
+
+(deftest an-older-organization-gains-what-it-lacks
+  (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        later #{:simmis.organization/room-model :simmis.room/start-model}
+        route #(:simmis.room/start-model (d/entity %1 [:room/id %2]))]
+    (d/create-database config)
+    (let [conn (d/connect config) admin (account :admin)
+          new-room! (fn [] (org/change! conn (:id admin) {:op :create-room :command (random-uuid) :id (random-uuid)
+                                                          :memory (random-uuid) :title "Room"}))]
+      (try
+        (d/transact conn system/schema)
+        (with-redefs [org/schema (filterv (comp not later :db/ident) org/schema)] (org/install! conn))
+        (org/bootstrap! conn admin)
+        (org/install! conn)
+        (let [before (new-room!)]
+          (org/change! conn (:id admin) {:op :set-default-model :command (random-uuid) :route "some-model"})
+          (let [after (new-room!)]
+            (is (= [nil "some-model"] [(route @conn before) (route @conn after)]))))
+        (finally (d/release conn) (d/delete-database config))))))
