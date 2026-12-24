@@ -404,3 +404,23 @@
                          agents
                          (when (str/ends-with? text "?") (filter :questions agents)))]
           (when (= 1 (count eligible)) (first eligible)))))))
+
+(defn unanswered
+  "The newest message to an assistant that has no model to answer with, as
+   {:id :handle :reason}, unless it was answered before the model was turned
+   off. Reason is :no-model, :off or :unavailable."
+  [{:keys [models chat] :as workspace}]
+  (when models
+    (let [person? #(not (or (:assignment %) (= :automation (:author-kind %)) (:call %) (:transcript? %)))
+          asked (fn [{:keys [text reply] :as message}]
+                  (when (person? message)
+                    (when-let [agent (direct-assistant workspace {:text text} reply)]
+                      [message agent])))
+          [{:keys [id]} {:keys [handle route override]}] (some asked (rseq (vec chat)))
+          reason (cond (= "off" override) :off
+                       (nil? route) :no-model
+                       (not (some #{route} (:routes models))) :unavailable)]
+      (when (and id reason
+                 (not-any? #(= id (:trigger %)) (:runs models))
+                 (not-any? #(= id (:reply %)) chat))
+        {:id id :handle handle :reason reason}))))

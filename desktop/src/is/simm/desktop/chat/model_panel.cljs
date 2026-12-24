@@ -59,6 +59,22 @@
           (el/div {:style {:white-space "pre-wrap"} :aria-label "Draft response"} text))
         (el/div {:style {:white-space "pre-wrap"}} (if-let [tool (peek recent-tools)] (str "Used " tool " · working…") "Working…"))))))
 
+(defn silence
+  "Say under a question why nobody answers it, and where to change that."
+  [{:keys [workspace pane]} dispatch! {:keys [handle reason]}]
+  (el/div {:class "file-toolbar" :role "status"}
+    (el/element :small {}
+      (str handle (case reason
+                    :no-model " cannot answer. This room has no model yet."
+                    :off " does not answer. Its direct replies are off."
+                    :unavailable " cannot answer. Its model is no longer available.")
+           (if (:manage-agents? workspace)
+             " Change that, then ask again."
+             " The owner of the room can change that.")))
+    (when (:manage-agents? workspace)
+      (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/settings-tab pane)])}
+        "Choose a model"))))
+
 (defn active-run [{:keys [workspace pane waiting]} dispatch!]
   (let [{:keys [status run handle] :as current} (first (get-in workspace [:models :runs]))]
     (when (running? current)

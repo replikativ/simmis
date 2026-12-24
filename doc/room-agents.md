@@ -44,6 +44,14 @@ Prefer signed-in sessions. Enabling development auto-login alongside Luna
 lets any local client spend the admin’s credit. Direct mentions use the saved selection.
 Set `SIMMIS_MODELS` to a comma-separated allowlist of exact Dvergr model IDs
 to offer additional routes. The host must have the providers configured.
+For `claude-code-sonnet`, `claude-code-opus` and `claude-code-haiku`, install
+Claude Code, sign in as the user that runs Simmis and keep `claude` on the
+server's `PATH`. Everyone's agents then use that one login. Providers are read
+when the server starts, so restart it after signing in.
+
+A new room has no model. Its owner chooses one in **Room settings**. Until
+then a question to an agent says that nobody can answer it and links there.
+
 To verify a route, inspect provider calls and returned funds on
 a completed Run. A model name alone doesn't confirm access. The provider
 can receive workspace contents read by the agent. This includes attached
