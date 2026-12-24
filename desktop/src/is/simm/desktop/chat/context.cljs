@@ -46,7 +46,10 @@
   (let [model (:models workspace)]
     (when-let [left (:microdollars model)]
         (el/details {:class "room-allowance"}
-          (el/summary {} (str "Your credit · " (models/usd left) " left"))
+          (el/summary {} (str "Agents here can spend " (models/usd left)))
+          (when-let [{:keys [limit spent]} (:budget model)]
+            (el/p {} (str (models/usd spent) (when limit (str " of " (models/usd limit))) " used in this room this month."
+                          (when-not limit " You can set a limit in Room settings."))))
           (el/p {} "Agents in the rooms you own spend your monthly allowance first, then credit of your own. Personal settings show both.")
           (el/p {} "Each request reserves its largest possible cost before it is sent and returns what it did not use. Subscription models are charged at their list price. Local rehearsal is free.")
           (el/p {} "Direct replies include up to eight prior exchanges. Agents can query all room records, including earlier messages and internal Run traces.")))))

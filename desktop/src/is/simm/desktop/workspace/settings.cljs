@@ -68,12 +68,30 @@
                 (el/button {:type "submit" :disabled (boolean waiting)} "Add to room"))
               (el/p {} "Everyone who has joined the organization is here."))))))))
 
+(declare dollars amount)
+
+(defn- room-limit
+  "What agents may spend here in a month. Only the owner's workspace has it."
+  [{:keys [workspace waiting]} {:keys [id]} dispatch!]
+  (when-let [{:keys [spent held limit]} (get-in workspace [:models :budget])]
+    (el/div {:class "room-limit"}
+      (el/h3 {} "Monthly limit")
+      (el/p {} (str "Agents have used " (dollars spent) (when limit (str " of " (dollars limit))) " here this month."
+                    (when (pos? held) (str " Up to " (dollars held) " is held while one works."))
+                    (if limit " At the limit they stop until next month." " Only your credit limits them.")))
+      (amount {:label "Monthly limit" :button "Set limit" :value limit :minimum 0 :waiting waiting}
+              #(dispatch! [:act {:op :set-room-limit :room id :microdollars %}]))
+      (when limit
+        (el/button {:class "thread-action" :disabled (boolean waiting)
+                    :on-click #(dispatch! [:act {:op :set-room-limit :room id}])} "No limit")))))
+
 (defn room [{:keys [waiting] :as state} {:keys [title manage-room? personal?] :as info} dispatch!]
   (el/div {:key "room"}
     (when (and manage-room? (not personal?))
       (el/div {}
         (el/h3 {} "Room name")
         (rename dispatch! waiting :rename-room "Room name" info)))
+    (when manage-room? (room-limit state info dispatch!))
     (members state info dispatch!)))
 
 (defn- invitation-link [people {:keys [person token]} dispatch!]

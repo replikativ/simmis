@@ -209,6 +209,12 @@ the Run ends. After a crash the next start returns it. Without credit no new
 Run starts, and a working agent stops before its next model call. Chat, files
 and search keep working.
 
+The owner of a room can set a **Monthly limit** in **Room settings**. It counts
+what agents spent there since the start of the month (UTC), whoever asked, and
+what is held for them now. At the limit no new Run starts, and a working agent
+stops before a model call that could exceed it. The room says that this is the
+reason. The limit reserves nothing: without credit agents stop earlier.
+
 Admins add credit and set allowances under **People**, for everyone or for
 one person. They see how much of an allowance somebody used, not in which
 rooms. **Personal settings** shows each person their own spending by room.

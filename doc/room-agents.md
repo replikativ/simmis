@@ -16,9 +16,46 @@ contextual assistant. In a group, start with `@mira compare A and B` or
 only one assistant can be mentioned to start it directly. The composer names the recipient before Enter.
 **Post only** skips immediate dispatch. For a proposal thread check whether
 the composer says **Request changes**. Room agents can still query those
-posts. A single opted-in contextual agent can also receive otherwise
-unaddressed questions. The room header shows active work and Stop. Open
+posts. The room header shows active work and Stop. Open
 Activity → Runs for charges, tools and settlement.
+
+## Decide who may ask and when an agent answers
+
+Both are settings of one agent in one room, under **Room settings → Agents**.
+
+**Who can ask** starts as *Only me*, the owner of the room. *Everyone in the
+room* lets the others start this agent too, and the owner pays. They use the
+model and instructions the owner chose and can only send words, in the room or
+in a thread. One-off models, pinned files, handoffs, proposal revisions and
+wiki work stay with the owner. They can steer and stop their own Runs. The
+owner can stop any. If the room changes hands, the new owner decides again.
+
+A Run for somebody else reads only Memories that this person may read too.
+What it proposes is reviewed by the owner as usual. An agent also keeps
+files, and the room keeps the records of its Runs. Both can quote a Memory
+that was detached since. For a person who may not read every Memory used in
+the room so far, the agent therefore works in a fresh workspace and cannot
+query the room's records.
+
+**Answers** decides which messages reach an agent in a shared room:
+
+| Setting | Messages |
+|---|---|
+| When mentioned | Only those that name it. This is the default. |
+| Also questions to nobody in particular | Those that end in `?` and mention nobody. |
+| Reads along and decides | Every message that mentions nobody. |
+
+The agent then also gets the last eight posts of the room and may stay silent.
+A silent Run leaves no post but costs what its model call costs. Only messages
+of people who can ask the agent reach it this way, never those of agents. If
+two agents would take the same message, neither gets it. If an agent is
+already working, or no credit is left, the message is simply posted. In **My
+assistants** the only assistant answers everything.
+
+Programs set both with `ask` and `answers` on `simmis_set-agent`, and mark a
+message that names nobody with `unaddressed` on `simmis_ask-model`.
+
+## Follow the work
 
 An answer keeps the work behind it as a row of dots, one per tool call. A
 failed call is red. While the agent works the row stands under the question.
@@ -81,7 +118,8 @@ Run UUID and a fresh command UUID. `simmis_workspace` returns enabled routes,
 the owner’s available credit in microdollars and up to twelve recent Runs under `models`. Each
 published request and answer also points back to its Run.
 
-The room's owner [pays for its agents](desktop.md#pay-for-agents). A Run can end before its
+The room's owner [pays for its agents](desktop.md#pay-for-agents), within the
+room's monthly limit if there is one. A Run can end before its
 wallet settles. Inspect its receipt before deciding to retry.
 
 ## Rehearse a request

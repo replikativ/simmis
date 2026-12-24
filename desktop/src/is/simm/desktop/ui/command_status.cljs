@@ -13,6 +13,7 @@
     :not-joined "This person has not joined yet. They need to set a password first."
     :room-limit "You already own as many rooms as one person can."
     :no-credit "No credit left this month, or your other agents are holding it. Ask an admin for a higher allowance."
+    :room-spent "This room has used its monthly limit for agents. Its owner can raise it in Room settings."
     :invalid-account "Account names start with Assets, Liabilities, Equity, Income or Expenses, such as Expenses:Travel."
     :invalid-amount "Check the amounts. They need a value other than zero and no more decimals than the currency has."
     :invalid-currency "Use a three-letter currency code such as USD."

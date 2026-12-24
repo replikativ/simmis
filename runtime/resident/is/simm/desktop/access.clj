@@ -13,7 +13,9 @@
 (def ^:private room-actions
   {:read :read :contribute :contribute
    ;; The owner of a room decides everything that is left to a person there.
-   :decide :manage :admin :manage :manage-agents :manage})
+   :decide :manage :admin :manage :manage-agents :manage
+   ;; Whether a particular agent answers this person is `asks?`.
+   :ask :contribute})
 
 (defn- open? [{:keys [delivery]}] (not (some-> delivery :closed? deref)))
 
@@ -57,3 +59,16 @@
   (let [members (members desk)]
     (assoc desk :people (people desk) :members members
            :owner (some #(when (= :owner (:role %)) (:actor %)) members))))
+
+(defn shared?
+  "Whether everyone in the open room may start `agent`. The owner who pays has
+   to have allowed it, so a new owner of the room decides again."
+  [{:keys [state] :as desk} agent]
+  (let [{:keys [ask ask-by]} (get-in @state [:roster agent])]
+    (and (= "room" ask) (= ask-by (owner desk)))))
+
+(defn asks?
+  "Whether this person may start `agent` in the open room, at its owner's cost."
+  [desk actor agent]
+  (or (can? desk actor :manage-agents)
+      (and (can? desk actor :ask) (shared? desk agent))))

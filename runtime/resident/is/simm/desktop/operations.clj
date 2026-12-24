@@ -157,7 +157,7 @@
                       (if (and run (= op :set-agent) (= (:agent cmd) (get-in s [:turns run :agent])))
                         (do (require! (and (:route cmd) (= "contextual" (:policy cmd))
                                            (= "contextual" (get-in s [:roster (:agent cmd) :policy]))
-                                           (not-any? #(contains? cmd %) [:listen :compact :instructions :questions :proposals])
+                                           (not-any? #(contains? cmd %) [:listen :compact :instructions :ask :answers :proposals])
                                            (nil? (:pending-route s))) :busy)
                             (assoc prepared :after-run run))
                         prepared))
@@ -175,6 +175,16 @@
      :outstanding (mapv #(-> % (update :id str) (update :schedule str) (update :agent-id str)
                              (update :definition str) (update :intended inst-ms)) outstanding)}))
 
+(defn- assignment-view
+  "One agent as a person of the room sees it. Its instructions are the owner's."
+  [host s admin? {:keys [id persona] :as a}]
+  (let [a (assoc (dissoc (agents/effective s a) :ask-by)
+                 :ask (if (access/shared? host id) "room" "owner"))]
+    (if admin?
+      (assoc a :template (agents/template-prompts persona)
+               :preferred (get-in host [:models :preferences persona]))
+      (dissoc a :instructions))))
+
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
     (cond-> (assoc (merge (conversation/window host args) (select-keys s [:page :basis :checklist]))
@@ -185,15 +195,11 @@
                    :members members
                    :agent-version (:agent-version s) :manage-agents? (:admin? args)
                    :agents (into [{:name speaker/label :handle "@guide" :policy :addressed
-                             :active (:guide-enabled s) :operations []}] (map #(if (:admin? args)
-                                                     (assoc (agents/effective s %) :template (agents/template-prompts (:persona %))
-                                                              :preferred (get-in host [:models :preferences (:persona %)]))
-                                                     (dissoc % :instructions))
-                                                   (agents/visible s)))
+                             :active (:guide-enabled s) :operations []}] (map (partial assignment-view host s (:admin? args)) (agents/visible s)))
                    :recent (->> (vals (:receipts s)) (remove #(#{:monitor-tick :observation-result} (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
       (:admin? args) (assoc :automations (automations host))
-      (and (:admin? args) (:models host)) (assoc :models (turn/view host))
+      true (merge (when-let [view (turn/view host (:actor args))] {:models view}))
       (and (:admin? args) (:review args))
       (assoc :selected-review ((:workspace-review host) {:review (:review args)}))
       (and (:admin? args) (:execution args))
@@ -668,8 +674,8 @@
           {:text text :proof {:path path :revision revision :generation (:generation basis)
                               :memory memory :digest (str (hasch/uuid text))}})))))
 
-(defn- agent-scope
-  "The directory and scope of agent in room for a Run actor starts: the
+(defn- delegation
+  "The directory and scope of agent in room for a Run that actor started: the
    rights the room's owner and the actor both hold, limited to read and
    propose. An agent works for whoever owns the room now, so handing over a
    room hands over its agents. Call under the host lock."
@@ -679,9 +685,15 @@
         owner (:owner desk)
         assignment (some-> (get roster agent) (assoc :owner owner))
         views (into {} (map (fn [a] [a (directory-view host a)])) (distinct [owner actor]))]
-    (require! (and assignment (can? desk actor :admin)) :denied)
+    (require! assignment :denied)
     {:catalog (:catalog (views owner))
      :scope (discovery/scope room assignment agent-version (update-vals views :scope))}))
+
+(defn- agent-scope
+  "The `delegation` of a Run that actor may start now."
+  [host actor room agent]
+  (require! (access/asks? (room-host host room) actor agent) :denied)
+  (delegation host actor room agent))
 
 (defn- agent-catalog
   "The attached Memories agent can find in room when actor starts its Run."
@@ -767,8 +779,12 @@
             (if (= :room-db op)
               ;; Only the SCI path above supplies a Run. It has already
               ;; checked the live assignment, initiator and execution policy.
-              (do (require! run :denied)
-                  @(:conn (room-host host room)))
+              (let [desk (room-host host room)]
+                (require! run :denied)
+                (locking (:fence host)
+                  (let [{:keys [initiator]} (run-principals host control-id run-id)]
+                    (require! (and initiator (or (can? desk initiator :admin) (steps/open-to? desk initiator))) :denied)))
+                @(:conn desk))
               (let [[grant basis]
                     (locking (:fence host)
                       (let [{:keys [catalog scope room turn]} (run-scope host control-id run-id)
@@ -872,7 +888,9 @@
         memory (:id access)
         target [memory :main]
         _ (require! (and id (can? desk actor :admin) (or author (= :completed (:status turn)))) :denied)
-        {:keys [scope catalog]} (if author (directory-view host author) (agent-scope host actor room agent))
+        {:keys [scope catalog]} (if author (directory-view host author)
+                                    ;; Admitted under the rights of whoever asked for it.
+                                    (delegation host (:actor turn) room agent))
         grant (memory/admit catalog scope room target :propose)
         _ (require! (and (= (:generation access) (:generation grant))
                          (= (:grant access) (select-keys grant [:epoch :revision]))) :stale)
@@ -1188,7 +1206,7 @@
                                :approved-summary (fn [memory item]
                                                    (when (= memory (get-in @(:state target) [:turns (:last-run item) :maintenance :memory]))
                                                      (approved-summary host target actor room item)))
-                               :workspace! #(agent-workspace host room % (or (:activation args) (:review args))))
+                               :workspace! (partial agent-workspace host room))
                         (#{:post :workspace :workspace-review :decide-workspace :ask-model :model-context} op)
                         (assoc :workspace-review #(workspace-review host target actor room %))
                         (#{:repl :adopt-draft} op)

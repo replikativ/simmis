@@ -4,7 +4,7 @@
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.conversation :as conversation]))
 
-(defn snapshot [{:keys [state] :as host} {:keys [scope agent context thread revision-plan]}]
+(defn snapshot [{:keys [state] :as host} {:keys [scope agent context thread revision-plan unaddressed]}]
   (let [root (or thread (:thread revision-plan))
         pinned (:shared-ids context)
         posts (cond
@@ -13,6 +13,7 @@
                 root (when (or thread (seq pinned)
                                (:started? revision-plan))
                        (conversation/thread-posts host root pinned))
+                unaddressed (conversation/recent-posts host pinned)
                 scope (let [s @state]
                         (when-not (and (= scope (:scope (agents/sharing s)))
                                        (get-in s [:roster agent :listen]))

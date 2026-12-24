@@ -192,7 +192,7 @@
                          (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
                                                           :migration-required :invalid-id :invalid-field :invalid-identity
-                                                          :last-admin :joined :not-joined :room-limit :no-credit
+                                                          :last-admin :joined :not-joined :room-limit :no-credit :room-spent
                                                           :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]

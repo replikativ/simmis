@@ -334,6 +334,21 @@
     (mapv (fn [m] {:id (str (:message/id m)) :author (str (:message/from m))
                     :text (:message/content m)}) rows)))
 
+(defn recent-posts
+  "The last posts of the room, newest first, for an agent that nobody
+   addressed. Pin them like the shared ones."
+  [{:keys [control conn people state]} pinned]
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        names (participants people @state)]
+    (mapv (fn [m]
+            (require! m :stale)
+            {:id (str (:message/id m)) :text (:message/content m)
+             :author (:author (author names (:message/from m)))})
+          (if pinned
+            (map #(public-message db chat (parse-uuid %)) pinned)
+            (take 8 (posts db chat nil Long/MAX_VALUE :older))))))
+
 (defn- thread-summary [db chat people id]
   (let [tail (thread-tail db chat id 51)]
     (when-let [last-post (first tail)]

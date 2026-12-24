@@ -151,12 +151,12 @@
           (is (= :denied (:error (call :model-context (assoc args :agent (uuid))))))
           (is (= :stale (:error (call :ask-model (assoc pinned :text "Changed")))))
           (is (= before @(:state host)))
-          (is (= budget (:microdollars (turn/view host))))
+          (is (= budget (:microdollars (turn/view host (:owner host)))))
           (let [id (get-in (call :ask-model pinned) [:receipt :run])]
             (join! host)
             (is (= (:context preview) (:context (turn/receipt host id))))
             (is (= (get-in preview [:context :prompt-id]) (str (get-in (turn/receipt host id) [:harness :prompt-id]))))
-            (is (= budget (:microdollars (turn/view host)))))))))))
+            (is (= budget (:microdollars (turn/view host (:owner host))))))))))))
 
 (deftest governed-replay
   (fixture
@@ -166,7 +166,7 @@
         (fn [host call]
           (is (= :denied (:error (call :ask-model (assoc request :route "luna")))))
           (is (= :denied (:error (call :ask-model (assoc request :agent (uuid))))))
-          (is (= budget (:microdollars (turn/view host))))
+          (is (= budget (:microdollars (turn/view host (:owner host)))))
           (reset! ack (call :ask-model request))
           (is (:receipt @ack))
           (is (= @ack (call :ask-model request)))
@@ -227,11 +227,11 @@
             (is (= (:trigger result) (:reply (last (:chat (call :workspace {})))))))))
        (open
         (fn [host call]
-          (is (= budget (:microdollars (turn/view host))))
+          (is (= budget (:microdollars (turn/view host (:owner host)))))
           (is (= @harness (:harness (turn/receipt host (get-in @ack [:receipt :run])))))
           (is (= @ack (call :ask-model request)))
           (is (= 2 (count (:chat (call :workspace {})))))
-          (is (= budget (:microdollars (turn/view host))))))))))
+          (is (= budget (:microdollars (turn/view host (:owner host)))))))))))
 
 (deftest stop-before-physical-join
   (fixture
@@ -260,7 +260,7 @@
               (is (= 1 (count (:chat (call :workspace {})))))
               (is (= 4096 (get-in (turn/receipt host id) [:accounting :forfeited])))
               (is (:usage-incomplete? (turn/receipt host id)))
-              (is (= (- budget 4096) (:microdollars (turn/view host))))))))))))
+              (is (= (- budget 4096) (:microdollars (turn/view host (:owner host)))))))))))))
 
 (deftest crash-cuts
   (fixture
@@ -279,7 +279,7 @@
         (fn [host call]
           (is (= :interrupted (:status (turn/receipt host lost))))
           (is (= 2 (count (:chat (call :workspace {})))))
-          (is (= budget (:microdollars (turn/view host))))
+          (is (= budget (:microdollars (turn/view host (:owner host)))))
           (is (:receipt (call :ask-model request)))
           (is (= 2 (count (:chat (call :workspace {})))))))))))
 
@@ -303,7 +303,7 @@
                 (reset! ack (call :ask-model request))
                 (when-let [worker (:worker @(:active (:models host)))]
                   (try @worker (catch java.util.concurrent.ExecutionException _ nil)))
-                (is (:blocked? (turn/view host)))
+                (is (:blocked? (turn/view host (:owner host))))
                 (is (= :busy (:error (call :ask-model (assoc request :command (uuid)))))))))
            (open
             (fn [host call]
@@ -312,7 +312,7 @@
                        ((juxt :status :execution-status :settled? :charged) receipt)))
                 (is (= @ack (call :ask-model request)))
                 (is (= 1 @calls))
-                (is (= (- budget 300) (:microdollars (turn/view host))))
+                (is (= (- budget 300) (:microdollars (turn/view host (:owner host)))))
                 (is (= 1 (count (:chat (call :workspace {}))))))))))))))
 
 (deftest run-outcomes-are-explicit
@@ -343,7 +343,7 @@
               (is (= 13 (get-in (turn/receipt host id) [:harness :model-steps])))
               (is (= 13 @calls) "no separate twelve-step limit in the desktop")
               (is (= [:completed true 3900] ((juxt :status :settled? :charged) (turn/receipt host id))))
-              (is (= (- budget 3900) (:microdollars (turn/view host))) "the unused split returned to the room")
+              (is (= (- budget 3900) (:microdollars (turn/view host (:owner host)))) "the unused split returned to the room")
               (is (= ack (call :ask-model request)))
               (is (= 13 @calls))))))))))
 
@@ -357,7 +357,7 @@
           (with-model (constantly {:content "spent" :usage {:input-tokens 0 :output-tokens 4096}})
             (do (is (:receipt (call :ask-model request)))
                  (join! host)))
-          (is (zero? (:microdollars (turn/view host))))
+          (is (zero? (:microdollars (turn/view host (:owner host)))))
           (is (= :no-credit (:error (call :ask-model (assoc request :command (uuid))))))))))))
 
 (deftest insufficient-reservation-never-reaches-the-model
@@ -377,13 +377,13 @@
                 (is (= 0 (:charged (turn/receipt host id))))
                 (is (:settled? (turn/receipt host id)))
                 (is (= ack (call :ask-model req)))
-                (is (= 4095 (:microdollars (turn/view host))))))))
+                (is (= 4095 (:microdollars (turn/view host (:owner host)))))))))
          (open
           (fn [host _]
             (let [payments (resource/top-ups (:control host))]
               (is (= 1 (count payments)))
               (is (zero? (allowance/balance (:control host))) "the room keeps none of it")
-              (is (= 4095 (:microdollars (turn/view host))))))))))))
+              (is (= 4095 (:microdollars (turn/view host (:owner host)))))))))))))
 
 (deftest invitations-and-explicit-history
   (fixture
@@ -401,7 +401,7 @@
             (let [chat (:chat (call :workspace {}))
                   ask {:agent agent :command (uuid) :route "rehearsal" :message (:id (last chat))}]
               (is (= [nil nil [agent]] (mapv :invitations chat)))
-              (is (= budget (:microdollars (turn/view host))))
+              (is (= budget (:microdollars (turn/view host (:owner host)))))
               (is (= :denied (:error (call :ask-model (assoc ask :message (:id (first chat)))))))
               (reset! first-run (get-in (call :ask-model ask) [:receipt :run]))
               (is (string? @first-run))
@@ -417,7 +417,7 @@
               (is (re-find #"(?s)Can you review this draft\?.*Review complete.*Check draft$" (last @seen)))
               (is (= [true true 0] ((juxt :silent? :settled? :charged) (turn/receipt host next))))
               (is (= 5 (count (:chat (call :workspace {})))))
-              (is (= budget (:microdollars (turn/view host))))
+              (is (= budget (:microdollars (turn/view host (:owner host)))))
               (is (= :denied (:error (call :ask-model (assoc req :command (uuid) :continue-from next))))))))))))))
 
 (deftest continuation-bounds-and-revocation
@@ -501,12 +501,12 @@
                     (is (= true (deref entered 8000 nil)))
                     (is (= :busy (:error (call :set-agent (assoc change :instructions "mixed")))))
                     (is (= id (get-in (call :set-agent change) [:receipt :after-run])))
-                    (is (= "next" (get-in (turn/view host) [:pending :route])))
-                    (is (= "scripted/rehearsal" (get-in (turn/view host) [:active :model-spec :model])))
+                    (is (= "next" (get-in (turn/view host (:owner host)) [:pending :route])))
+                    (is (= "scripted/rehearsal" (get-in (turn/view host (:owner host)) [:active :model-spec :model])))
                     (finally (deliver resume true) (join! host)))
                   (is (= ["rehearsal" "rehearsal"] @seen))
                   (is (= :completed (:status (turn/receipt host id))))
-                  (is (nil? (:pending (turn/view host)))))))))
+                  (is (nil? (:pending (turn/view host (:owner host))))))))))
          (open
           (fn [host call]
             (is (:receipt (call :set-agent @queued)))
@@ -538,7 +538,7 @@
                   (is (re-find #"(?s)Check draft.*Evidence\?.*Use the survey$" (second (second @seen))))
                   (is (= [first-id] (:history (turn/receipt host next-id))))
                   (is (= next-id (get-in (call :ask-model follow) [:receipt :run])))
-                  (is (= budget (:microdollars (turn/view host))))
+                  (is (= budget (:microdollars (turn/view host (:owner host)))))
                   (let [[question answer follow-up reply] (:chat (call :workspace {}))]
                     (is (= (:id question) (:thread follow-up) (:thread reply)))
                     (is (= (:id answer) (:reply follow-up)))
@@ -582,7 +582,7 @@
                 (is (= [["rehearsal" "@ada first"]
                         ["rehearsal" "Earlier in this conversation:\n\nRequest: @ada first\n\nYou answered: answer\n\nNow the request:\n\n@ada next"]
                         ["another-provider-model" "@ada first"]] @seen))
-                (is (= budget (:microdollars (turn/view host))))))))))))))
+                (is (= budget (:microdollars (turn/view host (:owner host)))))))))))))))
 
 (deftest assignment-interpreters
   (fixture
@@ -635,11 +635,11 @@
                 (join! host))
               (is (true? (first @seen)))
               (is (re-find #"Always give units" (or (second @seen) "")))
-              (is (= :completed (-> host turn/view :runs first :status)))
-              (is (= 1500 (-> host turn/view :runs first :charged)))
-              (is (= 3500 (:microdollars (turn/view host)))))))
-         (open (fn [host _] (is (= 3500 (:microdollars (turn/view host)))))))
-       (open (fn [host _] (is (= 3500 (:microdollars (turn/view host))))))))))
+              (is (= :completed (-> host (turn/view (:owner host)) :runs first :status)))
+              (is (= 1500 (-> host (turn/view (:owner host)) :runs first :charged)))
+              (is (= 3500 (:microdollars (turn/view host (:owner host))))))))
+         (open (fn [host _] (is (= 3500 (:microdollars (turn/view host (:owner host))))))))
+       (open (fn [host _] (is (= 3500 (:microdollars (turn/view host (:owner host)))))))))))
 
 (deftest reviewed-sci
   (binding [turn/*live?* true]
@@ -908,7 +908,7 @@
                         review (call :workspace-review {:run id})]
                     (is (= :completed (:status row)))
                     (is (= 17 (:charged (turn/receipt host id))))
-                    (is (= (- budget 17) (:microdollars (turn/view host))))
+                    (is (= (- budget 17) (:microdollars (turn/view host (:owner host)))))
                     (is (= :open (get-in review [:live :status])))
                     (is (= {path {:state :submitted}} (get-in review [:live :files])))
                     (is (= :absent (get-in review [:main :files path :state])))
@@ -931,7 +931,7 @@
               (let [reply (call :decide-workspace cmd)] (is (:receipt reply) (pr-str reply)))
               (let [head (files/head conn)]
                 (is (:receipt (call :decide-workspace cmd)))
-                (is (= (- budget 17) (:microdollars (turn/view host))))
+                (is (= (- budget 17) (:microdollars (turn/view host (:owner host)))))
                 (is (= head (files/head conn)))
                 (is (= (when (= decision :approved) text) (files/source conn path head))))
               (is (= :conflict (:error (call :decide-workspace
@@ -949,7 +949,7 @@
                     graph (call :file-history {:room c/room :memory c/memory :generation 1})
                     commits (:history graph)]
                 (is (= 17 (:charged receipt)))
-                (is (= (- budget 17) (:microdollars (turn/view host))))
+                (is (= (- budget 17) (:microdollars (turn/view host (:owner host)))))
                 (is (= 1 (count refs)))
                 (is (= refs (:forks graph)))
                 (is (= [(:trigger receipt) (:message receipt)] ((juxt :trigger :response) view)))
@@ -1040,7 +1040,7 @@
             (let [session (:session (ada))]
               (is (= "rehearsal" (:route (ada))))
               (is (parse-uuid session))
-              (is (= budget (:microdollars (turn/view host))))
+              (is (= budget (:microdollars (turn/view host (:owner host)))))
               (with-model (constantly {:content "ok" :usage {:input-tokens 0 :output-tokens 11}})
                 (doseq [cmd [ask (assoc ask :command (uuid) :agent other)]]
                   (let [ack (call :ask-model cmd)]
@@ -1051,7 +1051,7 @@
                       (is (> budget-at-start 1000000))
                       (is (zero? (:granted accounting)))
                       (is (= 11 charged (- (:drawn accounting) (:returned accounting))))))))
-              (is (= (- budget 22) (:microdollars (turn/view host))))
+              (is (= (- budget 22) (:microdollars (turn/view host (:owner host)))))
               (is (:receipt (assign "off")))
               (is (nil? (:route (ada))))
               (is (= :denied (:error (call :ask-model (assoc ask :command (uuid))))))
@@ -1060,8 +1060,8 @@
               (is (= :denied (:error (call :ask-model (assoc request :command (uuid) :direct session)))))))))
        (open (fn [host call]
                (is (:receipt (call :set-room-model enable)))
-               (is (= "rehearsal" (:route (turn/view host))))
-               (is (= (- budget 22) (:microdollars (turn/view host))))))))))
+               (is (= "rehearsal" (:route (turn/view host (:owner host)))))
+               (is (= (- budget 22) (:microdollars (turn/view host (:owner host)))))))))))
 
 (deftest room-funds-can-cover-a-call-over-one-dollar
   (binding [turn/*extra-models* ["expensive"]]
@@ -1076,7 +1076,7 @@
               (let [result (turn/receipt host (get-in ack [:receipt :run]))]
                 (is (= :completed (:status result)))
                 (is (= 1200000 (:charged result)))
-                (is (= (- budget 1200000) (:microdollars (turn/view host)))))))))))))
+                (is (= (- budget 1200000) (:microdollars (turn/view host (:owner host))))))))))))))
 
 (deftest a-long-run-holds-more-as-it-goes
   (binding [turn/*extra-models* ["expensive"]]
@@ -1094,7 +1094,7 @@
                 (join! host 60000)
                 (is (> cost allowance/reserve) "more than one hold")
                 (is (= [:completed cost] ((juxt :status :charged) (turn/receipt host id))))
-                (is (= (- budget cost) (:microdollars (turn/view host))))
+                (is (= (- budget cost) (:microdollars (turn/view host (:owner host)))))
                 (is (zero? (allowance/balance (:control host)))))
               (testing "and stops before a call it cannot pay for"
                 (reset! calls 0)
@@ -1103,7 +1103,7 @@
                   (let [{:keys [accounting charged]} (turn/receipt host id)]
                     (is (pos? (:refused accounting)))
                     (is (< charged (- budget cost)))
-                    (is (= (- budget cost charged) (:microdollars (turn/view host)))))))))))))))
+                    (is (= (- budget cost charged) (:microdollars (turn/view host (:owner host))))))))))))))))
 
 (deftest refresh-after-review-does-not-drop-newer-work
   (doseq [decision [:approved :rejected]]
@@ -1123,7 +1123,7 @@
                                     "Ready"))
                       (ask))
                 review (call :workspace-review {:run run})
-                reset-cmd (fn [] (let [{:keys [position workspaces]} (turn/view host)]
+                reset-cmd (fn [] (let [{:keys [position workspaces]} (turn/view host (:owner host))]
                                    {:command (uuid) :agent agent :workspace (workspaces agent) :basis position}))
                 old (reset-cmd)]
             (is (:id review))
@@ -1140,7 +1140,7 @@
                 (is (= :stale (:error (call :refresh-workspace old)))))
               (let [cmd (reset-cmd)]
                 (is (:receipt (call :refresh-workspace cmd)))
-                (is (empty? (:workspaces (turn/view host))))
+                (is (empty? (:workspaces (turn/view host (:owner host)))))
                 (ask)
                 (is (:receipt (call :refresh-workspace cmd)))
                 (is (not= (:workspace cmd) (:workspace (reset-cmd))))
@@ -1269,7 +1269,7 @@
                                                    :command (:id review) :decision :approved})))
             (is (= code (files/source conn "src/shared.clj" (files/head conn))))
             (is (not (str/includes? (:answer (ask bob [(tool-call "read_file" {:path path} 0)])) code)))
-            (let [{:keys [workspaces position]} (turn/view host)]
+            (let [{:keys [workspaces position]} (turn/view host (:owner host))]
               (is (:receipt (call :refresh-workspace {:agent bob :workspace (workspaces bob)
                                                       :basis position :command (uuid)}))))
             (let [result (ask bob [(evaluate "(if (resolve 'shared-score) :leaked :unloaded)") activate])]
@@ -1388,7 +1388,7 @@
             (is (= "Concurrent" (files/source studio "Study.md" (files/head studio))))
             (let [change {:command (uuid) :destination c/room :memory c/other-memory
                           :mode "attach" :permission "read"}
-                  {:keys [workspaces position]} (turn/view host)]
+                  {:keys [workspaces position]} (turn/view host (:owner host))]
               ;; Rights shrink at once. They grow once the fork is refreshed.
               (is (:receipt (call :link-memory change)))
               (is (= :busy (:error (call :link-memory (assoc change :command (uuid) :permission "propose")))))
@@ -1631,7 +1631,7 @@
                     (is (= (repeat 5 "scripted/rehearsal") @calls))
                     (is (= 12 (:charged row)))
                     (is (:settled? row))
-                    (is (= (- budget 12) (:microdollars (turn/view host))))))))))))))
+                    (is (= (- budget 12) (:microdollars (turn/view host (:owner host)))))))))))))))
 
 (deftest manual-wiki-maintenance
   (fixture
@@ -2283,7 +2283,7 @@
           (is (= history (call :wiki-history {})))
           (is (= ids (:wiki-sources (turn/receipt desk run))))
           (is (= 17 (:charged (turn/receipt desk run))))
-          (is (= (- budget 17) (:microdollars (turn/view desk))))
+          (is (= (- budget 17) (:microdollars (turn/view desk (:owner desk)))))
           (is (= revision (files/head conn)))
           (is (= result (files/source conn "Cases/Atlas.md" revision)))
           (is (= #{"Research.md" journal} (set (files/backlinks conn revision "Cases/Atlas.md")))))))))

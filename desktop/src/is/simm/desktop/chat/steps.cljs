@@ -80,6 +80,7 @@
         (el/span {} (str handle
                          (case failure
                            :credit " stopped. The room's owner has no credit left for this work."
+                           :room-limit " stopped. This room has used its monthly limit for agents."
                            :too-long " wrote more than one message can hold, so it was not posted."
                            :interrupted " was interrupted by a restart of the server."
                            :cancelled " was stopped."

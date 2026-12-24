@@ -393,11 +393,18 @@
                         (conj (reuse {:key (str "divider-" i) :index i :cuts (:cuts layout)})))))
             (map-indexed vector (panes/showing layout))))))
 
+(defn may-ask?
+  "Whether this person can start the agent: the owner of the room, or everyone
+   if the owner allowed it for this agent."
+  [workspace agent]
+  (boolean (or (:manage-agents? workspace) (= "room" (:ask agent)))))
+
 (defn direct-assistant
   "The one assistant a message mentions, wherever it stands in the text, or
-   plain text to the sole contextual assistant in a personal room. A message
-   that mentions anyone else as well, threads and one-off requests keep their
-   own routing."
+   plain text to the sole contextual assistant in a personal room. In a shared
+   room a message that names nobody goes to the one agent that answers such
+   messages, marked `:unaddressed?`. A message that mentions anyone else as
+   well, threads and one-off requests keep their own routing."
   [workspace draft replying]
   (when-not (or replying (:route draft) (:citation draft))
     (let [text (str/replace (str/trim (or (:text draft) "")) #"^/ask\s+" "")
@@ -410,10 +417,11 @@
         (when (re-find #"[^\s,:]" (str/replace text mention " "))
           (some #(when (handles (:handle %)) %) agents))
         (not (str/includes? text "@"))
-        (let [eligible (if (get-in workspace [:models :personal?])
-                         agents
-                         (when (str/ends-with? text "?") (filter :questions agents)))]
-          (when (= 1 (count eligible)) (first eligible)))))))
+        (if (get-in workspace [:models :personal?])
+          (when (= 1 (count agents)) (first agents))
+          (let [taken (cond-> #{"decides"} (str/ends-with? text "?") (conj "questions"))
+                eligible (filter #(and (taken (:answers %)) (may-ask? workspace %)) agents)]
+            (when (= 1 (count eligible)) (assoc (first eligible) :unaddressed? true))))))))
 
 (defn unanswered
   "The newest message to an assistant that has no model to answer with, as
@@ -425,7 +433,9 @@
           asked (fn [{:keys [text reply] :as message}]
                   (when (person? message)
                     (when-let [agent (direct-assistant workspace {:text text} reply)]
-                      [message agent])))
+                      ;; One that decides for itself owes nobody an answer.
+                      (when-not (and (:unaddressed? agent) (= "decides" (:answers agent)))
+                        [message agent]))))
           [{:keys [id]} {:keys [handle route override]}] (some asked (rseq (vec chat)))
           reason (cond (= "off" override) :off
                        (nil? route) :no-model

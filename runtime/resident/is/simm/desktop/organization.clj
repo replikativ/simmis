@@ -31,6 +31,7 @@
          ;; A later default never changes a room that exists.
          [:simmis.organization/room-model :db.type/string]
          [:simmis.room/start-model :db.type/string]
+         [:simmis.room/monthly-limit :db.type/long] ; microdollars its agents may spend
          ;; Attachments made in a room so far. It outlives them, so a detached
          ;; and reattached Memory never gets an earlier generation back.
          [:simmis.room/attached :db.type/long]
@@ -314,6 +315,15 @@
          (not= "off" route) [{:simmis.organization/key :self :simmis.organization/room-model (text route 120)}]
          (room-model db) [[:db/retract self :simmis.organization/room-model (room-model db)]]
          :else [])})
+
+(defmethod change :set-room-limit [db actor {:keys [microdollars] id :room}]
+  (check (can? db actor :manage [:room id]) :denied)
+  (check (or (nil? microdollars) (nat-int? microdollars)) :invalid)
+  (let [now (:simmis.room/monthly-limit (room db id))]
+    {:result id
+     :tx (cond microdollars [{:room/id id :simmis.room/monthly-limit microdollars}]
+               now [[:db/retract [:room/id id] :simmis.room/monthly-limit now]]
+               :else [])}))
 
 (defn- grouped [db actor kind attr parent tx]
   (check (or (nil? parent) (can? db actor :read [kind parent])) :denied)
