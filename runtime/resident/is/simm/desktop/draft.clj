@@ -2,7 +2,8 @@
   "File proposals from an operator-delegated note or an assignment workspace.
    Archive the reviewed bytes with the execution. No live child is needed
    for review, retry or restart."
-  (:require [is.simm.desktop.office :as office]
+  (:require [is.simm.desktop.contract :as limits]
+            [is.simm.desktop.office :as office]
             [datahike.api :as d]
             [dvergr.discourse :as discourse]
             [geschichte.repo :as repo]
@@ -132,7 +133,7 @@
    the destination schema at adoption."
   [run workspace authority [{:keys [memory parent before after basis revision unadopted behind? wiki? lookup]} & more]]
   (when memory
-    (check (and (not more) (<= (count unadopted) 8)) :limit)
+    (check (and (not more) (<= (count unadopted) (if wiki? limits/wiki-review-files limits/review-files))) :limit)
     (let [access (some #(when (= memory (:id %)) %) (:memories authority))
           _ (check (contains? (:rights access) :propose) :denied)
           capture (fn [snapshot rev path]
@@ -148,7 +149,7 @@
                           (check (or prior text) :invalid)
                           {:path path :before prior :after text})) unadopted)
           text-notes (remove (comp office/office? :path) notes)
-          _ (check (<= (reduce + (map #(+ (count (:before %)) (count (:after %))) text-notes)) 65536) :limit)
+          _ (check (<= (reduce + (map #(+ (count (:before %)) (count (:after %))) text-notes)) limits/review-chars) :limit)
           ;; Tools commit ordinary files. Compute the graph the reviewed
           ;; bytes would produce, without changing either repository.
           _ (record-facts before basis notes)

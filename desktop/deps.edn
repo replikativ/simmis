@@ -5,7 +5,9 @@
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}
                         org.replikativ/kabel {:mvn/version "0.3.149"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
-  :dev {:extra-paths ["dev"] :jvm-opts ["-Dsimmis.watch=true"]}
+  :dev {:extra-paths ["dev"]
+        :extra-deps {nrepl/nrepl {:mvn/version "1.8.0"}}
+        :jvm-opts ["-Dsimmis.watch=true"]}
   :test {:extra-paths ["test"]}
   :build {:extra-deps {org.clojure/clojurescript {:mvn/version "1.12.134"}
                        org.replikativ/datahike {:mvn/version "0.8.2046"}

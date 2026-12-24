@@ -162,6 +162,20 @@
                                                  :selection #js {:anchor (.-anchor main)
                                                                  :head (.-head main)}}})))))
 
+(defn- request!
+  "Tell the owner of the editor to save or evaluate the current source."
+  [^js el ^js view kind]
+  (let [^js state (.-state view)
+        ^js main (.. state -selection -main)
+        part? (and (= "evaluate" kind) (= "true" (.getAttribute el "data-evaluate-part")) (not (.-empty main)))]
+    (.dispatchEvent el (js/CustomEvent. "input"
+                                        #js {:bubbles true :composed true
+                                             :detail #js {:request kind
+                                                          :source (if part?
+                                                                    (.sliceString (.-doc state) (.-from main) (.-to main) "\n")
+                                                                    (.toString (.-doc state)))}}))
+    true))
+
 (defn- editor-state! [^js el]
   (let [text (source el)
           ^js lang (Compartment.)
@@ -176,10 +190,11 @@
                                    (autocompletion #js {:override #js [#(complete el %)]})
                                    (.of keymap (.concat
                                                 #js [#js {:key "Mod-Enter"
-                                                          :run (fn [^js view]
-                                                                 (if (= "true" (.getAttribute el "data-evaluate"))
-                                                                   (do (.dispatchEvent el (js/CustomEvent. "input" #js {:bubbles true :composed true :detail #js {:evaluate true :source (.toString (.. view -state -doc))}})) true)
-                                                                   false))}]
+                                                          :run #(and (= "true" (.getAttribute el "data-evaluate"))
+                                                                     (request! el % "evaluate"))}
+                                                     #js {:key "Mod-s"
+                                                          :run #(and (= "true" (.getAttribute el "data-save"))
+                                                                     (request! el % "save"))}]
                                                 defaultKeymap historyKeymap))
                                    (syntaxHighlighting classHighlighter)
                                    (.of lang (language-extension (.getAttribute el "data-language")))
@@ -262,7 +277,7 @@
 
 (register!)
 
-(defn view [{:keys [id path value selection read-only? on-change on-evaluate on-activate label auto-focus? inline? links wiki]}]
+(defn view [{:keys [id path value selection read-only? on-change on-evaluate evaluate-part? on-save on-activate label auto-focus? inline? links wiki]}]
   (foreign-node
    {:tag :simmis-source-editor :key id :class "source-editor"
     :data-owner (pr-str id) :data-draft (str (boolean on-change))
@@ -272,6 +287,8 @@
     :data-selection (js/JSON.stringify (clj->js (or selection {:anchor 0 :head 0})))
     :data-read-only (str (boolean read-only?))
     :data-evaluate (str (boolean on-evaluate))
+    :data-evaluate-part (str (boolean evaluate-part?))
+    :data-save (str (boolean on-save))
     :data-auto-focus (str (boolean auto-focus?))
     :on-click
     (fn [^js event]
@@ -294,8 +311,9 @@
                 (when (and (= (.-target event) (.-currentTarget event))
                            (.-detail event) (not read-only?))
                   (let [^js detail (.-detail event)]
-                    (if (.-evaluate detail)
-                      (when on-evaluate (on-evaluate (.-source detail)))
+                    (case (.-request detail)
+                      "evaluate" (when on-evaluate (on-evaluate (.-source detail)))
+                      "save" (when on-save (on-save (.-source detail)))
                       (on-change (.-source detail)
                                  {:anchor (.. detail -selection -anchor)
                                   :head (.. detail -selection -head)})))))}))

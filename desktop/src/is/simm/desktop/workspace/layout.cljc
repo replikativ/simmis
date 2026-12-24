@@ -22,6 +22,22 @@
 (defn memory-settings? [tab] (and (= :memory (kind tab)) (:settings (resource tab))))
 (defn attachment [room {:keys [id generation native?]}]
   (if native? (pane :memory room) [:memory room 0 id generation]))
+(defn file-link
+  "Where the wiki link `target` of a chat message leads. A relative path is a
+   file of the room's own Memory, /memories/<id>/<path> one of another attached
+   Memory, as agents name them. The extension of a note can be left out. A file
+   in one of `reviews`, the message's open proposals, leads to that proposal."
+  [{:keys [id memories]} reviews target]
+  (let [[path] (str/split target #"#" 2)
+        [_ memory inner] (re-matches #"/memories/([a-z0-9-]{1,64})/(.+)" path)
+        mount (some #(when (if memory (= memory (:id %)) (:native? %)) %) memories)
+        path (if memory inner path)
+        path (cond-> path (not (or (str/blank? path) (re-find #"\.[A-Za-z][A-Za-z0-9]{0,7}$" path))) (str ".md"))]
+    (when (and mount (not (str/blank? path)) (not (str/starts-with? path "/")))
+      (if-let [review (some #(when (and (not (:decision %)) (= (:id mount) (:memory %)) (some #{path} (:paths %)))
+                               (or (:review %) (:run %))) reviews)]
+        {:room id :review review}
+        {:room id :memory (:id mount) :generation (:generation mount) :path path}))))
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
 (defn- uuid-text? [x] (and (string? x) (re-matches #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}" x)))
 (defn- valid-target? [tab]

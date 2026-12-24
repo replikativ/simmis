@@ -52,7 +52,7 @@
 (defn- room-model [s {:keys [route command]}]
   (assoc s :model-session command :room-route (when-not (= "off" route) route)))
 
-(defn- fold [state {:keys [op command proposal decision enabled text position] :as row}]
+(defn- fold [state {:keys [op command enabled text position] :as row}]
   (let [s (cond-> (assoc state :position position) command (assoc-in [:receipts command] row))]
     (case op
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
@@ -79,19 +79,14 @@
       :wiki-note (-> s (draft/index-submission (:submission row))
                      (assoc-in [:wiki-notes (:message row)] (get-in row [:submission :id])))
       :propose-file (draft/index-submission s (:submission row))
-      :propose (assoc-in s [:pending command] row)
-      :resolve (let [candidate (get-in s [:pending proposal])]
-                 (cond-> (update s :pending dissoc proposal)
-                   (and (= :propose (:op candidate)) (= decision :approved)) (assoc :page (:text candidate) :basis position)))
       s)))
 
-(def initial {:agent-version 0 :roster {} :guide-enabled true :guide-version 0 :position 0 :basis 0 :pending {}
-              :page "Record the room’s working notes here."})
+(def initial {:agent-version 0 :roster {} :guide-enabled true :guide-version 0 :position 0})
 
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
-(defn- record! [{:keys [state notify!] :as host} actor {:keys [op command basis proposal decision] :as cmd}]
+(defn- record! [{:keys [state notify!] :as host} actor {:keys [op command basis] :as cmd}]
   (let [s @state
         request (assoc cmd :actor actor)
         ;; Recheck the current attachment even on replay. Only a new
@@ -129,16 +124,13 @@
                        (when-not (#{"off" "inherit"} route)
                          (require! (turn/route-spec (:models host) route) :unavailable)))
           (:wiki-note :propose-file) nil ; the caller rechecks the path before preparing a fork
-          :propose (require! (= basis (:basis s)) :stale)
           :install-checklist
           (let [fields (str/split (:text cmd) #" " -1)]
             (require! (= basis (:guide-version s)) :stale)
             (require! (and (<= 1 (count fields) 12) (apply distinct? fields)
                            (every? #(re-matches #"[a-z][a-z0-9-]{0,31}" %) fields)) :invalid))
           :set-call-default (require! (= basis (:call-version s 0)) :stale)
-          :set-guide (require! (= basis (:guide-version s)) :stale)
-          :resolve (let [candidate (get-in s [:pending proposal])]
-                     (require! (and candidate (or (= decision :rejected) (= (:basis s) (:basis candidate)))) :stale)))
+          :set-guide (require! (= basis (:guide-version s)) :stale))
         (let [row (case op
                     :set-room-model
                     (if (some request [:agent :coverage :monitor-basis])
@@ -188,10 +180,9 @@
 
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
-    (cond-> (assoc (merge (conversation/window host args) (select-keys s [:page :basis :checklist]))
+    (cond-> (assoc (merge (conversation/window host args) (select-keys s [:checklist]))
                    :sharing (agents/sharing s) :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
-                   :pending (->> (:pending s) vals (filter #(= :propose (:op %))) (sort-by :position) vec)
                    :people people
                    :members members
                    :agent-version (:agent-version s) :manage-agents? (:admin? args)
@@ -378,11 +369,7 @@
   (let [{:keys [catalog scope]} (directory-view host actor)
         basis (memory/admit catalog scope room [memory :main] :read)]
     (require! (= generation (:generation basis)) :stale)
-    ;; The view names a source room only to someone who can read it.
-    (if-let [source (room-host host (get-in catalog [:memories memory :source]))]
-      (assoc (select-keys @(:state source) [:page :basis])
-             :room room :memory memory :generation generation)
-      {:room room :memory memory :generation generation :files-only? true})))
+    {:room room :memory memory :generation generation}))
 
 (declare review-summary)
 
@@ -647,7 +634,7 @@
               (let [reply (books/command! host actor cmd)]
                 ((:notify! host))
                 reply)
-              (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :propose :wiki-note :propose-file :resolve)
+              (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)

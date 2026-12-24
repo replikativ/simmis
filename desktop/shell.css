@@ -129,6 +129,7 @@
 @media (max-width: 800px) {
   .room-desktop .nav-content { overflow-x: auto; }
 }
+:where(.room-desktop) :where(button:not(:disabled), summary) { cursor: pointer; }
 .room-desktop .tab[draggable="true"] { cursor: grab; }
 
 /* A column offers its own available space to its active pane. */
@@ -414,6 +415,7 @@
 .source-editor .cm-editor.cm-focused { outline:0; }
 .source-editor .cm-scroller { overflow:auto; font:14px/1.65 monospace; }
 .source-editor .cm-gutters { color:var(--mono-text-secondary); background:transparent; border:0; }
+.source-editor .cm-editor .cm-selectionLayer .cm-selectionBackground { background:color-mix(in srgb, var(--accent) 35%, transparent) !important; }
 .source-editor .cm-cursor { border-left-color:currentColor; }
 .source-editor .cm-content { caret-color:currentColor; }
 .source-editor[data-language="inline"] .cm-scroller, .editable-prose { font:16px/1.75 system-ui,sans-serif; }
@@ -426,12 +428,16 @@
 .source-editor .md-strike { text-decoration:line-through; }
 .source-editor .md-marker { font-size:0; }
 .source-editor .md-inline { font: .9em monospace; background:var(--mono-bg-overlay); }
-.file-editor .autosave { display:flex; align-items:center; gap:5px; font-size:12px; }
-.file-editor .autosave input { width:auto; }
 .document-pane .file-editor { max-width: 850px; width:100%; margin-inline:auto; }
 .notebook { margin: 18px 0; padding:12px 0; border-top:1px solid var(--mono-border); }
 .notebook summary { padding:8px 0; cursor:pointer; color:var(--mono-text-secondary); }
 .notebook .cm-editor { min-height:4rem; }
+.edit-state { display:contents; }
+.code-bar { position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:6px 0; background:var(--mono-bg-base); }
+.code-bar small { margin-inline-end:auto; color:var(--mono-text-secondary); }
+.code-bar .code-run:not(:disabled) { border-color:var(--accent); }
+.code-result { position:sticky; bottom:0; z-index:2; padding-block:6px; background:var(--mono-bg-base); border-top:1px solid var(--mono-border); }
+.code-result-body { max-height:34vh; overflow:auto; overscroll-behavior:contain; }
 .execution-output { margin:6px 0; border-left:2px solid var(--mono-text-secondary); padding-left:12px; }
 .saved-cell { padding:6px 14px 10px; margin:12px 0; background:var(--mono-bg-overlay); border-radius:9px; }
 .saved-cell .cm-editor { min-height:0; }
@@ -528,12 +534,12 @@
   }
   .message-row:hover .message-actions, .message-actions:focus-within { opacity: 1; pointer-events: auto; }
 }
-.room-desktop .file-editor .wiki-link, .room-desktop .collection-card .collection-values button {
-  display: inline; font: inherit; padding: 0; border: 0; border-radius: 0;
+.room-desktop .reading-view .wiki-link, .room-desktop .file-editor .wiki-link, .room-desktop .collection-card .collection-values button {
+  display: inline; cursor: pointer; font: inherit; padding: 0; border: 0; border-radius: 0;
   background: none; color: inherit; text-decoration: underline; text-underline-offset: .18em;
   text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
 }
-.room-desktop .file-editor .wiki-link:hover { text-decoration-color: currentColor; }
+.room-desktop .wiki-link:hover { text-decoration-color: currentColor; }
 .unresolved-link { color: var(--mono-text-secondary); text-decoration: underline dotted; }
 .record-field { display: grid; grid-template-columns: minmax(80px, 22%) minmax(0, 1fr); gap: 10px; align-items: baseline; }
 .record-field > span { color: var(--mono-text-secondary); font-size: 13px; }
@@ -644,6 +650,11 @@
 .step-pane { min-width:0; }
 .step-pane-head { display:flex; justify-content:space-between; align-items:center; }
 .step-pane pre { max-height:260px; overflow:auto; margin:2px 0; padding:8px; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--mono-bg-surface); border-radius:6px; }
+.run-additions { display:grid; gap:6px; margin-block:6px; }
+.run-addition { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; padding:4px 10px; border-inline-start:2px solid var(--accent); }
+.run-addition p { flex-basis:100%; margin:0; }
+.run-addition small { color:var(--mono-text-secondary); }
+.run-addition.unread { border-color:var(--mono-border); }
 .run-failure { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; margin-block:4px; font-size:13px; color:var(--status-error); }
 .run-failure details { flex-basis:100%; color:var(--mono-text-secondary); }
 .run-failure summary { cursor:pointer; }

@@ -221,7 +221,7 @@
                     (is (:receipt (manage grant)))
                     (is (:receipt (manage grant)))
                     (is (= [c/room] (:rooms (call :rooms {}))))
-                    (is (:files-only? (call :document path)))
+                    (is (= path (call :document path)))
                     (is (= :denied (:error (call :files (assoc path :room c/other-room :generation 1)))))
                     (is (= :denied (:error (save 2))))
                     (is (:receipt (manage (link "attach" "propose"))))
