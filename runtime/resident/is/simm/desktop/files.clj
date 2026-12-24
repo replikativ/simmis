@@ -601,8 +601,10 @@
 (defn- decode-upload [encoded]
   (check (string? encoded) :invalid)
   (check (<= (count encoded) 1398104) :limit)
-  (try (.decode (java.util.Base64/getDecoder) ^String encoded)
-       (catch IllegalArgumentException _ (check false :invalid))))
+  (let [raw (try (.decode (java.util.Base64/getDecoder) ^String encoded)
+                 (catch IllegalArgumentException _ (check false :invalid)))]
+    (check (<= (alength ^bytes raw) office/max-bytes) :limit)
+    raw))
 
 (defn save! [conn actor {:keys [path basis] :as cmd}]
   (check-path! path)
