@@ -37,7 +37,7 @@
 
 (def book-writes #{:create-book :post-entry :reverse-entry})
 
-(def file-writes #{:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection})
+(def file-writes #{:edit-block :arrange-files :save-file :save-entity :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
@@ -61,6 +61,17 @@
   [{:keys [text saved]}]
   (not= text saved))
 
+(defn- undoable
+  "What the last change to whole files did, with the command to take it back."
+  [{:keys [kind files path] :as cmd} revision]
+  (let [[{from :path :keys [destination]} & more] files]
+    {:label (case kind
+              "delete" (if more (str "Deleted " (count files) " files or folders") (str "Deleted " from))
+              "move" (if more (str "Moved " (count files) " files or folders") (str "Moved " from " to " destination))
+              "restore" (str "Restored " path))
+     :command (assoc (select-keys cmd [:op :room :memory :generation])
+                     :kind "undo" :revision revision :basis revision)}))
+
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
   [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt invitation]} unknown?]
@@ -72,7 +83,7 @@
                                 :invalid :invalid-file
                                 :limit :file-limit
                                 error)
-                              error)
+                              (if (and (= :arrange-files (:op cmd)) (= :conflict error)) :name-taken error))
                    :working? false)
       ;; Shown once, to whoever will pass it on. It is not stored anywhere.
       invitation (assoc :invitation {:person (or (:person receipt) (:id receipt)) :token invitation})
@@ -86,6 +97,9 @@
            (get-in q [:submitted-editor :draft :id])
            (= (get-in q [:submitted-editor :draft :id]) (get-in q [:editors origin :draft :id])))
       (update-in [:editors origin :draft] assoc :basis (:revision receipt) :saved (:text cmd))
+      (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
+      (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
+      (assoc :undo (undoable cmd (:revision receipt)))
       (and (nil? error) origin (= :propose-file (:op cmd)) (:review receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted-review (:review receipt)})
@@ -349,7 +363,7 @@
                  (merge scope (select-keys q [:directory :workspace-reviews :names])
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
-      (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload]) :actions (actions q pane))
+      (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload :undo]) :actions (actions q pane))
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :me (get-in q [:settings :personal :id]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :workspace-reviews])

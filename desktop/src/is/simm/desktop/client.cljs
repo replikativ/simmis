@@ -191,7 +191,8 @@
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
                                                           :migration-required :invalid-id :invalid-field :invalid-identity
                                                           :last-admin :joined :not-joined :room-limit :no-credit :room-spent
-                                                          :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access} error)))]
+                                                          :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access
+                                                          :managed :referenced :links :unchanged :changed-since} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
@@ -292,6 +293,9 @@
                     (if (some (get-in @state [:enquiries]) [:waiting :upload :working?])
                       (done! {:error :busy})
                       (act! cmd x done!))))
+                :arrange (act! x y (fn [{:keys [error]}] (when (and z (not error))
+                                                               (dispatch! (if (= z :listing) [:layout :open (layout/base y)] [:follow y z])))))
+                :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (read-file! y #(when % (upload! x (assoc z :files [(transfer/as-file %)]))))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
                 :show-pdf (read-file! x #(when % (pdf/show! y %)))

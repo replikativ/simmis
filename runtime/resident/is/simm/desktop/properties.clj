@@ -47,6 +47,12 @@
                (when (= content (str (:content (get entries p)))) {:path p :field field})))
        (sort-by (juxt :path :field)) (take 100) vec))
 
+(defn members "The pages of one type." [db entries type]
+  (into #{} (comp (map #(d/entity db (:e %)))
+                  (filter #(= (:property/content %) (str (:content (get entries (:property/path %))))))
+                  (map :property/path))
+        (d/datoms db :avet :property/type type)))
+
 (defn- row [by-id [path pairs]]
   (let [facts (sort-by :property/position (map second pairs))
         cells (reduce (fn [m fact]

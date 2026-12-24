@@ -22,6 +22,7 @@
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.wiki :as wiki]
             [is.simm.desktop.comparison :as comparison]
+            [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.block-editor :as block-editor]
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.notebook :as notebook]
@@ -496,9 +497,10 @@
         (let [reply (books/command! conn actor cmd)]
           ((:notify! host))
           reply)
-        (:edit-block :save-file :save-entity :install-crm :install-evidence :extend-crm :save-collection)
+        (:edit-block :arrange-files :save-file :save-entity :install-crm :install-evidence :extend-crm :save-collection)
         (let [result (case op
                        :edit-block (block-editor/write! conn actor cmd)
+                       :arrange-files (arrange/write! conn actor cmd)
                        :save-file (files/save! conn actor (dissoc cmd :op))
                        (collections/write! conn actor cmd))]
           ((:notify! host))
@@ -574,7 +576,7 @@
               :search (find-visible host actor cmd)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:git-status :git-sync) (git-operation! host actor cmd)
-              (:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection
+              (:file-history :evaluate :files :wiki :knowledge :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection
                              :book-report :create-book :post-entry :reverse-entry) (file-operation! host actor cmd)
               :execution (let [result (notebook/lookup host actor (:command cmd))
                                row (draft/projection (:file-conn host) actor (:execution result))]

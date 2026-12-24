@@ -894,6 +894,46 @@ async function blocks(p,ref) {
   console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
 }
 
+async function arrangeFiles(page, call, ref) {
+  const row = path => page.locator('.file-listing [data-file="'+path+'"]');
+  const folder = path => page.locator('.file-listing summary[title="'+path+'"]');
+  const undo = page.locator('.undo-change');
+  const act = async (target, name) => { await target.hover(); await page.getByRole('button',{name,exact:true}).click(); };
+  const answer = value => page.once('dialog',d => d.accept(value));
+  const paths = () => call('files',ref).files.map(f => f.path).filter(p => p.endsWith('.txt')).sort();
+  await act(row('First.txt'),'Delete First.txt');
+  await row('First.txt').waitFor({state:'detached'});
+  assert.deepEqual(paths(),['Second.txt']);
+  await undo.getByText('Deleted First.txt',{exact:true}).waitFor();
+  await undo.getByRole('button',{name:'Undo',exact:true}).click();
+  await row('First.txt').waitFor();
+  await undo.waitFor({state:'detached'});
+  answer('Papers/Second.txt');
+  await act(row('Second.txt'),'Rename or move Second.txt');
+  await folder('Papers').waitFor();
+  await row('First.txt').dragTo(folder('Papers'));
+  await row('Papers/First.txt').waitFor();
+  assert.deepEqual(paths(),['Papers/First.txt','Papers/Second.txt']);
+  answer('Filed/Papers');
+  await act(folder('Papers'),'Rename or move Papers');
+  await row('Filed/Papers/First.txt').waitFor();
+  await folder('Filed/Papers').dragTo(page.locator('.file-toolbar').first());
+  await row('Papers/First.txt').waitFor();
+  assert.deepEqual(paths(),['Papers/First.txt','Papers/Second.txt']);
+  const earlier = call('files',ref);
+  assert.ok(call('save-file',{...ref,path:'Papers/First.txt',basis:earlier.head||earlier.revision,text:'Changed',
+                              command:require('node:crypto').randomUUID()}).receipt);
+  await row('Papers/First.txt').click();
+  await page.getByText('Revision history',{exact:true}).click();
+  await page.locator('.document-history .file-tree button').nth(1).click();
+  await page.getByRole('button',{name:'Restore this version',exact:true}).click();
+  await undo.getByText('Restored Papers/First.txt',{exact:true}).waitFor();
+  assert.equal(call('files',{...ref,path:'Papers/First.txt'}).document.text,'Demo');
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  await row('Papers/First.txt').waitFor();
+  console.log('Delete, undo, rename, move and restore of files passed');
+}
+
 async function officeImport(page, call, ref) {
   const bytes = execFileSync('python3', ['-c', `
 import io, sys, zipfile
@@ -994,6 +1034,7 @@ sys.stdout.buffer.write(out.getvalue())`]);
   assert.equal(call('files',ref).head,before.head,'a drop within one Memory changes nothing');
   await tabAction(page,'Research studio · Memory','Close');
   await listings.nth(1).waitFor({state:'detached'});
+  await arrangeFiles(page, call, ref);
   console.log('Office import, preview, access and exact download passed');
 }
 
