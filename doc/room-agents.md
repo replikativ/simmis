@@ -122,6 +122,16 @@ The room's owner [pays for its agents](desktop.md#pay-for-agents), within the
 room's monthly limit if there is one. A Run can end before its
 wallet settles. Inspect its receipt before deciding to retry.
 
+## Web search
+
+Agents can read public web pages. To let them search the web as well, get a key
+for the Brave Search API and set `BRAVE_API_KEY` in the environment of the
+server, then restart it. Agents are then told how to search.
+
+Agents can use the key but not read it: Dvergr puts it only into requests to
+`https://api.search.brave.com` (`desktop/dvergr.edn`). Brave bills searches to
+the holder of the key. They don't count against anyone's credit in Simmis.
+
 ## Rehearse a request
 
 Use the [embedded operations API](mcp.md#collaboration-operations) in a

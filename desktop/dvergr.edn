@@ -1,0 +1,8 @@
+;; What Dvergr reads as its configuration when Simmis runs. No values belong
+;; here: each entry names the environment variable that holds its secret, and an
+;; entry whose variable is not set does nothing.
+{:secrets [;; Agents get a placeholder. Dvergr puts the key into requests to this
+           ;; address only, and takes it out of what comes back.
+           {:name "BRAVE_API_KEY" :env "BRAVE_API_KEY"
+            :allowed-domains ["https://api.search.brave.com"]
+            :allowed-locations [:header] :header-names ["X-Subscription-Token"]}]}

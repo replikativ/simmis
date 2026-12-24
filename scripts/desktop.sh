@@ -22,7 +22,7 @@ fi
 export SIMMIS_START_CREDIT="${SIMMIS_START_CREDIT-100}"
 export SIMMIS_START_ALLOWANCE="${SIMMIS_START_ALLOWANCE-10}"
 export DVERGR_HOME="$root/home"
-unset DVERGR_CONFIG
+export DVERGR_CONFIG="$PWD/desktop/dvergr.edn"
 if [[ ${1:-} == --repl ]]; then
   test -s desktop/target/watch/js/app.js && test -s desktop/base.css || {
     echo "Start scripts/build.sh watch first." >&2
