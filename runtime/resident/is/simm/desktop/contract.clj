@@ -15,7 +15,8 @@
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
-                     :add-member :remove-member :transfer :set-room-limit}))
+                     :add-member :remove-member :transfer :set-room-limit :create-token :revoke-token}))
+(def proposal-ops "Proposals that people pushed as branches." #{:read-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
@@ -55,6 +56,18 @@
               {:command id-field :person id-field :role {:type "string" :enum ["user" "admin"]}} [:command :person :role]]
    :set-status ["Suspend a person, ending their sessions and work, or restore them. Nothing they own is deleted." :manage-people
                 {:command id-field :person id-field :status {:type "string" :enum ["suspended" "active"]}} [:command :person :status]]
+   :create-token ["Create an access token, with which Git can act as you: read the Memories you can read and push branches where you may propose. Returns its secret, shown only now. Git asks for a user name, which may be anything, and takes the secret as the password." :signed-in
+                  {:command id-field :name (assoc text-field :maxLength 80) :days {:type "integer" :minimum 1 :maximum 365}}
+                  [:command :name]]
+   :revoke-token ["End one of your access tokens at once." :signed-in
+                  {:command id-field :token id-field} [:command :token]]
+   :read-proposal ["Read a proposal that somebody pushed with Git: its versions, commits and changed files, and whether main can take it now. The rooms command lists them as pushed-proposals, and the address for git clone as git with each Memory. Supply version to compare an earlier one, and path for a file whose texts were left out." :signed-in
+                   {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
+                     :path (assoc text-field :maxLength 512)} [:memory :proposal]]
+   :decide-proposal ["Accept, reject or withdraw a pushed proposal. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or for withdrawing to be its author." :signed-in
+                     {:command id-field :memory id-field :proposal id-field :tip (assoc text-field :maxLength 40)
+                      :decision {:type "string" :enum ["accepted" "rejected" "withdrawn"]}}
+                     [:command :memory :proposal :tip :decision]]
    :change-credit ["Add to the credit the organization's allowances are paid from, or take away unused credit with a negative amount. In microdollars at provider list price." :manage-people
                    {:command id-field :microdollars {:type "integer" :minimum -1000000000000 :maximum 1000000000000}}
                    [:command :microdollars]]

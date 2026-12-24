@@ -23,7 +23,7 @@ Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chro
 
 The evaluations share a JVM. To reproduce one group in isolation, replace `evaluations` with `memory`, `schemas`, `simulation` or `experiments`. The `programs` and `coding` groups each start a separate JVM.
 
-The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build. With that build, `./scripts/test-desktop.sh --built --composer` exercises chat, room listening and wiki automation controls on a fresh profile without repeating the desktop unit tests.
+The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build. With that build, `./scripts/test-desktop.sh --built --composer` exercises chat, room listening and wiki automation controls on a fresh profile without repeating the desktop unit tests, and `--git` clones, pushes and reviews with stock Git.
 
 ## Package a room template
 

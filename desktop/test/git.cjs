@@ -1,0 +1,93 @@
+// A person uses stock Git with a Memory, and an admin reviews the branch.
+const {chromium} = require('playwright-core');
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {company, account, mcp, origin} = require('./company.cjs');
+
+async function signIn(browser, file, hash = '') {
+  const p = await browser.newPage({viewport:{width:1300,height:900}, permissions:['clipboard-read','clipboard-write']});
+  p.setDefaultTimeout(15000);
+  const {email, password} = account(file);
+  await p.goto(origin + '/' + hash);
+  await p.locator('#login-email').fill(email);
+  await p.locator('#login-password').fill(password);
+  await p.getByRole('button',{name:'Sign in',exact:true}).click();
+  return p;
+}
+
+async function check() {
+  const {TEAM, TEAM_FILES} = await company();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'simmis-git-'));
+  const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
+  const git = (cwd, ...args) => execFileSync('sh', ['-c','git "$@" 2>&1','git',...args], {cwd, encoding:'utf8',
+    env:{PATH:process.env.PATH, HOME:dir, GIT_CONFIG_NOSYSTEM:'1', GIT_TERMINAL_PROMPT:'0',
+         GIT_AUTHOR_NAME:'Colleague', GIT_AUTHOR_EMAIL:'c@laptop.invalid',
+         GIT_COMMITTER_NAME:'Colleague', GIT_COMMITTER_EMAIL:'c@laptop.invalid'}});
+  try {
+    const mine = await signIn(browser,'colleague.edn');
+    const button = (p,name) => p.getByRole('button',{name,exact:true});
+    await mine.locator('.shell-account').waitFor();
+    await mine.goto(origin + '/?workspace=settings');
+    await mine.getByLabel('Name of the token').fill('Laptop');
+    await button(mine,'Create token').click();
+    const token = await mine.getByLabel('Access token',{exact:true}).inputValue();
+    assert.match(token,/^[\w-]{40,}$/);
+    await button(mine,'Done').click();
+    await mine.getByLabel('Access token',{exact:true}).waitFor({state:'hidden'});
+
+    const {directory} = mcp([['rooms',{}]])[0];
+    const address = directory.find(r => r.id === TEAM).memories.find(m => m.id === TEAM_FILES).git;
+    git(dir,'clone','-q',origin.replace('//','//me:' + token + '@') + address,'work');
+    const work = path.join(dir,'work');
+    git(work,'checkout','-q','-b','opening-hours');
+    fs.writeFileSync(path.join(work,'Opening hours.md'),'# Opening hours\n\nNine to five\n');
+    fs.writeFileSync(path.join(work,'hours.py'),'OPEN = range(9, 17)\n');
+    git(work,'add','-A');
+    git(work,'commit','-q','-m','Write down the opening hours');
+    const link = git(work,'push','-q','origin','opening-hours').match(/(#proposal=\S+)/)[1];
+
+    // The printed link leads through sign-in to the proposal.
+    const admin = await signIn(browser,'account.edn',link);
+    const page = admin.locator('.review-content');
+    await page.getByRole('heading',{name:'Write down the opening hours'}).waitFor();
+    await page.getByText('This merges cleanly').waitFor();
+    assert.equal(await page.locator('.review-file').count(),2);
+    await page.getByText('OPEN = range(9, 17)').waitFor();
+    if (process.env.SIMMIS_SCREENSHOTS) await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/proposal.png'});
+
+    // A new version arrives while the page is open.
+    fs.writeFileSync(path.join(work,'hours.py'),'OPEN = range(8, 17)\n');
+    git(work,'commit','-q','-am','Open earlier');
+    git(work,'push','-q','origin','opening-hours');
+    await page.getByText('OPEN = range(8, 17)').waitFor();
+    await button(page,'Version 1').click();
+    await page.getByText('OPEN = range(9, 17)').waitFor();
+    assert.ok(await button(page,'Accept').isDisabled());
+    await button(page,'Version 2').click();
+    await page.getByText('OPEN = range(8, 17)').waitFor();
+    await button(page,'Accept').click();
+    await page.locator('.review-meta strong',{hasText:'Accepted'}).waitFor();
+    git(work,'fetch','-q');
+    assert.match(git(work,'branch','-r','--merged','origin/main'),/origin\/opening-hours/);
+    await admin.getByRole('button',{name:'Back to proposals'}).click();
+    await admin.locator('.proposal-link',{hasText:'Write down the opening hours'}).waitFor();
+    if (process.env.SIMMIS_SCREENSHOTS) await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/proposals.png'});
+
+    // The colleague ends the token.
+    mine.on('dialog', d => d.accept());
+    await button(mine,'Revoke · Laptop').click();
+    await button(mine,'Revoke · Laptop').waitFor({state:'hidden'});
+    if (process.env.SIMMIS_SCREENSHOTS) await mine.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/settings.png'});
+    assert.throws(() => git(work,'fetch'));
+  } finally {
+    await browser.close();
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+  console.log('Clone, push, review, new version and acceptance with stock Git passed');
+}
+
+module.exports = check;
+if (require.main === module) check().catch(e => {console.error(e); process.exit(1);});

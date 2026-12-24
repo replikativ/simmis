@@ -178,7 +178,7 @@
            (is (= :not-joined (refused host sam :add-member {:room project :person pending})))
            (is (= #{sam admin} (offered)))
            (organization/join! (:organization host)
-                               (ops/digest (:invitation (do! host admin :invite {:person pending}))) "set")
+                               (organization/digest (:invitation (do! host admin :invite {:person pending}))) "set")
            (is (= #{sam admin pending} (offered)))
            (is (:receipt (do! host sam :add-member {:room project :person pending})))
            (is (= :joined (refused host admin :invite {:person pending})))

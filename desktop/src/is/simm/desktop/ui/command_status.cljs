@@ -23,6 +23,8 @@
     :private "Private rooms and their Memories cannot be shared."
     :owner "The owner cannot leave. Make someone else the owner first."
     :no-access "Only someone who can already read this can take it over."
+    :stale "This changed meanwhile. Look at the latest version first."
+    :decided "Someone has already decided this."
     :busy "Someone's agent is still working here. Review or refresh it first."
     (str "Action refused · " (name issue))))
 

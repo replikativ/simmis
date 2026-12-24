@@ -1016,3 +1016,6 @@
 .word-edit button:disabled { opacity:.5;cursor:default; }
 .word-edit iframe { width:100%;flex:1;min-height:0;border:0;border-top:1px solid #8884; }
 .word-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr)); gap:12px; }
+button.proposal-link { width:100%; font:inherit; color:inherit; text-align:left; background:transparent; cursor:pointer; }
+.proposal-text { white-space:pre-wrap; }
+.git-address input { flex:1; min-width:240px; }

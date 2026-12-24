@@ -1,0 +1,234 @@
+(ns is.simm.desktop.git-server-test
+  "People who use nothing but `git`."
+  (:require [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.company :as c]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-server :as git-server]
+            [is.simm.desktop.operations :as ops])
+  (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+           [java.net InetSocketAddress]
+           [java.util.concurrent Executors]))
+
+(defn- with-http
+  "Serve `handler` as the desktop does and call `(f port)`."
+  [handler f]
+  (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
+    (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 8)]
+      (.setExecutor server executor)
+      (.createContext server "/" (reify HttpHandler
+                                   (handle [_ exchange]
+                                     (git-server/exchange! handler ^HttpExchange exchange "https://simmis.example"))))
+      (.start server)
+      (try (f (.getPort (.getAddress server))) (finally (.stop server 0) (.shutdownNow executor))))))
+
+(defn- git
+  "Run git in `dir` as `who`. Returns what it said, and whether it worked."
+  [dir who & args]
+  (let [{:keys [exit out err]}
+        (apply shell/sh (concat ["git"] args
+                                [:dir (str dir)
+                                 :env {"GIT_ASKPASS" "/bin/false" "PATH" (System/getenv "PATH") "HOME" (str dir) "GIT_TERMINAL_PROMPT" "0" "LC_ALL" "C"
+                                       "GIT_CONFIG_NOSYSTEM" "1"
+                                       "GIT_AUTHOR_NAME" who "GIT_AUTHOR_EMAIL" (str (str/lower-case who) "@laptop.invalid")
+                                       "GIT_COMMITTER_NAME" who "GIT_COMMITTER_EMAIL" (str (str/lower-case who) "@laptop.invalid")}]))]
+    {:ok? (zero? exit) :said (str out err)}))
+
+(defn- git! [dir who & args]
+  (let [{:keys [ok? said]} (apply git dir who args)]
+    (is ok? (str (str/join " " args) "\n" said))
+    said))
+
+(defn- write! [dir path text]
+  (let [file (io/file dir path)] (io/make-parents file) (spit file text)))
+
+(defn- commit! [dir who message files]
+  (doseq [[path text] files] (write! dir path text))
+  (git! dir who "add" "-A")
+  (git! dir who "commit" "-q" "-m" message))
+
+(defn- save! [host actor memory path text]
+  (let [conn ((:file-conn host) memory)]
+    (files/save! conn actor {:command (c/id) :basis (files/head conn) :path path :text text})))
+
+(defn- source [host memory path]
+  (let [conn ((:file-conn host) memory)] (files/source conn path (files/head conn))))
+
+(defn- token! [host actor] (:token (c/do! host actor :create-token {:name "Laptop"})))
+(defn- url [port host actor memory token]
+  (let [title (some #(when (= memory (:id %)) (:title %)) (mapcat :memories (c/directory host actor)))]
+    (str "http://someone:" token "@127.0.0.1:" port (git-server/address {:id memory :title title}))))
+(defn- proposals [host actor] (:pushed-proposals (ops/invoke! host actor :rooms {})))
+(defn- proposal! [host actor {:keys [memory id]}]
+  (:proposal (c/call! host actor :read-proposal {:memory memory :proposal id})))
+(defn- decide [host actor {:keys [memory id tip]} decision]
+  (ops/invoke! host actor :decide-proposal {:command (c/id) :memory memory :proposal id :tip tip :decision decision}))
+
+(deftest two-people-with-git-alone
+  (c/with-rooms {:owner-name "Ada" :peers ["Bob"]}
+    (fn [{owner :owner [bob] :peers :keys [open root]}]
+      (let [memory c/memory laptops (io/file root "laptops") a (io/file laptops "ada") b (io/file laptops "bob")
+            tokens (atom nil)]
+        (.mkdirs laptops)
+        (open
+         (fn [host]
+           (save! host owner memory "Budget.md" "# Budget\n\n100\n")
+           (save! host owner memory "Plan.md" "# Plan\n\nSee [[Budget]].\n")
+           (reset! tokens [(token! host owner) (token! host bob)])
+           (with-http (git-server/handler host)
+             (fn [port]
+               (let [[ada-url bob-url] (map #(url port host %1 memory %2) [owner bob] @tokens)]
+                 (git! laptops "Ada" "clone" "-q" ada-url "ada")
+                 (git! laptops "Bob" "clone" "-q" bob-url "bob")
+                 (testing "a clone has the history, with names but without addresses of people"
+                   (is (= "# Budget\n\n100\n" (slurp (io/file b "Budget.md"))))
+                   (is (= (str "Ada <" owner "@people.simmis.invalid> Save Plan.md\n"
+                               "Ada <" owner "@people.simmis.invalid> Save Budget.md\n")
+                          (git! b "Bob" "log" "--format=%an <%ae> %s"))))
+                 (testing "main takes no push"
+                   (commit! b "Bob" "Raise the budget" {"Budget.md" "# Budget\n\n120\n"})
+                   (let [{:keys [ok? said]} (git b "Bob" "push" "origin" "HEAD")]
+                     (is (not ok?))
+                     (is (str/includes? said "main changes through proposals"))))
+                 (testing "a pushed branch is a proposal"
+                   (git! b "Bob" "checkout" "-q" "-b" "raise-budget")
+                   (let [said (git! b "Bob" "push" "-q" "-u" "origin" "raise-budget")
+                         [{:keys [id] :as row}] (proposals host owner)]
+                     (is (str/includes? said "remote: Proposal opened: Raise the budget"))
+                     (is (str/includes? said (str "https://simmis.example/#proposal=" memory "/" id)))
+                     (is (= {:title "Raise the budget" :branch "raise-budget" :status :open :author-name "Bob" :version 1 :decide? true}
+                            (select-keys row [:title :branch :status :author-name :version :decide?])))
+                     (is (= "# Budget\n\n100\n" (source host memory "Budget.md")) "nothing changed yet")
+                     (is (false? (:decide? (first (proposals host bob)))))
+                     (is (= :denied (:error (decide host bob row "accepted"))) "a member may not accept")
+                     (let [{:keys [changes commits merge thread]} (proposal! host owner row)]
+                       (is (= [{:path "Budget.md" :change :modified :before "# Budget\n\n100\n" :after "# Budget\n\n120\n"}]
+                              (map #(dissoc % :size :comparison) changes)))
+                       (is (= :lines (:format (:comparison (first changes)))))
+                       (is (= ["Budget.md"] (map :path (:changes (:proposal (c/call! host owner :read-proposal
+                                                                             {:memory memory :proposal id :path "Budget.md"}))))))
+                       (is (= [["Raise the budget" "Bob"]] (map (juxt :title :author-name) commits)))
+                       (is (= {:state :ready} merge))
+                       (is (some #(= thread (:id %)) (:chat (ops/invoke! host bob :workspace {:room c/room}))) "the room hears of it"))))
+                 (testing "another push is another version, and what was reviewed is what gets accepted"
+                   (let [[reviewed] (proposals host owner)]
+                     (commit! b "Bob" "Explain it" {"Plan.md" "# Plan\n\nSee [[Budget]], raised for the fair.\n"})
+                     (is (str/includes? (git! b "Bob" "push" "-q") "Version 2 of the proposal"))
+                     (is (= :stale (:error (decide host owner reviewed "accepted"))))
+                     (save! host owner memory "Notes.md" "Meanwhile\n")
+                     (let [[row] (proposals host owner)]
+                       (is (:receipt (decide host owner row "accepted")))
+                       (is (:receipt (decide host owner row "accepted")) "a repeated decision is the same one")
+                       (is (= :decided (:error (decide host owner row "rejected")))))
+                     (is (= "# Budget\n\n120\n" (source host memory "Budget.md")))
+                     (is (= "Meanwhile\n" (source host memory "Notes.md")))
+                     (is (= [:accepted "Ada"] ((juxt :status :decided-name) (first (proposals host bob)))))))
+                 (testing "accepting keeps the commits, so that Git knows them"
+                   (git! b "Bob" "checkout" "-q" "main")
+                   (git! b "Bob" "reset" "-q" "--hard" "origin/main")
+                   (git! b "Bob" "pull" "-q" "--ff-only")
+                   (is (str/includes? (git! b "Bob" "branch" "--merged") "raise-budget"))
+                   (is (= "Ada|Raise the budget\nBob|Explain it\nBob|Raise the budget\n"
+                          (->> (str/split-lines (git! b "Bob" "log" "--format=%an|%s" "--topo-order" "-6"))
+                               (remove #(str/includes? % "Save ")) (map #(str % "\n")) (apply str))))
+                   (git! b "Bob" "fsck" "--full" "--strict"))
+                 (testing "a branch that is gone is a withdrawn proposal"
+                   (git! b "Bob" "checkout" "-q" "-b" "idea")
+                   (commit! b "Bob" "An idea" {"Idea.md" "Maybe\n"})
+                   (git! b "Bob" "push" "-q" "origin" "idea" "-o" "title=Think about it" "-o" "description=Not urgent")
+                   (is (= ["Think about it" "Not urgent"]
+                          ((juxt :title :text) (proposal! host owner (first (proposals host owner))))))
+                   (is (str/includes? (git! b "Bob" "push" "-q" "origin" "--delete" "idea") "Proposal withdrawn: Think about it"))
+                   (is (= :withdrawn (:status (first (proposals host owner))))))
+                 (testing "both change the same line"
+                   (git! a "Ada" "pull" "-q")
+                   (git! a "Ada" "checkout" "-q" "-b" "cut")
+                   (commit! a "Ada" "Cut the budget" {"Budget.md" "# Budget\n\n80\n"})
+                   (git! a "Ada" "push" "-q" "origin" "cut")
+                   (git! b "Bob" "checkout" "-q" "main")
+                   (git! b "Bob" "checkout" "-q" "-b" "more")
+                   (commit! b "Bob" "Raise it again" {"Budget.md" "# Budget\n\n150\n"})
+                   (git! b "Bob" "push" "-q" "origin" "more")
+                   (let [by-branch #(some (fn [p] (when (= % (:branch p)) p)) (proposals host owner))]
+                     (is (:receipt (decide host owner (by-branch "cut") "accepted")))
+                     (is (= :conflict (:error (decide host owner (by-branch "more") "accepted"))))
+                     (is (= {:state :conflict :paths ["Budget.md"]}
+                            (select-keys (:merge (proposal! host owner (by-branch "more"))) [:state :paths])))
+                     (git! b "Bob" "fetch" "-q")
+                     (is (not (:ok? (git b "Bob" "merge" "origin/main"))))
+                     (commit! b "Bob" "Settle on 110" {"Budget.md" "# Budget\n\n110\n"})
+                     (git! b "Bob" "push" "-q" "origin" "more")
+                     (is (= :ready (:state (:merge (proposal! host owner (by-branch "more"))))))
+                     (is (:receipt (decide host owner (by-branch "more") "accepted")))
+                     (is (= "# Budget\n\n110\n" (source host memory "Budget.md")))))
+                 (git! b "Bob" "checkout" "-q" "-b" "after-restart" "origin/main")
+                 (commit! b "Bob" "Before the restart" {"Later.md" "One\n"})
+                 (git! b "Bob" "push" "-q" "origin" "after-restart"))))))
+        (open
+         (fn [host]
+           (with-http (git-server/handler host)
+             (fn [port]
+               (let [bob-url (url port host bob memory (second @tokens))]
+                 (git! b "Bob" "remote" "set-url" "origin" bob-url)
+                 (testing "a restart keeps proposals and tokens"
+                   (is (= ["Before the restart" :open] ((juxt :title :status) (first (proposals host owner)))))
+                   (commit! b "Bob" "After it" {"Later.md" "Two\n"})
+                   (is (str/includes? (git! b "Bob" "push" "-q" "origin" "after-restart") "Version 2"))
+                   (is (:receipt (decide host owner (first (proposals host owner)) "accepted")))
+                   (is (= "Two\n" (source host memory "Later.md"))))
+                 (testing "access that ended"
+                   (c/do! host owner :remove-member {:room c/room :person bob})
+                   (is (empty? (proposals host bob)))
+                   (is (str/includes? (:said (git b "Bob" "fetch")) "not found"))
+                   (c/do! host owner :add-member {:room c/room :person bob})
+                   (git! b "Bob" "fetch" "-q")
+                   (let [token (:id (first (:tokens (:personal (:settings (ops/invoke! host bob :rooms {}))))))]
+                     (is (= :denied (c/refused host owner :revoke-token {:token token})) "not somebody else's")
+                     (c/do! host bob :revoke-token {:token token}))
+                   (is (str/includes? (:said (git b "Bob" "fetch")) "Authentication failed"))))))))))))
+
+(deftest what-a-memory-refuses
+  (c/with-rooms {:owner-name "Ada" :peers ["Eve"]}
+    (fn [{owner :owner [eve] :peers :keys [open root]}]
+      (let [memory c/memory wc (io/file root "wc")]
+        (open
+         (fn [host]
+           (save! host owner memory "Plan.md" "# Plan\n")
+           (with-http (git-server/handler host)
+             (fn [port]
+               (let [remote (url port host owner memory (token! host owner))
+                     push (fn [branch] (:said (git wc "Ada" "push" "-q" "origin" (str "HEAD:" branch))))
+                     again! #(git! wc "Ada" "reset" "-q" "--hard" "origin/main")
+                     state #(let [p (some (fn [p] (when (= % (:branch p)) p)) (proposals host owner))]
+                              [(get-in (proposal! host owner p) [:merge :reason]) (:error (decide host owner p "accepted"))])]
+                 (git! root "Ada" "clone" "-q" remote "wc")
+                 (testing "typed records"
+                   (commit! wc "Ada" "Edit a type" {"Types/person.md" "managed"})
+                   (is (str/includes? (push "types") "Types/person.md belongs to typed records"))
+                   (is (= [:managed :managed] (state "types")))
+                   (again!))
+                 (testing "links out of the Memory"
+                   (java.nio.file.Files/createSymbolicLink (.toPath (io/file wc "passwd")) (.toPath (io/file "/etc/passwd"))
+                                                           (make-array java.nio.file.attribute.FileAttribute 0))
+                   (commit! wc "Ada" "A link" {})
+                   (is (str/includes? (push "link") "passwd is a symbolic link"))
+                   (is (= [:special :special] (state "link")))
+                   (again!))
+                 (testing "a history of its own"
+                   (git! wc "Ada" "checkout" "-q" "--orphan" "other")
+                   (commit! wc "Ada" "Elsewhere" {"Other.md" "Other\n"})
+                   (is (str/includes? (push "other") "no commit in common"))
+                   (is (= [:unrelated :unrelated] (state "other"))))
+                 (is (str/includes? (:said (git wc "Ada" "push" "origin" "HEAD:refs/tags/v1")) "takes only branches"))
+                 (is (= "# Plan\n" (source host memory "Plan.md")))
+                 (testing "a stranger learns nothing"
+                   (let [token (token! host eve)]
+                     (c/do! host owner :remove-member {:room c/room :person eve})
+                     (is (str/includes? (:said (git root "Eve" "clone" (str/replace remote #"://[^@]*@" (str "://eve:" token "@")) "eve"))
+                                        "not found"))
+                     (is (empty? (proposals host eve)))
+                     (doseq [p (proposals host owner)]
+                       (is (= :denied (:error (ops/invoke! host eve :read-proposal {:memory memory :proposal (:id p)}))))
+                       (is (= :denied (:error (decide host eve p "rejected"))))))))))))))))

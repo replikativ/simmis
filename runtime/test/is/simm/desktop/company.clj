@@ -5,6 +5,7 @@
             [datahike.api :as d]
             [dvergr.system.db :as system]
             [is.simm.desktop.books :as books]
+            [is.simm.desktop.branches :as branches]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
             [is.simm.desktop.directory :as directory]
@@ -60,7 +61,7 @@
   "Invite someone and let them join."
   [host admin name]
   (let [{:keys [receipt invitation]} (do! host admin :add-person {:name name :email (str (id) "@example.invalid")})]
-    (organization/join! (:organization host) (ops/digest invitation) "set")
+    (organization/join! (:organization host) (organization/digest invitation) "set")
     (:id receipt)))
 
 (defn room! [host actor title] (get-in (do! host actor :create-room {:title title}) [:receipt :id]))
@@ -131,12 +132,12 @@
               (doseq [p peers] (change! {:op :add-member :room (parse-uuid (first rooms)) :person (parse-uuid p)}))
               (f {:owner owner :peers peers :organization conn :root root
                   :open (fn [g]
-                          (books/with-books root (fn [books] (files/with-stores root
-                            (fn [lookup]
+                          (books/with-books root (fn [books] (files/with-stores root {:name-of (partial organization/person-name conn)}
+                            (fn [lookup] (branches/with-service lookup (map str (organization/git-memories @conn)) (fn [branches]
                               ((fn step [[r & more] desks]
                                  (if r
                                    (open-desk root conn books r #(step more (assoc desks (:id r) %)))
                                    (let [host (merge (desks (first rooms))
-                                                     {:fence (Object.) :file-conn lookup :lookup desks :desks (constantly desks)})]
+                                                     {:fence (Object.) :file-conn lookup :branches branches :lookup desks :desks (constantly desks)})]
                                      (ops/with-memory-tools host #(g host)))))
-                               stored {}))))))}))))))))
+                               stored {}))))))))}))))))))

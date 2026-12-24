@@ -6,6 +6,7 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.books :as books]
+            [is.simm.desktop.branches :as branches]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.credit :as credit]
             [is.simm.desktop.files :as files]
@@ -49,9 +50,11 @@
     (credit/start! organization (select-keys options [:credit :allowance]))
     (books/with-books path
      (fn [books]
-      (files/with-stores path
-        (fn [file-conn]
-          (let [base {:organization organization :fence (Object.) :file-conn file-conn
+      (files/with-stores path {:name-of (partial organization/person-name organization)}
+       (fn [file-conn]
+        (branches/with-service file-conn (map str (organization/git-memories @organization))
+         (fn [branches]
+          (let [base {:organization organization :fence (Object.) :file-conn file-conn :branches branches
                       :routes (turn/offered luna? models)
                       :template (bootstrap/prepare!) :history-pages (atom [])
                       :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}
@@ -75,4 +78,4 @@
                   (ops/with-memory-tools host
                     (fn []
                       (reset! runtime host)
-                      (try (serve host) (finally (reset! runtime nil)))))))))))))))
+                      (try (serve host) (finally (reset! runtime nil)))))))))))))))))

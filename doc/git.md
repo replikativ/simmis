@@ -1,0 +1,97 @@
+# Work on a Memory with Git
+
+Every Memory is also a Git repository. Clone it, commit as usual and push a
+branch: the branch becomes a proposal that others review in Simmis.
+
+## Set up
+
+1. Create an access token in **Personal settings**. It is shown once. Git asks
+   for a user name, which can be anything, and for a password, which is the
+   token. A credential helper can remember it.
+2. Copy the address of the Memory from its settings and clone it.
+
+```bash
+git clone https://simmis.example/git/handbook-3454dc9e.git
+```
+
+You can clone what you can read in Simmis, and push where you may propose
+changes. The end of the address identifies the Memory, so it still works after
+the Memory gets another title.
+
+## Propose a change
+
+```bash
+git switch -c opening-hours
+# edit and commit
+git push -u origin opening-hours
+```
+
+Git prints a link to the new proposal. It takes its title from the commit if
+there is only one, and from the branch otherwise. To choose them yourself:
+
+```bash
+git push origin opening-hours -o title="New opening hours" -o description="From May"
+```
+
+* Push again to add a version. Earlier versions stay readable, also after a
+  force push. A decision applies to the version that the reviewer has seen.
+* Delete the branch to withdraw the proposal.
+* `main` takes no pushes. It changes when someone with write access accepts a
+  proposal, or edits the Memory in Simmis.
+* Everyone who can read the Memory sees its branches. Only the author of a
+  branch or a reviewer may replace or delete it.
+
+The room that the Memory came with gets a thread for each proposal.
+
+## Accept
+
+**Accept** merges the branch into `main` with a merge commit. Your commits keep
+their hashes, so `git branch --merged` knows the branch afterwards. If `main`
+has moved, Simmis merges the two. If both changed the same lines, it says where.
+Resolve that on your computer and push again:
+
+```bash
+git fetch && git merge origin/main
+```
+
+## Import a repository
+
+Create a Memory, push the branch you want and accept the proposal. As long as a
+Memory is empty, any history will do:
+
+```bash
+git push https://simmis.example/git/tools-1f0c2a9e.git main:import
+```
+
+The first import takes a moment: about half a minute for a project with 1,700
+files and 440 commits. Later pushes to it take a second or two.
+
+## What a Memory takes
+
+A Memory holds any kind of file, code included. These cannot be accepted, and
+the proposal says why:
+
+* symbolic links and submodules
+* changes to typed records or their schemas (`Entities/`, `Collections/`,
+  `Records/`, `Types/` and `Schema/`), which are edited in Simmis
+* a history without a common commit with `main`, unless the Memory is empty
+* files larger than 10 MiB, or more than 5,000 changed files
+
+One push can bring up to 64 MiB. Tags are refused, and there is no SSH or Git
+LFS. A repository with symbolic links, records or files over the limit cannot
+become a Memory as it is.
+
+## People and access
+
+Commits made in Simmis carry the name of the person and an address like
+`<id>@people.simmis.invalid`. Real email addresses are never published. Commits
+you push keep the name and address that you configured in Git, for everyone who
+can clone the Memory.
+
+A token acts as you. It stops working when you revoke it, when it expires, or
+when your account is suspended. Losing access to a Memory also ends access
+through Git at once, but not to copies that were cloned before.
+
+Behind a proxy, `SIMMIS_URL` decides the address that Git prints. The proxy has
+to pass on `/git/`, allow request bodies of 65 MiB and keep the `Authorization`
+header out of its logs.

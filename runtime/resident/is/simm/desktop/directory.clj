@@ -58,7 +58,7 @@
 (defn request
   "Translate a desktop command into the organization's. Creation uses the
    command id for what it creates."
-  [{:keys [op command title parent destination memory mode permission room person email name role status microdollars route] :as cmd}]
+  [{:keys [op command title parent destination memory mode permission room person email name role status microdollars route token] :as cmd}]
   (let [command (access/id command) room-id (access/id (or destination room)) memory-id (access/id memory)
         person (access/id person)]
     (assoc
@@ -79,6 +79,8 @@
        :set-role {:op op :person person :role (keyword role)}
        :set-status {:op op :person person :status (keyword status)}
        :invite {:op op :person person}
+       :create-token {:op op :name name}
+       :revoke-token {:op op :token (access/id token)}
        :change-credit {:op op :microdollars microdollars}
        :set-allowance {:op op :person person :microdollars microdollars}
        :set-default-model {:op op :route route})

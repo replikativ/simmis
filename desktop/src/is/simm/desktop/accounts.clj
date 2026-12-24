@@ -111,12 +111,12 @@
   [organization {:keys [invitation password]}]
   (cond
     (not (password? password)) {:error :password}
-    (not (organization/invited? @organization (ops/digest invitation))) {:error :invitation}
+    (not (organization/invited? @organization (organization/digest invitation))) {:error :invitation}
     :else
     (or-busy
       (let [hash (hash-password password)]
         (try
-          (let [id (organization/join! organization (ops/digest invitation) hash)]
+          (let [id (organization/join! organization (organization/digest invitation) hash)]
             {:id id :name (get (organization/names @organization) id) :password-hash hash})
           (catch Exception e {:error (if (= :denied (organization/reason e)) :invitation :unavailable)}))))))
 
@@ -141,7 +141,7 @@
   [organization {:keys [email name password]}]
   (when-not (organization/people? @organization)
     (when-not (and email name) (throw (ex-info "A new instance needs an admin email and name" {})))
-    (let [secret (when-not password (ops/secret))]
+    (let [secret (when-not password (organization/secret))]
       (organization/bootstrap! organization
         (cond-> {:id (random-uuid) :home (random-uuid) :memory (random-uuid) :email email :name name}
           password (assoc :password-hash (hash-password password))

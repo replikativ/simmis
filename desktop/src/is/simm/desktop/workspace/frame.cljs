@@ -4,6 +4,7 @@
             [is.simm.desktop.chat.room-settings :as room-settings]
             [is.simm.desktop.chat.team :as team]
             [is.simm.desktop.memory.library :as library]
+            [is.simm.desktop.review.pushed :as pushed]
             [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.ui.controls :as ui]
@@ -44,7 +45,7 @@
                 (review-change state dispatch! command (not= from basis))))
             pending))))))
 
-(defn- briefing [{:keys [briefing names workspace-reviews pane offset]} dispatch!]
+(defn- briefing [{:keys [briefing names workspace-reviews pushed-proposals pane offset]} dispatch!]
   (let [feed? (= pane :feed)
         rows (if feed? (:rows briefing) (filter :direct? (:rows briefing)))
         reviews (if feed? (filter :decision workspace-reviews) (remove :decision workspace-reviews))
@@ -58,7 +59,8 @@
             (mapv #(reviews/card dispatch! names %) (take 8 reviews))))
         (el/div {:class "activity-links"}
           (ui/open-tab dispatch! "Review proposals" :proposals)
-          (when (seq reviews) (el/span {} (str (count reviews) " pending")))))
+          (let [n (+ (count reviews) (count (pushed/awaiting pushed-proposals)))]
+            (when (pos? n) (el/span {} (str n " pending"))))))
       (el/h3 {} (if feed? "Across rooms" "Mentions and replies"))
       (el/p {:class "team-note"} "From the five latest posts in each room.")
       (cond

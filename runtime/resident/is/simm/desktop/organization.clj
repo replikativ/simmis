@@ -44,11 +44,21 @@
          ;; An unused invitation. Only the hash of its secret is kept.
          [:simmis.party/invite :db.type/string :db.unique/identity]
          [:simmis.party/invite-until :db.type/instant]
+         ;; Lets a program such as Git act as this person. Only the hash of its
+         ;; secret is kept. It ends with the epoch it was made in.
+         [:simmis.token/id :db.type/uuid :db.unique/identity]
+         [:simmis.token/person :db.type/ref]
+         [:simmis.token/secret-hash :db.type/string :db.unique/identity]
+         [:simmis.token/name :db.type/string]
+         [:simmis.token/epoch :db.type/long]
+         [:simmis.token/created :db.type/instant]
+         [:simmis.token/until :db.type/instant]
          ;; Moves when this person loses rights in this one room, so that being
          ;; removed and added again does not revive work from before.
          [:simmis.membership/id :db.type/uuid :db.unique/identity]
          [:simmis.membership/person :db.type/ref]
          [:simmis.membership/epoch :db.type/long]
+         [:simmis.memory/git? :db.type/boolean]      ; somebody has used Git with it
          ;; Grouping only. A parent never confers access.
          [:simmis.room/parent :db.type/ref]
          [:simmis.memory/parent :db.type/ref]
@@ -79,6 +89,21 @@
 
 (defn- refuse! [reason] (throw (ex-info (name reason) {:reason reason})))
 (defn- check [ok reason] (when-not ok (refuse! reason)))
+
+(defn secret
+  "A new random secret to give to one person."
+  []
+  (let [bytes (byte-array 32)]
+    (.nextBytes (java.security.SecureRandom.) bytes)
+    (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder)) bytes)))
+
+(defn digest
+  "How the secret of an invitation or access token is stored. It is long and random, so a plain
+   hash is enough."
+  [text]
+  (when (string? text)
+    (.formatHex (java.util.HexFormat/of)
+                (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes ^String text "UTF-8")))))
 
 (defn- person [db id] (when (uuid? id) (d/entity db [:party/id id])))
 (defn- room [db id] (when (uuid? id) (d/entity db [:room/id id])))
@@ -290,6 +315,29 @@
     (check (nil? (:party/password-hash p)) :joined)
     {:result person :tx [(assoc (invitation invite) :party/id person)]}))
 
+(def ^:private tokens-each 50)
+
+(defn- live-tokens [db id]
+  (->> (d/q '[:find [?t ...] :in $ ?id :where [?p :party/id ?id] [?t :simmis.token/person ?p]] db id)
+       (map #(d/entity db %))
+       (filter #(and (= (:simmis.token/epoch %) (:simmis.party/epoch (is.simm.desktop.organization/person db id) 0))
+                     (.after ^java.util.Date (:simmis.token/until %) (java.util.Date.))))
+       (sort-by :simmis.token/created)))
+
+(defmethod change :create-token [db actor {:keys [command name secret-hash until]}]
+  (check (can? db actor :signed-in :organization) :denied)
+  (check (and (string? secret-hash) (inst? until)) :invalid)
+  (check (< (count (live-tokens db actor)) tokens-each) :limit)
+  {:result command
+   :tx [{:simmis.token/id command :simmis.token/person [:party/id actor] :simmis.token/secret-hash secret-hash
+         :simmis.token/name (text name 80) :simmis.token/epoch (:simmis.party/epoch (person db actor) 0)
+         :simmis.token/created (java.util.Date.) :simmis.token/until until}]})
+
+(defmethod change :revoke-token [db actor {:keys [token]}]
+  (let [row (when (uuid? token) (d/entity db [:simmis.token/id token]))]
+    (check (and row (= actor (:party/id (:simmis.token/person row)))) :denied)
+    {:result token :tx [[:db/retractEntity (:db/id row)]]}))
+
 (defmethod change :change-credit [db actor {:keys [command microdollars]}]
   (check (can? db actor :manage-people :organization) :denied)
   (check (int? microdollars) :invalid)
@@ -447,7 +495,7 @@
 (defn- recorded
   "What identifies a command, without anything that could be used to sign in."
   [request]
-  (pr-str (into (sorted-map) (dissoc request :password-hash :invite))))
+  (pr-str (into (sorted-map) (dissoc request :password-hash :invite :secret-hash :until))))
 
 (defn- command [db actor {:keys [command] :as request}]
   (check (uuid? command) :invalid)
@@ -532,6 +580,20 @@
                                    [{:party/id id :party/password-hash password-hash}])]])
   id)
 
+(defn tokens
+  "The access tokens this person can still use, without anything secret."
+  [db id]
+  (mapv (fn [t] {:id (:simmis.token/id t) :name (:simmis.token/name t)
+                 :created (inst-ms (:simmis.token/created t)) :until (inst-ms (:simmis.token/until t))})
+        (live-tokens db id)))
+
+(defn token-person
+  "The active person who holds the token with this hash, or nil."
+  [db secret-hash]
+  (when-let [t (when (string? secret-hash) (d/entity db [:simmis.token/secret-hash secret-hash]))]
+    (let [id (:party/id (:simmis.token/person t))]
+      (when (and (active? db id) (some #(= (:db/id t) (:db/id %)) (live-tokens db id))) id))))
+
 (defn epoch [db id] (:simmis.party/epoch (person db id) 0))
 
 (defn room-version
@@ -562,6 +624,15 @@
                  :start-model (:simmis.room/start-model r)})))
        (sort-by :id) vec))
 
+(defn serve-git!
+  "Remember that somebody uses Git with this Memory."
+  [conn id]
+  (when-not (:simmis.memory/git? (memory @conn id))
+    (d/transact conn [{:system/id id :simmis.memory/git? true}])))
+
+(defn git-memories [db]
+  (d/q '[:find [?id ...] :where [?m :simmis.memory/git? true] [?m :system/id ?id]] db))
+
 (defn title [db id] (:room/name (room db id)))
 
 (defn home [db id] (:room/id (:simmis.party/home (person db id))))
@@ -581,6 +652,11 @@
   "Display names of everyone who ever had an account, for attributing posts."
   [db]
   (into {} (d/q '[:find ?id ?name :where [?p :party/type :human] [?p :party/id ?id] [?p :party/display-name ?name]] db)))
+
+(defn person-name
+  "The current name of the person with this id, as a string, or nil."
+  [conn id]
+  (:party/display-name (person @conn (when (string? id) (parse-uuid id)))))
 
 (defn room-people
   "The people in one room, by name."

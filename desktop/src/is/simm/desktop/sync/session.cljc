@@ -33,14 +33,15 @@
 
 (def organization-writes
   #{:create-room :create-memory :rename-room :rename-memory :link-memory :add-member :remove-member
-    :transfer :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
+    :transfer :create-token :revoke-token :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
 
 (def file-writes #{:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
-    (= op :git-sync) nil ; The next settings observation reads the job directly.
+    ;; The next look at the job or the proposal says what became of these.
+    (#{:git-sync :decide-proposal} op) nil
     (nil? command) cmd
     (#{:decide-workspace :workspace-review} op)
     (assoc (select-keys cmd [:command :room :run :review :decision]) :op :workspace-review)
@@ -56,7 +57,7 @@
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
-  [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt invitation]} unknown?]
+  [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt invitation token]} unknown?]
   (if (not= cmd (:waiting q))
     q
     (cond-> (assoc q :issue (if (:base64 cmd)
@@ -68,6 +69,7 @@
                               error)
                    :working? false)
       ;; Shown once, to whoever will pass it on. It is not stored anywhere.
+      token (assoc :access-token token)
       invitation (assoc :invitation {:person (or (:person receipt) (:id receipt)) :token invitation})
       (boolean? recorded) (assoc :recovered (if recorded :recorded :absent))
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
@@ -261,6 +263,17 @@
                                     :let [base (file-interest enquiries pane)] :when base]
                                 [(panes/route pane) base])))))
 
+(def ^:private proposal-target (juxt :memory :proposal :version))
+
+(defn proposal-request
+  "The pushed proposal that is open, with the row that lists it. The row changes
+   whenever the proposal or its Memory does, and then it is read again."
+  [{:keys [layout status enquiries]}]
+  (let [{:keys [memory proposal] :as editor} (get-in enquiries [:editors :proposals])]
+    (when (and proposal (= :online status) (some #{:proposals} (panes/showing layout)))
+      (assoc (select-keys editor [:memory :proposal :version])
+             :row (some #(when (and (= proposal (:id %)) (= memory (:memory %))) %) (:pushed-proposals enquiries))))))
+
 (defn- pane-data [q pane]
   (let [kind (panes/kind pane)
         room (panes/room pane)
@@ -280,14 +293,19 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply]) :personal (get-in q [:settings :personal]))
+      :settings (assoc (select-keys q [:password-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
                            :credit (get-in q [:settings :organization :credit])
                            :routes (get-in q [:settings :organization :routes])
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
-      :proposals (select-keys q [:workspace-reviews :names])
+      :proposals (let [{:keys [request data files]} (:proposal q)]
+                   (assoc (select-keys q [:workspace-reviews :pushed-proposals :names :waiting :working? :issue :recovered])
+                          :editor editor
+                          ;; While a new state of the same one loads, the last stays.
+                          :proposal (when (= (proposal-target editor) (proposal-target request)) data)
+                          :files files))
       :search (let [request (get-in q [:editors :search])]
                 {:request request :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})
@@ -302,7 +320,7 @@
       (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload]) :actions (actions q pane))
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :me (get-in q [:settings :personal :id]))
-        (panes/room pane) (merge (select-keys q [:names :directory :owned :version :workspace-reviews])
+        (panes/room pane) (merge (select-keys q [:names :directory :owned :version :workspace-reviews :pushed-proposals])
                                  {:drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window
                                   :citation (citation-request q pane)
@@ -322,7 +340,7 @@
                                              (cond-> (assoc (:data result) :refreshing? true)
                                                (not= (:block-id prior) (:block-id wanted)) (dissoc :block-model))))})
         (#{:feed :inbox} kind)
-        (merge (select-keys q [:workspace-reviews :names])
+        (merge (select-keys q [:workspace-reviews :pushed-proposals :names])
                (let [request (select-keys (get-in q [:editors :feed]) [:offset])]
                  {:briefing (when (= request (get-in q [:briefing :request])) (get-in q [:briefing :data]))
                   :offset (:offset request 0)}))
@@ -365,7 +383,8 @@
                      :room-model (get-in enquiries [:settings :room-model])
                      :catalog (get-in enquiries [:settings :catalog])
                    :management (panes/management-tabs (:settings enquiries))
-                   :pending (count (remove :decision (:workspace-reviews enquiries))))
+                   :pending (+ (count (remove :decision (:workspace-reviews enquiries)))
+                               (count (filter #(and (= :open (:status %)) (:decide? %)) (:pushed-proposals enquiries)))))
           prior (:enquiries previous)
           rail (if (and prior (every? #(identical? (get prior %) (get q %)) [:names :directory :trees]))
                  (:rail prior)

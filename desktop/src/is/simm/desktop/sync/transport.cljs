@@ -4,7 +4,9 @@
   (:require [cljs.reader :as edn]))
 
 (defn- post! [token path data abort]
-  (let [timer (js/setTimeout #(.abort abort) 30000)]
+  (let [timer (js/setTimeout #(.abort abort)
+                             ;; Merging a whole imported history takes a while.
+                             (if (#{:read-proposal :decide-proposal} (:op data)) 300000 30000))]
     (-> (js/fetch path
                   #js {:method "POST" :body (pr-str data) :signal (.-signal abort)
                        :keepalive (and (= path "/meeting") (= "left" (:event data)))

@@ -2,11 +2,13 @@
   "Sign-in, invitations and sessions over HTTP, against a real instance."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :as t :refer [deftest is testing]]
             [datahike.api :as d]
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.instance :as instance]
+            [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
             [is.simm.desktop.sync.channel :as channel])
@@ -25,6 +27,16 @@
     (assoc (let [body (edn/read-string (.body reply))] (if (map? body) body {:body body}))
            :status (.statusCode reply))))
 
+(defn- fetch!
+  "What Git asks first, with this token as the password."
+  [port address token & headers]
+  (let [builder (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port address "/info/refs?service=git-upload-pack")))]
+    (doseq [[k v] (partition 2 headers)] (.header builder k v))
+    (when token
+      (.header builder "Authorization" (str "Basic " (.encodeToString (java.util.Base64/getEncoder) (.getBytes (str "me:" token))))))
+    (let [reply (.send ^HttpClient @client (.build builder) (HttpResponse$BodyHandlers/ofString))]
+      [(.statusCode reply) (.body reply)])))
+
 (defn- with-server [f]
   (let [root (.toFile (java.nio.file.Files/createTempDirectory "simmis-server-" (make-array java.nio.file.attribute.FileAttribute 0)))
         config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
@@ -40,7 +52,7 @@
             {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
             (fn [host]
               (server/serve! (assoc host :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter))
-                             0 (fn [port] (f (partial request! port))))))
+                             0 (fn [port] (f (with-meta (partial request! port) {:port port}))))))
           (finally (d/release conn) (d/delete-database config))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
@@ -101,6 +113,34 @@
               (testing "signing out"
                 (is (= 200 (:status (post "/logout" (:token ada) {}))))
                 (is (= 401 (:status (post "/observe" (:token ada) {}))))))))))))
+
+(deftest git-over-http
+  (with-server
+    (fn [post]
+      (let [port (:port (meta post))
+            {session :token} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+            command (fn [op args] (post "/command" session (merge {:op op :command (str (random-uuid))} args)))
+            {:keys [token receipt]} (command :create-token {:name "Laptop"})
+            {:keys [id git]} (first (:memories (first (:directory (post "/observe" session {})))))]
+        (is (str/ends-with? git (str (subs id 0 8) ".git")))
+        (is (= 200 (first (fetch! port git token))))
+        (is (= 401 (first (fetch! port git nil))))
+        (is (= 401 (first (fetch! port git session))) "a session is not a token")
+        (is (= 404 (first (fetch! port "/git/other-00000000.git" token))))
+        (is (= 403 (first (fetch! port git token "Origin" (str "http://127.0.0.1:" port)))) "not from a page")
+        (is (= 401 (:status (post "/observe" token {}))) "a token is not a session")
+        (let [missing {:memory id :proposal (str (random-uuid))}]
+          (is (= :missing (:error (post "/command" session (assoc missing :op :read-proposal)))))
+          (is (= :denied (:error (post "/command" session {:op :read-proposal :memory (str (random-uuid)) :proposal id})))))
+        (is (:receipt (command :revoke-token {:token (:id receipt)})))
+        (is (= 401 (first (fetch! port git token))))))))
+
+(deftest what-an-mcp-call-may-hold
+  (let [call (fn [name] (mcp/slow? {:method "tools/call" :params {:name name}}))]
+    (is (call "simmis_read-proposal"))
+    (is (call "simmis_decide-proposal"))
+    (is (not-any? call ["simmis_rooms" "read-proposal" nil 7]))
+    (is (not (mcp/slow? {:method "tools/list"})))))
 
 (deftest a-password-changed-during-sign-in
   (with-server

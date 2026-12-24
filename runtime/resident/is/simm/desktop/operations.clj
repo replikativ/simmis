@@ -3,8 +3,10 @@
    the open rooms. Clients cannot select a tenant, wallet, interpreter, source
    or writer."
   (:require [is.simm.desktop.git-sync :as git-sync]
+            [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.office :as office]
             [clojure.string :as str]
+            [replikativ.logging :as log]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -315,6 +317,7 @@
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+                              :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
@@ -328,6 +331,8 @@
 (defn- describe [host actor]
   (let [view (directory-view host actor)
         reviews (review-index host actor (:visible view))
+        pushed (git-server/listing host actor)
+        addressed (partial mapv #(assoc % :git (git-server/address %)))
         permissions (fn [{:keys [id] :as room}]
                       (let [desk (room-host host id) s @(:state desk) owner? (can? desk actor :admin)]
                         (assoc room
@@ -336,9 +341,11 @@
                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?)))]
     (cond-> (-> (directory/describe view)
-                (update :directory #(mapv permissions %))
+                (update :directory #(mapv (fn [room] (update (permissions room) :memories addressed)) %))
+                (update :owned addressed)
                 (assoc :settings (settings host actor)))
-      (seq reviews) (assoc :workspace-reviews reviews))))
+      (seq reviews) (assoc :workspace-reviews reviews)
+      (seq pushed) (assoc :pushed-proposals pushed))))
 
 (defn- briefing [host actor {:keys [offset] :or {offset 0}}]
   (let [rooms (->> (:visible (directory-view host actor)) sort (drop offset) (take 13))]
@@ -1087,26 +1094,15 @@
 
 (def ^:private invitation-days 7)
 
-(defn secret
-  "A new one-time token to give to one person."
-  []
-  (let [bytes (byte-array 32)]
-    (.nextBytes (java.security.SecureRandom.) bytes)
-    (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder)) bytes)))
-
-(defn digest
-  "How the secret of an invitation is stored. It is long and random, so a plain
-   hash is enough."
-  [text]
-  (when (string? text)
-    (.formatHex (java.util.HexFormat/of)
-                (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes ^String text "UTF-8")))))
-
 (defn invitation
   "What the organization keeps of a one-time token."
   [token]
-  {:secret-hash (digest token)
+  {:secret-hash (organization/digest token)
    :until (java.util.Date. (+ (System/currentTimeMillis) (* invitation-days 86400000)))})
+
+(defn- access-token [token days]
+  {:secret-hash (organization/digest token)
+   :until (java.util.Date. (+ (System/currentTimeMillis) (* (or days 90) 86400000)))})
 
 (defn open-room! [{:keys [organization open!]} id]
   (when-let [room (some #(when (= id (:id %)) %) (organization/rooms @organization))]
@@ -1136,7 +1132,7 @@
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
             (let [cmd (assoc args :op op)
                   known? (organization/receipt? @organization (access/id (:command args)))
-                  token (when (and (#{:add-person :invite} op) (not known?)) (secret))]
+                  token (when (and (#{:add-person :invite :create-token} op) (not known?)) (organization/secret))]
               ;; A fork keeps its interpreter and mounts. Finish or refresh it
               ;; before giving the room more to reach.
               (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?) (not (narrows? host args)))
@@ -1144,7 +1140,8 @@
                   (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
               (let [id (organization/change! organization (access/id actor)
                          (cond-> (directory/request cmd)
-                           token (assoc :invite (invitation token))))]
+                           (and token (= :create-token op)) (merge (access-token token (:days args)))
+                           (and token (not= :create-token op)) (assoc :invite (invitation token))))]
                 (when (#{:set-status :remove-member :transfer} op)
                   (run! turn/stop-unentitled! (vals ((:desks host)))))
                 {:id id :token token})))]
@@ -1155,7 +1152,7 @@
           nil)
         (finally (notify!)))
       (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}
-        token (assoc :invitation token)))
+        token (assoc (if (= :create-token op) :token :invitation) token)))
     (catch Exception e {:error (or (organization/reason e) :unavailable)})))
 
 (defn- recover!
@@ -1226,10 +1223,29 @@
             (link-history host actor op args reply)
             reply))))))
 
+(defn slow?
+  "Whether a command reads or merges whole trees. Call it outside the fence, which
+   it enters by itself to check what the person may do and to publish."
+  [op]
+  (contains? contract/proposal-ops op))
+
+(defn- proposal-operation! [host actor op args]
+  (try
+    (let [[_ _ props required] (get (catalog) op)]
+      (require! (contract/valid? (contract/object props required) args) :invalid)
+      (case op
+        :read-proposal (git-server/read! host actor args)
+        :decide-proposal (git-server/decide! host actor args)))
+    (catch Exception e
+      (or (some->> (:reason (ex-data e)) (hash-map :error))
+          (do (log/error ::proposal-failed "A proposal command failed" {:op op :error (ex-message e)})
+              {:error :unavailable})))))
+
 (defn invoke! [host actor op args]
   (cond
     (not (and (map? args) (get (catalog) op) (can? host actor :signed-in))) {:error :denied}
     (contract/organization-ops op) (organize! host actor op args)
+    (slow? op) (proposal-operation! host actor op args)
     (and (#{:receipt :recover} op) (nil? (:room args)))
     (if (contract/valid? (contract/object {:command contract/id-field} [:command]) args)
       (recover! host actor op args)

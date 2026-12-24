@@ -108,6 +108,10 @@ jobs:
           name: Exercise chat, wiki consent and automation controls on a fresh profile
           command: ./scripts/test-desktop.sh --built --composer
           no_output_timeout: 10m
+      - run:
+          name: Clone, push and review with stock Git
+          command: ./scripts/test-desktop.sh --built --git
+          no_output_timeout: 10m
       - cache-dependencies
 
 workflows:
