@@ -17,11 +17,11 @@
             [geschichte.merge :as merge]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
-            [is.simm.desktop.forms :as forms]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.office :as office]
-            [is.simm.desktop.search-index :as search])
+            [is.simm.desktop.search-index :as search]
+            [is.simm.desktop.typed :as typed])
   (:import [java.io ByteArrayInputStream ByteArrayOutputStream]))
 
 (defn- check
@@ -83,7 +83,9 @@
           (repo/prepare-merge! child plan {:message message})
           (repo/commit! child {:message message :author author}))))))
 
-(defn- receive! [child {:keys [oid bytes]} {:keys [max-pack] :or {max-pack max-pack} :as merging}]
+(defn- receive!
+  "Merge the received commits. Returns the id of the last of them."
+  [child {:keys [oid bytes]} {:keys [max-pack] :or {max-pack max-pack} :as merging}]
   (let [empty? (= "empty" (files/head child))
         branch (str "incoming-" (random-uuid))
         ref (if empty? repo/default-branch (str "refs/heads/" branch))
@@ -93,9 +95,11 @@
                      {:authorize #(= update (select-keys % [:ref :old :new]))
                       :max-pack-bytes max-pack :pack (ByteArrayInputStream. bytes)})]
         (check (= [update] (:updates result)) :invalid)))
-    (when-not empty?
-      (merge! child (get (repo/refs child) ref) merging)
-      (repo/delete-branch! child branch {:force? true}))))
+    (let [theirs (get (repo/refs child) ref)]
+      (when-not empty?
+        (merge! child theirs merging)
+        (repo/delete-branch! child branch {:force? true}))
+      theirs)))
 
 (defn- at
   "The files of a commit, for `raw`. Nil has none. Finding a commit takes much
@@ -144,46 +148,53 @@
                          found)))))
           rows)))
 
-(defn- incoming-docs
-  "Check every file that `revision` changes as a user's edit would be, and read
-   what links and search have to know: `[text content]` by path."
-  [child base revision]
+(defn- incoming-facts
+  "Check every file that the merge `revision` changes in main, `base`, as a
+   user's edit would be. Returns the facts that links, search and records need
+   in the Memory `db`."
+  [child db base theirs revision]
   (let [old (at child base)
         new (at child revision)
-        rows (changed (:tree old) (:tree new))]
-    (check (<= (count rows) max-changed-files) :limit)
-    (into {}
-          (keep (fn [[path was {:keys [mode content] :as entry}]]
-                  (try
-                    (let [bytes (when content
-                                  (check (#{33188 33261} mode) :special)
-                                  (raw new entry))
-                          text (files/decode bytes)]
-                      (files/check-path! path)
-                      (when bytes (files/binary-bytes path bytes))
-                      (check (not (or (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)
-                                      (and (kg/markdown? path)
-                                           (or (forms/page? text) (when was (forms/page? (files/decode (raw old was))))))))
-                             :managed)
-                      (when-not (files/binary? path) [path [text content]]))
-                    (catch clojure.lang.ExceptionInfo e
-                      (throw (ex-info (ex-message e) (assoc (ex-data e) :path path) e))))))
-          rows)))
+        other (if (= theirs revision) new (at child theirs))
+        rows (changed (:tree old) (:tree new))
+        _ (check (<= (count rows) max-changed-files) :limit)
+        docs (into {}
+                   (keep (fn [[path was {:keys [mode content] :as entry}]]
+                           (try
+                             (let [bytes (when content
+                                           (check (#{33188 33261} mode) :special)
+                                           (raw new entry))
+                                   text (files/decode bytes)
+                                   before (when (and was (not (files/binary? path))) (files/decode (raw old was)))]
+                               (files/check-path! path)
+                               (when bytes (files/binary-bytes path bytes))
+                               (typed/check-kind! path before text (some? bytes))
+                               ;; Lines of two records do not make a third one.
+                               (check (or (= content (:content (get (:tree other) path))) (not (typed/typed? path text)))
+                                      :conflict {:paths [path]})
+                               (when-not (files/binary? path) [path {:before before :after text :content content}]))
+                             (catch clojure.lang.ExceptionInfo e
+                               (throw (ex-info (ex-message e) (assoc (ex-data e) :path path) e))))))
+                   rows)
+        records (typed/changes db docs (:tree new) #(some->> (get (:tree new) %) (raw new) files/decode))]
+    (concat records
+            (kg/changes db (update-vals docs (juxt :after :content)))
+            (search/changes db (update-vals docs :after)))))
 
 (defn merge-incoming!
   "Merge received commits into the main branch of `child`, a private fork of a
-   Memory, and bring its links and search up to date. Nil if it has them all."
+   Memory, and bring its links, records and search up to date. Nil if it has
+   them all."
   [child incoming merging]
-  (let [before (:geschichte.commit/id (repo/head-commit child))]
-    (receive! child incoming merging)
-    (let [revision (:geschichte.commit/id (repo/head-commit child))]
-      (when-not (= before revision)
-        (let [docs (incoming-docs child before revision)]
-          (code/index! child office/options)
-          (d/transact child (into [{:kg/cut (str revision)}]
-                                  (concat (kg/changes @child docs)
-                                          (search/changes @child (update-vals docs first)))))
-          revision)))))
+  (let [db @child
+        before (:geschichte.commit/id (repo/head-commit child))
+        theirs (receive! child incoming merging)
+        revision (:geschichte.commit/id (repo/head-commit child))]
+    (when-not (= before revision)
+      (let [facts (vec (incoming-facts child db before theirs revision))]
+        (code/index! child office/options)
+        (d/transact child (into [{:kg/cut (str revision)}] facts))
+        revision))))
 
 (defn try-incoming!
   "Whether the commit `theirs`, which `child` already has, can be merged into its
@@ -192,7 +203,7 @@
   [child db theirs merging]
   (let [before (:geschichte.commit/id (repo/head-commit child))]
     (when (or (nil? before) (merge! child theirs merging))
-      (kg/changes db (incoming-docs child before (if before (:geschichte.commit/id (repo/head-commit child)) theirs)))
+      (run! identity (incoming-facts child db before theirs (if before (:geschichte.commit/id (repo/head-commit child)) theirs)))
       true)))
 
 (defn prepare-incoming! [child incoming merging]

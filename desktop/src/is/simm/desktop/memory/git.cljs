@@ -7,7 +7,9 @@
   (case reason
     :behind "The remote has other commits. Preview a pull first."
     :conflict "The histories could not be merged cleanly. Resolve the differences in Git first."
-    :managed "This pull changes managed records. Use the Memory record editor for those files."
+    :managed "The changes redefine a type or remove a record. Do that in Simmis."
+    :record "The changes include a record that does not fit its type."
+    :referenced "The changes remove a page that a record still uses."
     :limit "The exchange exceeds the review limits."
     :special "The changes include a symbolic link or submodule. Only ordinary files are possible."
     :unrelated "The two histories have no commit in common."

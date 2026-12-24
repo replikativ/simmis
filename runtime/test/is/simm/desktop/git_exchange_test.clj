@@ -232,11 +232,11 @@
 (deftest protected-records
   (stores
     (fn [live other remote]
-      (doseq [[path body] [["Note.md" "```simmis\n{}\n```"]
-                           ["Types/person.md" "managed"]]]
+      (doseq [[path body reason] [["Note.md" "```simmis\n{}\n```" #"Unfit record"]
+                                  ["Types/person.md" "managed" #"managed"]]]
         (repo/commit-files! other (assoc {"Note.md" (.getBytes "ordinary" "UTF-8")} path (.getBytes body "UTF-8"))
                             {:message "Typed edit"})
-        (is (thrown-with-msg? Exception #"managed" (exchange live remote :pull)))
+        (is (thrown-with-msg? Exception reason (exchange live remote :pull)))
         (is (= "empty" (files/head live)))))))
 
 (deftest ordinary-code-repository

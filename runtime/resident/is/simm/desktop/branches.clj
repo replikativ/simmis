@@ -278,10 +278,12 @@
                                                 {:commit? true :message "Trial" :author "simmis"})
                       {:state :ready} {:state :merged})))
                 (catch clojure.lang.ExceptionInfo e
-                  (let [{:keys [reason path paths]} (ex-data e)]
+                  (let [{:keys [reason path paths detail by]} (ex-data e)]
                     (when-not reason (throw e))
                     (cond-> {:state (if (= :conflict reason) :conflict :refused) :reason reason}
-                      (or path (seq paths)) (assoc :paths (vec (take 20 (or paths [path]))))))))]
+                      (or path (seq paths)) (assoc :paths (vec (take 20 (or paths [path]))))
+                      detail (assoc :detail detail)
+                      by (assoc :by by)))))]
           (swap! merges #(assoc (if (< (count %) 64) % {}) k result))
           result))))
 
