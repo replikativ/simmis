@@ -66,11 +66,19 @@ Check vault attachments and plugin files against these limits before import.
 Use **All files → Upload file** to save a revision in a writable Memory.
 Open a file and choose **Download file** to get that exact revision.
 Text files can be up to 32 KiB. Supported binary files include Excel and
-Word documents, PDFs, images and ZIP archives up to 1 MiB.
+Word documents up to 4 MiB, and PDFs, images and ZIP archives up to
+16 MiB. PDFs open in the viewer of your browser.
 
-Drop files onto **All files** or a folder in the listing. Hover or focus
-a row to download it. Multiple uploads save one revision at a time and
-stop at the first refusal. Earlier saves remain available.
+Drop files or whole folders onto **All files** or a folder in the listing.
+Subfolders are kept and hidden files left out. Multiple uploads save one
+revision at a time. Refused files are skipped and listed at the end.
+
+Drag a file from one Memory's listing to another's, side by side, to copy it
+there. The original stays.
+
+Hover or focus a row to download it. In Chrome, Edge and other Chromium
+browsers on Windows and macOS you can also drag a file out to your desktop
+or a folder.
 
 Drop local files on the composer to save them in the default or selected
 Memory after confirmation. Drag an existing file from the sidebar or

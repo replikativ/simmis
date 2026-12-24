@@ -222,9 +222,12 @@ rooms. **Personal settings** shows each person their own spending by room.
 
 ## Keep a business book
 
-The owner of a room can start one double-entry book there under
-**Accounting**. Everyone in the room can read it, and nobody else. Use a
-private room for private accounts. Only the owner posts.
+The owner of a Memory can start one double-entry book in it under
+**Accounting**. The book follows the rights of the Memory: whoever can read
+the Memory can read its book, and people who can edit it can post. Use a
+Memory of its own for accounts that a project room should not see, and attach
+it only where it is needed. Agents read it with `simmis_book` in the rooms
+the Memory is attached to. They cannot post.
 
 Post simple entries in the desktop. `simmis_post-entry` also takes entries
 with more lines, such as an invoice with sales tax. Posted entries never

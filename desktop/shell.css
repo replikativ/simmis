@@ -318,14 +318,19 @@
 .file-browser { padding-block: 12px; border-block: 1px solid var(--mono-border, #8884); }
 .file-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .file-panes { display: grid; grid-template-columns: minmax(110px, 28%) minmax(0,1fr); gap: 18px; }
-.file-tree { gap: 3px; margin-bottom: 8px; }
-.file-tree .file-tree { padding-left: 12px; border-left: 1px solid #8885; }
+.file-listing { grid-template-columns: minmax(0,560px); }
+.file-tree { gap: 0; font-size: 13px; }
+.file-tree .file-tree { padding-left: 10px; margin-left: 8px; border-left: 1px solid #8885; }
 .file-browser button, .room-source button, .thread-action {
   color: inherit; background: transparent; border: 1px solid #8885; border-radius: 5px;
   padding: 4px 8px; text-align: left; font-size: 13px; overflow-wrap: anywhere;
 }
-.file-tree button { display: block; width: 100%; border-color: transparent; }
-.file-tree summary, .room-source summary { cursor: pointer; padding: 4px; }
+.file-tree button { display: block; width: 100%; border-color: transparent; padding-block: 1px; }
+.file-tree .file-row > [data-file] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.file-tree [data-file] svg { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; opacity: .5; }
+.file-tree .selected svg, .file-tree [data-file]:hover svg { opacity: .8; }
+.file-tree summary { cursor: pointer; padding: 2px 4px; line-height: 20px; font-weight: 500; }
+.room-source summary { cursor: pointer; padding: 4px; }
 .file-tree .selected { background: var(--accent-muted); }
 .file-browser button:hover, .room-source button:hover, .thread-action:hover { background: var(--mono-bg-overlay); }
 .file-editor pre, .room-source pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 50vh; overflow: auto; }
@@ -346,9 +351,11 @@
 .directory .memory-routes .nav-item { padding:3px 6px 3px 26px; font-size:11px; }
 .directory .memory-routes .nav-item::after { content:"Read only"; font-size:10px; flex:none; }
 .memory-explorer { padding:4px 0 6px 12px; border-left:1px solid var(--mono-border); margin-left:11px; font-size:12px; }
-.memory-explorer .file-tree { margin:3px 0; gap:1px; }
+.memory-explorer .file-tree { margin:2px 0; gap:0; }
+.memory-explorer .file-tree .directory-row > button:first-child { font-weight:500; }
 .memory-explorer .file-tree button { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:400; }
-.memory-explorer .file-tree .add-child { width:24px; }
+.memory-explorer .file-tree .add-child { width:24px; height:20px; padding:0; line-height:1; }
+@media (hover: none) { .memory-explorer .file-tree button { padding-block:7px; } .memory-explorer .file-tree .add-child { height:32px; } }
 .breadcrumbs { display:flex; flex-wrap:wrap; }
 .thread-root { padding:12px 16px; border-left:3px solid var(--mono-text-secondary); background:var(--mono-bg-overlay); white-space:pre-wrap; overflow-wrap:anywhere; }
 .document-pane { display:grid; gap:12px; min-width:0; }
@@ -1002,11 +1009,12 @@
 .file-attachment .thread-action { overflow-wrap: anywhere; text-align: left; }
 .file-attachment svg { flex-shrink: 0; }
 .file-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
-.file-row .shell-download { opacity: 0; width: 28px; }
+.file-row .shell-download { opacity: 0; width: 28px; min-height: 0; height: 22px; }
 .file-row:hover .shell-download, .file-row:focus-within .shell-download { opacity: 1; }
-@media (hover: none) { .file-row .shell-download { opacity: 1; } }
+@media (hover: none) { .file-row .shell-download { opacity: 1; height: 36px; } .file-tree .file-row > [data-file], .file-tree summary { padding-block: 8px; } }
 [data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }
 .word-layout { width: 100%; height: min(70vh, 900px); border: 1px solid var(--mono-border); }
+.pdf-view { display: block; width: 100%; height: calc(100vh - 190px); min-height: 24rem; border: 1px solid var(--mono-border); border-radius: 6px; }
 .word-actions { display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px; }
 .word-actions span { opacity:.7; }
 .word-document summary,.office-corrections summary { cursor:pointer;font-size:13px; }

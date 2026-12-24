@@ -7,6 +7,7 @@
    A host binds a resolver that answers for its own control rooms. A call
    no resolver answers for is refused."
   (:require [clojure.walk :as walk]
+            [is.simm.desktop.contract :as contract]
             [dvergr.tools :as tools]))
 
 (def files-tool-name "simmis_memory_files")
@@ -15,7 +16,7 @@
 (def tool-keys
   "Registry names as keywords, for a delegation policy's :tools. Dvergr munges
    a keyword's name to the registry name and drops any namespace."
-  #{:simmis-memory-files :simmis-memory-knowledge :simmis-wiki})
+  #{:simmis-memory-files :simmis-memory-knowledge :simmis-wiki :simmis-book})
 
 (defonce ^:private resolvers (atom {}))
 
@@ -104,7 +105,21 @@
    :authorize authorize
    :execute (execute :wiki)})
 
+(def book-tool
+  {:name "simmis_book"
+   :description (str "Read the business book of an attached Memory that keeps one: statements, trial (balance), "
+                     "journal, accounts, or the ledger of one account. Dates are inclusive UTC days (YYYY-MM-DD). "
+                     "from limits income, expenses and entries. as-of-tx shows what was recorded by then, in epoch "
+                     "milliseconds. Pass next as offset. Amounts are decimal strings. You cannot post. Returns EDN.")
+   :effect :reads
+   :parameters {:type "object"
+                :properties (assoc contract/book-fields :memory (:memory selector))
+                :required ["memory"]}
+   :authorize authorize
+   :execute (execute :book-report)})
+
 (defn register! []
+  (tools/register! book-tool)
   (tools/register! wiki-tool)
   (tools/register! files-tool)
   (tools/register! knowledge-tool))

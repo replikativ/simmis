@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.ui.controls :as ui]
+            [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.sync.session :as session]
             [org.replikativ.spindel.dom.elements :as el]))
 
@@ -63,11 +64,14 @@
                                                 :on-click #(focus! path)} "↳"))
                                   (when open? (branch path)))
                                 (el/button {:draggable "true" :on-dragstart (transfer/drag-start (assoc (session/file-request (:directory q) pane)
-                                                                           :revision (:revision data) :path path))
-                                            :on-dragend transfer/end! :key path :data-file path :class (when (= target path) "related-resource")
+                                                                                                   :revision (:revision data) :path path)
+                                                                                            #(dispatch! [:ticket %1 %2]))
+                                            :on-dragend transfer/end! :key path :data-file path :title label :class (when (= target path) "related-resource")
                                             :on-click #(dispatch! [:layout (if (.-shiftKey %) :alongside :visit)
                                                                    (layout/address pane {:path path})])}
-                                  label)))) (:files data)))
+                                  (icons/file path) (el/span {} label)))))
+                          ;; Folders first, then names regardless of case, within the page.
+                          (sort-by (juxt (complement :folder?) (comp str/lower-case :path) :path) (:files data))))
                   (when (get pages folder) (el/button {:on-click #(page! nil)} "First page"))
                   (when (:next data) (el/button {:on-click #(page! (:next data))} "Next page")))))]
       (el/div {:class "memory-explorer" :data-memory-scope (pr-str (session/file-request (:directory q) pane))}

@@ -396,18 +396,27 @@
     (is (nil? (project (assoc state :status :offline))))))
 
 (deftest accounting-interests-require-a-current-book
-  (let [directory [{:id "team" :book "Business"} {:id "studio"}]
-        session {:directory directory :editors {:accounting {:room "team" :view "ledger" :account "Assets:Bank" :unknown true}}}
+  (let [directory [{:id "studio" :memories [{:id "company" :generation 2 :book "Business" :permission "read"}]}
+                   {:id "team" :memories [{:id "company" :generation 3 :book "Business" :permission "write"}
+                                          {:id "notes" :generation 1 :permission "write" :manage? true}]}]
+        session {:directory directory :owned [{:id "own" :generation 1 :manage? true}]
+                 :editors {:accounting {:memory "company" :view "ledger" :account "Assets:Bank" :unknown true}}}
         scope #(-> % session/book-scope :request)]
-    (is (= {:room "team" :view "ledger" :account "Assets:Bank"} (scope session)))
-    (is (nil? (scope (assoc-in session [:directory 0 :book] nil))))
-    (is (nil? (scope (assoc-in session [:editors :accounting :room] "studio"))))
+    (is (= {:room "team" :memory "company" :generation 3 :view "ledger" :account "Assets:Bank"} (scope session))
+        "by the path that allows most")
+    (is (= ["notes" "own"] (map :id (:without (session/book-scope session)))))
+    (is (= {:memory "own" :generation 1 :view "statements"}
+           (scope {:owned [{:id "own" :generation 1 :book "Mine"}]})))
+    (is (nil? (scope (update session :directory (partial mapv #(update % :memories (partial mapv (fn [m] (dissoc m :book)))))))))
+    (is (nil? (scope (assoc-in session [:editors :accounting :memory] "notes"))))
     (is (nil? (:accounting (session/interests {:layout (layout/initial) :enquiries session}))))
     (is (= (scope session) (:accounting (session/interests {:layout (layout/step (layout/initial) [:open :accounting])
-                                                           :enquiries session}))))))
+                                                           :enquiries session}))))
+    (is (= {:op :file-receipt :command "id" :memory "company" :generation 3}
+           (session/interrupted {:op :post-entry :command "id" :memory "company" :generation 3 :note "Private"})))))
 
 (deftest browsing-months-does-not-refresh-reports
-  (let [q {:directory [{:id "team" :book "Book"}]}
+  (let [q {:directory [{:id "team" :memories [{:id "company" :generation 1 :book "Book"}]}]}
         browsing (assoc-in q [:editors :accounting :picker] {:label "From" :month "2026-02"})]
     (is (= (:request (session/book-scope q)) (:request (session/book-scope browsing))))
     (is (= (:request (session/history-scope q))
