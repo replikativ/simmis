@@ -245,7 +245,10 @@
       (let [utf8 #(.getBytes ^String % "UTF-8")
             blob (byte-array [1 0 -1 2])
             code {"Cargo.toml" "[package]" "src/main.rs" "fn main() {}" "Makefile" "all:\n"
-                  ".github/workflows/ci.yml" "on: push" "bin/run" "#!/bin/sh\n"}]
+                  ".github/workflows/ci.yml" "on: push" "bin/run" "#!/bin/sh\n"
+                  ;; Frontmatter for other programs, which is no YAML map.
+                  "skills/slack.md" "---\nprovides: [:chat, :slack]\n---\n\n# Slack\n"
+                  "site/list.md" "---\n- one\n---\nText\n" "site/rule.md" "---\nNo end\n"}]
         (repo/commit-files! other (assoc (update-vals code utf8)
                                          "fixtures/latin1.txt" (.getBytes "gr\u00fcn" "ISO-8859-1")
                                          "fixtures/trace" blob
@@ -253,7 +256,7 @@
                             {:message "Import"})
         (let [review (exchange live remote :pull)
               row (into {} (map (juxt :path identity)) (:changes review))]
-          (is (= 8 (count row)))
+          (is (= 11 (count row)))
           (is (= "fn main() {}" (:after (row "src/main.rs"))))
           (doseq [path ["fixtures/latin1.txt" "fixtures/trace" "data/long.csv"]]
             (is (not (contains? (row path) :after)) path))
@@ -265,4 +268,8 @@
         (testing "text that stops being text is no deletion"
           (repo/commit-files! other {"src/main.rs" blob} {:message "Bytes"})
           (exchange live remote :pull (exchange live remote :pull))
-          (is (java.util.Arrays/equals blob ^bytes (repo/read live "src/main.rs"))))))))
+          (is (java.util.Arrays/equals blob ^bytes (repo/read live "src/main.rs"))))
+        (testing "a page that names itself has to say so readably"
+          (repo/commit-files! other {"Page.md" (utf8 "---\nsimmis-id: [\n---\nText\n")} {:message "Broken"})
+          (is (= :invalid (try (exchange live remote :pull) nil
+                               (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))))))

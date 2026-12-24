@@ -58,6 +58,12 @@
                (conj {:from position :to (:from child)})))
       (cond-> regions (< position end) (conj {:from position :to end})))))
 
+(defn- ours?
+  "Whether frontmatter that could not be read says something to Simmis. Any other
+   is that of an ordinary Markdown file from elsewhere, and only text."
+  [{:keys [source frontmatter]}]
+  (boolean (re-find #"(?m)^[ \t\"'{]*simmis(-id)?[\"']?[ \t]*:" (or (:raw frontmatter) source))))
+
 (defn project
   "Derive groups without writing or executing source. Comments must occupy
    top-level Markdown comment nodes; markers inside code/HTML examples are
@@ -69,7 +75,7 @@
                              (mapcat #(tree-seq (comp seq :children) :children %))
                              (filter #(marker source %)))
         initial {:stack [{:children []}] :diagnostics
-                 (into (vec (:diagnostics document))
+                 (into (if (ours? document) (vec (:diagnostics document)) [])
                        (map #(hash-map :kind :nested-block-marker :from (:from %) :to (:to %)))
                        nested-comments)}
         {:keys [stack diagnostics]}
