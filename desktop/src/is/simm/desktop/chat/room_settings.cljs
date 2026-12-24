@@ -33,7 +33,7 @@
 (defn- options [choices current]
   (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= current v)} label)) choices))
 
-(defn- model-select [{:keys [routes route]} label value choices waiting change! & [wiki-agent]]
+(defn- model-select [{:keys [routes route catalog]} label value choices waiting change! & [wiki-agent]]
   (el/element :label {:class "assignment-setting"}
     (el/span {} (if (= label "Room model") label "Model"))
     (el/element :select
@@ -43,7 +43,7 @@
                           target (if (= choice "inherit") route choice)]
                       (set! (.. e -target -value) value)
                       (when (or (nil? target) (= "off" target) (and (= "rehearsal" target) (not wiki-agent))
-                                (js/confirm (str "Use " (routes/label target)
+                                (js/confirm (str "Use " (routes/label catalog target)
                                                  " for future direct requests? This starts a fresh conversation. "
                                                  "Agents can query the entire room, including prior posts and internal Run traces. Results and authorized Memory content can be sent "
                                                  "to the provider and charged to the room."
@@ -51,7 +51,7 @@
                                                    (str "\n\nAlso enable hourly wiki proposals by " (:handle wiki-agent)
                                                         " using new posts from everyone, including Post only and agent replies, and project Memory. Changes require review.")))))
                         (change! choice))))}
-      (options (cond-> (into choices (mapv #(vector % (routes/label %)) routes))
+      (options (cond-> (into choices (mapv #(vector % (routes/option-label catalog %)) routes))
                  (not (some #{value} (concat (mapv first choices) routes))) (conj [value "Model unavailable"]))
                value))))
 
@@ -83,14 +83,14 @@
                   (el/strong {} name) (el/span {} (str handle " · " (if active persona "Paused"))))
                 (when (and manage? active (= policy "contextual") (:models workspace))
                   (model-select model (str "Direct reply model for " handle) (or override "inherit")
-                                [["inherit" (str "Room default · " (routes/label (or (:route model) "Off")))]
+                                [["inherit" (str "Room default · " (routes/label (:catalog model) (or (:route model) "Off")))]
                                  ["off" "Off"]] waiting
                                 #(dispatch! [:act (assoc base :op :set-agent :agent id :policy policy :route %)])))
                 (when (= id (get-in model [:active :agent]))
                   (let [{:keys [provider model adapter]} (get-in model [:active :model-spec])]
                     (el/element :small {} (str "Current Run · " provider " · " model " · " adapter))))
                 (when (= id (get-in model [:pending :agent]))
-                  (el/element :small {} (str "After this Run · " (routes/label (get-in model [:pending :route])))))
+                  (el/element :small {} (str "After this Run · " (routes/label (:catalog model) (get-in model [:pending :route])))))
                 (if manage?
                   (el/element :label {:class "assignment-setting"}
                     (el/span {} "Participation")
@@ -234,6 +234,7 @@
                                                   (and wiki-agent (not= "off" %))
                                                   (assoc :agent (:id wiki-agent) :coverage "room" :monitor-basis (:basis monitor)))])
                               wiki-agent)
+                (when-let [note (routes/pricing (:catalog model) (:route model))] (el/p {} note))
                 (when default
                   (el/element :label {:class "assignment-setting"}
                     (el/span {} (str "Hourly wiki proposals by " (:handle default)))

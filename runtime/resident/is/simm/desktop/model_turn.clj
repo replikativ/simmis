@@ -25,6 +25,7 @@
             [is.simm.desktop.research :as research]
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.models :as catalog]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.allowance :as allowance]
             [org.replikativ.spindel.core :as sp]
@@ -37,13 +38,6 @@
 (def ^:dynamic *live?* false)
 (def ^:dynamic *extra-models* [])
 (def ^:dynamic *preferences* {})
-
-(defn configured-models []
-  ;; Exact Dvergr registry IDs only. Provider resolution stays in model/chat.
-  (let [ids (remove str/blank? (map str/trim (str/split (or (System/getenv "SIMMIS_MODELS") "") #",")))]
-    (when (some #{"luna" "rehearsal" "off" "inherit"} ids)
-      (throw (ex-info "Reserved model route" {})))
-    (vec (distinct ids))))
 
 (defn offered
   "The routes rooms may choose from."
@@ -187,9 +181,10 @@
   [{:keys [models state] :as host} actor]
   (let [s @state
         open (filter #(and (:active %) (access/shared? host (:id %))) (vals (:roster s)))]
-    (when (seq open)
+    (when-let [routes (when (seq open)
+                        (vec (distinct (filter (set (:routes models)) (map #(:route (agents/effective s %)) open)))))]
       {:personal? false
-       :routes (vec (distinct (filter (set (:routes models)) (map #(:route (agents/effective s %)) open))))
+       :routes routes :catalog (catalog/catalog (:aliases models) routes)
        :blocked? @(:blocked? models)
        :unfunded (:unfunded (allowance/funds host))
        :runs (mapv (fn [id]
@@ -210,6 +205,7 @@
                (select-keys (get-in @state [:turns run]) [:agent :run :route :model-spec]))
      :pending (some-> (:pending-route @state) (select-keys [:agent :route :after-run]))
      :routes (:routes models) :personal? (:personal? models)
+     :catalog (catalog/catalog (:aliases models) (:routes models))
      :route (:room-route @state) :version (:model-version @state 0)
      :microdollars available :unfunded unfunded :budget budget
      :blocked? @(:blocked? models)

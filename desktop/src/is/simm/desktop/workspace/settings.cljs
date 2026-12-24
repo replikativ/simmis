@@ -167,7 +167,7 @@
                     {:op :set-status :person id :status "suspended"})
             (button "Restore" name nil {:op :set-status :person id :status "active"})))))))
 
-(defn- default-model [{:keys [routes room-model waiting]} dispatch!]
+(defn- default-model [{:keys [routes room-model catalog waiting]} dispatch!]
   (el/div {}
     (el/h3 {} "Model for new rooms")
     (el/element :select
@@ -176,15 +176,16 @@
                     (let [route (.. e -target -value)]
                       (set! (.. e -target -value) (or room-model "off"))
                       (when (or (#{"off" "rehearsal"} route)
-                                (js/confirm (str "Start new rooms with " (routes/label route) "?\n\n"
+                                (js/confirm (str "Start new rooms with " (routes/label catalog route) "?\n\n"
                                                  "This includes the private room of everyone you add. Agents can send what they read to the provider "
                                                  "without asking first, paid by the owner's credit. Owners can change it in their room.")))
                         (dispatch! [:act {:op :set-default-model :route route}]))))}
       (mapv (fn [route]
               (el/element :option {:key route :value route :selected (= route (or room-model "off"))}
-                (cond (= "off" route) "Off" (some #{route} routes) (routes/label route)
-                      :else (str (routes/label route) " · unavailable"))))
+                (cond (= "off" route) "Off" (some #{route} routes) (routes/option-label catalog route)
+                      :else (str (routes/label catalog route) " · unavailable"))))
             (distinct (concat ["off"] routes (when room-model [room-model])))))
+    (when-let [note (routes/pricing catalog room-model)] (el/p {} note))
     (el/p {} "Rooms that exist keep their model. In a room without one, agents cannot answer until its owner chooses.")))
 
 (defn- organization [{:keys [people me invitation waiting credit] :as state} dispatch!]

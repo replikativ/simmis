@@ -256,7 +256,7 @@
             (el/strong {} "Start a conversation")
             (el/p {} (if target (str "Default memory · " (:title target))
                          "Choose a default Memory in Room settings."))
-            (when-let [notice (routes/notice (get-in workspace [:models :route]))]
+            (when-let [notice (routes/notice (get-in workspace [:models :catalog]) (get-in workspace [:models :route]))]
               (el/p {} (str notice " Change this in Room settings.")))))
         (when root
           (el/div {:class "thread-root" :tabindex -1}

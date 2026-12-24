@@ -324,7 +324,7 @@
              (is (nil? (get-in (ops/invoke! host kim :rooms {}) [:settings :organization]))))))))))
 
 (deftest new-rooms-start-with-the-default-model
-  (c/with-company {:models ["claude-code-sonnet"]}
+  (c/with-company {:models ["claude-code-sonnet" "claude-code-haiku"]}
     (fn [{:keys [admin organization open]}]
       (let [route #(get-in (ops/invoke! %1 %2 :workspace {:room %3}) [:models :route])
             shown #(get-in (ops/invoke! %1 %2 :rooms {}) [:settings :room-model])
@@ -338,6 +338,12 @@
              (is (= :invalid (refused host admin :set-default-model {:route "gpt-unknown"})))
              (default! host "rehearsal")
              (is (= "rehearsal" (shown host sam)) "people see it before they create a room")
+             (testing "everyone sees what the default costs, admins what each model does"
+               (let [listed #(set (keys (get-in (ops/invoke! host % :rooms {}) [:settings :catalog])))]
+                 (default! host "claude-code-haiku")
+                 (is (= [#{"claude-code-haiku"} #{"claude-code-sonnet" "claude-code-haiku"}] [(listed sam) (listed admin)]))
+                 (default! host "rehearsal")
+                 (is (= #{} (listed sam)))))
              (let [room (c/room! host sam "Orders") quiet (c/room! host sam "Quiet")
                    kim (c/add-person! host admin "Kim")]
                (is (= ["rehearsal" "rehearsal"] [(route host sam room) (route host kim (c/home host kim))]))

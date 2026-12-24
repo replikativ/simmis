@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.ui.icons :as icons]
+            [is.simm.desktop.ui.routes :as routes]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.review.reviews :as reviews]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -26,19 +27,19 @@
                                            :activation (:id plan) :message id} pane])}
     (if icon? (icons/icon :memory) "Propose wiki note")))
 
-(defn- synthesize! [dispatch! pane plan {:keys [id handle route]} event]
+(defn- synthesize! [dispatch! catalog pane plan {:keys [id handle route]} event]
   (let [body (.closest (.-currentTarget event) "details")
         ids (mapv #(.-value %) (array-seq (.querySelectorAll body "input:checked")))]
     (if-not (<= 1 (count ids) 6)
       (js/alert "Select one to six posts.")
-      (when (js/confirm (str "Send " (count ids) " selected posts to " handle " via " route
+      (when (js/confirm (str "Send " (count ids) " selected posts to " handle " via " (routes/label catalog route)
                              "? This uses the room budget and permits reading this room’s project Memory. "
                              "The room sees the result. Changes need review before other rooms sharing the Memory see them."))
         (dispatch! [:act {:op :ask-model :room (layout/room pane) :activation (:id plan)
                           :agent id :route route :messages (str/join " " ids)} pane])))))
 
-(defn- follow! [dispatch! pane basis plan {:keys [id route handle]}]
-  (when (js/confirm (str "Let " handle " via " route " review new conversation posts from everyone in this room hourly? This includes agent replies and Post only messages. "
+(defn- follow! [dispatch! catalog pane basis plan {:keys [id route handle]}]
+  (when (js/confirm (str "Let " handle " via " (routes/label catalog route) " review new conversation posts from everyone in this room hourly? This includes agent replies and Post only messages. "
                          "This can send those posts and project Memory to the provider and spend the room budget until paused or stopped. "
                          "Journal and wiki changes require review."))
     (dispatch! [:act (cond-> {:op :set-monitor :room (layout/room pane) :basis basis
@@ -54,7 +55,7 @@
     (el/div {:class "schedule-actions"}
       (mapv (fn [{:keys [id handle] :as a}]
               (el/button {:key id :class "thread-action" :disabled (boolean waiting)
-                          :on-click #(follow! dispatch! pane basis plan a)}
+                          :on-click #(follow! dispatch! (get-in workspace [:models :catalog]) pane basis plan a)}
                 (icons/icon :play) (str "Follow room with " handle)))
             listeners))
     (el/p {} "To start, choose a model for an agent in Room settings.")))
@@ -84,7 +85,7 @@
             (el/div {:class "schedule-actions"}
               (mapv (fn [{:keys [id handle] :as agent}]
                       (el/button {:key id :class "thread-action" :disabled (boolean waiting)
-                                  :on-click #(synthesize! dispatch! pane plan agent %)}
+                                  :on-click #(synthesize! dispatch! (get-in workspace [:models :catalog]) pane plan agent %)}
                         (str "Propose update with " handle)))
                     agents))
             (el/p {} "For synthesis, enable a direct reply model in Room settings."))

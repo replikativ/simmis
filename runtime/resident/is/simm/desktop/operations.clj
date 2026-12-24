@@ -17,6 +17,7 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.model-turn :as turn]
+            [is.simm.desktop.models :as models]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.wiki :as wiki]
@@ -318,6 +319,9 @@
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/room-model db) (assoc :room-model (organization/room-model db))
+      true (assoc :catalog (models/catalog turn/routes (cond->> routes
+                                                         (not (organization/can? db id :manage-people :organization))
+                                                         (filter #{(organization/room-model db)}))))
       (organization/can? db id :manage-people :organization)
       (assoc :organization {:people people :credit (credit/overview db) :routes routes} :system {:template template}))))
 
