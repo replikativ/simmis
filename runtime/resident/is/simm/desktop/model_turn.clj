@@ -352,9 +352,11 @@
        {:edits :dropped}))))
 
 (defn subject
-  "What a proposal and its commits are called: how the request begins."
+  "What a proposal and its commits are called: how the request begins, after the
+   names of those it is for."
   [{:keys [text maintenance]}]
-  (let [line (some->> (str/split-lines (or text "")) (map str/trim) (remove str/blank?) first)]
+  (let [text (str/replace (or text "") #"^\s*(@[\w-]+[,:]?\s+)+" "")
+        line (some->> (str/split-lines text) (map str/trim) (remove str/blank?) first)]
     (cond maintenance "Update the wiki"
           (nil? line) "Changes of a Run"
           (<= (count line) 100) line

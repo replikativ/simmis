@@ -1324,11 +1324,12 @@
               (is (= :invalid (:error (call :set-programs {:command (uuid) :room c/room :programs ["perl"]}))))
               (is (:receipt (call :set-programs {:command (uuid) :room c/room :programs ["python"]})))
               (reset! results [])
-              (let [turn (ask "Fix the total" (shell test-it)
+              (let [turn (ask "@ada Fix the total" (shell test-it)
                               (tool-call "write_file" {:path (str "/memories/" c/memory "/shop.py") :content "def total(prices):\n    return sum(prices)\n"} 0)
                               (shell test-it)
                               (shell "cd /memories/%s && python -c 'raise SystemExit(3)'"))
-                    {:keys [checks changes]} (proposed host (:run turn))]
+                    {:keys [checks changes title branch]} (proposed host (:run turn))]
+                (is (= ["Fix the total" "ada/fix-the-total"] [title branch]))
                 (is (str/includes? (last @prompts) "pytest"))
                 (is (re-find #"FAILED" (pr-str @results)) (pr-str @results))
                 (is (= ["shop.py"] (mapv :path changes)) "and nothing that Python left behind")
