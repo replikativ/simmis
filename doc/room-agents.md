@@ -91,10 +91,29 @@ The optional external route is enabled at server launch with
 Dvergr native Codex subscription on the server and fictional data only.
 Prefer signed-in sessions. Enabling development auto-login alongside Luna
 lets any local client spend the admin’s credit. Direct mentions use the saved selection.
-Set `SIMMIS_MODELS` to a comma-separated allowlist of exact Dvergr model IDs
-to offer additional routes. The host must have the providers configured.
+Set `SIMMIS_MODELS` to a comma-separated list to offer more models. An entry
+is an exact Dvergr model ID, or the name of a provider for all of its models
+that Dvergr can run and price:
+
+| Provider | Access on the server |
+| --- | --- |
+| `anthropic` | `ANTHROPIC_API_KEY` |
+| `openai` | `OPENAI_API_KEY` |
+| `fireworks` | `FIREWORKS_API_KEY` |
+| `claude-code` | Claude Code, signed in |
+| `codex-subscription` | Codex, signed in with ChatGPT |
+
+The server says at start which of the named providers it has no access to. A
+new Dvergr version can add models to a provider you allowed.
+
+Lists of models show who provides each one and its list price. The room's owner
+pays that price in credit, for a subscription too. With models enabled, the
+server takes current prices from <https://models.dev> when it starts and once a
+day. The request contains nothing about your instance. Without an answer the
+prices that came with Dvergr apply.
+
 For `claude-code-sonnet-5-6`, `claude-code-opus-5-6`, `claude-code-haiku` and
-the older `claude-code-sonnet` and `claude-code-opus`, install Claude Code, sign in as the user that runs Simmis and keep `claude` on the
+the older `claude-code-sonnet` and `claude-code-opus` (Claude 5.5), install Claude Code, sign in as the user that runs Simmis and keep `claude` on the
 server's `PATH`. Everyone's agents then use that one login. Providers are read
 when the server starts, so restart it after signing in.
 

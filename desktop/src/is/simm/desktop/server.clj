@@ -17,7 +17,7 @@
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.agents :as agents]
-            [is.simm.desktop.model-turn :as turn]
+            [is.simm.desktop.models :as models]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.sync.excerpt :as excerpt]
@@ -346,7 +346,7 @@
    Nobody can use a paid model without credit."
   []
   {:luna? (= "1" (System/getenv "SIMMIS_LUNA"))
-   :models (turn/configured-models)
+   :models (models/configured (System/getenv "SIMMIS_MODELS"))
    :preferences (setting "SIMMIS_AGENT_MODELS"
                          #(and (map? %) (every? (set agents/personas) (keys %)) (every? string? (vals %)))
                          "a map from persona to model")
@@ -389,7 +389,11 @@
                       (Thread. ^Runnable (fn [] (deliver stop true) @closed)))
     ;; Dvergr treats a manually populated registry as complete. Discover native
     ;; providers before the first room registers its rehearsal model.
-    (when (or luna? (seq models)) (providers/ensure-initialized!))
+    (when (or luna? (seq models))
+      (providers/ensure-initialized!)
+      (models/keep-prices-current!))
+    (doseq [provider (models/unreachable (System/getenv "SIMMIS_MODELS"))]
+      (println (str "SIMMIS_MODELS allows " provider ", but this server has no access to it. None of its models are offered.")))
     (try
       (git-sync/with-service (git-sync/configured)
         (fn [git]

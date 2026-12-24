@@ -64,7 +64,7 @@
               (is (= ["Compare two cohorts" "Two cohorts."] (mapv :text (:chat (view host kim room)))))))
           (testing "they see their Run, not the owner's money or settings"
             (let [{:keys [models agents]} (view host kim room)]
-              (is (= #{:personal? :routes :blocked? :unfunded :runs} (set (keys models))))
+              (is (= #{:personal? :routes :catalog :blocked? :unfunded :runs} (set (keys models))))
               (is (= [["rehearsal"] [true]] [(:routes models) (mapv :mine? (:runs models))]))
               (is (not-any? :instructions agents)))
             (is (= [nil] (mapv :mine? (get-in (view host sam room) [:models :runs])))))
