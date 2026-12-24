@@ -2,7 +2,7 @@
   "Structural commands and typed annotations on ordinary Markdown. Sharing
    the managed schema does not turn annotations into trusted business rows."
   (:require [clojure.string :as str]
-            [geschichte.markdown :as md]
+            [lesart.markdown.syntax :as md]
             [is.simm.documents.blocks :as blocks]
             [clojure.set :as set]
             [datahike.api :as d]
