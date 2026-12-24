@@ -76,7 +76,7 @@
 (defn upload [label disabled? save!]
   (el/span {:class "file-upload"}
     (el/button {:class "thread-action" :disabled (boolean disabled?)
-                :title "Up to 1 MiB per file · 32 KiB for text"
+                :title "Up to 1 MiB per file"
                 :on-click #(.click (.querySelector (.. % -currentTarget -parentElement) "input"))}
       (icons/icon :upload) label)
     (el/element :input {:type "file" :hidden true :multiple true :aria-label label

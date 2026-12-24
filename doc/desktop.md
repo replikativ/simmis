@@ -266,6 +266,13 @@ from live integrations. Verify sign-in, membership, a file revision and a
 previous decision before directing traffic to a replacement. Avoid running
 two copies of the same organization with live workflows enabled.
 
+### Upgrade
+
+Back up as above before starting a new release, and keep the backup until you
+have checked the new one with it. A release opens the profiles of earlier ones
+without a separate migration. Going back is not supported: an older release
+may refuse files that a newer one accepted, so restore the backup instead.
+
 ## Sign in automatically while developing
 
 On a trusted development machine with fictional data only, launch with

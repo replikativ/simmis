@@ -91,12 +91,12 @@
 (defn- note [snapshot revision path]
   (when-not (= "empty" revision)
     (when-let [^bytes raw (repo/read-at snapshot (parse-uuid revision) path)]
-      (check (<= (alength raw) 32768) :limit)
-      (let [text (String. raw "UTF-8")]
-        (check (java.util.Arrays/equals raw (.getBytes text "UTF-8")) :invalid)
-        (check (and (or (kg/markdown? path)
-                        (and (.endsWith ^String path ".clj") (not (.startsWith ^String path "Records/"))))
-                    (or (managed/record-id path) (not (re-find #"^(Entities|Collections|Schema|Types)/" path)))) :invalid)
+      (check (<= (alength raw) (long files/max-text-bytes)) :limit)
+      (let [text (files/decode raw)]
+        (check (and text (not (files/binary? path))) :invalid)
+        (check (if (kg/markdown? path)
+                 (or (managed/record-id path) (not (re-find #"^(Entities|Collections|Schema|Types)/" path)))
+                 (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path))) :invalid)
         text))))
 
 (defn- version [snapshot revision path]

@@ -1,7 +1,7 @@
 # Files, notebooks and typed records
 
 Open a Memory in the sidebar to browse its files. Use **All files** for
-creation and schemas. Markdown files are limited to 32 KiB.
+creation and schemas.
 
 Use a Memory-relative path such as `[[Research/Method|method notes]]`.
 To reference a group independently of its location, use **Make block**
@@ -65,8 +65,10 @@ Check vault attachments and plugin files against these limits before import.
 
 Use **All files → Upload file** to save a revision in a writable Memory.
 Open a file and choose **Download file** to get that exact revision.
-Text files can be up to 32 KiB. Supported binary files include Excel and
-Word documents, PDFs, images and ZIP archives up to 1 MiB.
+A Memory accepts any kind of file, including source code. Uploads can be up
+to 1 MiB, and files that arrive with Git up to 10 MiB. Text of up to 256 KiB
+in UTF-8 can be shown, edited, compared and searched. Everything else is
+kept as it is, to download. File names cannot contain `\` or `:`.
 
 Drop files onto **All files** or a folder in the listing. Hover or focus
 a row to download it. Multiple uploads save one revision at a time and

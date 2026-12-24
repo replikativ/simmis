@@ -90,7 +90,7 @@
                        :kind {:type "string" :enum ["role" "text" "integer" "ref"]} :target text-field)
                 [:memory :generation :path :command :basis :as-type :property :kind]]
    :save-entity ["Save Entities/<uuid>.md. Text is JSON containing roles (names), values (field UUID to string or string array, references use entity UUIDs), and body (Markdown). Get fields from Schema/managed.edn." :admin
-                 (assoc collection-command :text (assoc text-field :maxLength 32768))
+                 (assoc collection-command :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
                      (assoc collection-command :as-type text-field :property text-field :equals text-field)
@@ -103,15 +103,15 @@
                  {:command id-field} [:room :command]]
    :execution ["Read your own execution receipt without starting work. With adoption=true, check only for a published draft." :admin {:command id-field :adoption {:type "boolean"}} [:command]]
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
-                      {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 32768 :minLength 0)}
+                      {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 262144 :minLength 0)}
                       [:path :text]]
    :edit-block ["Promote a section by UTF-16 position, move identity to destination (optional before UUID), rename an ordinary Markdown file to destination, or set properties using the managed record JSON with empty body. Supply the observed Memory basis." :admin
                 (assoc collection-command :kind {:type "string" :enum ["promote" "move" "rename" "properties"]}
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
-                       :destination text-field :text (assoc text-field :maxLength 32768))
+                       :destination text-field :text (assoc text-field :maxLength 262144))
                 [:memory :generation :path :kind :command :basis]]
-   :save-file ["Supply text or base64 at the observed revision. Text up to 32 KiB, documents, images and archives up to 1 MiB. Use create-only to prevent replacement." :admin
-               (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 32768 :minLength 0)
+   :save-file ["Supply text or base64 at the observed revision. Any file up to 1 MiB. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement." :admin
+               (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 262144 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
                                            :text (assoc text-field :maxLength 8192)
                                            :replacement (assoc text-field :minLength 0 :maxLength 8192)}
@@ -205,7 +205,7 @@
                {:command id-field :activation id-field :message id-field}
                [:command :activation :message]]
    :propose-file ["Submit ordinary Markdown for review. For Entities/<uuid>.md use kind create or patch and JSON text with optional roles (additive), set (qualified fields to strings or lists), clear (field names), append or body, card (ordered field names for chat, [] resets)." :contribute
-                  (assoc collection-command :kind {:type "string" :enum ["create" "patch"]} :text (assoc text-field :maxLength 32768))
+                  (assoc collection-command :kind {:type "string" :enum ["create" "patch"]} :text (assoc text-field :maxLength 262144))
                   [:room :memory :generation :path :command :basis :text]]
    :propose ["Propose a complete replacement for the current checklist." :contribute
              {:command id-field :text text-field :basis {:type "integer" :minimum 0}} [:command :text :basis]]
