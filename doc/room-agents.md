@@ -12,7 +12,8 @@ messages and internal Run traces. Local rehearsal is scripted.
 
 In **My assistants**, type “Are you there?” if Vár is the sole active
 contextual assistant. In a group, start with `@mira compare A and B` or
-`/ask @mira compare A and B`. The composer names the recipient before Enter.
+`/ask @mira compare A and B`. The mention can stand anywhere in the message, but
+only one assistant can be mentioned to start it directly. The composer names the recipient before Enter.
 **Post only** skips immediate dispatch. For a proposal thread check whether
 the composer says **Request changes**. Room agents can still query those
 posts. A single opted-in contextual agent can also receive otherwise

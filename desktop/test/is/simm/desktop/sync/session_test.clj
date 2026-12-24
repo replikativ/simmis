@@ -172,9 +172,10 @@
   (let [agent {:active true :handle "@var" :policy "contextual"}
         workspace {:agents [agent]}
         pick #(session/direct-assistant workspace {:text %} nil)]
-    (doseq [text ["@var summarize the meeting" "@VAR, hello" "/ask @var hi" "@var a\nb"]]
+    (doseq [text ["@var summarize the meeting" "@VAR, hello" "/ask @var hi" "@var a\nb" "ask @var"
+                  "hey @var, what is the weather?" "Is that right, @Var?" "@var hi (@var)"]]
       (is (= agent (pick text))))
-    (doseq [text ["hey" "ask @var" "@var " "@var hi @mira" "@var @mira hi" "@various hey" "@guide hi"]]
+    (doseq [text ["hey" "@var " "@var," "hey @var and @mira" "mail me@var please" "/help @var" "@var hi @mira" "@var @mira hi" "@various hey" "@guide hi"]]
       (is (nil? (pick text))))
     (is (nil? (session/direct-assistant workspace {:text "@var hi"} "thread")))
     (is (nil? (session/direct-assistant workspace {:text "@var hi" :route "rehearsal"} nil)))

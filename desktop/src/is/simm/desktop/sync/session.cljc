@@ -394,17 +394,22 @@
             (map-indexed vector (panes/showing layout))))))
 
 (defn direct-assistant
-  "A single leading address, or plain text to the sole contextual assistant
-   in a personal room. Threads and one-off requests keep their own routing."
+  "The one assistant a message mentions, wherever it stands in the text, or
+   plain text to the sole contextual assistant in a personal room. A message
+   that mentions anyone else as well, threads and one-off requests keep their
+   own routing."
   [workspace draft replying]
   (when-not (or replying (:route draft) (:citation draft))
-    (let [text (str/trim (or (:text draft) ""))
-          agents (filter #(and (:active %) (= "contextual" (:policy %))) (:agents workspace))
-          [_ handle body] (re-matches #"^(?:/ask\s+)?(@[A-Za-z][A-Za-z0-9-]*)[,:]?\s+([\s\S]+)" text)]
+    (let [text (str/replace (str/trim (or (:text draft) "")) #"^/ask\s+" "")
+          mention #"(^|[\s(])(@[A-Za-z][A-Za-z0-9-]*)"
+          handles (into #{} (map (comp str/lower-case peek)) (re-seq mention text))
+          agents (filter #(and (:active %) (= "contextual" (:policy %))) (:agents workspace))]
       (cond
-        handle (when-not (re-find #"(?:^|\s)@[A-Za-z]" body)
-                 (some #(when (= (:handle %) (str/lower-case handle)) %) agents))
-        (and (not (str/blank? text)) (not (re-find #"^/|@" text)))
+        (or (str/blank? text) (str/starts-with? text "/")) nil
+        (= 1 (count handles))
+        (when (re-find #"[^\s,:]" (str/replace text mention " "))
+          (some #(when (handles (:handle %)) %) agents))
+        (not (str/includes? text "@"))
         (let [eligible (if (get-in workspace [:models :personal?])
                          agents
                          (when (str/ends-with? text "?") (filter :questions agents)))]
