@@ -18,6 +18,7 @@
                           (:editors q) (update :editors dissoc pane)
                           (:cell-runs q) (update :cell-runs dissoc pane)
                           (:sources q) (update :sources dissoc pane)
+                          (:steps q) (update :steps dissoc pane)
                           (:windows q) (update :windows dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
             (assoc state :layout next-layout) removed)))
@@ -306,6 +307,7 @@
                                   :window window
                                   :citation (citation-request q pane)
                                   :source-file (get-in q [:sources pane])
+                                  :steps (get-in q [:steps pane])
                                   :editor editor
                                   :cell-runs (get-in q [:cell-runs pane])
                                   :files (let [wanted (file-interest q pane)

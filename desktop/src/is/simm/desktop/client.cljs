@@ -242,7 +242,7 @@
                     #(update! assoc :upload %)
                     (fn [error]
                       (update! (fn [q] (cond-> (dissoc q :upload :batch?) error (assoc :issue error)))))))))
-            (dispatch! [[op x y :as event]]
+            (dispatch! [[op x y z :as event]]
               (case op
                 :login (do (swap! state assoc :busy? true :notice nil)
                            ((:login! transport) x
@@ -328,6 +328,12 @@
                                   (-> draft (assoc :inline? true :preview (merge result (select-keys draft [:path :text])))
                                       (dissoc :selection :preview-error))
                                   (assoc draft :preview-error true))))))))
+                :step
+                ((:send! transport) (:token @link) {:op :run-step :room (layout/room x) :run y :step (first z)}
+                 (fn [result]
+                   ;; A late response cannot bring a closed pane back.
+                   (when (some #{x} (layout/tabs (:layout @state)))
+                     (swap! state assoc-in [:enquiries :steps x z] result))))
                 (:source :family)
                 (let [family? (= :family (first event))
                       request (if family?

@@ -41,6 +41,7 @@
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.search :as search]
             [is.simm.desktop.speaker :as speaker]
+            [is.simm.desktop.steps :as steps]
             [is.simm.desktop.proposal :as proposal]
             [is.simm.memory :as memory]
             [is.simm.rooms.journal :as journal]))
@@ -598,6 +599,7 @@
                            (cond-> {:run entry}
                              (:family cmd) (assoc :family (run-family (:control host) (:run cmd))))
                            {:error :missing})
+              :run-step (if-let [step (steps/detail host actor cmd)] {:step step} {:error :missing})
               (:ask-model :steer-model :stop-model)
               (do (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (turn/command! host actor cmd))

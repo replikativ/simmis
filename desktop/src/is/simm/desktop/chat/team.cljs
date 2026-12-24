@@ -3,6 +3,7 @@
             [is.simm.desktop.chat.activity :as activity-panel]
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.model-panel :as models]
+            [is.simm.desktop.chat.steps :as steps]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.memory.library :as library]
             [is.simm.desktop.memory.notebook :as notebook]
@@ -191,7 +192,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated?] evidence :guide-activity}]
                     (let [cards (by-message id)
                           [discussion-id summary] (summaries id)]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
@@ -214,6 +215,7 @@
                               (if parent (str "↳ " (:author parent) (when (:assignment parent) (str " " (:handle parent))) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
                                   "↳ Show parent"))))
                         (timeline/activity work)
+                        (when (and model-run (not= id (:trigger model-run))) (steps/view state dispatch! model-run))
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
                         (cond
                           call (call-card pane dispatch! id call)
@@ -228,6 +230,8 @@
                         (when-let [review (by-run wiki-review)] (reviews/card dispatch! nil review))
                         (when-not transcript? (library/citation state info id text dispatch!))
                         (when-not transcript? (reviews/references by-run text dispatch!))
+                        (when (and model-run (= id (:trigger model-run)))
+                          (el/div {} (steps/view state dispatch! model-run) (steps/failure state model-run)))
                         (models/stream state dispatch! id)
                         (when (= id (:id unanswered)) (models/silence state dispatch! unanswered))
                         (when evidence (guide-activity state dispatch! evidence))

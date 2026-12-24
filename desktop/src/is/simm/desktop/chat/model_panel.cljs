@@ -44,17 +44,15 @@
                 [[:approved "Approve and run"] [:rejected "Reject"]]))))))
 
 (defn stream [{:keys [workspace] :as state} dispatch! message]
-  (let [{:keys [recent-tools handle source] :as latest}
+  (let [{:keys [handle source] :as latest}
         (some #(when (= message (:trigger %)) %) (get-in workspace [:models :runs]))]
     (if-not (running? latest)
-      (if (= :failed (:status latest))
-        (el/element :small {:role "status"} (str handle " failed · see Activity in Room context"))
-        (review state dispatch! latest))
+      (review state dispatch! latest)
       (el/div {:class "room-source" :aria-live "polite"}
         (el/element :small {} (str handle (when source (str " · Read " (:path source) " at " (:revision source)))))
-        (when-let [text (:preview latest)]
+        (when-let [text (not-empty (:preview latest))]
           (el/div {:style {:white-space "pre-wrap"} :aria-label "Draft response"} text))
-        (el/div {:style {:white-space "pre-wrap"}} (if-let [tool (peek recent-tools)] (str "Used " tool " · working…") "Working…"))))))
+        (el/div {} "Working…")))))
 
 (defn silence
   "Say under a question why nobody answers it, and where to change that."

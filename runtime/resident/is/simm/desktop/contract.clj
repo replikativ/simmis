@@ -176,6 +176,8 @@
    :decide-workspace ["Approve or reject the complete note change. Use the proposal id from workspace-review as command." :admin
                       {:run id-field :command id-field :review id-field :onto id-field :decision {:type "string" :enum ["approved" "rejected"]}} [:run :command :decision]]
    :model-run ["Read a room Run and settlement. Set family to include up to 31 owned descendants." :admin {:run id-field :family {:type "boolean"}} [:run]]
+   :run-step ["Read one step of a room Run in full: a tool call's input and result, or a thought. Take run and step from a message's model-run. Refused unless you may read every Memory the Run could use." :read
+              {:run id-field :step id-field} [:run :step]]
    :add-agent ["Add an owner-defined local agent to this room. Handle omits @. Use workspace agent-version as basis." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0}
                 :name (assoc text-field :maxLength 48) :handle (assoc text-field :maxLength 31)
@@ -222,7 +224,7 @@
              {:command id-field :proposal id-field :decision {:type "string" :enum ["approved" "rejected"]}}
              [:command :proposal :decision]]})
 
-(def room-ops (into file-ops #{:book-report :create-book :post-entry :reverse-entry :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
+(def room-ops (into file-ops #{:book-report :create-book :post-entry :reverse-entry :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :propose :wiki-note :propose-file :resolve :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

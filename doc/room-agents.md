@@ -19,6 +19,17 @@ posts. A single opted-in contextual agent can also receive otherwise
 unaddressed questions. The room header shows active work and Stop. Open
 Activity → Runs for charges, tools and settlement.
 
+An answer keeps the work behind it as a row of dots, one per tool call. A
+failed call is red. While the agent works the row stands under the question.
+Open it for one line per step and open a step for its input and result. If
+the model reports its thinking, that is a step too. Some models report a
+summary, some nothing. Everyone in the room sees the dots. The contents can
+quote a Memory, so only people who may read every Memory the Run could use can
+open them. If a Run ends without an answer, the question says why. The person
+who runs the agents also sees what the provider reported. Programs read the
+same steps from `model-run` on a message and one of them in full with
+`simmis_run-step`.
+
 Each contextual assignment inherits the room model unless the owner picks an
 override or **Off**. Switching the room default starts new inherited
 conversations. Overrides keep their own conversations, including when the

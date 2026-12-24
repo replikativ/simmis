@@ -29,6 +29,7 @@
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.participant :as participant]
+            [is.simm.desktop.steps :as steps]
             [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
@@ -2503,3 +2504,95 @@
                 (is (str/includes? answer "Save studio.md"))
                 (is (not (str/includes? answer "scratch.md")))
                 (is (= "team" (:text (files/document ((:file-conn host) c/memory) {:path "team.md"}))))))))))))
+
+(deftest a-draft-hides-the-call-it-is-writing
+  (is (= "Let me look." (steps/prose "Let me look.\n<function_calls>\n<invoke name=\"shell\">")))
+  (is (= "Let me look." (steps/prose "Let me look.\n<tool_use>{\"name\"")))
+  (is (= "Let me look." (steps/prose "Let me look.\n<func")) "before the tag is complete")
+  (is (= "2 < 3 and <b>bold</b> stay" (steps/prose "2 < 3 and <b>bold</b> stay")))
+  (is (= "" (steps/prose nil) (steps/prose "<invoke name=\"x\">"))))
+
+(deftest an-answer-keeps-the-steps-behind-it
+  (c/with-rooms {:peers ["Kim"]}
+    (fn [{owner :owner [kim] :peers open :open}]
+      (let [agent (uuid) run (atom nil)
+            row (fn [call] (some #(when (get-in % [:model-run :steps]) %) (:chat (call :workspace {}))))]
+        (open
+         (fn [host]
+           (let [call (c/as host owner) peer (c/as host kim)
+                 notes (get-in (call :create-memory {:command (uuid) :title "Owner's notes"}) [:receipt :id])
+                 link #(call :link-memory (merge {:command (uuid) :destination (:room-id host) :memory notes} %))]
+             (is (string? notes))
+             (is (:receipt (link {:mode "attach" :permission "read"})))
+             (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+             (with-model (fn [{:keys [step]}]
+                           (case (long step)
+                             0 (assoc (tool-call "clojure_eval" {:code "\n(+ 1 2)"} 1) :reasoning "First I add.\nThen I tell.")
+                             1 (tool-call "clojure_eval" {:code "(throw (ex-info \"broken\" {}))"} 1)
+                             "three"))
+               (reset! run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Add"}) [:receipt :run]))
+               (join! host))
+             (let [{:keys [text model-run]} (row call) [thought sum broken] (:steps model-run)]
+               (is (= "three" text) "the steps moved from the question to its answer")
+               (is (= [[:thought nil "First I add."] [:call :ok "(+ 1 2)"] [:call :failed "(throw (ex-info \"broken\" {}))"]]
+                      (mapv (juxt :kind :status :line) (:steps model-run))))
+               (is (every? nat-int? (keep :ms (rest (:steps model-run)))))
+               (is (nil? (:failure model-run)))
+               (is (= (:steps model-run) (get-in (row peer) [:model-run :steps])) "members see the same")
+               (doseq [call [call peer] :let [read-step #(:step (call :run-step {:run @run :step (:id %)}))]]
+                 (is (= "First I add.\nThen I tell." (get-in (read-step thought) [:thought :text])))
+                 (is (= {:status :ok :clojure? true :input {:text "\n(+ 1 2)" :cut? false} :result {:text "=> 3" :cut? false}}
+                        (read-step sum)))
+                 (is (re-find #"broken" (get-in (read-step broken) [:result :text]))))
+               (is (= :missing (:error (call :run-step {:run @run :step (uuid)}))))
+               (is (= :missing (:error (call :run-step {:run (uuid) :step (:id sum)}))))
+               (testing "somebody who can no longer read a Memory the work could use sees only that it happened"
+                 (is (:receipt (link {:mode "detach"})))
+                 (let [seen (:model-run (row peer))]
+                   (is (:steps-private? seen))
+                   (is (= [[:thought nil] [:call "clojure_eval"] [:call "clojure_eval"]] (mapv (juxt :kind :tool) (:steps seen))))
+                   (is (not-any? :line (:steps seen)))
+                   (is (= :missing (:error (peer :run-step {:run @run :step (:id sum)})))))
+                 (is (= "(+ 1 2)" (:line (second (get-in (row call) [:model-run :steps])))) "the owner still reads it"))))))
+        (open
+         (fn [host]
+           (is (= 3 (count (get-in (row (c/as host owner)) [:model-run :steps]))) "after a restart")))))))
+
+(deftest a-failed-run-says-why
+  (c/with-rooms {:peers ["Kim"]}
+    (fn [{owner :owner [kim] :peers open :open}]
+      (open
+       (fn [host]
+         (let [call (c/as host owner) agent (uuid)
+               ask (fn [respond]
+                     (with-model respond
+                       (let [run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Go"}) [:receipt :run])]
+                         (join! host) run)))
+               failure (fn [call run] (some #(when (= run (get-in % [:model-run :run])) (get-in % [:model-run :failure])) (:chat (call :workspace {}))))]
+           (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+           (let [run (ask (fn [_] (throw (ex-info "provider said no" {}))))]
+             (is (= [:error :error] [(failure call run) (failure (c/as host kim) run)]))
+             (is (re-find #"provider said no" (str (:failure-detail (turn/receipt host run)))))
+             (is (nil? (:models ((c/as host kim) :workspace {}))) "only the owner sees what was reported"))
+           (is (= :too-long (failure call (ask (constantly (apply str (repeat 16001 "a")))))))))))))
+
+(deftest agents-find-files-by-the-paths-they-are-given
+  (c/with-rooms {}
+    (fn [{owner :owner open :open}]
+      (open
+       (fn [host]
+         (let [call (c/as host owner) agent (uuid) found (atom nil)
+               wiki (c/native host owner (:room-id host))
+               root (str "/memories/" (:memory wiki))]
+           (is (:receipt (call :save-file (merge {:command (uuid) :path "Trips/Lisbon.md" :text "# Lisbon"
+                                                  :basis (:revision (call :files wiki))} wiki))))
+           (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+           (with-model (fn [{:keys [step results]}]
+                         (case (long step)
+                           0 (tool-call "glob" {:pattern (str root "/**/*.md")} 1)
+                           1 (tool-call "glob" {:pattern "**/Lisbon.md" :path root} 1)
+                           (do (reset! found results) "done")))
+             (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Find it"})
+             (join! host))
+           (is (= 2 (count @found)))
+           (is (every? #(str/includes? % "Trips/Lisbon.md") @found) (pr-str @found))))))))

@@ -30,6 +30,7 @@
             [org.replikativ.spindel.core :as sp]
             [hasch.core :as hasch]
             [is.simm.desktop.speaker :as speaker]
+            [is.simm.desktop.steps :as steps]
             [is.simm.rooms.journal :as journal]))
 
 (def routes {"rehearsal" "local-rehearsal" "luna" "codex-subscription-luna-6"})
@@ -150,7 +151,11 @@
     (let [{:keys [run recent-tools preview step]} @(:active models)]
       (cond-> (select-keys turn [:run :command :agent :handle :route :model :model-spec :status :started :ended
                                  :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation :proposal])
-        (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview preview :step step)
+        (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview (steps/prose preview) :step step)
+        (= :failed (:status turn)) (assoc :failure (steps/failure turn))
+        ;; What the provider or Dvergr reported, for the person who can act on it.
+        (and (= :failed (:status turn)) (string? (:reason turn)))
+        (assoc :failure-detail (subs (:reason turn) 0 (min 400 (count (:reason turn)))))
         (and (= run id) (seq recent-tools)) (assoc :recent-tools recent-tools)
         (:maintenance turn) (assoc :wiki-sources (mapv :id (get-in turn [:maintenance :posts]))
                                    :wiki-basis (select-keys (:maintenance turn) [:memory :basis :policy :journal]))
@@ -313,7 +318,7 @@
          {:status :completed :answer value}
          :else {:status :failed :reason :invalid})
        :cancelled {:status :cancelled}
-       {:status :failed :reason (or (:run/error result) (:run/status result))})
+       {:status :failed :reason (or (:run/error result) (:run/reason result) (:run/status result))})
      (when (= :review (:run/settlement-status result))
        {:edits :dropped}))))
 
