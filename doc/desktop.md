@@ -49,7 +49,8 @@ already in them, with `simmis_transfer` over [MCP](mcp.md). Private assistants r
    Use **Timelines** for events.
 
 Drag tabs between panes or Shift-click a destination to open it alongside.
-Pin a tab to keep it available. Open room context to inspect participants,
+Double-click a tab to close it. You are asked first if a file in it has unsaved
+text. Pin a tab to keep it available. Open room context to inspect participants,
 activity, credit and attached Memories. Use the sliders icon for settings.
 
 ## Access and sharing
@@ -300,7 +301,10 @@ SIMMIS_DESKTOP_PORT=0 ./scripts/desktop.sh --repl
 The desktop prints the loopback URL after opening the rooms. ClojureScript
 view edits reproject the current Spindel state on Shadow reload. The
 watch build uses `desktop/target/watch/js`, separate from release assets.
-The launcher retains the profile lock. In the JVM terminal try
+The launcher retains the profile lock. Set `SIMMIS_NREPL_PORT=47888` to also
+attach an editor to the server over nREPL, on the loopback interface only.
+Shadow writes the port of its own nREPL to `desktop/.shadow-cljs/nrepl.port`.
+In the JVM terminal try
 
 ```clojure
 (require 'is.simm.desktop.review.ancestry :reload)

@@ -28,20 +28,22 @@
     (let [page (first (str/split target #"#" 2))]
       (when paths (some paths [page (str page ".md")])))))
 
-(defn destination [{:keys [paths rooms destinations]} target & [url?]]
+(defn destination
+  "`locate`, when there is one, finds the file of a wiki link outside a Memory."
+  [{:keys [paths rooms destinations locate]} target & [url?]]
   (if-let [[_ kind room id] (re-matches #"simmis:(message|thread|execution)/([a-z0-9-]+)/([0-9a-f-]{36})" target)]
     (when (contains? rooms room)
       {:room room :resource {(case kind "message" :anchor "execution" :execution :thread) id}})
     (let [k (str (if url? "url:" "wiki:") target)]
       (if (contains? destinations k)
         (get destinations k)
-        (when-not url? (wiki-path paths target))))))
+        (when-not url? (if locate (locate target) (wiki-path paths target)))))))
 
 (defn preview-address [dest]
-  (if-let [room (:room dest)]
+  (if-let [room (when-not (or (:path dest) (:review dest)) (:room dest))]
     (when-let [message (or (get-in dest [:resource :anchor]) (get-in dest [:resource :thread]))]
       {:room room :message message})
-    (when dest (if (string? dest) {:path dest} dest))))
+    (when (and dest (not (:review dest))) (if (string? dest) {:path dest} dest))))
 
 (defn- wiki-link [{:keys [open!] :as wiki} token]
   (let [target (.-target token)]

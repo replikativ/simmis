@@ -29,10 +29,10 @@ To start with fictional data, [install a sample room](examples/) through MCP.
 
 1. Sign in with the account in `account.edn`. You are the first admin. Choose **+ Add room** and create one, such as *Orders*.
 2. Open **People** at the bottom of the sidebar and create an account for a colleague. Open the invitation link in a private window and choose a password.
-3. In the room, open **Room settings** and add your colleague. As the colleague, open the room's Memory, scroll below the file browser to **Working notes**, enter a change under **Write a revision…** and choose **Propose revision**.
-4. In your own window, choose **Approve proposal** in the same Memory. Watch the colleague’s view update. You share the document, but only the owner of the room decides what it adopts.
+3. In the room, open **Room settings** and add your colleague. As the colleague, open the room's Memory and a note such as `AGENTS.md`. Choose **Propose edit** in its actions menu, change the text and choose **Submit for review**.
+4. In your own window, open **Proposals**, compare the versions and choose **Adopt changes**. Watch the colleague’s note update. Everyone in the room can propose, but only its owner decides what it adopts.
 
-For a file review, use **Propose edit** in the file’s actions menu. Open **Proposals** to compare revisions and follow the discussion back to its room.
+The proposal links back to the room, where you can discuss it before deciding.
 
 ### Inspect an agent Run
 

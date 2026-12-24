@@ -1,6 +1,5 @@
 (ns is.simm.desktop.workspace.frame
-  (:require [is.simm.desktop.chat.composer :as composer]
-            [is.simm.desktop.chat.context :as context]
+  (:require [is.simm.desktop.chat.context :as context]
             [is.simm.desktop.chat.room-settings :as room-settings]
             [is.simm.desktop.chat.team :as team]
             [is.simm.desktop.memory.library :as library]
@@ -13,36 +12,13 @@
             [org.replikativ.spindel.core :as sp :include-macros true]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn- review-change [{:keys [waiting] :as state} dispatch! id stale?]
-  (when (ui/allowed? state :resolve)
-    (let [act #(vector :act {:op :resolve :room (layout/room (:pane state)) :proposal id :decision %})]
-      (el/div {:class "activity-links"}
-        (ui/action dispatch! "Approve proposal" (act :approved) (or waiting stale?))
-        (ui/action dispatch! "Reject proposal" (act :rejected) waiting)))))
-
-(defn- memory [{:keys [workspace] :as state} dispatch!]
-  (let [{:keys [page basis pending people]} workspace
-        shared? (layout/document (:pane state))]
-    (el/div {:class "team-stack"}
-      (when-not (layout/resource (:pane state))
-        (el/div {:class "settings-heading"}
-          (el/h2 {} (navigation/label (:names state) (:pane state)))
-          (icons/tool :settings "Memory settings" #(dispatch! [:layout :open (layout/settings-tab (:pane state))]))))
-      (library/view state dispatch!)
-      (when-not (or (:files-only? workspace) (layout/resource (:pane state)))
-        (el/div {:class "team-stack"}
-      (el/h3 {} (str "Working notes · revision " basis))
-      (el/p {:class "team-note"} page)
-      (if shared?
-        (el/p {:class "read-only"} "Working notes are read only in this room")
-        (composer/view state dispatch! :propose))
-      (when-not shared? (el/h3 {} (str "Proposed revisions · " (count pending))))
-      (mapv (fn [{:keys [command actor text] from :basis}]
-              (el/div {:class "team-item" :key command}
-                (el/strong {} (str (people actor) " · from " from (when (not= from basis) " · superseded")))
-                (el/p {:class "team-note"} text)
-                (review-change state dispatch! command (not= from basis))))
-            pending))))))
+(defn- memory [state dispatch!]
+  (el/div {:class "team-stack"}
+    (when-not (layout/resource (:pane state))
+      (el/div {:class "settings-heading"}
+        (el/h2 {} (navigation/label (:names state) (:pane state)))
+        (icons/tool :settings "Memory settings" #(dispatch! [:layout :open (layout/settings-tab (:pane state))]))))
+    (library/view state dispatch!)))
 
 (defn- briefing [{:keys [briefing names workspace-reviews pane offset]} dispatch!]
   (let [feed? (= pane :feed)
