@@ -1502,6 +1502,15 @@ async function assistants(page, restored) {
   }
   await page.getByRole('link',{name:'My assistants',exact:true}).click();
   if (!restored) {
+    // A first question in a new room explains itself and leads to the setting.
+    await page.getByLabel('Team message').fill('@var are you there?');
+    await page.getByLabel('Team message').press('Enter');
+    const silence=page.locator('[data-message]').filter({hasText:'are you there?'}).getByRole('status');
+    await silence.getByText('@var cannot answer. This room has no model yet. Change that, then ask again.').waitFor();
+    await silence.getByRole('button',{name:'Choose a model',exact:true}).click();
+    await page.getByLabel('Room model',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
+    await silence.waitFor();
     await page.getByRole('button',{name:'Room context',exact:true}).click();
     assert.equal(await page.getByLabel('Room model',{exact:true}).isVisible(),false);
     await page.getByRole('button',{name:'Room settings',exact:true}).click();
@@ -1518,6 +1527,7 @@ async function assistants(page, restored) {
     await page.waitForFunction(()=>document.querySelector('[aria-label="Room model"]')?.value==='rehearsal');
     assert.equal(await page.getByLabel('Direct reply model for @var').inputValue(),'inherit');
     await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
+    await silence.waitFor({state:'detached'});
     await page.getByRole('button',{name:'Room context',exact:true}).click();
     const input=page.getByLabel('Team message');
     await input.fill('Can you summarize the meeting?');
@@ -1549,7 +1559,7 @@ async function assistants(page, restored) {
   await page.getByRole('log',{name:'Room messages'}).locator('[data-message]').getByText('Ada',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Open My assistants',exact:true}).waitFor();
   const workspace = (r,admin) => mcp([['workspace',{room:r.id}]],admin)[0];
-  assert.equal(workspace(mine,true).chat.length,6);
+  assert.equal(workspace(mine,true).chat.length,7);
   assert.equal(workspace(mine,true).agents.find(a=>a.handle==='@var').route,'rehearsal');
   assert.equal(workspace(mine,true).models.microdollars,10000000);
   const theirs = workspace(peer,false);

@@ -7,6 +7,7 @@
             [is.simm.desktop.memory.library :as library]
             [is.simm.desktop.memory.notebook :as notebook]
             [is.simm.desktop.review.reviews :as reviews]
+            [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.ui.markdown :as markdown]
@@ -151,6 +152,7 @@
                                      (when (rows introduced-by) [discussion-id introduced-by]))) proposals)
         summaries (into {} (keep (fn [{:keys [id discussion]}]
                                     (when discussion [(get summary-row id id) [id discussion]]))) raw-chat)
+        unanswered (when-not root (session/unanswered (assoc workspace :chat raw-chat)))
         target (some #(when (:default? %) %) (:memories info))]
     [(el/div {:class "conversation-heading"}
         (el/div {}
@@ -226,6 +228,7 @@
                         (when-not transcript? (library/citation state info id text dispatch!))
                         (when-not transcript? (reviews/references by-run text dispatch!))
                         (models/stream state dispatch! id)
+                        (when (= id (:id unanswered)) (models/silence state dispatch! unanswered))
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
                           (when (and own-post? (not wiki-review) (= :enabled (:state wiki)))

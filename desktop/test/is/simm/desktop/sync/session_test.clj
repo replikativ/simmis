@@ -181,6 +181,23 @@
     (doseq [change [{:active false} {:policy "manual"} {:policy "mention"}]]
       (is (nil? (session/direct-assistant {:agents [(merge agent change)]} {:text "@var hi"} nil))))))
 
+(deftest a-question-nobody-can-answer-says-why
+  (let [agent {:active true :handle "@var" :policy "contextual"}
+        ask {:id "q" :text "@var hello"}
+        view (fn [agent chat & [runs]]
+               (session/unanswered {:agents [agent] :chat chat :models {:routes ["rehearsal"] :runs runs}}))]
+    (is (= {:id "q" :handle "@var" :reason :no-model} (view agent [ask {:id "later" :text "thanks"}])))
+    (is (= "again" (:id (view agent [ask (assoc ask :id "again")]))) "only the newest question")
+    (is (= :off (:reason (view (assoc agent :override "off") [ask]))))
+    (is (= :unavailable (:reason (view (assoc agent :route "gone") [ask]))))
+    (is (nil? (view (assoc agent :route "rehearsal") [ask])))
+    (is (nil? (view agent [ask] [{:trigger "q"}])) "it was dispatched before the model went away")
+    (is (nil? (view agent [ask {:id "a" :text "Hi" :reply "q" :assignment "var"}])) "somebody replied")
+    (is (nil? (view agent [{:id "x" :text "hello all"}])))
+    (is (nil? (view agent [])))
+    (is (nil? (view agent [(assoc ask :assignment "bot")])) "agents do not wait for an answer")
+    (is (nil? (session/unanswered {:agents [agent] :chat [ask]})) "a room without agents' models")))
+
 (deftest personal-routing-requires-one-contextual-assistant
   (let [agent {:handle "@var" :active true :policy "contextual"}
         pick (fn [agents draft]
