@@ -13,6 +13,7 @@
             [is.simm.room-query :as room-query]
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.speaker :as speaker]
+            [is.simm.desktop.steps :as steps]
             [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.proposal :as proposal]))
 
@@ -233,7 +234,7 @@
       (or (:thread turn) (:review turn)) (assoc :discussion-only? true)
       (seq invitations) (assoc :invitations invitations)
       (and turn (or (= (str id) (:trigger turn)) (= (str id) (:response turn))))
-      (assoc :model-run (select-keys turn [:run :status :route :model :settled?]))
+      (assoc :model-run (select-keys turn [:run :handle :trigger :status :route :model :settled?]))
       (and (:suggestion turn) (:published? turn) (= (str id) (:response turn)))
       (assoc :schedule-ref (select-keys turn [:run :schedule-state]))
       (and (= :automation from) (get-in state [:schedule-posts id]))
@@ -340,7 +341,7 @@
        :author (:author (author people (:message/from last-post)))
        :time (some-> (:message/created-at last-post) inst-ms)})))
 
-(defn window [{:keys [control conn people state]} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
+(defn window [{:keys [control conn people state] :as host} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
   (let [db @conn
@@ -377,8 +378,14 @@
      :chat (mapv (fn [id]
                    (let [msg (by-id id)
                          summary (when (and (not thread) (= id (:thread-root-id msg)))
-                                   (thread-summary db chat people id))]
-                     (cond-> (project control people snapshot visible loaded msg)
+                                   (thread-summary db chat people id))
+                         row (project control people snapshot visible loaded msg)
+                         turn (get-in snapshot [:turns (get-in row [:model-run :run])])]
+                     (cond-> row
+                       ;; Under the question while the agent works, then with its answer.
+                       (and turn (= (str id) (if (:published? turn) (:response turn) (:trigger turn))))
+                       (update :model-run merge (steps/summary host actor turn)
+                               (when-let [reason (steps/failure turn)] {:failure reason}))
                        summary (assoc :discussion summary)
                        (= ::call (get-in msg [:metadata :object :kind]))
                        (assoc :call (get-in snapshot [:calls (str (get-in msg [:metadata :object :id]))]))

@@ -18,7 +18,16 @@
           (pos? left) (do (Thread/sleep 20) (recur (dec left)))
           :else (throw (ex-info "No monitor progress" {})))))
 
+(defn- watching?
+  "Whether the room's clock runs. A boolean, so that a failing assertion does
+   not print the clock: printing its running task would wait for it to end."
+  [host]
+  (some? @(:monitor-service host)))
+
 (deftest recurring-local-observations
+ ;; Only this test moves the time. A real minute that turned while it runs
+ ;; would otherwise fire the activity first.
+ (with-redefs [clock/minute-now (constantly (clock/minute-now))]
   (c/with-rooms {:peers ["Reader"]}
    (fn [{user :owner [other] :peers open :open}]
   (let [command #(hash-map :room c/room :command (str (random-uuid)) :action % :basis %2)
@@ -29,7 +38,7 @@
          (let [send! #(ops/invoke! host user :set-monitor %)
                view #(automation/view host)
                row #(first (:activities (view)))]
-           (is (nil? @(:monitor-service host)))
+           (is (not (watching? host)))
            (is (= :denied (:error (ops/invoke! host other :set-monitor start))))
            (let [ack (send! start)]
              (is (:receipt ack))
@@ -44,7 +53,7 @@
              (is (= 0 (get-in (row) [:checks 0 :output :checked])))
              (is (= 11 (:remaining (:plan (row))))))
            (is (:receipt (send! (assoc (command "pause" (:basis (view))) :activation (:command start)))))
-           (is (nil? @(:monitor-service host)))
+           (is (not (watching? host)))
            (is (:receipt (send! (assoc (command "resume" (:basis (view))) :activation (:command start))))))))
       (open
        (fn [host]
@@ -65,7 +74,7 @@
              (is (identical? clock (:clock @(:monitor-service host))))
              (is (= [:enabled :stopped] (mapv #(get-in % [:plan :state]) (:activities (automation/view host)))))
              (is (:receipt (stop! (:command second-start)))))
-           (is (nil? @(:monitor-service host)))))))))))
+           (is (not (watching? host))))))))))))
 
 (deftest reviewed-source-is-closed-and-versioned
   (let [world (ctx/world)
