@@ -241,6 +241,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_DESKTOP_PORT` | Loopback port, `47295` by default. |
 | `SIMMIS_URL` | Public `https` address when a proxy on this computer forwards to that port. Any other host name is refused. The proxy must keep the `Host` header and append to `X-Forwarded-For`, which limits guessing per address. |
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
+| `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 
