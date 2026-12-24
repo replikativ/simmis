@@ -17,6 +17,7 @@
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.models :as models]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
@@ -70,9 +71,10 @@
   (let [[mime body] (encode exchange data)]
     (respond! exchange code mime body)))
 
-(defn- payload [^HttpExchange exchange]
-  ;; Reserve envelope space for a 1 MiB base64 file upload.
-  (let [limit (+ 16384 1398104)
+(defn- payload
+  "Only someone signed in may send a file."
+  [^HttpExchange exchange file?]
+  (let [limit (+ 1048576 (if file? contract/max-base64 0))
         body (.readNBytes (.getRequestBody exchange) (inc limit))]
     (when (<= (alength body) limit)
       (try (if (json? exchange) (json/read-value body mapper)
@@ -193,10 +195,34 @@
       (assoc :activity (let [{:keys [op] :as request} (:activity data)]
                          {:request request :data (ops/invoke! host actor op (dissoc request :op))})))))
 
+(def ^:private ticket-ms 60000)
+
+(defn- ticket!
+  "Let the browser itself fetch one file once, as when it is dragged to the
+   desktop. It cannot send the session along, so the page names a secret."
+  [{:keys [tickets]} token {:keys [ticket file]}]
+  (let [now (System/currentTimeMillis)]
+    (if (and (string? ticket) (parse-uuid ticket) (map? file))
+      (do (swap! tickets (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
+                                        ticket {:token token :file file :until (+ now ticket-ms)})))
+          {})
+      {:error :invalid})))
+
+(defn- take-file! [{:keys [tickets fence] :as host} ^HttpExchange exchange ticket]
+  (let [{:keys [token file until]} (get (first (swap-vals! tickets dissoc ticket)) ticket)
+        document (when (and until (< (System/currentTimeMillis) until))
+                   (locking fence
+                     (when-let [{:keys [actor]} (active host token)]
+                       (:document (ops/invoke! host actor :files (assoc file :download true))))))]
+    (if-let [base64 (:base64 document)]
+      (do (.set (.getResponseHeaders exchange) "Content-Disposition" "attachment")
+          (respond! exchange 200 "application/octet-stream" (.decode (java.util.Base64/getDecoder) ^String base64)))
+      (reply! exchange 404 {}))))
+
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         signed-in (:actor (get @sessions token))
-        data (payload exchange)
+        data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
         version #(vector (ops/directory-version host)
                          (some->> signed-in parse-uuid (organization/access-revision @organization)))
         cut (volatile! nil)
@@ -246,6 +272,7 @@
                                                          (:meeting host) (get (access/people host) actor) data)
                            "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                            "/directory" (replica/read! host actor data)
+                           "/ticket" (ticket! host token data)
                            "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
                            "/mcp" (mcp/handle! mcp data)
                            {:error :invalid})]
@@ -280,6 +307,8 @@
     (try
       (cond
         (nil? origin) (reply! exchange 403 {})
+        (and (= method "GET") (str/starts-with? uri "/file/"))
+        (take-file! host exchange (subs uri 6))
         (= method "GET")
         (if-let [[mime path] (asset uri)]
           (let [file (io/file path)]
@@ -316,7 +345,7 @@
 
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (cond-> host
+    (let [host (cond-> (assoc host :tickets (atom {}))
                  (= "1" (System/getenv "SIMMIS_DIRECTORY_REPLICAS")) (assoc :directory-cache (atom {})))
           server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 32)]
       (.setExecutor server executor)

@@ -1,6 +1,6 @@
 (ns is.simm.desktop.accounting.book
-  "The business books of rooms. All amounts arrive as decimal strings from
-   Kontor. Only a room's owner sees the forms that write."
+  "The business books of Memories. All amounts arrive as decimal strings from
+   Kontor. Only people who can edit the Memory see the forms that write."
   (:require [clojure.string :as str]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.ui.date-picker :as dates]
@@ -85,28 +85,35 @@
   (let [data (js/FormData. (.-currentTarget event))]
     #(str/trim (or (.get data %) ""))))
 
+(defn- path
+  "How a command reaches a Memory."
+  [{:keys [id room generation]}]
+  (cond-> {:memory id :generation generation} room (assoc :room room)))
+
 (defn- start [{:keys [without waiting]} dispatch!]
   (el/details {:class "book-form" :key (str "start-" (count without))}
     (el/summary {} "Start a book")
     (el/form {:class "file-toolbar"
               :on-submit #(let [value (form-values %)]
-                            (dispatch! [:act {:op :create-book :room (value "room") :title (value "title") :currency (str/upper-case (value "currency"))}]))}
-      (el/element :select {:name "room" :aria-label "Room for the book"}
+                            (dispatch! [:act (merge {:op :create-book :title (value "title") :currency (str/upper-case (value "currency"))}
+                                                    (some (fn [m] (when (= (value "memory") (:id m)) (path m))) without))]))}
+      (el/element :select {:name "memory" :aria-label "Memory for the book"}
         (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id} title)) without))
       (el/input {:name "title" :placeholder "Company name" :aria-label "Title of the book" :required true :maxlength 80})
       (el/input {:name "currency" :placeholder "USD" :aria-label "Currency" :required true :minlength 3 :maxlength 3 :size 5})
       (el/button {:type "submit" :disabled (boolean waiting)} "Start book"))
-    (el/p {:class "team-note"} "Everyone in the room can read its book. Only the room's owner posts to it.")))
+    (el/p {:class "team-note"} "A book belongs to a Memory. Whoever can read the Memory, agents included, can read its book, and people who can edit it can post.")))
 
 (defn- post [{:keys [waiting result request]} dispatch!]
   (let [{:keys [entries paths currency]} result]
     ;; A posted entry changes the count and so clears the form.
-    (el/details {:class "book-form" :key (str "post-" (:room request) "-" entries) :open (boolean (and entries (zero? entries)))}
+    (el/details {:class "book-form" :key (str "post-" (:memory request) "-" entries) :open (boolean (and entries (zero? entries)))}
       (el/summary {} "Post an entry")
       (el/form {:class "file-toolbar"
                 :on-submit #(let [value (form-values %) amount (value "amount")]
-                              (dispatch! [:act {:op :post-entry :room (:room request) :date (value "date") :note (value "note")
-                                                :lines (str (value "debit") " " amount "\n" (value "credit") " -" amount)}]))}
+                              (dispatch! [:act (merge (select-keys request [:room :memory :generation])
+                                                      {:op :post-entry :date (value "date") :note (value "note")
+                                                       :lines (str (value "debit") " " amount "\n" (value "credit") " -" amount)})]))}
         (el/input {:name "date" :type "date" :aria-label "Entry date" :required true
                    :ref (fn [^js node] (when node (set! (.-defaultValue node) (dates/day (js/Date.now)))))})
         (el/input {:name "note" :placeholder "What happened" :aria-label "Entry note" :required true :maxlength 200})
@@ -120,8 +127,8 @@
       (el/p {:class "team-note"} "The first account is debited, the second credited. A bill you paid goes from Assets:Bank to an expense account. New account names are created when first used. Entries with more lines can be posted by an assistant over MCP."))))
 
 (defn view [{:keys [books without result request picker waiting] :as state} dispatch!]
-  (let [{:keys [room view from through as-of-tx]} request
-        writable? (:manage-room? (some #(when (= room (:id %)) %) books))
+  (let [{:keys [memory view from through as-of-tx]} request
+        writable? (:writable? (some #(when (= memory (:id %)) %) books))
         select! #(dispatch! [:editor :accounting %])
         change! #(select! (merge (dissoc request :offset) %))
         switch! #(select! (assoc (dissoc request :account :offset) :view %))
@@ -141,15 +148,15 @@
         (el/div {:class "settings-heading"}
           (el/h2 {} "Accounting")
           (when (seq books)
-            (el/element :select {:aria-label "Room book" :on-change #(select! {:room (.. % -target -value)})}
-              (when-not room (el/element :option {:value "" :disabled true :selected true} "Select a book"))
+            (el/element :select {:aria-label "Book" :on-change #(select! {:memory (.. % -target -value)})}
+              (when-not memory (el/element :option {:value "" :disabled true :selected true} "Select a book"))
               (mapv (fn [{:keys [id title book]}]
-                      (el/element :option {:key id :value id :selected (= room id)} (str title " · " book))) books))))
+                      (el/element :option {:key id :value id :selected (= memory id)} (str book " · " title))) books))))
         (command-status/view state dispatch!)
         (when (seq without) (start state dispatch!))
         (when (and writable? result (not (:error result))) (post state dispatch!))
         (if-not request
-          (el/p {} "No book here yet. The owner of a room can start one.")
+          (el/p {} "No book here yet. The owner of a Memory can start one.")
           (el/div {}
             (el/div {:class "activity-tabs"}
               (mapv (fn [[id title]]
@@ -161,7 +168,7 @@
               (field :from "From" from)
               (field :through "Through" through)
               (field :as-of-tx "Recorded by" (when as-of-tx (dates/day as-of-tx)))
-              (el/button {:class "thread-action" :on-click #(select! (select-keys request [:room :view :account]))
+              (el/button {:class "thread-action" :on-click #(select! (select-keys request [:memory :view :account]))
                           :disabled (not (or from through as-of-tx))} "Reset dates"))
             (el/p {:class "team-note"}
               (case view
@@ -179,4 +186,4 @@
                       "accounts" (el/div {} (mapv #(el/div {:key %} (account %)) (:accounts result)))
                       (transactions result account change!
                                     (when (and writable? (not waiting))
-                                      #(dispatch! [:act {:op :reverse-entry :room room :entry %}])))))))))))
+                                      #(dispatch! [:act (merge (select-keys request [:room :memory :generation]) {:op :reverse-entry :entry %})])))))))))))

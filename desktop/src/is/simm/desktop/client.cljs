@@ -1,5 +1,6 @@
 (ns is.simm.desktop.client
   (:require [is.simm.desktop.memory.word :as word]
+            [is.simm.desktop.memory.pdf :as pdf]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -291,6 +292,9 @@
                     (if (some (get-in @state [:enquiries]) [:waiting :upload :working?])
                       (done! {:error :busy})
                       (act! cmd x done!))))
+                :copy (read-file! y #(when % (upload! x (assoc z :files [(transfer/as-file %)]))))
+                :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
+                :show-pdf (read-file! x #(when % (pdf/show! y %)))
                 (:download :word-layout)
                 (read-file! x
                   (fn [document]

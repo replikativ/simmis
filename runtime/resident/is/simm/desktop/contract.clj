@@ -19,7 +19,10 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit}))
-(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
+(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection
+                :book-report :create-book :post-entry :reverse-entry})
+(def max-bytes "Of an uploaded file." (* 16 1024 1024))
+(def max-base64 (* 4 (quot (+ max-bytes 2) 3)))
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
                           :as-of {:type "integer" :minimum 0}))
@@ -30,6 +33,13 @@
                    :activation id-field :messages text-field
                    :agent id-field :route text-field :direct id-field
                    :text text-field :message id-field :handoff id-field :continue-from id-field :citation text-field})
+
+(def book-fields
+  "What to read of a business book."
+  {:view {:type "string" :enum ["statements" "trial" "journal" "accounts" "ledger"]}
+   :from text-field :through text-field :account text-field
+   :as-of-tx {:type "integer" :minimum 0 :maximum 253402300799999}
+   :offset {:type "integer" :minimum 0 :maximum 100000000}})
 
 (def ^:private operations
   {:create-room ["Create a room only you can open, with its own Memory. The command id becomes the room id. Optional parent groups rooms without sharing access." :create-room
@@ -113,15 +123,15 @@
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field :text (assoc text-field :maxLength 32768))
                 [:memory :generation :path :kind :command :basis]]
-   :save-file ["Supply text or base64 at the observed revision. Text up to 32 KiB, documents, images and archives up to 1 MiB. Use create-only to prevent replacement." :admin
+   :save-file ["Supply text or base64 at the observed revision. Text up to 32 KiB, Office documents up to 4 MiB, PDFs, images and archives up to 16 MiB. Use create-only to prevent replacement." :admin
                (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 32768 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
                                            :text (assoc text-field :maxLength 8192)
                                            :replacement (assoc text-field :minLength 0 :maxLength 8192)}
                                           [:part :index :text :replacement])
-                      :base64 (assoc text-field :maxLength 1398104 :minLength 0) :create-only {:type "boolean"}
+                      :base64 (assoc text-field :maxLength max-base64 :minLength 0) :create-only {:type "boolean"}
                       :command id-field :basis text-field) [:memory :generation :path :command :basis]]
-   :file-receipt ["Check a file command after interruption." :admin
+   :file-receipt ["Check a file or book command after interruption." :admin
                   (assoc file-fields :command id-field) [:memory :generation :command]]
    :program ["Read the room's active local Guide program and grants." :admin {} []]
    :install-checklist ["Set the room's @guide check workflow. Text contains one to twelve space-separated field keys." :admin
@@ -210,22 +220,20 @@
    :propose-file ["Submit ordinary Markdown for review. For Entities/<uuid>.md use kind create or patch and JSON text with optional roles (additive), set (qualified fields to strings or lists), clear (field names), append or body, card (ordered field names for chat, [] resets)." :contribute
                   (assoc collection-command :kind {:type "string" :enum ["create" "patch"]} :text (assoc text-field :maxLength 32768))
                   [:room :memory :generation :path :command :basis :text]]
-   :create-book ["Start the business book of a room you own. Everyone in the room can read it. Currency is an ISO code such as USD." :admin
-                 {:command id-field :title (assoc text-field :maxLength 80) :currency {:type "string" :minLength 3 :maxLength 3}}
-                 [:command :title :currency]]
-   :post-entry ["Post an entry to the business book. Put one account and amount per line, such as Expenses:Software 89.50 and Assets:Bank -89.50. Positive amounts are debits and all lines sum to zero. Accounts start with Assets, Liabilities, Equity, Income or Expenses and are created when first used. The date is a UTC day. Entries cannot be changed later, only reversed." :admin
-                {:command id-field :date (assoc text-field :maxLength 10) :note (assoc text-field :maxLength 200)
-                 :lines text-field :currency {:type "string" :minLength 3 :maxLength 3}}
-                [:command :date :note :lines]]
+   :create-book ["Start the business book of a Memory you own. Whoever can read the Memory can read its book. Currency is an ISO code such as USD." :admin
+                 (assoc file-fields :command id-field :title (assoc text-field :maxLength 80) :currency {:type "string" :minLength 3 :maxLength 3})
+                 [:memory :generation :command :title :currency]]
+   :post-entry ["Post an entry to the business book of a Memory you can edit. Put one account and amount per line, such as Expenses:Software 89.50 and Assets:Bank -89.50. Positive amounts are debits and all lines sum to zero. Accounts start with Assets, Liabilities, Equity, Income or Expenses and are created when first used. The date is a UTC day. Entries cannot be changed later, only reversed." :admin
+                (assoc file-fields :command id-field :date (assoc text-field :maxLength 10) :note (assoc text-field :maxLength 200)
+                       :lines text-field :currency {:type "string" :minLength 3 :maxLength 3})
+                [:memory :generation :command :date :note :lines]]
    :reverse-entry ["Undo a posted entry with a second, opposite one. Entry is the id from the journal. The date defaults to today." :admin
-                   {:command id-field :entry {:type "integer" :minimum 1} :date (assoc text-field :maxLength 10)} [:command :entry]]
-   :book-report ["Read a room's business book. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
-                 {:view {:type "string" :enum ["statements" "trial" "journal" "accounts" "ledger"]}
-                  :from text-field :through text-field :account text-field
-                  :as-of-tx {:type "integer" :minimum 0 :maximum 253402300799999}
-                  :offset {:type "integer" :minimum 0 :maximum 100000000}} []]})
+                   (assoc file-fields :command id-field :entry {:type "integer" :minimum 1} :date (assoc text-field :maxLength 10))
+                   [:memory :generation :command :entry]]
+   :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
+                 (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:book-report :create-book :post-entry :reverse-entry :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :workspace-review :decide-workspace :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

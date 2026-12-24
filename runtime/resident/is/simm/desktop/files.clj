@@ -8,6 +8,8 @@
             [datahike.experimental.diff :as delta]
             [geschichte.repo :as repo]
             [geschichte.code :as code]
+            [is.simm.desktop.books :as books]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.package :as package]
             [hasch.core :as hasch]
@@ -80,7 +82,7 @@
                 :store {:backend :file :path path :id (hasch/uuid [::store (str id)])}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
-      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (install! conn)) conn
+      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (do (install! conn) (books/guard! conn))) conn
            (catch Throwable e (d/release conn) (throw e))))))
 
 (defn with-stores
@@ -99,7 +101,7 @@
     (try (serve lookup)
          (finally
            (let [all (locking stores (vals (first (reset-vals! stores nil))))
-                 failures (doall (keep #(try (d/release %) nil (catch Throwable e e)) all))]
+                 failures (doall (keep #(try (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
              (when (seq failures) (throw (first failures))))))))
 
 (defn archive-store [lookup]
@@ -231,9 +233,11 @@
   (path! path)
   (check (not (re-find #"^(Entities|Collections|Schema|Types)/" path)) :invalid))
 
+(def max-bytes "Of a file kept as it is, such as a PDF." contract/max-bytes)
+
 (defn binary-bytes [path value]
   (check (bytes? value) :invalid)
-  (check (<= (alength ^bytes value) office/max-bytes) :limit)
+  (check (<= (alength ^bytes value) max-bytes) :limit)
   (if (office/office? path) (office/validate! path value) value))
 
 (defn write-bytes
@@ -363,7 +367,7 @@
   (path! path)
   (let [r (revision! snapshot revision)
         raw (file-bytes snapshot path r)]
-    (check (<= (alength ^bytes raw) office/max-bytes) :limit)
+    (check (<= (alength ^bytes raw) max-bytes) :limit)
     {:path path :revision r :base64 (.encodeToString (java.util.Base64/getEncoder) raw)}))
 
 (defn- binary-document [snapshot path revision]
@@ -576,7 +580,7 @@
 
 (defn- decode-upload [encoded]
   (check (string? encoded) :invalid)
-  (check (<= (count encoded) 1398104) :limit)
+  (check (<= (count encoded) contract/max-base64) :limit)
   (try (.decode (java.util.Base64/getDecoder) ^String encoded)
        (catch IllegalArgumentException _ (check false :invalid))))
 

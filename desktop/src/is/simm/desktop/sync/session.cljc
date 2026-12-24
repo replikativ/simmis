@@ -35,6 +35,8 @@
   #{:create-room :create-memory :rename-room :rename-memory :link-memory :add-member :remove-member
     :transfer :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
 
+(def book-writes #{:create-book :post-entry :reverse-entry})
+
 (def file-writes #{:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
@@ -46,7 +48,7 @@
     (assoc (select-keys cmd [:command :room :run :review :decision]) :op :workspace-review)
     (or (= op :adopt-draft) (:adoption cmd)) {:op :execution :command command :room room :adoption true}
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
-    (or (file-writes op) (= :file-receipt op))
+    (or (file-writes op) (book-writes op) (= :file-receipt op))
     (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)
     (organization-writes op) {:op (if (= :create-room op) :recover :receipt) :command command}
     :else (cond-> {:op (if (#{:post :recover} op) :recover :receipt) :command command}
@@ -244,16 +246,27 @@
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
             (seq (:search entity)) (assoc :reference-search (:search entity)))))))
 
-(defn book-scope [{:keys [directory editors]}]
-  (let [books (filterv :book directory)
-        {:keys [room] :as selection} (:accounting editors)
-        desk (if room (some #(when (= room (:id %)) %) books) (first books))]
+(defn book-scope
+  "The Memories with a book this person can read, each by the path that allows
+   most, the Memories they could start one in, and what to read."
+  [{:keys [directory owned editors]}]
+  (let [paths (concat (for [{room :id :keys [memories]} directory m memories]
+                        (assoc m :room room :writable? (= "write" (:permission m))))
+                      (map #(assoc % :writable? true) owned))
+        memories (->> (sort-by (complement :writable?) paths)
+                      (reduce (fn [[seen rows] {:keys [id] :as m}]
+                                (if (seen id) [seen rows] [(conj seen id) (conj rows m)])) [#{} []])
+                      second
+                      (mapv #(select-keys % [:id :title :book :room :generation :writable? :manage?])))
+        books (filterv :book memories)
+        {:keys [memory] :as selection} (:accounting editors)
+        {:keys [room id generation]} (if memory (some #(when (= memory (:id %)) %) books) (first books))]
     {:books books :picker (:picker selection)
-     ;; Rooms whose owner could start one.
-     :without (filterv #(and (:manage-room? %) (not (:book %))) directory)
-     :request (when desk
-                (merge {:room (:id desk) :view "statements"}
-                       (select-keys selection [:from :through :as-of-tx :view :offset :account])))}))
+     :without (filterv #(and (:manage? %) (not (:book %))) memories)
+     :request (when id
+                (cond-> (merge {:memory id :generation generation :view "statements"}
+                               (select-keys selection [:from :through :as-of-tx :view :offset :account]))
+                  room (assoc :room room)))}))
 
 (defn history-scope [{:keys [directory editors]}]
   (let [{:keys [room source memory cursor trail point slot card] :as selection} (:history editors)

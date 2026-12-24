@@ -4,9 +4,11 @@
   (:require [cljs.reader :as edn]))
 
 (defn- post! [token path data abort]
-  (let [timer (js/setTimeout #(.abort abort) 30000)]
+  (let [body (pr-str data)
+        ;; A large file gets a second more for every 100 KB.
+        timer (js/setTimeout #(.abort abort) (+ 30000 (quot (count body) 100)))]
     (-> (js/fetch path
-                  #js {:method "POST" :body (pr-str data) :signal (.-signal abort)
+                  #js {:method "POST" :body body :signal (.-signal abort)
                        :keepalive (and (= path "/meeting") (= "left" (:event data)))
                        :headers (clj->js (cond-> {"Content-Type" "application/edn"}
                                            token (assoc "Authorization" (str "Bearer " token))))})
@@ -157,4 +159,5 @@
        :password! (fn [token data reply!] (request! token "/password" data reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
        :subscribe! (fn [token interest apply!] (observe! token interest {} apply! nil))
+       :ticket! (fn [token data] (request! token "/ticket" data identity))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

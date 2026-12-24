@@ -949,6 +949,51 @@ sys.stdout.buffer.write(out.getvalue())`]);
   await dialog.waitFor({state:'detached'});
   await layout.getByText('Juniper shop forecast updated').waitFor();
   await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>');
+  const [pdfs] = await Promise.all([page.waitForEvent('filechooser'),
+    page.getByRole('button',{name:'Upload file',exact:true}).click()]);
+  await pdfs.setFiles({name:'Letter.pdf', mimeType:'application/pdf', buffer:pdf});
+  await page.locator('iframe.pdf-view[src^="blob:"]').waitFor();
+  assert.deepEqual(await page.locator('.pdf-view').evaluate(async frame => {
+    const blob = await (await fetch(frame.src)).blob(); return [blob.type, await blob.text()]; }), ['application/pdf', pdf.toString()]);
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  const batch = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    for (const name of ['First.txt','Program.exe','Second.txt']) data.items.add(new File(['Demo'],name));
+    return data;
+  });
+  const skipped = page.waitForEvent('dialog').then(async d => { const text = d.message(); await d.accept(); return text; });
+  await page.locator('.file-listing').dispatchEvent('drop',{dataTransfer:batch});
+  assert.match(await skipped,/Not uploaded.*\n\nProgram\.exe$/s);
+  const listed = page.locator('.file-listing [data-file="Second.txt"]');
+  await listed.waitFor();
+  const ticketed = page.waitForResponse(r => r.url().endsWith('/ticket') && r.ok());
+  const [type, saved, address] = await listed.evaluate(button => {
+    const data = new DataTransfer();
+    button.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:data}));
+    return data.getData('DownloadURL').match(/^([^:]+):([^:]+):(.+)$/).slice(1);
+  });
+  assert.deepEqual([type,saved],['application/octet-stream','Second.txt']);
+  await ticketed;
+  assert.equal(await page.evaluate(async url => (await fetch(url)).text(), address),'Demo');
+  assert.equal(await page.evaluate(async url => (await fetch(url)).status, address),404);
+  // Side by side, a file dragged to another Memory is copied there.
+  await page.getByRole('link',{name:'Research studio · Memory',exact:true}).click({modifiers:['Shift']});
+  const listings = page.locator('.file-listing');
+  await listings.nth(1).waitFor();
+  const own = page.locator('.file-browser').filter({has:page.locator('[data-file="Forecast.docx"]')});
+  const other = page.locator('.file-browser').filter({hasNot:page.locator('[data-file="Forecast.docx"]')});
+  const studio = {room:STUDIO, memory:STUDIO_FILES, generation:GENERATION};
+  const letter = own.locator('[data-file="Letter.pdf"]');
+  await letter.dragTo(other.locator('.file-toolbar').first());
+  await other.locator('[data-file="Letter.pdf"]').waitFor();
+  assert.equal(call('files',{...studio,path:'Letter.pdf'}).document.size,pdf.length);
+  const before = call('files',ref);
+  assert.ok(before.files.some(f => f.path === 'Letter.pdf'));
+  await letter.dragTo(own.locator('.file-toolbar').first());
+  assert.equal(call('files',ref).head,before.head,'a drop within one Memory changes nothing');
+  await tabAction(page,'Research studio · Memory','Close');
+  await listings.nth(1).waitFor({state:'detached'});
   console.log('Office import, preview, access and exact download passed');
 }
 
@@ -1135,7 +1180,7 @@ async function collaboration(page, restored) {
   await link(title+' · Research studio').waitFor({state:'detached'});
   assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
   const remaining = call('files',ref).files;
-  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,9);
+  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,12);
   assert.equal(remaining.filter(f => f.path === 'Forecast.docx').length,1);
   console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
   await link('Research studio').click();
@@ -1961,9 +2006,9 @@ async function creditAndBooks(page) {
   const accept = () => page.once('dialog', d => d.accept());
   const view = page.locator('.accounting-view');
   await nav(page, 'Accounting');
-  await view.getByText('No book here yet. The owner of a room can start one.').waitFor();
+  await view.getByText('No book here yet. The owner of a Memory can start one.').waitFor();
   await view.getByText('Start a book',{exact:true}).click();
-  await view.getByLabel('Room for the book').selectOption({label:'Research studio'});
+  await view.getByLabel('Memory for the book').selectOption({label:'Research studio'});
   await view.getByLabel('Title of the book').fill('Northwind fictional');
   await view.getByLabel('Currency',{exact:true}).fill('cad');
   await button('Start book').click();

@@ -319,15 +319,20 @@
 (defn- describe [host actor]
   (let [view (directory-view host actor)
         reviews (review-index host actor (:visible view))
+        with-books (fn [memories]
+                     (mapv (fn [{:keys [id] :as memory}]
+                             (let [title (some-> (:file-conn host) (apply [id]) books/title)]
+                               (cond-> memory title (assoc :book title))))
+                           memories))
         permissions (fn [{:keys [id] :as room}]
                       (let [desk (room-host host id) s @(:state desk) owner? (can? desk actor :admin)]
                         (assoc room
                                :offer-captions? (:offer-captions? s) :call-version (:call-version s 0)
-                               :book (books/visible desk actor)
-                               :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
+                                               :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?)))]
     (cond-> (-> (directory/describe view)
-                (update :directory #(mapv permissions %))
+                (update :directory #(mapv (fn [room] (update (permissions room) :memories with-books)) %))
+                (update :owned with-books)
                 (assoc :settings (settings host actor)))
       (seq reviews) (assoc :workspace-reviews reviews))))
 
@@ -436,12 +441,14 @@
 
 (defn- file-operation! [host actor {:keys [op room memory generation revision path command] :as cmd}]
   (let [{:keys [catalog scope]} (directory-view host actor)
-        action (if (#{:file-history :files :wiki :knowledge} op) :read :decide)
+        action (if (#{:file-history :files :wiki :knowledge :book-report :create-book} op) :read :decide)
         basis (if room
                 (memory/admit catalog scope room [memory :main] action)
                 (do (require! (access/memory-can? host actor :manage memory) :denied)
                     {:generation directory/owned-generation}))]
     (require! (= generation (:generation basis)) :stale)
+    ;; It cannot be undone, so only the owner starts a book.
+    (when (= op :create-book) (require! (access/memory-can? host actor :manage memory) :denied))
     (let [conn ((:file-conn host) memory)]
       (case op
         :evaluate
@@ -483,7 +490,12 @@
                    (collections/managed? path) (collections/browse snapshot request)
                    (:compact cmd) {:document (files/compact-document snapshot request)}
                    :else (block-editor/browse snapshot request)))
-        :file-receipt {:recorded (files/receipt conn actor command)}
+        :file-receipt {:recorded (or (files/receipt conn actor command) (books/recorded? conn actor command))}
+        :book-report (books/read-report conn (access/people host) cmd)
+        (:create-book :post-entry :reverse-entry)
+        (let [reply (books/command! conn actor cmd)]
+          ((:notify! host))
+          reply)
         (:edit-block :save-file :save-entity :install-crm :install-evidence :extend-crm :save-collection)
         (let [result (case op
                        :edit-block (block-editor/write! conn actor cmd)
@@ -562,7 +574,8 @@
               :search (find-visible host actor cmd)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:git-status :git-sync) (git-operation! host actor cmd)
-              (:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection) (file-operation! host actor cmd)
+              (:file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection
+                             :book-report :create-book :post-entry :reverse-entry) (file-operation! host actor cmd)
               :execution (let [result (notebook/lookup host actor (:command cmd))
                                row (draft/projection (:file-conn host) actor (:execution result))]
                            (if (:adoption cmd)
@@ -611,14 +624,12 @@
               (let [prior (get-in @state [:receipts (:command cmd)])
                     post (when-not prior (conversation/message (:control host) (:command cmd)))
                     mine? (cond prior (= actor (:actor prior))
-                                post (= (keyword actor) (:from post))
-                                ;; Only the owner posts to the book.
-                                :else (and (can? host actor :admin) (books/recorded? host (:command cmd))))]
+                                post (= (keyword actor) (:from post)))]
                 (when (and mine? post (= op :recover))
                   (conversation/post! host actor
                                       (cond-> {:command (:command cmd) :text (:content post)}
                                         (:in-reply-to post) (assoc :reply (str (:in-reply-to post))))))
-                {:recorded mine?})
+                {:recorded (boolean mine?)})
               :import-transcript
               (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                   (conversation/import-transcript! host actor cmd))
@@ -629,11 +640,6 @@
                             (let [row ((:workspace-review host) {:review review :op ::summary})]
                               (conversation/comment! host actor (:command cmd) row (:text cmd))))
                           (conversation/post! host actor cmd)))
-              :book-report (books/read-report host actor cmd)
-              (:create-book :post-entry :reverse-entry)
-              (let [reply (books/command! host actor cmd)]
-                ((:notify! host))
-                reply)
               (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
@@ -785,10 +791,13 @@
                            (memory/recheck! catalog scope (:grant input))
                            (memory/admit catalog scope room [memory :main] :read))
                          basis]))]
-                (memory-read ((:file-conn host) memory) op
-                             (cond-> (assoc input :generation (:generation grant))
-                               (= op :query-description) (assoc :grant grant)
-                               basis (assoc :revision basis)))))))))))
+                (if (= op :book-report)
+                  (do (require! (contract/valid? (contract/object (assoc contract/book-fields :memory contract/text-field) [:memory]) input) :invalid)
+                      (books/read-report ((:file-conn host) memory) (access/people host) input))
+                  (memory-read ((:file-conn host) memory) op
+                               (cond-> (assoc input :generation (:generation grant))
+                                 (= op :query-description) (assoc :grant grant)
+                                 basis (assoc :revision basis))))))))))))
 
 (defn- memory-access
   "What a Run of host's rooms mounts at /memories (`memory-fs/provider`):
@@ -1271,7 +1280,7 @@
           state (atom initial)
           delivery (delivery/owner state)
           desk (access/describe
-                {:books books :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                {:fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
                  :projection agents/projection :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]

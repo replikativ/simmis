@@ -4,6 +4,7 @@
             [is.simm.desktop.ui.icons :as icons]
             [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
+            [is.simm.desktop.memory.pdf :as pdf]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.review.reviews :as reviews]
@@ -15,7 +16,13 @@
             [is.simm.desktop.memory.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn- file-tree [entries open! selected disabled? scope upload! dispatch!]
+(defn- listing-drop
+  "Files from outside are uploaded, those of another Memory copied."
+  [folder scope upload! copy!]
+  (transfer/drop-target (when upload! #(upload! folder %)) (when upload! #(copy! folder %))
+                        #(not= (:memory scope) (:memory %))))
+
+(defn- file-tree [entries open! selected disabled? scope upload! copy! dispatch!]
   (letfn [(render [nodes folder]
             (mapv (fn [[label xs]]
                     (let [leaf (some #(when (empty? (next (:parts %))) (:path %)) xs)
@@ -23,17 +30,20 @@
                       (if leaf
                         (let [ref (assoc scope :path leaf)]
                           (el/div {:key leaf :class "file-row"}
-                            (el/button {:draggable "true" :on-dragstart (transfer/drag-start ref)
-                                        :on-dragend transfer/end! :data-file leaf :class (if (= selected leaf) "selected" "")
-                                          :disabled disabled? :on-click #(open! leaf)} label)
+                            (el/button {:draggable "true" :on-dragstart (transfer/drag-start ref #(dispatch! [:ticket %1 %2]))
+                                        :on-dragend transfer/end! :data-file leaf :title label :class (if (= selected leaf) "selected" "")
+                                          :disabled disabled? :on-click #(open! leaf)}
+                              (icons/file leaf) (el/span {} label))
                             (icons/tool :download (str "Download " leaf) #(dispatch! [:download ref]))))
                         (let [dir (str folder label)
-                              drop (transfer/drop-target (when upload! #(upload! dir %)) nil)]
+                              drop (listing-drop dir scope upload! copy!)]
                           (el/details {:key label :open true :on-dragover (:on-dragover drop)
                                        :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)}
                             (el/summary {} label)
                             (el/div {:class "file-tree"} (render children (str dir "/"))))))))
-                  (sort-by first (group-by (comp first :parts) nodes))))]
+                  ;; Folders first, then names regardless of case.
+                  (sort-by (fn [[label xs]] [(boolean (some #(empty? (next (:parts %))) xs)) (str/lower-case label) label])
+                           (group-by (comp first :parts) nodes))))]
     (el/div {:class "file-tree" :data-preview-rail "files"}
       (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries) ""))))
 
@@ -277,11 +287,12 @@
                             (edit! next)
                             (save! next))))
           source? (and note (not (:inline? note)))
+          scope (session/file-request directory pane)
+          batch (fn [folder] {:basis revision :folder folder :paths paths :target scope})
           upload! (when (and ready? (not readonly?) (not addressed?) (not locked?))
-                    (fn [folder local]
-                      (dispatch! [:upload pane {:files local :basis revision :folder folder :paths paths
-                                                :target (session/file-request directory pane)}])))
-          drop (transfer/drop-target (when upload! #(upload! "/" %)) nil)]
+                    (fn [folder local] (dispatch! [:upload pane (assoc (batch folder) :files local)])))
+          copy! (fn [folder ref] (dispatch! [:copy pane ref (batch folder)]))
+          drop (listing-drop "/" scope upload! copy!)]
     (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
              :class (if addressed? "file-browser open-document" "file-browser")
              :data-memory-scope (pr-str (merge (session/file-request directory pane) (select-keys editor [:revision])))
@@ -362,10 +373,12 @@
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
       (when (or ready? draft)
-        (el/div {:class (if addressed? "document-pane" "file-panes")}
+        (el/div {:class (cond addressed? "document-pane"
+                              (or code note? draft document) "file-panes"
+                              :else "file-panes file-listing")}
           (when-not addressed?
             (file-tree (:files files) open! path locked?
-                       (assoc (session/file-request directory pane) :revision revision) upload! dispatch!))
+                       (assoc scope :revision revision) upload! copy! dispatch!))
           (cond
             code
             (el/div {:class "file-editor"}
@@ -435,6 +448,8 @@
             (office/preview document (session/file-request directory pane) pane dispatch!
                             (when-not readonly? write!) locked? editor select!)
 
+            (and (:binary document) (pdf/pdf? path))
+            (pdf/view document (session/file-request directory pane) dispatch!)
             (:binary document)
             (el/p {} (str (:size document) " bytes · Download to open this file."))
             (:domain document)
@@ -458,4 +473,4 @@
                                      (when-not (or readonly? locked?) begin!))
                       (source/view {:id (layout/route pane) :path path :value (:text document)
                                     :label "Source preview" :read-only? true}))))))
-            :else (el/p {} (if (seq paths) "Select a file." "This Memory has no files yet.")))))))))
+            (empty? paths) (el/p {} "This Memory has no files yet."))))))))

@@ -6,7 +6,7 @@
   (case issue
     :file-exists "File already exists. Attach the saved revision or choose another name."
     :invalid-file "Check the file type, name and contents. Text files must use UTF-8."
-    :file-limit "Files can be up to 1 MiB, or 32 KiB for text."
+    :file-limit "Files can be up to 16 MiB, Word and Excel 4 MiB, and text 32 KiB."
     :attachment-limit "File saved. Shorten the message before attaching it."
     :last-admin "There has to be at least one admin."
     :joined "This person has already joined. Only they can change their password."

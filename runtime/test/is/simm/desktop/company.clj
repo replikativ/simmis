@@ -4,7 +4,6 @@
   (:require [clojure.java.io :as io]
             [datahike.api :as d]
             [dvergr.system.db :as system]
-            [is.simm.desktop.books :as books]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
             [is.simm.desktop.directory :as directory]
@@ -106,10 +105,10 @@
                    (and (not (:room args)) (or (contract/room-required op) (#{:receipt :recover} op)))
                    (assoc :room (:room-id host))))))
 
-(defn- open-desk [root conn books {:keys [id title] :as room} serve]
+(defn- open-desk [root conn {:keys [id title] :as room} serve]
   (ledger/with-room root id title
     (fn [control]
-      (ops/with-workspace control {:organization conn :books books :room room :notify! (constantly nil)} serve))))
+      (ops/with-workspace control {:organization conn :room room :notify! (constantly nil)} serve))))
 
 (defn with-rooms
   "Call `(f {:owner :peers :organization :root :open})`. `(open g)` opens the
@@ -131,12 +130,12 @@
               (doseq [p peers] (change! {:op :add-member :room (parse-uuid (first rooms)) :person (parse-uuid p)}))
               (f {:owner owner :peers peers :organization conn :root root
                   :open (fn [g]
-                          (books/with-books root (fn [books] (files/with-stores root
+                          (files/with-stores root
                             (fn [lookup]
                               ((fn step [[r & more] desks]
                                  (if r
-                                   (open-desk root conn books r #(step more (assoc desks (:id r) %)))
+                                   (open-desk root conn r #(step more (assoc desks (:id r) %)))
                                    (let [host (merge (desks (first rooms))
                                                      {:fence (Object.) :file-conn lookup :lookup desks :desks (constantly desks)})]
                                      (ops/with-memory-tools host #(g host)))))
-                               stored {}))))))}))))))))
+                               stored {}))))}))))))))
