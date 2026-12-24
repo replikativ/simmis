@@ -16,39 +16,80 @@
             [is.simm.desktop.memory.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
 
+(defn- filename [path] (last (str/split path #"/")))
+
+(defn- into-folder [folder path] (str (when-not (contains? #{"/" ""} folder) (str folder "/")) (filename path)))
+
+(defn- bundle
+  "Files and folders to act on together, without what a chosen folder already
+   holds. `copies` names every file below them as it is called elsewhere."
+  [all paths]
+  (let [below? (fn [folder path] (str/starts-with? path (str folder "/")))
+        tops (vec (sort (remove (fn [p] (some #(below? % p) paths)) paths)))]
+    {:paths tops
+     :copies (vec (for [top tops, path (sort all) :when (or (= top path) (below? top path))]
+                    [(str (filename top) (subs path (count top))) path]))}))
+
 (defn- listing-drop
   "Files from outside are uploaded and those of another Memory copied.
    Within one Memory files and folders move."
   [folder {:keys [memory]} {:keys [upload! copy! move!]}]
-  (let [prefix (if (= folder "/") "" (str folder "/"))
-        destination #(str prefix (last (str/split (:path %) #"/")))]
+  (let [moves (fn [{:keys [paths]}]
+                (let [pairs (for [p paths :let [to (into-folder folder p)] :when (not= p to)] [p to])]
+                  (when-not (some (fn [[p to]] (str/starts-with? to (str p "/"))) pairs) (seq pairs))))]
     (transfer/drop-target (when upload! #(upload! folder %))
-                          (when upload! #(if (= memory (:memory %)) (move! (:path %) (destination %)) (copy! folder %)))
-                          #(cond (not= memory (:memory %)) (when-not (:folder? %) "copy")
-                                 (not (or (= (:path %) (destination %))
-                                          (str/starts-with? prefix (str (:path %) "/")))) "move"))))
+                          (when upload! #(if (= memory (:memory %)) (move! (moves %)) (copy! folder %)))
+                          #(if (= memory (:memory %)) (when (moves %) "move") "copy"))))
 
 (defn- ask-destination [path move!]
   (let [to (some-> (js/prompt "New name, or a path to move it:" path) str/trim (str/replace #"^/+|/+$" ""))]
-    (when-not (or (str/blank? to) (= to path)) (move! path to))))
+    (when-not (or (str/blank? to) (= to path)) (move! [[path to]]))))
 
 (defn- arrange-tools [path {:keys [upload! move! delete!]}]
   (when upload!
     (el/span {:class "file-tools"}
       (icons/tool :rename (str "Rename or move " path) #(ask-destination path move!))
-      (icons/tool :delete (str "Delete " path) #(delete! path)))))
+      (icons/tool :delete (str "Delete " path) #(delete! [path])))))
 
-(defn- file-tree [entries open! selected disabled? scope changes dispatch!]
-  (letfn [(render [nodes folder]
+(defn- marked-bar [{:keys [paths copies]} scope {:keys [upload! move! delete! mark!]} dispatch!]
+  (el/div {:class "file-toolbar marked-files" :role "group" :aria-label "Selected files"}
+    (el/span {:role "status"} (str (count paths) " selected"))
+    (when upload!
+      (el/button {:on-click #(when-let [folder (some-> (js/prompt "Move to which folder? Use / for the top level." "") str/trim
+                                                       (str/replace #"(?<=.)/+$" "") not-empty)]
+                               (move! (for [p paths :let [to (into-folder (str/replace folder #"^/(?=.)" "") p)] :when (not= p to)] [p to])))}
+        "Move"))
+    (el/button {:on-click #(doseq [[_ path] copies] (dispatch! [:download (assoc scope :path path)]))} "Download")
+    (when upload! (el/button {:on-click #(delete! paths)} "Delete"))
+    (el/button {:on-click #(mark! #{} nil)} "Clear")))
+
+(defn- between
+  "The files listed from one row to another, as they are shown."
+  [^js row anchor]
+  (let [shown (into [] (comp (filter #(.-offsetParent %)) (map #(.getAttribute % "data-file")))
+                    (array-seq (.querySelectorAll (.closest row "[data-preview-rail]") "[data-file]")))
+        [a b] (sort [(.indexOf shown anchor) (.indexOf shown (.getAttribute row "data-file"))])]
+    (when-not (neg? a) (subvec shown a (inc b)))))
+
+(defn- file-tree [entries open! selected disabled? scope {:keys [marked anchor mark!] :as changes} dispatch!]
+  (letfn [(dragged [path]
+            (merge scope {:path path} (bundle (map :path entries) (if (contains? marked path) marked #{path}))))
+          (toggle! [path] (mark! ((if (contains? marked path) disj (fnil conj #{})) marked path) path))
+          (render [nodes folder]
             (mapv (fn [[label xs]]
                     (let [leaf (some #(when (empty? (next (:parts %))) (:path %)) xs)
                           children (keep #(when (next (:parts %)) (update % :parts next)) xs)]
                       (if leaf
                         (let [ref (assoc scope :path leaf)]
                           (el/div {:key leaf :class "file-row"}
-                            (el/button {:draggable "true" :on-dragstart (transfer/drag-start ref #(dispatch! [:ticket %1 %2]))
-                                        :on-dragend transfer/end! :data-file leaf :title label :class (if (= selected leaf) "selected" "")
-                                          :disabled disabled? :on-click #(open! leaf)}
+                            (el/button {:draggable "true" :on-dragstart (transfer/drag-start (dragged leaf) #(dispatch! [:ticket %1 %2]))
+                                        :on-dragend transfer/end! :data-file leaf :title label :class (cond (contains? marked leaf) "marked" (= selected leaf) "selected" :else "")
+                                        :aria-pressed (when (seq marked) (contains? marked leaf))
+                                          :disabled disabled?
+                                        :on-click #(cond (or (.-ctrlKey %) (.-metaKey %)) (toggle! leaf)
+                                                         (and (.-shiftKey %) anchor)
+                                                         (mark! (into (or marked #{}) (between (.-currentTarget %) anchor)) anchor)
+                                                         :else (open! leaf))}
                               (icons/file leaf) (el/span {} label))
                             (el/span {:class "file-tools"}
                               (arrange-tools leaf changes)
@@ -58,15 +99,21 @@
                           (el/details {:key label :open true :on-dragover (:on-dragover drop)
                                        :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)}
                             (el/summary {:draggable "true" :title dir
-                                         :on-dragstart (transfer/drag-start (assoc scope :path dir :folder? true) nil)
+                                         :class (when (contains? marked dir) "marked")
+                                         :on-click #(when (or (.-ctrlKey %) (.-metaKey %)) (.preventDefault %) (toggle! dir))
+                                         :on-dragstart (transfer/drag-start (assoc (dragged dir) :folder? true) nil)
                                          :on-dragend transfer/end!}
                               (el/span {} label) (arrange-tools dir changes))
                             (el/div {:class "file-tree"} (render children (str dir "/"))))))))
                   ;; Folders first, then names regardless of case.
                   (sort-by (fn [[label xs]] [(boolean (some #(empty? (next (:parts %))) xs)) (str/lower-case label) label])
                            (group-by (comp first :parts) nodes))))]
-    (el/div {:class "file-tree" :data-preview-rail "files"}
-      (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries) ""))))
+    (el/div {:class "file-tree" :data-preview-rail "files"
+             :on-keydown #(when (seq marked)
+                            (case (.-key %) "Escape" (mark! #{} nil) "Delete" ((:delete! changes) (:paths (bundle nil marked))) nil))}
+      (render (mapv #(assoc % :parts (str/split (:path %) #"/")) entries) "")
+      ;; Below the list, so that no row moves away under the pointer.
+      (when (seq marked) (marked-bar (bundle (map :path entries) marked) scope changes dispatch!)))))
 
 (defn- record-preview [{:keys [editor pane files]} dispatch! target reference message]
   (let [selection (assoc reference :message message)
@@ -319,8 +366,12 @@
           arrange! (fn [then kind files]
                      (dispatch! [:arrange (assoc scope :op :arrange-files :kind kind :basis revision :files files) pane then]))
           changes {:upload! upload! :copy! copy!
-                   :move! #(arrange! nil "move" [{:path %1 :destination %2}])
-                   :delete! #(arrange! nil "delete" [{:path %}])}
+                   :move! (fn [pairs] (when (seq pairs) (arrange! nil "move" (mapv (fn [[from to]] {:path from :destination to}) pairs))))
+                   :delete! (fn [paths] (when upload! (arrange! nil "delete" (mapv #(hash-map :path %) paths))))
+                   ;; What was selected may be gone by now.
+                   :marked (into #{} (filter (fn [p] (some #(or (= p %) (str/starts-with? % (str p "/"))) paths))) (:marked editor))
+                   :anchor (:mark-anchor editor)
+                   :mark! #(select! (assoc editor :marked %1 :mark-anchor %2))}
           drop (listing-drop "/" scope changes)]
     (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
              :class (if addressed? "file-browser open-document" "file-browser")
@@ -373,7 +424,7 @@
                 (el/button {:disabled locked? :on-click #(select! (assoc editor :source? true))} "View source"))
               (when (and arrangeable? (not readonly?))
                 (el/button {:disabled locked?
-                            :on-click #(ask-destination path (fn [from to] (arrange! {:path to} "move" [{:path from :destination to}])))}
+                            :on-click #(ask-destination path (fn [[[from to]]] (arrange! {:path to} "move" [{:path from :destination to}])))}
                   "Rename or move"))
               (when (and arrangeable? (not readonly?))
                 (el/button {:disabled locked? :on-click #(dispatch! [:arrange (assoc scope :op :arrange-files :kind "delete" :basis revision

@@ -81,8 +81,12 @@ removes a file from the current listing, not from the history. Business
 records, collections and types keep their names, and what other pages
 depend on through their properties can't be moved or deleted alone.
 
-Drag a file from one Memory's listing to another's, side by side, to copy it
-there. The original stays.
+Select several files or folders with Ctrl or Cmd, or a range of files with
+Shift, to move, download or delete them together. Escape clears the
+selection and Delete deletes it.
+
+Drag files or folders from one Memory's listing to another's, side by side,
+to copy them there. The originals stay.
 
 Hover or focus a row to download it. In Chrome, Edge and other Chromium
 browsers on Windows and macOS you can also drag a file out to your desktop
