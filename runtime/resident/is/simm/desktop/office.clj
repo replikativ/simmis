@@ -12,7 +12,7 @@
            [org.apache.poi.ss.util CellReference]
            [org.apache.poi.xssf.usermodel XSSFWorkbook]))
 
-(def options {:readers [(reader/reader)]})
+(def ^:private options {:readers [(reader/reader)]})
 (def max-bytes (* 1024 1024))
 (defn format-of [path]
   (some->> path (re-find #"(?i)\.(xlsx|docx|pptx|odt|ods|odp)$") second str/lower-case keyword))

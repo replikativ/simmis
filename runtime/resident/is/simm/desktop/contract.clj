@@ -17,7 +17,7 @@
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :create-token :revoke-token}))
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal})
-(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
+(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
                           :as-of {:type "integer" :minimum 0}))
@@ -61,9 +61,10 @@
                   [:command :name]]
    :revoke-token ["End one of your access tokens at once." :signed-in
                   {:command id-field :token id-field} [:command :token]]
-   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64." :signed-in
+   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first." :signed-in
                    {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
-                     :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}} [:memory :proposal]]
+                     :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}
+                     :effects {:type "boolean"}} [:memory :proposal]]
    :decide-proposal ["Accept, reject or withdraw a proposal. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or for withdrawing to be its author." :signed-in
                      {:command id-field :memory id-field :proposal id-field :tip (assoc text-field :maxLength 40)
                       :decision {:type "string" :enum ["accepted" "rejected" "withdrawn"]}}
@@ -84,6 +85,9 @@
               [:memory :generation :command :mode]]
    :knowledge ["Read one Markdown outline and its outgoing references at a published revision. Supply path or explicit page/block identity, or alias to list exact name candidates without merging identities. Alternatively query current file contents by literal word prefixes using query. For graph reads select at most one Geschichte revision, Datahike db-commit or as-of (inclusive Unix milliseconds)." :read
                (assoc file-selector :path text-field :identity id-field :query (assoc text-field :maxLength 128) :alias {:type "string" :maxLength 256}) [:memory :generation]]
+   :code ["Ask what the current files of a Memory define and use, as people name it: app.model.Task.run in Python, namespace/name in Clojure, doc/guide.md#use for a section, budget.xlsx#Costs!B3 for a cell, or a path. definitions says where that is, uses what refers to it, impact also what uses that and so on, with the distance, history which commits changed it. Answers name the revision and cite each file. They come from reading the source, so no uses found is a hint and no proof." :read
+          (assoc file-fields :name (assoc text-field :maxLength 512) :question {:type "string" :enum ["definitions" "uses" "impact" "history"]})
+          [:memory :generation :name :question]]
    :file-history ["Page through Memory ancestry without file bodies. Forks are the proposals that it has not taken. Pass older-commits as page. Omit page to return to latest." :read
                   (assoc file-fields :page id-field) [:memory :generation]]
    :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read

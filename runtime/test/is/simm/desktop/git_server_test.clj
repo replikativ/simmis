@@ -114,6 +114,15 @@
                        (is (= ["Budget.md"] (map :path (:changes (:proposal (c/call! host owner :read-proposal
                                                                              {:memory memory :proposal id :path "Budget.md"}))))))
                        (is (= [["Raise the budget" "Bob"]] (map (juxt :title :author-name) commits)))
+                       (is (= {:files {"Budget.md" {:changes [{:kind :section :name "Budget" :change :edited}] :affected []}}
+                               :uses [] :more? false}
+                              (:effects (c/call! host owner :read-proposal {:memory memory :proposal id :effects true}))))
+                       (let [route (some (fn [{:keys [id memories]}]
+                                           (some #(when (= memory (:id %)) {:room id :memory memory :generation (:generation %)}) memories))
+                                         (c/directory host bob))
+                             answer (ops/invoke! host bob :code (assoc route :question "uses" :name "Budget.md"))]
+                         (is (= [["Plan.md" "Plan"]] (map (juxt :path :name) (:rows answer))))
+                         (is (= (files/head ((:file-conn host) memory)) (:revision answer))))
                        (is (= {:state :ready} merge))
                        (is (some #(= thread (:id %)) (:chat (ops/invoke! host bob :workspace {:room c/room}))) "the room hears of it"))))
                  (testing "another push is another version, and what was reviewed is what gets accepted"

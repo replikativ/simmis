@@ -18,6 +18,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.maintenance :as maintenance]
+            [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.speaker :as speaker])
   (:import [com.sun.net.httpserver HttpExchange]
@@ -349,15 +350,25 @@
            :funded? (nil? (:unfunded (allowance/funds desk))))))
 
 (defn read!
-  "One proposal in full, or with `:side` one of its files `before` or `after`."
-  [{:keys [fence branches file-conn] :as host} actor {:keys [memory proposal path side] :as request}]
+  "One proposal in full, or with `:side` one of its files `before` or `after`, or
+   with `:effects` what it changes in them and what in the Memory uses that."
+  [{:keys [fence branches file-conn] :as host} actor {:keys [memory proposal path side effects] :as request}]
   (let [row (branches/row branches memory proposal)
         may! #(require! (may-read? host actor memory row) :denied)
         _ (may!)]
-    (if side
+    (cond
+      effects
+      (let [{:keys [files more?]} (branches/compared branches memory proposal request)
+            found (meaning/effects (file-conn memory) files)]
+        (locking fence (may!))
+        {:effects (update found :more? #(or % more?))})
+
+      side
       (let [bytes (branches/file branches memory proposal request)]
         (locking fence (may!))
         {:document {:path path :side side :base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes bytes)}})
+
+      :else
       (let [found (branches/detail branches memory proposal request)
             _ (require! found :missing)
             conn (file-conn memory)

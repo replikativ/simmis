@@ -7,9 +7,13 @@
         com.vladsch.flexmark/flexmark-ext-gfm-strikethrough {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
-        org.replikativ/dvergr {:mvn/version "0.2.435"}
+        org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
+        org.replikativ/dvergr {:mvn/version "0.2.435" :exclusions [org.replikativ/geschichte]}
         org.replikativ/datahike {:mvn/version "0.8.2050"}
-        org.replikativ/geschichte {:mvn/version "0.1.87" :exclusions [org.replikativ/datahike]}
+        org.replikativ/geschichte {;; Until geschichte#87 is released.
+                                   :git/url "https://github.com/replikativ/geschichte.git"
+                                   :git/sha "05f91ac053a42e1e0674406dc74a4ac50cfea0a8"
+                                   :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.6"}
         ;; Datahike 0.8.2050 needs it. Dvergr still asks for an older one.
         org.replikativ/scriptum {:mvn/version "0.1.34"}

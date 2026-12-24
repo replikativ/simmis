@@ -111,7 +111,7 @@
         save! (fn [conn path] (files/save! conn "owner" (upload conn path (workbook))))]
     (try
       (files/with-store root c/memory #(save! % "Budget.xlsx"))
-      (with-redefs [office/options (update-in office/options [:readers 0 :version] inc)]
+      (with-redefs [code/clojure (update code/clojure :version inc)]
         (files/with-store root c/memory
           (fn [conn]
             (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (dependencies @conn)))

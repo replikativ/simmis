@@ -237,7 +237,13 @@
               ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal)
                (fn [result]
                  (when (= request (get (session/proposal-requests @state) pane))
-                   (swap! state assoc-in [:enquiries :opened pane] {:request request :data result})))))
+                   (swap! state assoc-in [:enquiries :opened pane] {:request request :data result})
+                   ;; The page need not wait for what the changes mean.
+                   (when (:proposal result)
+                     ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :effects true)
+                      (fn [{:keys [effects]}]
+                        (swap! state update-in [:enquiries :opened pane]
+                               #(cond-> % (= request (:request %)) (assoc :effects (or effects :unavailable)))))))))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))

@@ -15,6 +15,11 @@ that it changes, and whether it can be merged with the Memory as it is now.
 * **Reject** closes it. The branch and all versions stay readable.
 * **Withdraw** is for whoever made it, or asked an agent to.
 
+For each file the page names what changed in it: functions, sections of a
+document, cells, properties. **Used elsewhere** lists what the rest of the Memory
+has that uses these, and first what still uses something that the proposal
+removes. See [what uses this?](code.md) for how that is found.
+
 A decision applies to the version you see. If there is a new one meanwhile,
 Simmis asks you to look at that first. If the Memory changed in other places,
 nothing has to be done. If both changed the same lines, the page says where.
