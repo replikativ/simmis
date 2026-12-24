@@ -1268,7 +1268,8 @@ async function sharedMemory(page, restored) {
   await click('Settings');
   const settings=page.locator('.room-preferences');
   await settings.getByText('Personal settings').waitFor();
-  assert.equal(await settings.locator('.settings-rename,.access-list').count(),0);
+  assert.equal(await settings.locator('.settings-rename').count(),0);
+  assert.deepEqual(await settings.locator('.access-list h3').allTextContents(),['Access tokens']);
   assert.equal(await settings.getByText('Template for new rooms').count(),0);
   assert.equal(child['manage-room?'],true);
   await settings.getByLabel('Appearance').selectOption('dark');
