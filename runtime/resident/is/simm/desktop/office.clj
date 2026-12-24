@@ -5,14 +5,14 @@
             [is.simm.desktop.package :as package]
             [datahike.blob :as blob]
             [geschichte.code :as code]
-            [geschichte.code.office :as reader]
-            [geschichte.content :as content])
+            [geschichte.content :as content]
+            [lesart.office :as reader])
   (:import [java.io ByteArrayInputStream ByteArrayOutputStream]
            [org.apache.poi.ss.usermodel CellType]
            [org.apache.poi.ss.util CellReference]
            [org.apache.poi.xssf.usermodel XSSFWorkbook]))
 
-(def options {:readers [reader/reader]})
+(def options {:readers [(reader/reader)]})
 (def max-bytes (* 1024 1024))
 (defn format-of [path]
   (some->> path (re-find #"(?i)\.(xlsx|docx|pptx|odt|ods|odp)$") second str/lower-case keyword))
@@ -25,7 +25,7 @@
   (check (bytes? raw) :invalid)
   (check (<= (alength ^bytes raw) max-bytes) :limit)
   (let [{:keys [forms error parts]}
-        (try ((:read reader/reader) path raw)
+        (try ((:read (reader/reader)) path raw)
              (catch Exception _ (throw (ex-info "Unreadable Office file" {:reason :invalid}))))]
     (let [format (format-of path)
           root ({:xlsx "xl/workbook.xml" :docx "word/document.xml" :pptx "ppt/presentation.xml"} format)

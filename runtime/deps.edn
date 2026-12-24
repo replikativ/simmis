@@ -9,7 +9,8 @@
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.replikativ/dvergr {:mvn/version "0.2.427"}
         org.replikativ/datahike {:mvn/version "0.8.2046"}
-        org.replikativ/geschichte {:mvn/version "0.1.77" :exclusions [org.replikativ/datahike]}
+        org.replikativ/geschichte {:mvn/version "0.1.79" :exclusions [org.replikativ/datahike]}
+        org.replikativ/lesart {:mvn/version "0.1.4"}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}
         org.replikativ/rechentafel {:mvn/version "0.1.11"}

@@ -8,7 +8,7 @@
             [dvergr.sandbox :as sandbox]
             [is.simm.desktop.participant :as participant]
             [hasch.core :as hasch]
-            [geschichte.markdown :as md]
+            [lesart.markdown.syntax :as md]
             [sci.core :as sci]))
 
 (defn units

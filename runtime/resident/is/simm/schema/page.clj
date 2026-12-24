@@ -3,7 +3,7 @@
    strings denote references. Only the managed writer can publish row facts."
   (:require [clojure.string :as str]
             [is.simm.documents.identity :as identity]
-            [geschichte.markdown :as md]
+            [lesart.markdown.syntax :as md]
             [is.simm.documents.metadata :as metadata]
             [jsonista.core :as json]))
 
