@@ -106,7 +106,9 @@
         (el/button {:on-click #(dispatch! [:discard-invitation])} "Done")))))
 
 (defn- dollars [microdollars]
-  (str "$" (.toFixed (/ microdollars 1000000) 2)))
+  (if (< 0 microdollars 5000)
+    "less than $0.01"
+    (str "$" (.toFixed (/ microdollars 1000000) 2))))
 
 (defn- amount
   "A form for one amount in dollars. `submit!` gets it in microdollars."
