@@ -8,9 +8,6 @@
 
 (defn running? [run] (#{:running :stopping} (:status run)))
 
-(defn route-label [route]
-  (case route "luna" "Luna" "rehearsal" "Local rehearsal" route))
-
 (defn usd
   "A microdollar amount as dollars for display."
   [microdollars]

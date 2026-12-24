@@ -43,6 +43,12 @@
     (when (some #{"luna" "rehearsal" "off" "inherit"} ids)
       (throw (ex-info "Reserved model route" {})))
     (vec (distinct ids))))
+
+(defn offered
+  "The routes rooms may choose from."
+  [luna? models]
+  (into (cond-> ["rehearsal"] luna? (conj "luna")) models))
+
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
@@ -88,7 +94,7 @@
                  (when (not= before after) (notify!))))))))
       {:preferences *preferences* :personal? personal?
        :aliases routes
-       :routes (into (cond-> ["rehearsal"] *live?* (conj "luna")) *extra-models*)
+       :routes (offered *live?* *extra-models*)
        :listeners (atom {}) :active active :blocked? (atom false)})))
 
 (defn route-spec [models route]

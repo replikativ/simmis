@@ -27,6 +27,10 @@
          ;; Counts accepted commands. A response cut at one version is stale at
          ;; the next. Dvergr writes other rows here, so a tx id would not do.
          [:simmis.organization/version :db.type/long]
+         ;; The model route new rooms start with, and the one this room did.
+         ;; A later default never changes a room that exists.
+         [:simmis.organization/room-model :db.type/string]
+         [:simmis.room/start-model :db.type/string]
          ;; Attachments made in a room so far. It outlives them, so a detached
          ;; and reattached Memory never gets an earlier generation back.
          [:simmis.room/attached :db.type/long]
@@ -59,8 +63,8 @@
          [:simmis.audit/at :db.type/instant]]))
 
 (defn install! [conn]
-  (when-not (d/entity @conn [:db/ident :simmis.audit/id])
-    (d/transact conn schema))
+  (when-let [missing (seq (remove #(d/entity @conn [:db/ident (:db/ident %)]) schema))]
+    (d/transact conn (vec missing)))
   (credit/install! conn))
 
 (def levels
@@ -207,14 +211,20 @@
     (some #(when-not (or (reserved-handles %) (handle? db %)) %)
           (cons base (map #(str base "-" %) (iterate inc 2))))))
 
-(defn- new-room [id memory title owner type]
+(defn room-model
+  "The model route new rooms start with, or nil."
+  [db]
+  (:simmis.organization/room-model (d/entity db self)))
+
+(defn- new-room [db id memory title owner type]
   [{:db/id "memory" :system/id memory :system/type :repo :system/name title
     :system/scope (str "memory-" memory) :system/created (java.util.Date.)
     :system/owner [:party/id owner]}
-   {:db/id "room" :room/id id :room/slug (str id) :room/name title :room/type type
-    :room/created (java.util.Date.) :room/owner [:party/id owner]
-    :room/parties [[:party/id owner]] :simmis.room/memory "memory" :simmis.room/attached 1
-    :room/default-repository "memory"}
+   (cond-> {:db/id "room" :room/id id :room/slug (str id) :room/name title :room/type type
+            :room/created (java.util.Date.) :room/owner [:party/id owner]
+            :room/parties [[:party/id owner]] :simmis.room/memory "memory" :simmis.room/attached 1
+            :room/default-repository "memory"}
+     (room-model db) (assoc :simmis.room/start-model (room-model db)))
    {:grant/id (random-uuid) :grant/room "room" :grant/system "memory"
     :simmis.grant/generation 1 :grant/permission :owner :grant/created (java.util.Date.)}])
 
@@ -244,7 +254,7 @@
                         (cond-> row
                           (:system/owner row) (assoc :system/owner "person")
                           (:room/owner row) (assoc :room/owner "person" :room/parties ["person"]))))
-                 (conj (new-room home memory "My assistants" id :personal)
+                 (conj (new-room db home memory "My assistants" id :personal)
                        {:db/id "person" :simmis.party/home "room"}))})))
 
 (defmulti ^:private change (fn [_db _actor request] (:op request)))
@@ -297,6 +307,14 @@
            (:simmis.party/allowance p) [[:db/retract (:db/id p) :simmis.party/allowance (:simmis.party/allowance p)]]
            :else [])}))
 
+(defmethod change :set-default-model [db actor {:keys [route]}]
+  (check (can? db actor :manage-people :organization) :denied)
+  {:result (:simmis.organization/id (d/entity db self))
+   :tx (cond
+         (not= "off" route) [{:simmis.organization/key :self :simmis.organization/room-model (text route 120)}]
+         (room-model db) [[:db/retract self :simmis.organization/room-model (room-model db)]]
+         :else [])})
+
 (defn- grouped [db actor kind attr parent tx]
   (check (or (nil? parent) (can? db actor :read [kind parent])) :denied)
   (cond-> tx parent (assoc-in [0 attr] [(case kind :room :room/id :memory :system/id) parent])))
@@ -315,7 +333,7 @@
   (check (< (owned-rooms db actor) rooms-each) :room-limit)
   {:result id
    ;; The room row is second: its own Memory comes first.
-   :tx (let [[own room & more] (new-room id memory (text title 120) actor :project)]
+   :tx (let [[own room & more] (new-room db id memory (text title 120) actor :project)]
          (into [own] (concat (grouped db actor :room :simmis.room/parent parent [room]) more)))})
 
 (defmethod change :create-memory [db actor {:keys [id title parent]}]
@@ -530,7 +548,8 @@
        (map (fn [id]
               (let [r (room db id)]
                 {:id id :title (:room/name r) :memory (:system/id (:simmis.room/memory r))
-                 :owner (:party/id (:room/owner r)) :home? (home? db id)})))
+                 :owner (:party/id (:room/owner r)) :home? (home? db id)
+                 :start-model (:simmis.room/start-model r)})))
        (sort-by :id) vec))
 
 (defn title [db id] (:room/name (room db id)))

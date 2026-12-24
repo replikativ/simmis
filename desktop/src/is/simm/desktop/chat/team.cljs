@@ -16,6 +16,7 @@
             [is.simm.desktop.workspace.navigation :as navigation]
             [is.simm.desktop.workspace.preview :as preview]
             [org.replikativ.spindel.core :as sp :include-macros true]
+            [is.simm.desktop.ui.routes :as routes]
             [org.replikativ.spindel.dom.elements :as el]
             [org.replikativ.spindel.incremental.interval :as iv]))
 
@@ -250,7 +251,9 @@
           (el/div {:class "conversation-empty"}
             (el/strong {} "Start a conversation")
             (el/p {} (if target (str "Default memory · " (:title target))
-                         "Choose a default Memory in Room settings."))))
+                         "Choose a default Memory in Room settings."))
+            (when-let [notice (routes/notice (get-in workspace [:models :route]))]
+              (el/p {} (str notice " Change this in Room settings.")))))
         (when root
           (el/div {:class "thread-root" :tabindex -1}
             (el/strong {} (str (:author root) (when (:assignment root) (str " " (:handle root)))))

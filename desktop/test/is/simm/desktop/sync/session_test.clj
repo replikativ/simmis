@@ -401,3 +401,7 @@
     (is (= #{"simmis_post"} (offered [:memory "theirs" 0 "read" 1])))
     (is (= #{"simmis_post"} (offered :inbox)))
     (is (= #{"simmis_post" "simmis_save-file"} (offered [:memory "theirs" 0 "shared" 1])))))
+
+(deftest the-sidebar-knows-what-a-new-room-starts-with
+  (let [state {:status :online :enquiries {:directory [] :settings {:room-model "some-model"}}}]
+    (is (= "some-model" (get-in (session/render-sidebar nil state) [:enquiries :room-model])))))

@@ -11,7 +11,7 @@
 (defn object [properties required]
   {:type "object" :properties properties :required required :additionalProperties false})
 
-(def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance})
+(def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
@@ -58,6 +58,8 @@
    :set-allowance ["Set what a person may spend per month from the organization's credit, in microdollars. Without a person, set it for everyone who has no allowance of their own. Without an amount, a person gets that one again." :manage-people
                    {:command id-field :person id-field :microdollars {:type "integer" :minimum 0 :maximum 1000000000000}}
                    [:command]]
+   :set-default-model ["Set the model that rooms created from now on start with, or off. Existing rooms keep theirs. Owners change it in their room. Agents can send what they read to the provider at the owner's cost." :manage-people
+                       {:command id-field :route text-field} [:command :route]]
    :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
    :git-sync ["Preview a pull or push. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin

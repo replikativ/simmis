@@ -1581,6 +1581,12 @@ async function assistants(page, restored) {
 
 // An admin adds someone, who chooses a password through the link they were sent.
 async function invitation(page, context, button) {
+  const standard=page.getByLabel('Model for new rooms',{exact:true});
+  const choose=async route=>{await standard.selectOption(route);
+    await page.waitForFunction(r=>document.querySelector('[aria-label="Model for new rooms"]')?.value===r,route);};
+  assert.equal(await standard.inputValue(),'off');
+  await choose('rehearsal');
+  await choose('off');
   await page.getByLabel("Person's name").fill('Robin Vale');
   await page.getByLabel("Person's email").fill('robin@example.invalid');
   await button('Create account').click();

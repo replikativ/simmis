@@ -6,6 +6,7 @@
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.workspace.navigation :as navigation]
+            [is.simm.desktop.ui.routes :as routes]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- rename [dispatch! waiting op label {:keys [id title]}]
@@ -146,7 +147,27 @@
                     {:op :set-status :person id :status "suspended"})
             (button "Restore" name nil {:op :set-status :person id :status "active"})))))))
 
-(defn- organization [{:keys [people me invitation waiting credit]} dispatch!]
+(defn- default-model [{:keys [routes room-model waiting]} dispatch!]
+  (el/div {}
+    (el/h3 {} "Model for new rooms")
+    (el/element :select
+      {:key (str "default-model-" room-model) :aria-label "Model for new rooms" :disabled (boolean waiting)
+       :on-change (fn [e]
+                    (let [route (.. e -target -value)]
+                      (set! (.. e -target -value) (or room-model "off"))
+                      (when (or (#{"off" "rehearsal"} route)
+                                (js/confirm (str "Start new rooms with " (routes/label route) "?\n\n"
+                                                 "This includes the private room of everyone you add. Agents can send what they read to the provider "
+                                                 "without asking first, paid by the owner's credit. Owners can change it in their room.")))
+                        (dispatch! [:act {:op :set-default-model :route route}]))))}
+      (mapv (fn [route]
+              (el/element :option {:key route :value route :selected (= route (or room-model "off"))}
+                (cond (= "off" route) "Off" (some #{route} routes) (routes/label route)
+                      :else (str (routes/label route) " · unavailable"))))
+            (distinct (concat ["off"] routes (when room-model [room-model])))))
+    (el/p {} "Rooms that exist keep their model. In a room without one, agents cannot answer until its owner chooses.")))
+
+(defn- organization [{:keys [people me invitation waiting credit] :as state} dispatch!]
   (el/div {:class "access-list"}
     (when invitation (invitation-link people invitation dispatch!))
     (mapv (partial account me waiting dispatch!) people)
@@ -163,6 +184,7 @@
         (el/element :option {:key "user" :value "user"} "User") (el/element :option {:key "admin" :value "admin"} "Admin"))
       (el/button {:type "submit" :disabled (boolean waiting)} "Create account"))
     (el/p {} "Everyone gets a private room with an assistant that nobody else can open, admins included.")
+    (default-model state dispatch!)
     (company-credit credit waiting dispatch!)))
 
 (defn- my-credit [{:keys [allowance used own available held rooms]}]

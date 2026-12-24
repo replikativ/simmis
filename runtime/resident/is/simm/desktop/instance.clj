@@ -2,7 +2,8 @@
   "One running organization: its people, every room of theirs, and their
    Memories. Rooms open the same way whether they existed at the start or are
    created while running."
-  (:require [is.simm.desktop.access :as access]
+  (:require [hasch.core :as hasch]
+            [is.simm.desktop.access :as access]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.books :as books]
             [is.simm.desktop.bootstrap :as bootstrap]
@@ -22,6 +23,17 @@
       (when-not (:receipt reply)
         (throw (ex-info "Personal assistant initialization failed" reply))))))
 
+(defn- start-model!
+  "Choose the model a new room starts with, once. The owner's later choice
+   stands, and so does Off. A model that is not offered leaves the room without
+   one, which the room says when somebody asks an agent."
+  [host {:keys [id owner start-model]} desk]
+  (when (and start-model (zero? (:model-version @(:state desk) 0))
+             (some #{start-model} (get-in desk [:models :routes])))
+    (ops/invoke! (assoc host :fence (Object.) :lookup {id desk} :desks (constantly {id desk}))
+                 owner :set-room-model
+                 {:room id :command (str (hasch/uuid [::start-model id])) :basis 0 :route start-model})))
+
 (defn with-instance
   "Open everything under `path` and call `serve` with the host that
    `operations/invoke!` takes. Options:
@@ -40,6 +52,7 @@
       (files/with-stores path
         (fn [file-conn]
           (let [base {:organization organization :fence (Object.) :file-conn file-conn
+                      :routes (turn/offered luna? models)
                       :template (bootstrap/prepare!) :history-pages (atom [])
                       :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}
                 with-desk
@@ -53,6 +66,7 @@
                       (fn [desk]
                         (let [desk (assoc desk :source (bootstrap/ensure! (file-conn memory) id nil))]
                           (add-assistant! base room desk)
+                          (start-model! base room desk)
                           (ready! desk))))))]
             (rooms/with-registry path with-desk
               (fn [registry]

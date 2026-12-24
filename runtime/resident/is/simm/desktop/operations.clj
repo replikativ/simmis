@@ -301,7 +301,7 @@
   (cond-> (update row :room str)
     (organization/can? db person :read [:room room]) (assoc :title (organization/title db room))))
 
-(defn- settings [{:keys [organization template]} actor]
+(defn- settings [{:keys [organization template routes]} actor]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
@@ -310,8 +310,9 @@
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
+      (organization/room-model db) (assoc :room-model (organization/room-model db))
       (organization/can? db id :manage-people :organization)
-      (assoc :organization {:people people :credit (credit/overview db)} :system {:template template}))))
+      (assoc :organization {:people people :credit (credit/overview db) :routes routes} :system {:template template}))))
 
 (defn- describe [host actor]
   (let [view (directory-view host actor)
@@ -1107,6 +1108,7 @@
           (locking fence
             (require! (can? host actor action) :denied)
             (require! (contract/valid? (contract/object props required) args) :invalid)
+            (require! (or (not= op :set-default-model) (some #{(:route args)} (cons "off" (:routes host)))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
             (let [cmd (assoc args :op op)
                   known? (organization/receipt? @organization (access/id (:command args)))

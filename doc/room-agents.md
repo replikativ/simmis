@@ -52,6 +52,12 @@ when the server starts, so restart it after signing in.
 A new room has no model. Its owner chooses one in **Room settings**. Until
 then a question to an agent says that nobody can answer it and links there.
 
+An admin can choose a **Model for new rooms** under **People**. Rooms created
+afterwards start with it, private assistants rooms of new people included.
+Existing rooms and later choices of an owner stay as they are. The form for a
+new room and the empty room itself name the model, say that its provider
+receives what agents read and that the owner's credit pays.
+
 To verify a route, inspect provider calls and returned funds on
 a completed Run. A model name alone doesn't confirm access. The provider
 can receive workspace contents read by the agent. This includes attached
