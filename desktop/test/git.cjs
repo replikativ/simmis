@@ -88,6 +88,22 @@ async function check() {
     await page.locator('.review-file .file-effects',{hasText:'Removes OPEN'}).waitFor();
     if (process.env.SIMMIS_SCREENSHOTS) await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/effects.png'});
 
+    // An admin allows programs, then the owner chooses them for the room.
+    await admin.goto(origin + '/?workspace=organization');
+    await admin.getByRole('heading',{name:'Programs'}).waitFor();
+    if (await button(admin,'Allow programs · all rooms').count()) {
+      admin.once('dialog', d => d.accept());
+      await button(admin,'Allow programs · all rooms').click();
+      await button(admin,'Stop programs · all rooms').waitFor();
+      if (process.env.SIMMIS_SCREENSHOTS) await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/programs.png',fullPage:true});
+      await admin.goto(origin + '/?workspace=room.' + TEAM);
+      await button(admin,'Room settings').click();
+      const python = admin.getByLabel('Python',{exact:true});
+      await python.click();
+      await admin.locator('.settings-check input:checked:enabled').waitFor();
+      if (process.env.SIMMIS_SCREENSHOTS) { await python.scrollIntoViewIfNeeded(); await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/room-programs.png'}); }
+    }
+
     // The colleague ends the token.
     mine.on('dialog', d => d.accept());
     await button(mine,'Revoke · Laptop').click();

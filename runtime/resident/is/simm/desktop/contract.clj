@@ -11,11 +11,11 @@
 (defn object [properties required]
   {:type "object" :properties properties :required required :additionalProperties false})
 
-(def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
+(def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs})
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
-                     :add-member :remove-member :transfer :set-room-limit :create-token :revoke-token}))
+                     :add-member :remove-member :transfer :set-room-limit :set-programs :create-token :revoke-token}))
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
@@ -47,6 +47,9 @@
    :set-room-limit ["Limit what agents may spend in a room you own per calendar month (UTC), in microdollars. Without an amount there is no limit." :signed-in
                     {:command id-field :room id-field :microdollars {:type "integer" :minimum 0 :maximum 1000000000000}}
                     [:command :room]]
+   :set-programs ["Choose which programs agents may run in a room you own: python, node, both or none. They run on the server, one at a time, without network, on the files of a Memory as the Run has it. An admin has to allow programs first." :signed-in
+                  {:command id-field :room id-field :programs {:type "array" :maxItems 8 :items {:type "string" :enum ["python" "node"]}}}
+                  [:command :room :programs]]
    :add-person ["Create an account with its private assistants room. Returns a one-time invitation secret, shown only now. Role is user or admin." :manage-people
                 {:command id-field :name (assoc text-field :maxLength 80) :email (assoc text-field :maxLength 254)
                  :role {:type "string" :enum ["user" "admin"]}} [:command :name :email]]
@@ -77,6 +80,8 @@
                    [:command]]
    :set-default-model ["Set the model that rooms created from now on start with, or off. Existing rooms keep theirs. Owners change it in their room. Agents can send what they read to the provider at the owner's cost." :manage-people
                        {:command id-field :route text-field} [:command :route]]
+   :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. Programs share the server's kernel. Allow this only if you trust everyone here." :manage-people
+                    {:command id-field :enabled {:type "boolean"}} [:command :enabled]]
    :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
    :git-sync ["Preview a pull or push. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin
@@ -252,7 +257,7 @@
           (assoc operations
                  :rooms ["List accessible rooms, Memories and proposals, including recent decisions." :signed-in {} []]) room-ops))
 
-(defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength]} v]
+(defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength items maxItems]} v]
   (case type
     "object" (and (map? v) (every? #(contains? v %) required)
                   (every? (fn [[k value]] (when-let [spec (properties k)] (valid? spec value))) v))
@@ -261,4 +266,5 @@
                   (or (nil? enum) (some #{v} enum)))
     "integer" (and (integer? v) (<= minimum v (or maximum Long/MAX_VALUE)))
     "boolean" (boolean? v)
+    "array" (and (sequential? v) (<= (count v) maxItems) (every? (partial valid? items) v))
     false))

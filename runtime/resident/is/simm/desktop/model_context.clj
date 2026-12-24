@@ -13,6 +13,7 @@
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.rehearsal :as rehearsal]
             [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.room-evidence :as room-evidence]
             [hasch.core :as hasch]
             [org.replikativ.spindel.core :as sp]))
@@ -112,11 +113,12 @@
             (merge evidence refs)
             (recur (peek history) (conj seen id) refs)))))))
 
-(defn prompt [{:keys [file-conn]} w system authority]
+(defn prompt [{:keys [file-conn] :as host} w system authority]
   (str (:content system) "\n\n"
        (memory-fs/working-directory-note authority) "\n"
        (when (seq (:memories authority))
          "Use cd /memories/<id> && git status, git diff or git log to inspect a Memory. Leave commits and publication to the host.\n")
+       (when (seq (:memories authority)) (programs/note host))
        (memory-fs/status-line (if w
                                 (memory-fs/status w file-conn (set (map :id (:memories authority))))
                                 {:fresh? true}))))

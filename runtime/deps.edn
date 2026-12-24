@@ -8,7 +8,10 @@
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
-        org.replikativ/dvergr {:mvn/version "0.2.435" :exclusions [org.replikativ/geschichte]}
+        org.replikativ/dvergr {;; Until dvergr#519 is released.
+                               :git/url "https://github.com/replikativ/dvergr.git"
+                               :git/sha "0058e4e7310fd1d508a4a5249f2fb229d8169f32"
+                               :exclusions [org.replikativ/geschichte]}
         org.replikativ/datahike {:mvn/version "0.8.2050"}
         org.replikativ/geschichte {;; Until geschichte#87 is released.
                                    :git/url "https://github.com/replikativ/geschichte.git"

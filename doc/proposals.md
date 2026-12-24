@@ -20,6 +20,10 @@ document, cells, properties. **Used elsewhere** lists what the rest of the Memor
 has that uses these, and first what still uses something that the proposal
 removes. See [what uses this?](code.md) for how that is found.
 
+If the agent [ran programs](room-agents.md#let-agents-run-python-or-nodejs) on
+exactly these files, for example the tests, the page lists them with their
+result.
+
 A decision applies to the version you see. If there is a new one meanwhile,
 Simmis asks you to look at that first. If the Memory changed in other places,
 nothing has to be done. If both changed the same lines, the page says where.

@@ -13,6 +13,7 @@
 | Refer to a page, block, message or revision | [Links](linking.md) |
 | Clone a Memory, push a branch and get it reviewed | [Git](git.md) |
 | Ask what defines, uses or changed a function, section or cell | [What uses this?](code.md) |
+| Let agents run the tests of a project | [Python and Node.js](room-agents.md#let-agents-run-python-or-nodejs) |
 | Compare a change, ask for revisions or decide what to adopt | [Proposals](proposals.md) |
 
 ## Build on Simmis
