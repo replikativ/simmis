@@ -104,6 +104,9 @@
 
 (defn end! [_] (reset! dragging nil))
 
+(defn- source "The request for one file, without what else is dragged." [ref]
+  (dissoc ref :paths :copies :folder?))
+
 (defn drag-start
   "Drag a file or folder inside Simmis. With `ticket!`, Chromium browsers also save
    the file where it is dropped outside. Others ignore that,
@@ -111,21 +114,23 @@
    makes them save a note with the address in it."
   [ref ticket!]
   (fn [e]
-    (let [data (.-dataTransfer e) ticket (str (random-uuid))]
+    (let [data (.-dataTransfer e) ticket (str (random-uuid))
+          ref (merge {:paths [(:path ref)] :copies [[(last (str/split (:path ref) #"/")) (:path ref)]]} ref)
+          single? (and (not (:folder? ref)) (= 1 (count (:paths ref))))]
       (reset! dragging ref)
       (.setData data reference-type "reference")
       (set! (.-effectAllowed data) "copyMove")
       (.stopPropagation e)
-      (when-not (:folder? ref)
+      (when single?
         (.setData data "DownloadURL" (str "application/octet-stream:" (last (str/split (:path ref) #"/")) ":"
                                           (.-origin js/location) "/file/" ticket))
-        (ticket! ticket ref)))))
+        (ticket! ticket (source ref))))))
 
 (defn drop-target
   "Take files from outside with `upload!` and what is dragged within Simmis
    with `cite!`. `effect` tells if that is a \"copy\", a \"move\" or neither."
   [upload! cite! & [effect]]
-  (let [effect (or effect #(when-not (:folder? %) "copy"))
+  (let [effect (or effect #(when-not (or (:folder? %) (next (:paths %))) "copy"))
         accept (fn [e]
                  (let [types (set (array-seq (.. e -dataTransfer -types)))]
                    (when (or (types "Files") (types reference-type))
@@ -164,9 +169,18 @@
 (defn buffer [{:keys [base64]}]
   (.-buffer (js/Uint8Array.from (js/atob base64) #(.charCodeAt % 0))))
 
-(defn as-file "A downloaded document as [name file], ready to upload elsewhere." [{:keys [path] :as document}]
-  (let [filename (last (str/split path #"/"))]
-    [filename (js/File. #js [(buffer document)] filename)]))
+(defn copies!
+  "Read files of one Memory as [name file] pairs, ready to upload to another."
+  [{:keys [copies] :as ref} read! done!]
+  (if (> (count copies) 200)
+    (js/alert (str "These are " (count copies) " files. Copy at most 200 at once."))
+    (let [source (source ref)]
+      ((fn step [i files]
+         (if-let [[label path] (get copies i)]
+           (read! (assoc source :path path)
+                  #(when % (step (inc i) (conj files [label (js/File. #js [(buffer %)] label)]))))
+           (done! files)))
+       0 []))))
 
 (defn download! [{:keys [path base64]}]
   (let [a (.createElement js/document "a")]

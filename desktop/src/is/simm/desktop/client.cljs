@@ -296,7 +296,7 @@
                 :arrange (act! x y (fn [{:keys [error]}] (when (and z (not error))
                                                                (dispatch! (if (= z :listing) [:layout :open (layout/base y)] [:follow y z])))))
                 :forget-undo (swap! state update :enquiries dissoc :undo)
-                :copy (read-file! y #(when % (upload! x (assoc z :files [(transfer/as-file %)]))))
+                :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
                 :show-pdf (read-file! x #(when % (pdf/show! y %)))
                 (:download :word-layout)

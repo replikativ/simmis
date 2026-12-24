@@ -920,6 +920,34 @@ async function arrangeFiles(page, call, ref) {
   await folder('Filed/Papers').dragTo(page.locator('.file-toolbar').first());
   await row('Papers/First.txt').waitFor();
   assert.deepEqual(paths(),['Papers/First.txt','Papers/Second.txt']);
+  // Several at once: together into a folder, back again, and copied to another Memory.
+  await row('Papers/First.txt').click({modifiers:['Control']});
+  await row('Papers/Second.txt').click({modifiers:['Shift']});
+  const marked = page.getByRole('group',{name:'Selected files',exact:true});
+  await marked.getByText('2 selected',{exact:true}).waitFor();
+  answer('Both');
+  await marked.getByRole('button',{name:'Move',exact:true}).click();
+  await row('Both/Second.txt').waitFor();
+  assert.deepEqual(paths(),['Both/First.txt','Both/Second.txt']);
+  await marked.waitFor({state:'detached'});
+  await undo.getByRole('button',{name:'Undo',exact:true}).click();
+  await folder('Papers').click({modifiers:['Control']});
+  await marked.getByText('1 selected',{exact:true}).waitFor();
+  await page.keyboard.press('Delete');
+  await row('Papers/First.txt').waitFor({state:'detached'});
+  assert.deepEqual(paths(),[]);
+  await undo.getByRole('button',{name:'Undo',exact:true}).click();
+  await folder('Papers').waitFor();
+  await page.getByRole('link',{name:'Research studio · Memory',exact:true}).click({modifiers:['Shift']});
+  await page.locator('.file-listing').nth(1).waitFor();
+  const other = page.locator('.file-browser').filter({hasNot:page.locator('[data-file="Forecast.docx"]')});
+  await folder('Papers').first().dragTo(other.locator('.file-toolbar').first());
+  await other.locator('[data-file="Papers/Second.txt"]').waitFor();
+  const studio = {room:STUDIO, memory:STUDIO_FILES, generation:GENERATION};
+  assert.equal(call('files',{...studio,path:'Papers/First.txt'}).document.text,'Demo');
+  assert.deepEqual(paths(),['Papers/First.txt','Papers/Second.txt']);
+  await tabAction(page,'Research studio · Memory','Close');
+  await page.locator('.file-listing').nth(1).waitFor({state:'detached'});
   const earlier = call('files',ref);
   assert.ok(call('save-file',{...ref,path:'Papers/First.txt',basis:earlier.head||earlier.revision,text:'Changed',
                               command:require('node:crypto').randomUUID()}).receipt);

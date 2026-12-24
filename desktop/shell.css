@@ -1014,6 +1014,10 @@
 .file-tools svg { width: 14px; height: 14px; }
 .file-row:hover .shell-tool, .file-row:focus-within .shell-tool, .file-tree summary:hover .shell-tool, .file-tree summary:focus-within .shell-tool { opacity: 1; }
 .file-tree summary > .file-tools { float: right; }
+.file-tree summary { user-select: none; }
+.file-tree .marked { background: var(--mono-bg-overlay); }
+.file-tree > .marked-files { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; margin: 6px 0 0; border: 1px solid var(--mono-border); border-radius: 6px; background: var(--mono-bg-overlay); }
+.file-tree > .marked-files > button { width: auto; }
 .undo-change { display: inline-flex; gap: 8px; align-items: center; }
 @media (hover: none) { .file-tools .shell-tool { opacity: 1; height: 36px; } .file-tree .file-row > [data-file], .file-tree summary { padding-block: 8px; } }
 [data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }
