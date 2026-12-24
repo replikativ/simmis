@@ -13,10 +13,7 @@
                                :git/sha "eb957bfcd3bfbca79e838a59ee789b7497be99d6"
                                :exclusions [org.replikativ/geschichte]}
         org.replikativ/datahike {:mvn/version "0.8.2050"}
-        org.replikativ/geschichte {;; Until geschichte#87 is released.
-                                   :git/url "https://github.com/replikativ/geschichte.git"
-                                   :git/sha "05f91ac053a42e1e0674406dc74a4ac50cfea0a8"
-                                   :exclusions [org.replikativ/datahike]}
+        org.replikativ/geschichte {:mvn/version "0.1.90" :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.6"}
         ;; Datahike 0.8.2050 needs it. Dvergr still asks for an older one.
         org.replikativ/scriptum {:mvn/version "0.1.34"}
