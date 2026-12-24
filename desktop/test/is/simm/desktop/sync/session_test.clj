@@ -1,5 +1,5 @@
 (ns is.simm.desktop.sync.session-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]))
 
@@ -222,13 +222,29 @@
     (is (= check (session/interrupted cmd)))
     (is (= check (session/interrupted check)))))
 
-(deftest question-routing-needs-an-unambiguous-opt-in
-  (let [a {:active true :policy "contextual" :questions true :handle "@mira"}
-        route #(session/direct-assistant {:agents %1} {:text %2} nil)]
-    (is (= a (route [a] "Any evidence?")))
-    (is (nil? (route [a] "FYI")))
-    (is (nil? (route [a] "What about @bob?")))
-    (is (nil? (route [a (assoc a :handle "@bob")] "Who knows?")))))
+(deftest messages-to-nobody-need-an-unambiguous-opt-in
+  (let [agent (fn [answers & [more]] (merge {:active true :policy "contextual" :answers answers :handle "@mira"} more))
+        route (fn [agents text & [workspace]]
+                (session/direct-assistant (merge {:agents agents :manage-agents? true} workspace) {:text text} nil))
+        aside #(assoc % :unaddressed? true)
+        questions (agent "questions") decides (agent "decides")]
+    (is (= (aside questions) (route [questions] "Any evidence?")))
+    (is (nil? (route [questions] "FYI")))
+    (is (= [(aside decides) (aside decides)] (map #(route [decides] %) ["Any evidence?" "FYI"])))
+    (is (= decides (route [decides] "@mira any evidence?")) "a mention is a request")
+    (doseq [a [(agent nil) (agent "mentions")]]
+      (is (nil? (route [a] "Any evidence?"))))
+    (is (nil? (route [decides] "What about @bob?")))
+    (is (nil? (route [questions (agent "questions" {:handle "@bob"})] "Who knows?")))
+    (is (= (aside decides) (route [questions decides] "FYI")) "the other one only takes questions")
+    (testing "other people reach only an agent that the owner opened to them"
+      (is (nil? (route [decides] "FYI" {:manage-agents? false})))
+      (let [open (agent "decides" {:ask "room"})]
+        (is (= (aside open) (route [open] "FYI" {:manage-agents? false})))))
+    (testing "an agent that decides for itself owes no answer"
+      (let [silent (fn [a] (session/unanswered {:agents [a] :manage-agents? true :models {:routes []} :chat [{:id "q" :text "Who knows?"}]}))]
+        (is (= "q" (:id (silent questions))))
+        (is (nil? (silent decides)))))))
 
 (deftest shared-access-changes-retain-only-continuously-private-drafts
   (let [personal {:id "mine" :personal? true :memories [{:id "private" :generation 1}]}

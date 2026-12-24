@@ -55,6 +55,21 @@
                  (not (some #{value} (concat (mapv first choices) routes))) (conj [value "Model unavailable"]))
                value))))
 
+(defn- choice
+  "One setting of an agent as a list. `:confirm` holds what to ask before some
+   of the values."
+  [{:keys [label agent value choices waiting] warnings :confirm} change!]
+  (el/element :label {:class "assignment-setting"}
+    (el/span {} label)
+    (el/element :select
+      {:key (str label "-" value) :aria-label (str label " · " agent) :disabled (boolean waiting)
+       :on-change (fn [e]
+                    (let [next (.. e -target -value)]
+                      (set! (.. e -target -value) value)
+                      (when (or (nil? (get warnings next)) (js/confirm (get warnings next)))
+                        (change! next))))}
+      (options choices value))))
+
 (defn- assignment-controls [{:keys [workspace pane waiting]} dispatch!]
   (let [base {:room (layout/room pane) :basis (:agent-version workspace)}
         model (:models workspace)
@@ -62,7 +77,7 @@
         policies [["contextual" "Contextual"] ["mention" "Local · mention"]
                   ["always" "Local · every post"] ["manual" "Local · /ask"]]]
     (el/div {:class "memory-links"}
-      (mapv (fn [{:keys [handle id name active policy persona override instructions template proposals questions] :as assignment}]
+      (mapv (fn [{:keys [handle id name active policy persona override instructions template proposals ask answers] :as assignment}]
               (el/details {:key id :class "assignment"}
                 (el/summary {:class "assignment-name"}
                   (el/strong {} name) (el/span {} (str handle " · " (if active persona "Paused"))))
@@ -101,13 +116,24 @@
                                                         (when (or enabled? (js/confirm confirmation))
                                                           (dispatch! [:act (assoc base :op :set-agent :agent id
                                                                                    :policy policy setting (not enabled?))])))}))))
-                          (cond-> [[:listen "Include recent posts in prompts"
+                          [[:listen "Include recent posts in prompts"
                                     (str "Include excerpts from up to six shared posts when asking " handle "? This starts a fresh conversation. Agents can query all room posts either way.")]
                                    [:compact "Compact long runs"
-                                    "Allow additional calls to the same model to summarize long runs using the room budget? This starts a fresh conversation."]]
-                            (not (:personal? model))
-                            (conj [:questions "Answer unaddressed questions"
-                                   (str "Route questions ending in ? to " handle " when no one else is addressed? The assigned model may receive them.")])))))
+                                    "Allow additional calls to the same model to summarize long runs using the room budget? This starts a fresh conversation."]])))
+                (when (and manage? model active (= policy "contextual") (not (:personal? model)))
+                  (el/div {}
+                    (choice {:label "Who can ask" :agent handle :value (or ask "owner") :waiting waiting
+                             :choices [["owner" "Only me"] ["room" "Everyone in the room"]]
+                             :confirm {"room" (str "Let everyone in this room start " handle "? You pay for it, like for your own requests.\n\n"
+                                                   "They use the model and instructions you chose. The agent can read what this room can read.")}}
+                            #(dispatch! [:act (assoc base :op :set-agent :agent id :policy policy :ask %)]))
+                    (choice {:label "Answers" :agent handle :value (or answers "mentions") :waiting waiting
+                             :choices [["mentions" "When mentioned"] ["questions" "Also questions to nobody in particular"]
+                                       ["decides" "Reads along and decides"]]
+                             :confirm {"questions" (str "Send questions that end in ? and mention nobody to " handle ", with the last posts of the room?")
+                                       "decides" (str "Let " handle " read every message that mentions nobody, with the last posts of the room?\n\n"
+                                                      "Each message is one request to its model and costs credit, also when it says nothing.")}}
+                            #(dispatch! [:act (assoc base :op :set-agent :agent id :policy policy :answers %)]))))
                 (when-let [w (get-in model [:workspaces id])]
                   (el/button {:class "thread-action" :disabled (boolean waiting)
                               :on-click #(when (js/confirm (str "Refresh " name " from current Memories? "

@@ -29,7 +29,7 @@
            (is (= {:error :denied} (ops/invoke! host owner :unknown {})))
            (doseq [[op [_ action]] (ops/catalog)]
              (testing (name op)
-               (is (contains? (into managing [:signed-in :read :contribute :create-room :create-memory]) action))
+               (is (contains? (into managing [:signed-in :read :contribute :ask :create-room :create-memory]) action))
                (is (tools (str "simmis_" (name op))))
                (is (= {:error :denied} (ops/invoke! host nil op {:room c/room})))
                (is (= {:error :denied} (ops/invoke! host (c/id) op {:room c/room})) "someone unknown here")
@@ -37,6 +37,9 @@
                  (is (closed? (ops/invoke! host owner op {})) "no room named")
                  (is (closed? (ops/invoke! host owner op {:room (c/id)})) "no such room")
                  (is (closed? (ops/invoke! host stranger op {:room c/room})) "not in this room"))
+               (when (= :ask action)
+                 (is (closed? (ops/invoke! host member op {:room c/room :agent (c/id) :command (c/id) :run (c/id) :text "Hi"}))
+                     "no agent the owner opened to them"))
                (when (managing action)
                  (is (closed? (ops/invoke! host member op {:room c/room})) "not theirs to manage"))))))))))
 

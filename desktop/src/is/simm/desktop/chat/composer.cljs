@@ -116,11 +116,14 @@
         stale? (and memory? (not= basis (:basis draft)))
         {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (when-not memory? (chat-mode workspace draft replying))
         routes (get-in workspace [:models :routes])
-        direct? (and (:session addressed) (:route addressed) (some #{(:route addressed)} routes))
-        sharing (when-not (or memory? direct? addressed) (:share mode))
-        run-busy? (or (get-in workspace [:models :blocked?])
-                      (models/running? (first (get-in workspace [:models :runs])))
-                      (not (pos? (get-in workspace [:models :microdollars] 0))))
+        {:keys [blocked? runs unfunded]} (:models workspace)
+        run-busy? (boolean (or blocked? unfunded (models/running? (first runs))))
+        may-ask? (and addressed (session/may-ask? workspace addressed))
+        ;; Nobody waits for an agent they did not address.
+        aside? (:unaddressed? addressed)
+        direct? (and may-ask? (:session addressed) (:route addressed) (some #{(:route addressed)} routes)
+                     (not (and aside? run-busy?)))
+        sharing (when-not (or memory? direct? (and addressed (not aside?))) (:share mode))
         disabled? (or (and direct? run-busy?)
                       waiting paused? (if memory? (or (str/blank? text) (= page text)) blank?))
         post [(if memory? :act :send-chat)
@@ -130,6 +133,7 @@
         send (if direct?
                [:send-chat (merge {:op :ask-model :agent (:id addressed) :route (:route addressed)
                                    :room (layout/room pane)}
+                                  (when aside? {:unaddressed true})
                                   (if-let [review (get-in workspace [:thread-review :review])]
                                     {:review review}
                                     (if-let [thread (:thread workspace)]
@@ -201,9 +205,12 @@
             (el/element :small {:style {:color "var(--mono-text-secondary)"}}
               (cond
                 paused? "Guide is paused. Remove @guide to post to the room."
-                (and direct? run-busy?) "Room busy or out of budget"
+                (and direct? unfunded) (models/unfunded unfunded)
+                (and direct? run-busy?) "An agent is still working here. One request at a time."
+                (and direct? aside?) (str (:name addressed) (if (= "decides" (:answers addressed)) " reads this and decides whether to answer" " answers this question"))
                 sharing (str "Include in the next prompt for " (str/join ", " (:handles sharing)))
-                direct? "Enter to send · Shift+Enter for a new line"
+                (or direct? aside?) "Enter to send · Shift+Enter for a new line"
+                (and addressed (not may-ask?)) (str "Only the owner of this room can ask " (:handle addressed) ". This goes to the people here.")
                 (and addressed (:route addressed)) "Assigned model unavailable · Room post only"
                 (and addressed (not (:models workspace))) "No model is enabled in this room."
                 (and addressed (= "off" (:override addressed))) "Direct replies off · Room post only"
@@ -215,5 +222,5 @@
                         :on-click #(dispatch! post)} "Post only"))
           (el/button {:class "btn desk-action" :disabled (boolean disabled?)
                       :on-click #(dispatch! send)}
-            (cond memory? "Propose revision" (and direct? (:thread-review workspace)) "Request changes" direct? (str "Send to " (:name addressed))
+            (cond memory? "Propose revision" (and direct? (:thread-review workspace)) "Request changes" (and direct? (not aside?)) (str "Send to " (:name addressed))
                   sharing "Share in room" :else "Post message")))))))

@@ -71,6 +71,7 @@
                                :deferred "Run needs attention. Inspect Activity before restarting."
                                :running "Processing room posts"
                                :busy "Waiting for room"
+                               :room-spent "This room has used its monthly limit. It continues when there is some left."
                                :no-credit "No credit left. It continues when there is some."
                                :limit "Check the input size"
                                (:fault :stale :denied :unavailable) "Check access and activity"
@@ -119,7 +120,7 @@
                                                         (not (:follow plan)) "Manual only"
                                                         (= progress :running) "Working"
                                                         (= progress :review) "Awaiting review"
-                                                        (#{:configuration :deferred :fault :denied :limit :no-credit :stale :unavailable} progress) "Needs attention"
+                                                        (#{:configuration :deferred :fault :denied :limit :no-credit :room-spent :stale :unavailable} progress) "Needs attention"
                                                         :else "Hourly") :exhausted "Finished"
                                       :held "On hold" :paused "Paused" "Stopped"))))
       (if offer
@@ -293,9 +294,9 @@
                         (el/element :small {:title basis} (str "Base " (subs basis 0 (min 7 (count basis)))))))
                     pending)
               (mapv #(models/review state dispatch! %) scripts))))
-        (if (:models workspace)
+        (if (and (:models workspace) (:manage-agents? workspace))
           (models/history state dispatch!)
-          (el/span {:class "team-note"} "Model Runs are unavailable in this room.")))
+          (el/span {:class "team-note"} (if (:manage-agents? workspace) "Model Runs are unavailable in this room." "The owner of the room sees its Runs."))))
       (when (not= selected :automations)
         (el/button {:class "thread-action" :on-click open-history}
           (if (= selected :waiting) "Review history" "Run history"))))))

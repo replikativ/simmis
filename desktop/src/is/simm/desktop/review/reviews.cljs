@@ -139,7 +139,7 @@
                               model (if (routes route) [route] (sort routes))]
                           (assoc a :choice (str id "/" model) :model model)))
         open? (not (or decision superseded?))
-        funded? (pos? (get-in workspace [:models :microdollars] 0))
+        funded? (nil? (get-in workspace [:models :unfunded]))
         can-run? (and open? (seq agents) funded? (not (#{:rejected :superseded} parent-state)))]
     (el/div {:class "proposal-discussion"}
       (el/div {:class "file-toolbar"}

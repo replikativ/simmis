@@ -180,8 +180,28 @@
                        (:published? t) (assoc :response (:response t)))))
                  (take 30 page))}))
 
-(defn view [{:keys [models state control] :as host}]
-  (when models
+(defn- guest-view
+  "The part of `view` that people need who do not own the room, once the owner
+   lets them start one of its agents. Drafts only of their own Runs, and never
+   what the owner has or spends."
+  [{:keys [models state] :as host} actor]
+  (let [s @state
+        open (filter #(and (:active %) (access/shared? host (:id %))) (vals (:roster s)))]
+    (when (seq open)
+      {:personal? false
+       :routes (vec (distinct (filter (set (:routes models)) (map #(:route (agents/effective s %)) open))))
+       :blocked? @(:blocked? models)
+       :unfunded (:unfunded (allowance/funds host))
+       :runs (mapv (fn [id]
+                     (let [mine? (= actor (get-in s [:turns id :actor]))]
+                       (cond-> (select-keys (receipt host id)
+                                            (cond-> [:run :agent :handle :trigger :status :published? :silent? :failure]
+                                              mine? (conj :preview :step :guidance)))
+                         mine? (assoc :mine? true))))
+                   (take 12 (:run-order s)))})))
+
+(defn- owner-view [{:keys [models state control] :as host} actor]
+  (let [{:keys [available unfunded budget]} (allowance/funds host)]
     {:workspaces (into {} (for [[id a] (:roster @state)
                                 w (ws/workspaces control (:actor a)) :when (:workspace/default? w)]
                             [id (str (:workspace/id w))]))
@@ -191,11 +211,19 @@
      :pending (some-> (:pending-route @state) (select-keys [:agent :route :after-run]))
      :routes (:routes models) :personal? (:personal? models)
      :route (:room-route @state) :version (:model-version @state 0)
-     :microdollars (:available (allowance/statement host))
+     :microdollars available :unfunded unfunded :budget budget
      :blocked? @(:blocked? models)
-     :runs (mapv #(receipt host %) (take 12 (:run-order @state)))}))
+     :runs (mapv #(cond-> (receipt host %)
+                    (= actor (get-in @state [:turns % :actor])) (assoc :mine? true))
+                 (take 12 (:run-order @state)))}))
 
-(defn- request! [room {:keys [actor endpoint text trigger run message parent wiki-cursor maintenance]}]
+(defn view
+  "Models, money and recent Runs of a room, as far as they concern this person."
+  [{:keys [models] :as host} actor]
+  (when models
+    ((if (access/can? host actor :admin) owner-view guest-view) host actor)))
+
+(defn- request! [room {:keys [actor endpoint text trigger run message parent wiki-cursor maintenance unaddressed]}]
   (let [id (parse-uuid trigger)]
     (cond
       wiki-cursor
@@ -208,8 +236,9 @@
         (check (= [(keyword actor) :team text] ((juxt :from :to :content) post)) :stale)
         post)
       :else
-      (let [meta {:role :user :audience #{endpoint} :object {:kind ::request :id (parse-uuid run)}}
-            msg (if parent
+      (let [meta {:role :user :audience (if unaddressed #{} #{endpoint}) :object {:kind ::request :id (parse-uuid run)}}
+            ;; A message to nobody answers nobody, whatever the agent recalls.
+            msg (if (and parent (not unaddressed))
                   (let [prior (speaker/lookup-message room (parse-uuid parent))]
                     (check prior :stale)
                     (d/reply (keyword actor) nil text prior meta))
@@ -217,9 +246,9 @@
         (speaker/ensure-post! room (d/with-recipients (assoc msg :id id) #{:team endpoint}))))))
 
 (defn- entitled?
-  "Whether the person a Run works for still decides in this room."
+  "Whether the person a Run works for may still start this agent."
   [host turn]
-  (access/can? host (:actor turn) :admin))
+  (access/asks? host (:actor turn) (:agent turn)))
 
 (defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
   (when (and (= status :completed) (not (:silent? turn)) (not published?) (entitled? host turn))
@@ -240,7 +269,10 @@
         turn (get-in @state [:turns id])
         events (tool-events turn (d/messages control {:run-ids #{run-id} :limit 32}))
         receipt (cond-> (reconcile control run-id result)
-                  (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events))]
+                  (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events))
+        receipt (cond-> receipt
+                  (and (= :credit (steps/failure receipt)) (:limited? (allowance/funds host)))
+                  (assoc :room-limit? true))]
     (journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))}))
   (publish! host (get-in @state [:turns id])))
 
@@ -398,7 +430,7 @@
     (request! control turn)
     (let [[system & conversation] (context/messages host turn)
           presented (context/presented (into [system] conversation))
-          w (workspace! endpoint)]
+          w (workspace! endpoint (context/separate? turn))]
       (swap! proposals assoc id nil)
       (try
         (let [seed (when-let [plan (:revision-plan turn)]
@@ -444,7 +476,7 @@
             (throw e)))
         (finally
           (swap! proposals dissoc id)
-          (when (or (:review turn) (:maintenance turn))
+          (when (context/separate? turn)
             (try (ws/discard! w)
                  (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :error (ex-message e)}))))
           ;; Completed Runs relinquish their checkpoint in the terminal
@@ -528,9 +560,17 @@
          :memory (:memory row) :paths (mapv :path (:notes row))
          :started? (boolean (:thread row)) :thread (str (proposal/thread-id row))}))))
 
+(defn- plain-request?
+  "What people other than the owner can ask for: their own words to the agent
+   as the owner set it up, in the room or one of its threads."
+  [request]
+  (every? #{:op :command :actor :agent :text :route :direct :thread :unaddressed :context-digest} (keys request)))
+
 (defn- request-context [{:keys [state models control] :as host}
                         {:keys [actor agent route message text citation direct] :as request}]
   (let [s @state
+        owner? (access/can? host actor :admin)
+        _ (check (and (access/asks? host actor agent) (or owner? (plain-request? request))) :denied)
         a (agents/effective s (get-in s [:roster agent]))
         request (if (or (:activation request) (:messages request))
                   (maintenance/prepare host a request) request)
@@ -550,7 +590,8 @@
         request (if (or (:thread request) (:review request) (:route request)) request
                   (assoc request :route (:route a) :direct (or direct (:session a))))
         {:keys [route direct handoff text]} request]
-    (check (and (:active a) (some #{route} (:routes models))) :denied)
+    (check (and (:active a) (some #{route} (:routes models)) (or owner? (= route (:route a)))) :denied)
+    (check (not (and (:unaddressed request) (not direct))) :invalid)
     (check (not= (some? text) (some? message)) :invalid)
     (when handoff
       (let [source (get-in s [:turns handoff])]
@@ -568,7 +609,8 @@
                      (cond-> (direct-context @state a request)
                        (:listen a) (assoc :scope (:scope (agents/sharing @state)))
                        (:compact a) (assoc :compact true)))
-                   (select-keys a [:persona :handle :proposals])
+                   (select-keys a (cond-> [:persona :handle] owner? (conj :proposals)))
+                   (when-not (or owner? (steps/open-to? host actor)) {:apart? true})
                    {:assignment-version (:agent-version @state)
                     :prompt (agents/prompt a) :model (get (:aliases models) route route)
                     :model-spec (or (route-spec models route)
@@ -596,8 +638,8 @@
           (check (not @(:blocked? models)) :busy)
           (let [plan (request-context host request)
                 id (random-uuid)
-                balance (:available (allowance/statement host))
-                _ (check (pos? balance) :no-credit)
+                {balance :available :keys [unfunded]} (allowance/funds host)
+                _ (check (nil? unfunded) unfunded)
                 plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
                 row (assoc plan :run (str id) :budget-at-start balance :intent request
                            :trigger (or message (when (:wiki-cursor plan)
@@ -618,7 +660,8 @@
           (check (< (count notes) 16) :limit)
           (journal/record! host fold (assoc request :intent request)))
         :stop-model
-        (do (check (and (= run (:run active)) (not (:finishing? active))) :stale)
+        (do (check (or (access/can? host actor :admin) (= actor (get-in @state [:turns run :actor]))) :denied)
+            (check (and (= run (:run active)) (not (:finishing? active))) :stale)
             (journal/record! host fold (assoc request :intent request))
             (cancel! control active))))
     (notify!)

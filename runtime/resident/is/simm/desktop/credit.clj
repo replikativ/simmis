@@ -10,7 +10,8 @@
 
    A hold sets money aside for one room before a Run spends it and is settled
    with what was really spent. The hold names the room so that a restart can
-   finish it. No listing for admins may include it: the bill would reveal who
+   finish it, and so that the owner of the room can limit what is spent there in
+   a month. No listing for admins may include it: the bill would reveal who
    works in a private room."
   (:require [datahike.api :as d]
             [hasch.core :as hasch]
@@ -106,6 +107,20 @@
    :used (reduce + (map from-company (holds db person (this-month))))
    :own-limit? (some? (:simmis.party/allowance (d/entity db [:party/id person])))})
 
+(defn room-budget
+  "What agents spent in a room this month, what is held for them now, and how
+   much its owner's limit leaves of both. Without a limit there is no `:left`."
+  [db room]
+  (let [limit (:simmis.room/monthly-limit (d/entity db [:room/id room]))
+        rows (->> (d/q '[:find [?h ...] :in $ ?room ?month
+                          :where [?h :simmis.hold/room ?room] [?h :simmis.hold/month ?month]]
+                        db room (this-month))
+                  (map #(d/entity db %)))
+        held (reduce + (map #(+ (:simmis.hold/company %) (:simmis.hold/own %)) (filter :simmis.hold/open? rows)))
+        spent (reduce + (map :simmis.hold/spent (remove :simmis.hold/open? rows)))]
+    (cond-> {:spent spent :held held}
+      limit (assoc :limit limit :left (max 0 (- limit spent held))))))
+
 (defn overview [db]
   {:month (this-month) :company (balance db company)
    :allowance (:simmis.organization/allowance (d/entity db [:simmis.organization/key :self]) 0)})
@@ -139,9 +154,11 @@
 
 (defn- hold-tx [db {:keys [id person room most]}]
   (let [{own-left :own :keys [month available]} (statement db person)
-        amount (min most available)
+        left (:left (room-budget db room))
+        amount (min most available (or left most))
         shared (min amount (- available own-left))]
-    (when-not (pos? amount) (refuse! :no-credit))
+    (when-not (pos? available) (refuse! :no-credit))
+    (when-not (pos? amount) (refuse! :room-spent))
     (into [{:simmis.hold/id id :simmis.hold/person [:party/id person] :simmis.hold/room room
             :simmis.hold/month month :simmis.hold/at (Date.) :simmis.hold/open? true
             :simmis.hold/company shared :simmis.hold/own (- amount shared)}]

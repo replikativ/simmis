@@ -1369,7 +1369,7 @@ async function checkAssignmentPanel(page) {
             controls: Array.from(el.querySelectorAll('select'), s => s.offsetHeight)};
   });
   assert.ok(sizes.overflow <= 1, 'Room controls fit the settings tab');
-  assert.equal(sizes.controls.length, 2);
+  assert.equal(sizes.controls.length, 4);
   assert.ok(sizes.controls.every(h => h > 0 && h <= 44), 'Selectors stay on one line');
 }
 

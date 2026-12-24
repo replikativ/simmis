@@ -13,11 +13,18 @@
   [microdollars]
   (str "$" (.toFixed (/ (or microdollars 0) 1000000) 4)))
 
-(defn- summary [{:keys [status handle model charged settled? silent? usage usage-incomplete? accounting execution-status]}]
+(defn unfunded
+  "Why no agent can start in this room."
+  [reason]
+  (case reason
+    :room-spent "This room has used its monthly limit for agents. Its owner can raise it in Room settings."
+    "The owner of this room has no credit left for agents."))
+
+(defn- summary [{:keys [status handle model charged settled? silent? usage usage-incomplete? accounting execution-status room-limit?]}]
   (str handle " · " model " · " (name status)
        (when (and (= :interrupted status) (= :completed execution-status))
          " · execution completed, answer unavailable")
-       (when (pos? (:refused accounting 0)) " · stopped, no credit left")
+       (when (pos? (:refused accounting 0)) (if room-limit? " · stopped at the room's limit" " · stopped, no credit left"))
        (when (pos? (:forfeited accounting 0)) " · reservation forfeited")
        (when (some? charged) (str " · " (usd charged) " charged"))
        (when silent? " · chose silence")
@@ -71,14 +78,15 @@
         "Choose a model"))))
 
 (defn active-run [{:keys [workspace pane waiting]} dispatch!]
-  (let [{:keys [status run handle] :as current} (first (get-in workspace [:models :runs]))]
+  (let [{:keys [status run handle mine?] :as current} (first (get-in workspace [:models :runs]))]
     (when (running? current)
       (el/div {:class "active-speaker" :role "status"}
         (el/span {} (str handle (if (= :stopping status) " stopping…" " working…")))
-        (el/button {:class "thread-action" :title "Stop Run" :aria-label "Stop Run"
-                    :disabled (boolean (or waiting (= :stopping status)))
-                    :on-click #(dispatch! [:act {:op :stop-model :room (layout/room pane) :run run}])}
-          "■")))))
+        (when (or mine? (:manage-agents? workspace))
+          (el/button {:class "thread-action" :title "Stop Run" :aria-label "Stop Run"
+                      :disabled (boolean (or waiting (= :stopping status)))
+                      :on-click #(dispatch! [:act {:op :stop-model :room (layout/room pane) :run run}])}
+            "■"))))))
 
 (defn controls [{:keys [workspace pane waiting] :as state} dispatch!]
   (let [{:keys [runs blocked?]} (:models workspace)
@@ -87,7 +95,7 @@
     (when (or active? blocked?)
       (el/div {:class "memory-links"}
         (when blocked? (el/p {:role "alert"} "Run interrupted. Restart Studio to reconcile before another request."))
-        (when (= :running (:status latest))
+        (when (and (:mine? latest) (= :running (:status latest)))
           (if (and (seq (:guidance latest)) (nil? (:step (peek (:guidance latest)))))
             (el/element :small {} "Instruction queued for the next step, if needed.")
             (el/details {:key (:run latest)}

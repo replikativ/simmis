@@ -31,10 +31,18 @@
 (defn draw-policy [room]
   (assoc policy :draw-from [(r/funding-wallet room)]))
 
-(defn statement
-  "The money of whoever pays for this room: its owner."
-  [{:keys [organization] :as host}]
-  (credit/statement @organization (access/id (access/owner host))))
+(defn funds
+  "What agents of this room can spend now: what its owner has left, within the
+   room's own monthly limit. `:unfunded` says why nothing is left."
+  [{:keys [organization room-id] :as host}]
+  (let [db @organization
+        {:keys [available]} (credit/statement db (access/id (access/owner host)))
+        {:keys [left] :as budget} (credit/room-budget db (access/id room-id))]
+    (cond-> {:available (min available (or left available)) :budget (dissoc budget :left)
+             ;; Which of the two ends first.
+             :limited? (boolean (and left (< left available)))}
+      (not (pos? available)) (assoc :unfunded :no-credit)
+      (and (pos? available) left (zero? left)) (assoc :unfunded :room-spent))))
 
 (defn- hold! [{:keys [organization control room-id]} person amount]
   (let [id (random-uuid)
@@ -42,20 +50,21 @@
     (r/pay-in! control {:id id :who (str "Person " person) :why "Held for a Run" :microdollars held})))
 
 (defn open!
-  "Hold money for a Run that is about to start, or refuse with :no-credit."
+  "Hold money for a Run that is about to start, or refuse with :no-credit or,
+   when the room used up its monthly limit, :room-spent."
   [host]
   (hold! host (access/id (access/owner host)) reserve))
 
 (defn refill!
   "Hold more for a Run that has used up most of it. Whoever started paying
-   continues to. Without credit the Run goes on with what is left."
+   continues to. Without credit or above the room's limit the Run goes on with what is left."
   [{:keys [organization control room-id] :as host}]
   (let [left (long (balance control))
         person (:person (first (credit/open-holds @organization (access/id room-id))))]
     (when (and person (< left (quot reserve 2)))
       (try (hold! host person (- reserve left))
            (catch clojure.lang.ExceptionInfo e
-             (when-not (= :no-credit (:reason (ex-data e))) (throw e)))))))
+             (when-not (#{:no-credit :room-spent} (:reason (ex-data e))) (throw e)))))))
 
 (defn- pay-back!
   "Take the unspent part of a hold out of the room and return how much it was."

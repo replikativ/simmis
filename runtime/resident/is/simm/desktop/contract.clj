@@ -15,7 +15,7 @@
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
-                     :add-member :remove-member :transfer}))
+                     :add-member :remove-member :transfer :set-room-limit}))
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection})
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
@@ -43,6 +43,9 @@
                    {:command id-field :room id-field :person id-field} [:command :room :person]]
    :transfer ["Hand a room or standalone Memory to someone who can already read it. An admin may do this once the owner is suspended." :signed-in
               {:command id-field :room id-field :memory id-field :person id-field} [:command :person]]
+   :set-room-limit ["Limit what agents may spend in a room you own per calendar month (UTC), in microdollars. Without an amount there is no limit." :signed-in
+                    {:command id-field :room id-field :microdollars {:type "integer" :minimum 0 :maximum 1000000000000}}
+                    [:command :room]]
    :add-person ["Create an account with its private assistants room. Returns a one-time invitation secret, shown only now. Role is user or admin." :manage-people
                 {:command id-field :name (assoc text-field :maxLength 80) :email (assoc text-field :maxLength 254)
                  :role {:type "string" :enum ["user" "admin"]}} [:command :name :email]]
@@ -156,15 +159,15 @@
    :recover ["Resume your recorded room creation (without room) or local addressed post after interruption." :signed-in
              {:command id-field} [:command]]
    :receipt ["Check your own command after an interruption. Omit room for changes to rooms, Memories and people." :signed-in {:command id-field} [:command]]
-   :ask-model ["With thread, supply a public thread root ID to focus a new Run on that conversation. With review, supply text and agent to request a revision in the room thread. Set stack=true for a separate dependent proposal. Omit route for a direct text request using the effective room or assignment model. Specify route for a one-off dispatch. Supply text OR message (your contextual invitation). For manual wiki synthesis instead supply activation, messages (one to six space-separated own post IDs), and the assignment’s current route. Optional handoff quotes another assignment’s published reply from this room. Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Ordinary assignments can query all room data including past messages and Run traces. The provider can receive query results." :admin
-               (assoc model-fields :command id-field :context-digest id-field) [:command :agent]]
+   :ask-model ["With thread, supply a public thread root ID to focus a new Run on that conversation. With review, supply text and agent to request a revision in the room thread. Set stack=true for a separate dependent proposal. Omit route for a direct text request using the effective room or assignment model. Specify route for a one-off dispatch. Supply text OR message (your contextual invitation). For manual wiki synthesis instead supply activation, messages (one to six space-separated own post IDs), and the assignment’s current route. Optional handoff quotes another assignment’s published reply from this room. Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Ordinary assignments can query all room data including past messages and Run traces. The provider can receive query results. The owner pays. Other people can only start agents whose ask setting is room, with text, optionally thread, and the agent's own model. Set unaddressed when the message names nobody, so that the agent may stay silent." :ask
+               (assoc model-fields :command id-field :context-digest id-field :unaddressed {:type "boolean"}) [:command :agent]]
    :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives only ids, offered rights and counts." :admin
                     {:agent id-field} [:agent]]
-   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. Pass context.digest as context-digest to pin the request." :admin
-                   model-fields [:agent]]
-   :steer-model ["Queue one user instruction for the next model step in a running task. It does not start a new step. Inspect guidance on model-run." :admin
+   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. Pass context.digest as context-digest to pin the request." :ask
+                   (assoc model-fields :unaddressed {:type "boolean"}) [:agent]]
+   :steer-model ["Queue one user instruction for the next model step in a running task. It does not start a new step. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
                  {:command id-field :run id-field :text (assoc text-field :maxLength 1000)} [:command :run :text]]
-   :stop-model ["Request cancellation of the active room Run. Poll model-run until terminal." :admin
+   :stop-model ["Request cancellation of the active room Run, as its owner or the person it works for. Poll model-run until terminal." :ask
                 {:command id-field :run id-field} [:command :run]]
    :refresh-workspace ["Discard the named idle assignment fork and interpreter. The next hire opens a fresh fork. Use models.position and models.workspaces[agent]." :admin
                        {:command id-field :agent id-field :workspace id-field :basis {:type "integer" :minimum 0}}
@@ -188,9 +191,9 @@
                      :agent id-field :coverage {:type "string" :enum ["room"]}
                      :monitor-basis {:type "integer" :minimum 0}}
                     [:command :basis :route]]
-   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, inherit for the room default or off to disable direct replies. listen includes recent shared excerpts automatically. It does not limit explicit room queries. compact allows same-model summaries during a Run. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
+   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, inherit for the room default or off to disable direct replies. listen includes recent shared excerpts automatically. It does not limit explicit room queries. compact allows same-model summaries during a Run. ask says who may start the agent at your cost: owner, or room for everyone in it. answers says which messages reach it in a shared room: mentions, also unaddressed questions, or decides for every unaddressed message. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0} :agent id-field
-                :proposals {:type "boolean"} :questions {:type "boolean"} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
+                :proposals {:type "boolean"} :ask {:type "string" :enum agents/askers} :answers {:type "string" :enum agents/answering} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
                 :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
                [:command :basis :agent :policy]]
    :import-transcript ["Share a short WebVTT meeting or plain screen narration (format narration) as one room post. Existing wiki automation may process it. No direct dispatch." :contribute

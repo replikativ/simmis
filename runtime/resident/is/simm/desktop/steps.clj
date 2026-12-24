@@ -18,6 +18,15 @@
   (and (not truncated?)
        (every? #(access/memory-can? host actor :read (:id %)) memories)))
 
+(defn open-to?
+  "Whether this person may read every Memory any Run of the room could use, and
+   so all that the room's records and its agents' workspaces can quote. A
+   Memory detached since then stays in both."
+  [{:keys [state] :as host} actor]
+  (let [authorities (keep :memory-authority (vals (:turns @state)))]
+    (readable? host actor {:memory-authority {:truncated? (some :truncated? authorities)
+                                              :memories (distinct (map #(select-keys % [:id]) (mapcat :memories authorities)))}})))
+
 (defn- clip [^String s n]
   (if (> (.codePointCount s 0 (.length s)) n)
     (str (.substring s 0 (.offsetByCodePoints s 0 n)) "…")
@@ -110,11 +119,12 @@
 
 (defn failure
   "Why a Run gave no answer, as far as everyone in the room may know."
-  [{:keys [status reason accounting]}]
+  [{:keys [status reason accounting room-limit?]}]
   (case status
     :interrupted :interrupted
     :cancelled :cancelled
-    :failed (cond (or (= :budget-exhausted reason) (pos? (:refused accounting 0))) :credit
+    :failed (cond (or (= :budget-exhausted reason) (pos? (:refused accounting 0)))
+                  (if room-limit? :room-limit :credit)
                   (= :invalid reason) :too-long
                   :else :error)
     nil))

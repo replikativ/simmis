@@ -13,6 +13,13 @@
 (def source (slurp (io/resource "is/simm/desktop/assistant.sci")))
 (def program (continuation/source-id source))
 (def policies ["contextual" "mention" "always" "manual"])
+(def askers
+  "Who may start a contextual agent. The room's owner pays either way."
+  ["owner" "room"])
+(def answering
+  "Which messages reach a contextual agent: those that mention it, also
+   questions to nobody in particular, or every one, to decide for itself."
+  ["mentions" "questions" "decides"])
 (def template-prompts
   {"secretary" "Organize the request into a concise follow-up. Never claim to have scheduled or sent anything."
    "researcher" "Help design a concise research plan. Distinguish assumptions from evidence."
@@ -57,7 +64,7 @@
 
 (defn- endpoint [id] (keyword (str "agent-" id)))
 
-(defn change [s {:keys [op actor command position agent policy route instructions proposals questions listen compact handle name persona identity program]}]
+(defn change [s {:keys [op actor command position agent policy route instructions proposals ask answers questions listen compact handle name persona identity program]}]
   (let [id (if (= op :add-agent) command agent)]
     (-> s
         (assoc :agent-version position)
@@ -67,7 +74,10 @@
                        (cond-> (assoc prior :active (boolean (some #{policy} policies)))
                          (some? listen) (assoc :listen listen :session command)
                          (some? compact) (assoc :compact compact :session command)
-                         (some? questions) (assoc :questions questions :session command)
+                         ask (assoc :ask ask :ask-by actor)
+                         answers (assoc :answers answers)
+                         ;; Rows written before `answers`.
+                         (some? questions) (assoc :answers (if questions "questions" "mentions") :session command)
                          (some? proposals) (assoc :proposals proposals :session command)
                          (some? instructions) (assoc :instructions instructions :session command)
                          ;; Pause changes participation, never the chosen provider or opt-out.

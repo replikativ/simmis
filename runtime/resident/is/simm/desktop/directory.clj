@@ -75,6 +75,7 @@
        :transfer {:op op :resource (target cmd) :person person}
        :add-person {:op op :id command :home (hasch/uuid [::home command]) :memory (native command)
                     :name name :email email :role (keyword (or role "user"))}
+       :set-room-limit {:op op :room room-id :microdollars microdollars}
        :set-role {:op op :person person :role (keyword role)}
        :set-status {:op op :person person :status (keyword status)}
        :invite {:op op :person person}
