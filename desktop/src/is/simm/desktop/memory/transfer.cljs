@@ -105,7 +105,7 @@
 (defn end! [_] (reset! dragging nil))
 
 (defn drag-start
-  "Drag a reference inside Simmis. With `ticket!`, Chromium browsers also save
+  "Drag a file or folder inside Simmis. With `ticket!`, Chromium browsers also save
    the file where it is dropped outside. Others ignore that,
    and so do file managers on Linux. Offering them the address as well only
    makes them save a note with the address in it."
@@ -114,28 +114,31 @@
     (let [data (.-dataTransfer e) ticket (str (random-uuid))]
       (reset! dragging ref)
       (.setData data reference-type "reference")
-      (.setData data "DownloadURL" (str "application/octet-stream:" (last (str/split (:path ref) #"/")) ":"
-                                        (.-origin js/location) "/file/" ticket))
-      (set! (.-effectAllowed data) "copy")
-      (ticket! ticket ref))))
+      (set! (.-effectAllowed data) "copyMove")
+      (.stopPropagation e)
+      (when-not (:folder? ref)
+        (.setData data "DownloadURL" (str "application/octet-stream:" (last (str/split (:path ref) #"/")) ":"
+                                          (.-origin js/location) "/file/" ticket))
+        (ticket! ticket ref)))))
 
 (defn drop-target
-  "Take files from outside with `upload!` and a file dragged within Simmis
-   with `cite!`, when `takes?` accepts it."
-  [upload! cite! & [takes?]]
-  (let [accept (fn [e]
+  "Take files from outside with `upload!` and what is dragged within Simmis
+   with `cite!`. `effect` tells if that is a \"copy\", a \"move\" or neither."
+  [upload! cite! & [effect]]
+  (let [effect (or effect #(when-not (:folder? %) "copy"))
+        accept (fn [e]
                  (let [types (set (array-seq (.. e -dataTransfer -types)))]
                    (when (or (types "Files") (types reference-type))
                      (.preventDefault e)
                      (.stopPropagation e)
                      (if (types reference-type)
-                       (when (and @dragging ((or takes? any?) @dragging)) cite!)
+                       (when (and @dragging (effect @dragging)) cite!)
                        upload!))))]
     {:on-dragover (fn [e]
                     (let [ok? (accept e)]
                       (when ok? (.setAttribute (.-currentTarget e) "data-dropping" "true"))
                       (when (.-defaultPrevented e)
-                        (set! (.. e -dataTransfer -dropEffect) (if ok? "copy" "none")))))
+                        (set! (.. e -dataTransfer -dropEffect) (cond (not ok?) "none" (= ok? cite!) (effect @dragging) :else "copy")))))
      :on-dragleave #(.removeAttribute (.-currentTarget %) "data-dropping")
      :on-drop (fn [e]
                 (.removeAttribute (.-currentTarget e) "data-dropping")

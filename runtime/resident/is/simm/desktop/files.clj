@@ -113,7 +113,7 @@
 (defn head [conn]
   (or (some-> (repo/head-commit conn) :geschichte.commit/id str) "empty"))
 
-(defn- revision! [conn revision]
+(defn revision! [conn revision]
   (let [r (or revision (head conn))]
     (check (or (= r "empty")
                (and (uuid-text? r) (repo/commit-by-id conn (parse-uuid r))))
@@ -472,12 +472,12 @@
 (defn- publish-batch!
   "Under the caller’s policy fence, plan from one admitted cut. Prepare all
    paths together. Never recompute a successful command against a later head."
-  [conn actor {:keys [command basis path] :as cmd} cut plan! onto]
+  [conn actor {:keys [command basis path] :as cmd} cut plan! onto & [message]]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (:correction cmd) (= :edit-block (:op cmd)))
+        digest (hasch/uuid (if (or cut (:correction cmd) (#{:edit-block :arrange-files} (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
@@ -494,13 +494,15 @@
                         writes (into {}
                                      (for [[p value] sources]
                                        [p (cond
-                                            (or (and cut (nil? value))
-                                                (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
+                                            (and (nil? value) (or cut (= :arrange-files (:op cmd))))
+                                            (do (path! p) nil)
+                                            (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path))
                                             (do (path! p) (check (nil? value) :invalid) nil)
                                             (binary? p)
                                             (do (binary-path! p) (binary-bytes p value))
                                             :else (write-bytes p value))]))
-                        message (if cut (str "Adopt Memory revision " (:revision cut)) (str "Save " path))
+                        message (if cut (str "Adopt Memory revision " (:revision cut))
+                                    (or message (str "Save " path)))
                         plan (prepare! conn actor message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row (cond-> {:file-save/id id :file-save/actor actor
@@ -534,6 +536,11 @@
                   (fn [snapshot]
                     (let [[sources additions] (plan! snapshot)]
                       [sources (fn [docs] (additions (second (docs path))))])) nil))
+
+(defn publish-changes!
+  "Publish content by path. The caller names the change for the history."
+  [conn actor cmd message plan! & [onto]]
+  (publish-batch! conn actor cmd nil plan! onto message))
 
 (defn- adoption-command [command cut]
   {:command command :basis (:basis cut) :adoption cut})

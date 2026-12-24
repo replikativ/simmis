@@ -1009,9 +1009,13 @@
 .file-attachment .thread-action { overflow-wrap: anywhere; text-align: left; }
 .file-attachment svg { flex-shrink: 0; }
 .file-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
-.file-row .shell-download { opacity: 0; width: 28px; min-height: 0; height: 22px; }
-.file-row:hover .shell-download, .file-row:focus-within .shell-download { opacity: 1; }
-@media (hover: none) { .file-row .shell-download { opacity: 1; height: 36px; } .file-tree .file-row > [data-file], .file-tree summary { padding-block: 8px; } }
+.file-tools { display: inline-flex; }
+.file-tools .shell-tool { opacity: 0; width: 26px; min-height: 0; height: 22px; }
+.file-tools svg { width: 14px; height: 14px; }
+.file-row:hover .shell-tool, .file-row:focus-within .shell-tool, .file-tree summary:hover .shell-tool, .file-tree summary:focus-within .shell-tool { opacity: 1; }
+.file-tree summary > .file-tools { float: right; }
+.undo-change { display: inline-flex; gap: 8px; align-items: center; }
+@media (hover: none) { .file-tools .shell-tool { opacity: 1; height: 36px; } .file-tree .file-row > [data-file], .file-tree summary { padding-block: 8px; } }
 [data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }
 .word-layout { width: 100%; height: min(70vh, 900px); border: 1px solid var(--mono-border); }
 .pdf-view { display: block; width: 100%; height: calc(100vh - 190px); min-height: 24rem; border: 1px solid var(--mono-border); border-radius: 6px; }

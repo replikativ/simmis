@@ -19,7 +19,7 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit}))
-(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection
+(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :edit-block :arrange-files :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
 (def max-base64 (* 4 (quot (+ max-bytes 2) 3)))
@@ -123,6 +123,12 @@
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field :text (assoc text-field :maxLength 32768))
                 [:memory :generation :path :kind :command :basis]]
+   :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back." :admin
+                   (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo"]}
+                          :files {:type "array" :minItems 1 :maxItems 100
+                                  :items (object {:path text-field :destination text-field} [:path])}
+                          :path text-field :revision text-field :command id-field :basis text-field)
+                   [:memory :generation :kind :command :basis]]
    :save-file ["Supply text or base64 at the observed revision. Text up to 32 KiB, Office documents up to 4 MiB, PDFs, images and archives up to 16 MiB. Use create-only to prevent replacement." :admin
                (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 32768 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
@@ -247,7 +253,7 @@
           (assoc operations
                  :rooms ["List accessible rooms and reviewable workspace proposals, including recent decisions." :signed-in {} []]) room-ops))
 
-(defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength]} v]
+(defn valid? [{:keys [type format enum properties required minimum maximum minLength maxLength items minItems maxItems]} v]
   (case type
     "object" (and (map? v) (every? #(contains? v %) required)
                   (every? (fn [[k value]] (when-let [spec (properties k)] (valid? spec value))) v))
@@ -256,4 +262,5 @@
                   (or (nil? enum) (some #{v} enum)))
     "integer" (and (integer? v) (<= minimum v (or maximum Long/MAX_VALUE)))
     "boolean" (boolean? v)
+    "array" (and (sequential? v) (<= (or minItems 0) (count v) (or maxItems 1000)) (every? #(valid? items %) v))
     false))

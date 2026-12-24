@@ -17,12 +17,28 @@
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- listing-drop
-  "Files from outside are uploaded, those of another Memory copied."
-  [folder scope upload! copy!]
-  (transfer/drop-target (when upload! #(upload! folder %)) (when upload! #(copy! folder %))
-                        #(not= (:memory scope) (:memory %))))
+  "Files from outside are uploaded and those of another Memory copied.
+   Within one Memory files and folders move."
+  [folder {:keys [memory]} {:keys [upload! copy! move!]}]
+  (let [prefix (if (= folder "/") "" (str folder "/"))
+        destination #(str prefix (last (str/split (:path %) #"/")))]
+    (transfer/drop-target (when upload! #(upload! folder %))
+                          (when upload! #(if (= memory (:memory %)) (move! (:path %) (destination %)) (copy! folder %)))
+                          #(cond (not= memory (:memory %)) (when-not (:folder? %) "copy")
+                                 (not (or (= (:path %) (destination %))
+                                          (str/starts-with? prefix (str (:path %) "/")))) "move"))))
 
-(defn- file-tree [entries open! selected disabled? scope upload! copy! dispatch!]
+(defn- ask-destination [path move!]
+  (let [to (some-> (js/prompt "New name, or a path to move it:" path) str/trim (str/replace #"^/+|/+$" ""))]
+    (when-not (or (str/blank? to) (= to path)) (move! path to))))
+
+(defn- arrange-tools [path {:keys [upload! move! delete!]}]
+  (when upload!
+    (el/span {:class "file-tools"}
+      (icons/tool :rename (str "Rename or move " path) #(ask-destination path move!))
+      (icons/tool :delete (str "Delete " path) #(delete! path)))))
+
+(defn- file-tree [entries open! selected disabled? scope changes dispatch!]
   (letfn [(render [nodes folder]
             (mapv (fn [[label xs]]
                     (let [leaf (some #(when (empty? (next (:parts %))) (:path %)) xs)
@@ -34,12 +50,17 @@
                                         :on-dragend transfer/end! :data-file leaf :title label :class (if (= selected leaf) "selected" "")
                                           :disabled disabled? :on-click #(open! leaf)}
                               (icons/file leaf) (el/span {} label))
-                            (icons/tool :download (str "Download " leaf) #(dispatch! [:download ref]))))
+                            (el/span {:class "file-tools"}
+                              (arrange-tools leaf changes)
+                              (icons/tool :download (str "Download " leaf) #(dispatch! [:download ref])))))
                         (let [dir (str folder label)
-                              drop (listing-drop dir scope upload! copy!)]
+                              drop (listing-drop dir scope changes)]
                           (el/details {:key label :open true :on-dragover (:on-dragover drop)
                                        :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)}
-                            (el/summary {} label)
+                            (el/summary {:draggable "true" :title dir
+                                         :on-dragstart (transfer/drag-start (assoc scope :path dir :folder? true) nil)
+                                         :on-dragend transfer/end!}
+                              (el/span {} label) (arrange-tools dir changes))
                             (el/div {:class "file-tree"} (render children (str dir "/"))))))))
                   ;; Folders first, then names regardless of case.
                   (sort-by (fn [[label xs]] [(boolean (some #(empty? (next (:parts %))) xs)) (str/lower-case label) label])
@@ -288,11 +309,19 @@
                             (save! next))))
           source? (and note (not (:inline? note)))
           scope (session/file-request directory pane)
+          arrangeable? (and (some #{"simmis_arrange-files"} actions) (not (:domain document))
+                            ;; Unsaved text belongs to the file it was typed in.
+                            (not (session/changed? note)))
           batch (fn [folder] {:basis revision :folder folder :paths paths :target scope})
           upload! (when (and ready? (not readonly?) (not addressed?) (not locked?))
                     (fn [folder local] (dispatch! [:upload pane (assoc (batch folder) :files local)])))
           copy! (fn [folder ref] (dispatch! [:copy pane ref (batch folder)]))
-          drop (listing-drop "/" scope upload! copy!)]
+          arrange! (fn [then kind files]
+                     (dispatch! [:arrange (assoc scope :op :arrange-files :kind kind :basis revision :files files) pane then]))
+          changes {:upload! upload! :copy! copy!
+                   :move! #(arrange! nil "move" [{:path %1 :destination %2}])
+                   :delete! #(arrange! nil "delete" [{:path %}])}
+          drop (listing-drop "/" scope changes)]
     (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
              :class (if addressed? "file-browser open-document" "file-browser")
              :data-memory-scope (pr-str (merge (session/file-request directory pane) (select-keys editor [:revision])))
@@ -342,6 +371,14 @@
                 (el/button {:disabled locked? :on-click #(begin! false)} "Propose edit"))
               (when (and md? (not note?) (not (:source? editor)))
                 (el/button {:disabled locked? :on-click #(select! (assoc editor :source? true))} "View source"))
+              (when (and arrangeable? (not readonly?))
+                (el/button {:disabled locked?
+                            :on-click #(ask-destination path (fn [from to] (arrange! {:path to} "move" [{:path from :destination to}])))}
+                  "Rename or move"))
+              (when (and arrangeable? (not readonly?))
+                (el/button {:disabled locked? :on-click #(dispatch! [:arrange (assoc scope :op :arrange-files :kind "delete" :basis revision
+                                                                                      :files [{:path path}]) pane :listing])}
+                  "Delete file"))
               (when-not (= "owned" (layout/room pane))
                 (el/button {:disabled locked?
                             :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
@@ -365,7 +402,13 @@
         (when (and (not addressed?) ready? (not readonly?))
           (transfer/upload "Upload file" locked? #(upload! "/" %)))
         (when (or selected error)
-          (el/button {:disabled locked? :on-click latest!} "Return to latest")))
+          (el/button {:disabled locked? :on-click latest!} "Return to latest"))
+        (when (and selected addressed? document (not (:domain document)) (session/writable? directory pane)
+                   (some #{"simmis_arrange-files"} actions))
+          (el/button {:disabled locked?
+                      :on-click #(dispatch! [:arrange (assoc scope :op :arrange-files :kind "restore" :path path :revision selected
+                                                             :basis (:head files)) pane {:path path}])}
+            "Restore this version")))
       (when (and error (some editor [:as-type :property :after-path]))
         (el/button {:on-click #(select! {})} "Reset property view"))
       (when (:submitted-review editor)
@@ -378,7 +421,7 @@
                               :else "file-panes file-listing")}
           (when-not addressed?
             (file-tree (:files files) open! path locked?
-                       (assoc scope :revision revision) upload! copy! dispatch!))
+                       (assoc scope :revision revision) changes dispatch!))
           (cond
             code
             (el/div {:class "file-editor"}

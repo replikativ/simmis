@@ -17,6 +17,8 @@
             :image "M4 4h16v16H4zM4 17l5-5 4 4 3-3 4 4M15 8h.01"
             :archive "M3 4h18v4H3zM5 8v12h14V8M10 12h4"
             :data "M9 4c-5 0-2 7-6 8 4 1 1 8 6 8M15 4c5 0 2 7 6 8-4 1-1 8-6 8"
+            :rename "M4 20h4L20 8l-4-4L4 16zM13 7l4 4"
+            :delete "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"
             :upload "M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5"
             :download "M4 16v5h16v-5M12 3v13m-5-5 5 5 5-5"
             :attach "M20 11 10 21a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L8 19a2 2 0 0 1-3-3L15 6"

@@ -73,6 +73,14 @@ Drop files or whole folders onto **All files** or a folder in the listing.
 Subfolders are kept and hidden files left out. Multiple uploads save one
 revision at a time. Refused files are skipped and listed at the end.
 
+Hover a file or folder to rename, move or delete it, or drag it to another
+folder. Each change is one revision and offers **Undo**. Links to a file
+that moved are updated. To bring back an earlier version or a deleted file,
+open it from **Revision history** and choose **Restore this version**. Deleting
+removes a file from the current listing, not from the history. Business
+records, collections and types keep their names, and what other pages
+depend on through their properties can't be moved or deleted alone.
+
 Drag a file from one Memory's listing to another's, side by side, to copy it
 there. The original stays.
 
