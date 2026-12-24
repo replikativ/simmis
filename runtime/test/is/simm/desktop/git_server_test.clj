@@ -316,3 +316,68 @@
                      (push! "theirs" "Other name" {(managed/record-path person) (entity person [:person] {:party/name "Maia"} "Met at the fair.\n")})
                      (accept! "ours")
                      (is (= [:conflict :conflict] (refused "theirs"))))))))))))))
+
+(deftest an-agents-branch
+  (c/with-rooms {:owner-name "Ada" :peers ["Bob"]}
+    (fn [{owner :owner [bob] :peers :keys [open root]}]
+      (let [memory c/memory wc (io/file root "wc")
+            bytes-of #(.getBytes ^String % "UTF-8")
+            seen (atom nil)]
+        (open
+         (fn [host]
+           (save! host owner memory "Plan.md" "# Plan\n\nOne\n")
+           (let [conn ((:file-conn host) memory)
+                 basis (files/head conn)
+                 propose! (fn [from files & [more]]
+                            (git-server/propose! host owner memory
+                                                 (merge {:from from :branch "scout/fair" :files (update-vals files #(some-> % bytes-of))
+                                                         :message "Plan the fair" :author "scout <scout@agents.simmis.invalid>"
+                                                         :agent "scout" :room c/room :run (c/id)} more)))
+                 first-version (propose! {:revision basis} {"Plan.md" "# Plan\n\nOne\nTwo\n" "src/fair.clj" "(def stands 3)\n"})
+                 row #(some (fn [p] (when (= % (:id p)) p)) (proposals host owner))]
+             (is (= {:event :opened :branch "scout/fair" :title "Plan the fair" :version 1 :agent "scout" :paths ["Plan.md" "src/fair.clj"]}
+                    (select-keys first-version [:event :branch :title :version :agent :paths])))
+             (is (= basis (files/head conn)) "the Memory is as it was")
+             (is (= {:state :ready} (:merge (proposal! host owner (row (:id first-version))))))
+             (testing "only reviewers see it"
+               (is (empty? (proposals host bob)))
+               (is (= :denied (:error (ops/invoke! host bob :read-proposal {:memory memory :proposal (:id first-version)}))))
+               (is (= :denied (:error (decide host bob first-version "rejected")))))
+             (with-http (git-server/handler host)
+               (fn [port]
+                 (let [review #(str/replace % #"\.git$" "-review.git")
+                       shared (url port host owner memory (token! host owner))]
+                   (is (str/includes? (:said (git root "Bob" "clone" (review (url port host bob memory (token! host bob))) "no")) "not found"))
+                   (is (not (str/includes? (git! root "Ada" "ls-remote" shared) "scout/fair")))
+                   (testing "a reviewer checks the branch out, fixes it and pushes"
+                     (git! root "Ada" "clone" "-q" "-b" "scout/fair" (review shared) "wc")
+                     (is (= "scout|Plan the fair" (str/trim (git! wc "Ada" "log" "-1" "--format=%an|%s"))))
+                     (commit! wc "Ada" "Four stands" {"src/fair.clj" "(def stands 4)\n"})
+                     (is (str/includes? (git! wc "Ada" "push" "-q") "Version 2 of the proposal: Plan the fair"))
+                     (is (= [[1 "scout"] [2 nil]] (map (juxt :number :agent) (:versions (proposal! host owner (row (:id first-version))))))))
+                   (testing "the agent goes on from there"
+                     (let [{:keys [tip id]} (row (:id first-version))
+                           third (propose! {:oid tip} {"src/fair.clj" "(def stands 5)\n"} {:proposal id})]
+                       (is (= [id 3 :updated] ((juxt :id :version :event) third)))
+                       (git! wc "Ada" "pull" "-q" "--ff-only")
+                       (is (= "(def stands 5)\n" (slurp (io/file wc "src/fair.clj"))))
+                       (testing "what it made of an older version is not lost"
+                         (let [late (propose! {:oid tip} {"src/fair.clj" "(def stands 6)\n"} {:proposal id})]
+                           (is (= ["scout/fair-2" :opened] ((juxt :branch :event) late)))
+                           (is (:receipt (decide host owner late "rejected")))))
+                       (testing "another proposal builds on it"
+                         (let [child (propose! {:oid (:tip third)} {"src/more.clj" "(def more true)\n"} {:parent (parse-uuid id) :title "More"})
+                               found (proposal! host owner child)]
+                           (is (= ["src/more.clj"] (map :path (:changes found))))
+                           (is (= {:id id :title "Plan the fair" :status :open} (:builds-on found)))
+                           (is (= :parent (:error (decide host owner child "accepted"))))
+                           (is (:receipt (decide host owner third "accepted")))
+                           (is (:receipt (decide host owner child "accepted")))
+                           (is (= "(def stands 5)\n" (source host memory "src/fair.clj")))
+                           (is (= "(def more true)\n" (source host memory "src/more.clj"))))))))
+                 (is (nil? (propose! {:revision (files/head conn)} {"Plan.md" "# Plan\n\nOne\nTwo\n"})) "nothing to propose")
+                 (reset! seen (:id (propose! {:revision (files/head conn)} {"Plan.md" nil} {:title "Drop the plan"}))))))))
+        (open
+         (fn [host]
+           (is (= ["Drop the plan" :open] ((juxt :title :status) (first (proposals host owner)))) "it survives a restart")
+           (is (= {:state :ready} (:merge (proposal! host owner {:memory memory :id @seen}))))))))))
