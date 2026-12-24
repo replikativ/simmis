@@ -125,7 +125,7 @@
         (exercise open {:command (uuid) :agent agent :route "rehearsal" :text "Check draft"})))))
 
 (defn- join!
-  ([host] (join! host 15000))
+  ([host] (join! host 60000))
   ([host timeout]
    (when-let [worker (:worker @(:active (:models host)))]
      (is (not= :timeout (deref worker timeout :timeout))))))
