@@ -12,6 +12,7 @@
     :joined "This person has already joined. Only they can change their password."
     :not-joined "This person has not joined yet. They need to set a password first."
     :room-limit "You already own as many rooms as one person can."
+    :silent "Nothing was said in this file, or it could not be understood."
     :no-credit "No credit left this month, or your other agents are holding it. Ask an admin for a higher allowance."
     :room-spent "This room has used its monthly limit for agents. Its owner can raise it in Room settings."
     :invalid-account "Account names start with Assets, Liabilities, Equity, Income or Expenses, such as Expenses:Travel."

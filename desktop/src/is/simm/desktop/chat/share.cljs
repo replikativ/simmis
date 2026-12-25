@@ -124,9 +124,9 @@
                              (vswap! sampler sampling/answer (boolean ok))
                              (if ok
                                (when (current?)
-                                 (swap! state update :share #(-> % (dissoc :notice) (update :sent inc))))
+                                 (swap! state update :share #(-> % (dissoc :problem) (update :sent inc))))
                                (do (refused! reply)
-                                   (patch! {:notice "Pictures do not reach Simmis. Trying again."})))))))
+                                   (patch! {:problem "Pictures do not reach Simmis. Trying again."})))))))
         tick! (fn []
                 (let [now (js/Date.now)]
                   (when (and (>= (.-readyState video) 2) (sampling/due? @sampler now))
@@ -193,7 +193,7 @@
                                                  (do (swap! state update :share
                                                             #(-> % (dissoc :waiting)
                                                                  (assoc :step :live :id share :sent 0 :listening? (boolean (seq heard))
-                                                                        :notice (cond (not listen?) nil
+                                                                        :note (cond (not listen?) nil
                                                                                       (empty? heard) "No sound is shared, so nothing is written down."
                                                                                       (nil? mic) "The microphone is off. Only the sound of the tab is written down."))))
                                                      (let [{:keys [abandon!] :as running} (carry! state token share screen (when (seq heard) (mixed context heard)))]
@@ -210,7 +210,7 @@
                     (when (mine?) (swap! state dissoc :share))))))))
 
 (defn bar [{:keys [share]} dispatch!]
-  (when-let [{:keys [step title narration? listening? sent notice stop!]} share]
+  (when-let [{:keys [step title narration? listening? sent note problem notice stop!]} share]
     (el/section {:class (str "share-bar" (when (= :asking step) " asking")) :aria-label "Screen sharing"}
       (case step
         (:asking :starting)
@@ -236,7 +236,8 @@
               (str (when listening? " · writing down what is said")
                    " · " sent (if (= 1 sent) " picture" " pictures")))
             (when (and (= :ending step) listening?) " · writing down the last words"))
-          (when notice (el/span {:role "alert"} notice))
+          (when (and note (= :live step)) (el/span {} note))
+          (when-let [trouble (or notice (when (= :live step) problem))] (el/span {:role "alert"} trouble))
           (when (= :live step) (el/button {:class "desk-action" :on-click stop!} "Stop sharing"))
           (when (= :over step) (el/button {:class "desk-action" :on-click #(dispatch! [:unshare-screen])} "Close")))))))
 

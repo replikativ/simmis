@@ -185,6 +185,61 @@ async function composerTest(page) {
   console.log('Completion, reply, immediate send, delayed acknowledgement and room switching passed');
 }
 
+async function sharedScreen(page, button) {
+  // A drawn screen and a hummed voice stand in for real ones.
+  await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), {width:640, height:360});
+    const draw = canvas.getContext('2d');
+    window.showOnScreen = text => {
+      draw.fillStyle='#fff'; draw.fillRect(0,0,640,360); draw.fillStyle='#000'; draw.font='24px sans-serif'; draw.fillText(text,40,80);
+    };
+    // A canvas gives a frame only when it is drawn. A real screen gives one at once.
+    const redraw = setInterval(() => window.showOnScreen('Total $2,000'), 200);
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const stream = canvas.captureStream(5);
+      const context = new AudioContext(), voice = context.createOscillator(), out = context.createMediaStreamDestination();
+      voice.connect(out); voice.start();
+      out.stream.getAudioTracks().forEach(track => stream.addTrack(track));
+      window.testScreen = stream;
+      stream.getVideoTracks()[0].addEventListener('ended', () => clearInterval(redraw));
+      return stream;
+    };
+    navigator.mediaDevices.getUserMedia = async () => { throw new Error('no microphone'); };
+  });
+  let pictures = 0;
+  const count = r => { if (r.url().endsWith('/screen/picture') && r.status() === 200) pictures++; };
+  page.on('response', count);
+  const bar = page.locator('.share-bar');
+  await button('Share screen').click();
+  await bar.getByRole('button',{name:'Cancel'}).click();
+  assert.equal(await bar.count(),0);
+  await button('Share screen').click();
+  await bar.locator('input').check();
+  await button('Choose what to share').click();
+  await bar.getByText(/· 1 picture$/).waitFor();
+  await bar.getByText(/Only the sound of the tab/).waitFor();
+  const card = page.locator('.meeting-card').filter({hasText:/shar(ed|ing) their screen/});
+  await card.getByText(/is sharing their screen/).waitFor();
+  await button('Stop sharing').click();
+  await bar.waitFor({state:'detached'});
+  assert.equal(pictures,1);
+  assert.ok(await page.evaluate(() => window.testScreen.getTracks().every(track => track.readyState === 'ended')));
+  await card.getByRole('button',{name:'View transcript'}).click();
+  const said = page.locator('.meeting-card').filter({hasText:'others who could be heard'});
+  await said.locator('summary').click();
+  await said.getByText(/Please check the second line of the invoice/).waitFor();
+  await button('Open room').click();
+  await card.getByRole('button',{name:'Look through'}).click();
+  const viewer = page.locator('.picture-viewer');
+  await viewer.locator('img').waitFor();
+  await viewer.getByRole('button',{name:'Close'}).click();
+  page.once('dialog', d=>d.accept());
+  await card.getByRole('button',{name:'Delete pictures'}).click();
+  await card.getByText(/Pictures deleted/).waitFor();
+  page.off('response', count);
+  console.log('Shared screen with pictures, speech, looking through and deleting passed');
+}
+
 async function roomCall(page) {
   // Exercise the host and Spindel lifecycle offline. No media permissions.
   const crypto = require('node:crypto');
@@ -244,6 +299,7 @@ async function roomCall(page) {
   assert.equal(await page.evaluate(() => window.testTrack.readyState),'ended');
   await button('Discard recording').click();
   assert.equal(await page.locator('.capture-bar').count(),0);
+  await sharedScreen(page, button);
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   const emit = (name, on) => frame.locator('body').evaluate((_, [name,on]) => {

@@ -1,7 +1,8 @@
 (ns is.simm.desktop.sharing-test
   (:require [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.chat.sampling :as sampling]
-            [is.simm.desktop.sharing :as sharing])
+            [is.simm.desktop.sharing :as sharing]
+            [is.simm.desktop.writing-down :as writing-down])
   (:import [java.io ByteArrayInputStream]))
 
 (deftest a-share-belongs-to-its-session
@@ -55,3 +56,24 @@
     (is (taken? arrived 20000 (int-array 10)) "the window has another size")
     (testing "a picture that got lost is still due"
       (is (taken? (sampling/answer first-one false) 20000 blank)))))
+
+(deftest a-page-of-what-a-file-says
+  (let [saved (atom {}) heard (atom [{:start-seconds 0.0 :text "Good morning."} {:start-seconds 120.0 :text nil} {:start-seconds 240.0 :text "Goodbye."}])
+        host {:fence (Object.) :transcribe-file (fn [bytes] (assert (= 3 (alength bytes))) {:chunks @heard})}
+        invoke! (fn [op {:keys [path download base64 create-only]}]
+                  (case op
+                    :files (cond download {:document (when (= path "Calls/Monday.mp3") {:base64 "AAAA"})}
+                                 path (when (@saved path) {:document {:path path}})
+                                 :else {:head "h1"})
+                    :save-file (do (assert create-only)
+                                   (swap! saved assoc path (String. (.decode (java.util.Base64/getDecoder) ^String base64) "UTF-8")) {:receipt {}})))
+        write! #(writing-down/write! host invoke! {:path %})]
+    (is (= {:path "Calls/Monday transcript.md"} (write! "Calls/Monday.mp3")))
+    (is (= ["**0:00** Good morning." "**4:00** Goodbye."] (re-seq #"\*\*.*" (@saved "Calls/Monday transcript.md"))))
+    (testing "an existing page is opened, not replaced"
+      (reset! heard [])
+      (is (= {:path "Calls/Monday transcript.md"} (write! "Calls/Monday.mp3"))))
+    (reset! saved {})
+    (is (= {:error :silent} (write! "Calls/Monday.mp3")))
+    (is (= {:error :missing} (write! "Calls/Gone.mp3")))
+    (is (= {:error :invalid} (write! "Notes.md")))))

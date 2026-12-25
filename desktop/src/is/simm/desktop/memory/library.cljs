@@ -560,7 +560,9 @@
                             (when-not readonly? write!) locked? (boolean (or waiting (:refreshing? files))) editor select!)
 
             (and (:binary document) (media/kind path))
-            (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!)
+            (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!
+                        (when (and (not readonly?) (not locked?) (some :narration? directory))
+                          #(dispatch! [:write-down pane (assoc (session/file-request directory pane) :path path)])))
             (:binary document)
             (el/p {} (str (:size document) " bytes · Download to open this file."))
             (:domain document)

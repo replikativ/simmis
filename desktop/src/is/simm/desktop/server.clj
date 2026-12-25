@@ -18,6 +18,7 @@
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.sharing :as sharing]
+            [is.simm.desktop.writing-down :as writing-down]
             [is.simm.desktop.screens :as screens]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
@@ -281,6 +282,15 @@
             (when-let [{:keys [actor]} (active host token)]
               (vreset! cut (version))
               (snapshot host actor data cursor)))))
+      (= uri "/transcribe")
+      (respond
+        (writing-down/write! host
+                             (fn [op args]
+                               (locking fence
+                                 (if-let [{:keys [actor]} (active host token)]
+                                   (ops/invoke! host actor op args)
+                                   {:error :denied})))
+                             data))
       ;; These enter the fence by themselves, where they check and publish.
       (case uri "/command" (ops/slow? (:op data)) "/mcp" (mcp/slow? data) false)
       (respond
@@ -313,6 +323,16 @@
                 {:text (stt/transcribe {:mime "audio/webm" :bytes audio})}
                 {:error :limit}))
             (finally (.release slot))))))))
+
+(defn- file-transcriber
+  "One file at a time, in stretches of two minutes, so the page says when."
+  []
+  (let [slot (java.util.concurrent.Semaphore. 1)]
+    (fn [bytes]
+      (if-not (.tryAcquire slot)
+        {:error :busy}
+        (try (stt/transcribe {:bytes bytes :chunk {:max-bytes 4194304 :seconds 120}})
+             (finally (.release slot)))))))
 
 (defn- handle! [host ^HttpExchange exchange]
   (let [uri (.getPath (.getRequestURI exchange))
@@ -465,6 +485,7 @@
               (let [instance (assoc instance :git-sync git)
                     inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
                     leases (atom {})
+                    narrate (local-narrator)
                     sessions (atom {})
                     signal! (partial ops/call-presence! instance)
                     session-host (assoc instance :sessions sessions)
@@ -480,7 +501,7 @@
                     receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
                 (with-open [watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing
-                                 {:meeting issue :narrate (local-narrator) :captions? (some? inbox)
+                                 {:meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox)
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams})
                           (parse-long port)

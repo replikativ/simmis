@@ -336,6 +336,15 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
+                :write-down
+                (when-not (get-in @state [:enquiries :upload])
+                  (let [token (:token @link)]
+                    (swap! state update :enquiries assoc :issue nil :upload "Writing down what is said. A long file takes a few minutes.")
+                    ((:write-down! transport) token y
+                     (fn [{:keys [path error]}]
+                       (when (= token (:token @link))
+                         (swap! state update :enquiries #(cond-> (dissoc % :upload) error (assoc :issue error)))
+                         (when (and path (= x (layout/focused (:layout @state)))) (dispatch! [:follow x {:path path}])))))))
                 :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)
