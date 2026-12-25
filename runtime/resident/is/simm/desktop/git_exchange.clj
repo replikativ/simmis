@@ -26,7 +26,7 @@
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
-(def ^:private max-pack (* 16 1024 1024))
+(def ^:private max-pack (* 64 1024 1024))
 
 (defn pack-bytes
   "Send only objects reachable from oid and absent from have."
@@ -47,7 +47,7 @@
              :schema-flexibility :write :keep-history? true :commit-graph? true}
         op (budget/create {:timeout-ms 60000
                            :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
-                                    :object-bytes files/max-file-bytes :inflated-bytes (* 4 max-pack)
+                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
                                     :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})]
     (d/create-database cfg)
     (try

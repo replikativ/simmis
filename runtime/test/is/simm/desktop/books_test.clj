@@ -1,8 +1,9 @@
 (ns is.simm.desktop.books-test
   (:require [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
-            [is.simm.desktop.books :as books]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
             [is.simm.model.book-report :as report]
             [kontor.core :as kontor]
@@ -13,16 +14,26 @@
   (call :post-entry (cond-> {:command (c/id) :date (format "2026-12-%02d" day) :note note :lines lines}
                       currency (assoc :currency currency))))
 
-(deftest a-room-keeps-its-book
+(defn- at
+  "Book commands of one person about one Memory, by way of a room or as its owner."
+  ([host actor] (at host actor {:room c/room :memory c/memory :generation 1}))
+  ([host actor path]
+   (fn [op args] (ops/invoke! host actor op (merge path args)))))
+
+(defn- title [host actor]
+  (some #(when (= c/memory (:id %)) (:book %))
+        (mapcat :memories (:directory (ops/invoke! host actor :rooms {})))))
+
+(deftest a-memory-keeps-its-book
   (c/with-rooms {:peers ["Member"]}
    (fn [{:keys [owner peers organization open]}]
     (open
      (fn [host]
-      (let [call (c/as host owner) member (c/as host (first peers))
+      (let [call (at host owner) member (at host (first peers))
             read! #(call :book-report %)
             start {:command (c/id) :title "Northwind · fictional" :currency "CAD"}]
         (testing "only the owner starts one"
-          (is (nil? (books/visible host owner)))
+          (is (nil? (title host owner)))
           (is (= :missing (:error (read! {}))))
           (is (= :denied (:error (member :create-book start))))
           (is (= :missing (:error (post! call 1 "Too early" "Assets:Bank 1\nEquity:Owner -1"))))
@@ -30,8 +41,8 @@
           (is (:receipt (call :create-book start)))
           (is (= (:receipt (call :create-book start)) (:receipt (call :create-book start))))
           (is (= :conflict (:error (call :create-book (assoc start :command (c/id))))))
-          (is (= ["Northwind · fictional" "Northwind · fictional"] (map #(books/visible host %) (cons owner peers)))))
-        (testing "only the owner posts, and only what adds up"
+          (is (= ["Northwind · fictional" "Northwind · fictional"] (map #(title host %) (cons owner peers)))))
+        (testing "only who can edit the Memory posts, and only what adds up"
           (doseq [[reason lines] {:unbalanced "Assets:Bank 5\nIncome:Sales -4" :invalid-account "Bank 5\nIncome:Sales -5"
                                   :invalid-amount "Assets:Bank 0.001\nIncome:Sales -0.001" :invalid "Assets:Bank 5"}]
             (is (= reason (:error (post! call 1 "Wrong" lines)))))
@@ -72,15 +83,16 @@
     (testing "after a restart a mistake is reversed, never edited"
       (open
        (fn [host]
-        (let [call (c/as host owner)
+        (let [call (at host owner)
               journal #(:rows (call :book-report {:view "journal" :through "2027-01-31"}))
               wrong (:id (some #(when (= "Software subscription" (:narration %)) %) (journal)))
               undo {:command (c/id) :entry wrong :date "2026-12-20"}]
           (is (= :invalid-date (:error (call :reverse-entry (assoc undo :date "2026-12-01")))))
-          (is (= :denied (:error ((c/as host (first peers)) :reverse-entry undo))))
+          (is (= :denied (:error ((at host (first peers)) :reverse-entry undo))))
           (is (:receipt (call :reverse-entry undo)))
           (is (:receipt (call :reverse-entry undo)) "a repeated command counts once")
-          (is (:recorded (call :receipt {:command (:command undo)})))
+          (is (:recorded (call :file-receipt {:command (:command undo)})))
+          (is (false? (:recorded (call :file-receipt {:command (c/id)}))))
           (is (= :reversed (:error (call :reverse-entry (assoc undo :command (c/id))))))
           (is (= 18 (count (journal))))
           (is (= [true] (map :reversed? (filter #(= wrong (:id %)) (journal)))))
@@ -92,12 +104,54 @@
        (fn [host]
         (organization/change! organization (parse-uuid owner)
                               {:op :transfer :resource [:room (parse-uuid c/room)] :person (parse-uuid (first peers)) :command (random-uuid)})
-        (is (= :denied (:error (post! (c/as host owner) 21 "Former owner" "Assets:Bank 1\nEquity:Owner -1"))))
-        (is (:receipt (post! (c/as host (first peers)) 21 "New owner" "Assets:Bank 1\nEquity:Owner -1")))
+        (is (= :denied (:error (post! (at host owner) 21 "Former owner" "Assets:Bank 1\nEquity:Owner -1"))))
+        (is (:receipt (post! (at host (first peers)) 21 "New owner" "Assets:Bank 1\nEquity:Owner -1")))
         (organization/change! organization (parse-uuid (first peers))
                               {:op :remove-member :room (parse-uuid c/room) :person (parse-uuid owner) :command (random-uuid)})
-        (is (nil? (books/visible host owner)))
-        (is (= :denied (:error ((c/as host owner) :book-report {}))))))))))
+        (is (nil? (title host owner)))
+        (is (= :denied (:error ((at host owner) :book-report {}))))))))))
+
+(deftest a-book-and-files-share-a-memory
+  (c/with-rooms {:peers ["Member"]}
+   (fn [{:keys [owner peers open]}]
+    (let [memory (c/id)
+          mine {:memory memory :generation 1}
+          shared (fn [host actor] (some #(when (= memory (:id %)) {:room c/room :memory memory :generation (:generation %)})
+                                        (mapcat :memories (:directory (ops/invoke! host actor :rooms {})))))
+          attach! (fn [host level] (ops/invoke! host owner :link-memory {:command (c/id) :destination c/room :memory memory
+                                                                         :mode "attach" :permission level}))]
+      (open
+       (fn [host]
+        (let [call (at host owner mine)
+              save! (fn [path text] (call :save-file {:command (c/id) :path path :text text
+                                                      :basis (files/head ((:file-conn host) memory))}))]
+          (is (:receipt (ops/invoke! host owner :create-memory {:command memory :title "Company"})))
+          (is (:receipt (save! "Policy.md" "# Policy\nKeep receipts.")))
+          (is (:receipt (call :create-book {:command (c/id) :title "Northwind" :currency "CAD"})))
+          (is (:receipt (post! call 1 "Opening capital" "Assets:Bank 100\nEquity:Owner -100")))
+          (is (:receipt (save! "Policy.md" "# Policy\nKeep all receipts.")) "files are saved beside a book as before")
+          (is (= "Northwind" (:book (first (:owned (ops/invoke! host owner :rooms {}))))))
+          (testing "attaching the Memory shares the book at that level"
+            (is (nil? (shared host (first peers))))
+            (is (= :denied (:error ((at host (first peers) mine) :book-report {}))))
+            (is (:receipt (attach! host "read")))
+            (let [member (at host (first peers) (shared host (first peers)))]
+              (is (= 1 (:entries (member :book-report {}))))
+              (is (= :denied (:error (post! member 2 "Not yet" "Assets:Bank 1\nEquity:Owner -1"))))
+              (is (:receipt (attach! host "write")))
+              (is (= :stale (:error (member :book-report {}))) "a path from before the change is refused"))
+            (let [member (at host (first peers) (shared host (first peers)))]
+              (is (= :denied (:error (member :create-book {:command (c/id) :title "Second" :currency "CAD"}))))
+              (is (:receipt (post! member 2 "Stamps" "Expenses:Other 5\nAssets:Bank -5")))
+              (is (= ["Member" "Owner"] (map :by (:rows (call :book-report {:view "journal" :through "2026-12-31"}))))))))))
+      (open
+       (fn [host]
+        (let [conn ((:file-conn host) memory)]
+          (is (= "# Policy\nKeep all receipts." (:text (files/document conn {:path "Policy.md"}))))
+          (is (thrown? Exception
+                       (d/transact conn [[:db/retractEntity (:id (first (:rows ((at host owner mine) :book-report {:view "journal" :through "2026-12-31"}))))]]))
+              "Kontor guards the store after a restart")
+          (is (= 2 (:entries ((at host owner mine) :book-report {})))))))))))
 
 (deftest journal-and-ledger-cross-page
   (let [conn (kontor/create-test-db)

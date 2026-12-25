@@ -6,7 +6,7 @@
 (deftest draft-lifetime-follows-the-pane
   (let [pane (layout/pane :memory "studio")
         copy (assoc pane 2 1)
-        cmd {:op :propose :command "first" :text "same"}
+        cmd {:op :post :command "first" :text "same"}
         draft {:text "same" :basis 7}
         state {:layout (reduce layout/step (layout/initial)
                                [[:open pane] [:duplicate pane] [:pin pane]])
@@ -112,29 +112,51 @@
 
 (deftest matching-text-in-a-new-draft-survives-old-ack
   (let [pane (layout/pane :memory "studio")
-        cmd {:op :propose :text "same" :command "old"}
+        cmd {:op :post :text "same" :command "old"}
         q {:origin pane :waiting cmd :submitted-draft 1
            :drafts {pane {:text "same" :draft-id 2}}}]
     (is (= (:drafts q) (:drafts (session/finish-command q cmd {} false))))))
 
-(deftest autosave-never-replays-a-pending-command
+(deftest typing-during-a-save-stays-unsaved
   (let [p (layout/pane :memory "team")
-        editor {:draft {:path "p.md" :id 1 :text "B" :saved "A" :basis "v1" :auto? true}}
-        q {:directory [{:id "team" :memories [{:native? true :id "team" :generation 1}]}]
-           :actions ["simmis_save-file"] :editors {p editor}
-           :browsers {(layout/route p) {:request {:room "team" :memory "team" :generation 1}
-                                        :data {:head "v1" :document {:path "p.md"}}}}}
-        save #(session/autosave-command {:enquiries % :layout (layout/step (layout/initial) [:open p])
-                                         :status :online} p 1 "B")
-        cmd (save q)
-        pending (assoc q :waiting cmd :origin p :submitted-editor editor)
-        edited (assoc-in pending [:editors p :draft :text] "A")
-        result (session/finish-command edited cmd {:receipt {:revision "v2"}} false)]
-    (is (= :save-file (:op cmd)))
-    (is (true? (:inline (save (assoc-in q [:editors p :draft :region] {:start 0 :end 1})))))
-    (is (nil? (save (assoc q :waiting {:op :post}))))
-    (is (nil? (save (assoc-in q [:editors p :draft :id] 2))))
-    (is (= ["A" "B" "v2"] ((juxt :text :saved :basis) (get-in result [:editors p :draft]))))))
+        cmd {:op :save-file :text "B" :command "one"}
+        editor {:draft {:path "p.md" :id 1 :text "B" :saved "A" :basis "v1"}}
+        q {:editors {p (assoc-in editor [:draft :text] "C")} :waiting cmd :origin p :submitted-editor editor}
+        draft (get-in (session/finish-command q cmd {:receipt {:revision "v2"}} false) [:editors p :draft])]
+    (is (= ["C" "B" "v2"] ((juxt :text :saved :basis) draft)))
+    (is (session/changed? draft))))
+
+(deftest closing-a-tab-knows-about-unsaved-text
+  (let [unsaved? #(session/unsaved? {:editors {:pane %}} :pane)]
+    (is (not (unsaved? nil)))
+    (is (not (unsaved? {:draft {:text "a" :saved "a"}})))
+    (is (unsaved? {:draft {:text "b" :saved "a"}}))
+    (is (unsaved? {:draft {:text "" :new? true}}))
+    (is (unsaved? {:form-draft {:values {}}}))))
+
+(deftest a-note-is-edited-where-it-is-read
+  (let [open (fn [draft text revision] (session/note-draft {:draft draft} (when text {:text text}) revision))
+        inline {:id 1 :path "a.md" :text "1" :saved "1" :basis "r1" :inline? true :region {:start 0 :end 1}}
+        source (dissoc inline :inline? :region)
+        typed (assoc inline :text "2")
+        saved (assoc typed :saved "2" :basis "r2" :was "1")]
+    (is (nil? (open nil "1" "r1")))
+    (testing "without changes it follows the note"
+      (is (= "r9" (:basis (open inline "1" "r9"))))
+      (is (nil? (open inline "3" "r9")))
+      (is (= ["3" "3" "r9"] ((juxt :text :saved :basis) (open source "3" "r9"))))
+      (is (not= (:id source) (:id (open source "3" "r9")))))
+    (testing "changed text stays"
+      (is (= (assoc typed :basis "r9") (open typed "1" "r9")))
+      (is (= typed (open typed "3" "r9")))
+      (is (session/moved? typed {:text "3"}))
+      (is (not (session/moved? typed {:text "1"})))
+      (is (= typed (open typed nil nil))))
+    (testing "saving keeps the paragraph open"
+      (is (= saved (open saved "1" "r1")))
+      (is (= saved (open saved "2" "r2")))
+      (is (not (session/moved? (assoc saved :text "4") {:text "1"})) "the reply may arrive before the note"))
+    (is (nil? (open (assoc source :preview {:text "1"}) "1" "r1")))))
 
 (deftest transcript-and-citations-match-the-request
   (let [room (layout/pane :room "studio")
@@ -374,18 +396,27 @@
     (is (nil? (project (assoc state :status :offline))))))
 
 (deftest accounting-interests-require-a-current-book
-  (let [directory [{:id "team" :book "Business"} {:id "studio"}]
-        session {:directory directory :editors {:accounting {:room "team" :view "ledger" :account "Assets:Bank" :unknown true}}}
+  (let [directory [{:id "studio" :memories [{:id "company" :generation 2 :book "Business" :permission "read"}]}
+                   {:id "team" :memories [{:id "company" :generation 3 :book "Business" :permission "write"}
+                                          {:id "notes" :generation 1 :permission "write" :manage? true}]}]
+        session {:directory directory :owned [{:id "own" :generation 1 :manage? true}]
+                 :editors {:accounting {:memory "company" :view "ledger" :account "Assets:Bank" :unknown true}}}
         scope #(-> % session/book-scope :request)]
-    (is (= {:room "team" :view "ledger" :account "Assets:Bank"} (scope session)))
-    (is (nil? (scope (assoc-in session [:directory 0 :book] nil))))
-    (is (nil? (scope (assoc-in session [:editors :accounting :room] "studio"))))
+    (is (= {:room "team" :memory "company" :generation 3 :view "ledger" :account "Assets:Bank"} (scope session))
+        "by the path that allows most")
+    (is (= ["notes" "own"] (map :id (:without (session/book-scope session)))))
+    (is (= {:memory "own" :generation 1 :view "statements"}
+           (scope {:owned [{:id "own" :generation 1 :book "Mine"}]})))
+    (is (nil? (scope (update session :directory (partial mapv #(update % :memories (partial mapv (fn [m] (dissoc m :book)))))))))
+    (is (nil? (scope (assoc-in session [:editors :accounting :memory] "notes"))))
     (is (nil? (:accounting (session/interests {:layout (layout/initial) :enquiries session}))))
     (is (= (scope session) (:accounting (session/interests {:layout (layout/step (layout/initial) [:open :accounting])
-                                                           :enquiries session}))))))
+                                                           :enquiries session}))))
+    (is (= {:op :file-receipt :command "id" :memory "company" :generation 3}
+           (session/interrupted {:op :post-entry :command "id" :memory "company" :generation 3 :note "Private"})))))
 
 (deftest browsing-months-does-not-refresh-reports
-  (let [q {:directory [{:id "team" :book "Book"}]}
+  (let [q {:directory [{:id "team" :memories [{:id "company" :generation 1 :book "Book"}]}]}
         browsing (assoc-in q [:editors :accounting :picker] {:label "From" :month "2026-02"})]
     (is (= (:request (session/book-scope q)) (:request (session/book-scope browsing))))
     (is (= (:request (session/history-scope q))
@@ -407,6 +438,20 @@
     (is (= picker (get-in (finish {:error :conflict}) [:editors pane])))
     (is (= :file-exists (:issue (finish {:error :conflict}))))))
 
+(deftest a-saved-block-form-closes-beside-an-open-note
+  (let [pane [:file "Method.md"]
+        cmd {:op :edit-block :kind "properties" :text "{}"}
+        editor {:block "b" :entity {:roles #{"customer"}} :draft {:id "n" :text "Note" :saved "Note"}}
+        finish (fn [submitted now]
+                 (get-in (session/finish-command {:origin pane :waiting cmd :submitted-editor submitted :editors {pane now}}
+                                                 cmd {:receipt {:revision "r2"}} false)
+                         [:editors pane]))
+        typed (assoc-in editor [:draft :text] "Note, longer")]
+    (is (nil? (finish editor editor)))
+    (is (nil? (finish (dissoc editor :draft) (dissoc editor :draft))))
+    (is (= typed (finish editor typed)) "text typed meanwhile stays")
+    (is (= typed (finish typed typed)))))
+
 (deftest offered-commands-follow-the-room
   (let [q {:actions ["simmis_post"] :manage-actions ["simmis_save-file" "simmis_set-agent"]
            :directory [{:id "mine" :manage-room? true}
@@ -422,3 +467,26 @@
 (deftest the-sidebar-knows-what-a-new-room-starts-with
   (let [state {:status :online :enquiries {:directory [] :settings {:room-model "some-model"}}}]
     (is (= "some-model" (get-in (session/render-sidebar nil state) [:enquiries :room-model])))))
+
+(deftest a-source-file-is-always-open-for-editing
+  (let [open (fn [draft text revision]
+               (session/code-draft {:path "a.clj" :draft draft} (when text {:text text}) revision))
+        fresh (open nil "1" "r1")
+        typed (assoc fresh :text "2")
+        saved (assoc typed :saved "2" :basis "r2" :was "1")]
+    (is (= ["1" "1" "r1" true] ((juxt :text :saved :basis :code?) fresh)))
+    (is (not (session/changed? fresh)))
+    (testing "an untouched file follows the Memory, in a new editor when the text differs"
+      (is (= [(:id fresh) "r9"] ((juxt :id :basis) (open fresh "1" "r9"))))
+      (is (= "3" (:text (open fresh "3" "r9"))))
+      (is (not= (:id fresh) (:id (open fresh "3" "r9")))))
+    (testing "changed text stays, and other files changing in the Memory do not matter"
+      (is (= (assoc typed :basis "r9") (open typed "1" "r9")))
+      (is (= typed (open typed "3" "r9")) "somebody changed this file"))
+    (testing "saving keeps the editor, also before the new revision arrives"
+      (is (= saved (open saved "1" "r1")))
+      (is (= saved (open saved "2" "r2")))
+      (is (= saved (open saved nil nil)))
+      (is (= "3" (:text (open saved "3" "r3")))))
+    (is (not= (:id fresh) (:id (session/code-draft {:path "a.clj" :discarded 1} {:text "1"} "r1")))
+        "discarding resets the editor")))

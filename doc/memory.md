@@ -65,14 +65,34 @@ Check vault attachments and plugin files against these limits before import.
 
 Use **All files → Upload file** to save a revision in a writable Memory.
 Open a file and choose **Download file** to get that exact revision.
-A Memory accepts any kind of file, including source code. Uploads can be up
-to 1 MiB, and files that arrive with Git up to 10 MiB. Text of up to 256 KiB
-in UTF-8 can be shown, edited, compared and searched. Everything else is
-kept as it is, to download. File names cannot contain `\` or `:`.
+A Memory accepts any kind of file, including source code. A file can be up to
+16 MiB, Office documents up to 4 MiB. Text of up to 256 KiB in UTF-8 can be
+shown, edited, compared and searched. Everything else is kept as it is, to
+download. PDFs open in the viewer of your browser. File names cannot contain
+`\` or `:`.
 
-Drop files onto **All files** or a folder in the listing. Hover or focus
-a row to download it. Multiple uploads save one revision at a time and
-stop at the first refusal. Earlier saves remain available.
+Drop files or whole folders onto **All files** or a folder in the listing.
+Subfolders are kept and hidden files left out. Multiple uploads save one
+revision at a time. Refused files are skipped and listed at the end.
+
+Hover a file or folder to rename, move or delete it, or drag it to another
+folder. Each change is one revision and offers **Undo**. Links to a file
+that moved are updated. To bring back an earlier version or a deleted file,
+open it from **Revision history** and choose **Restore this version**. Deleting
+removes a file from the current listing, not from the history. Business
+records, collections and types keep their names, and what other pages
+depend on through their properties can't be moved or deleted alone.
+
+Select several files or folders with Ctrl or Cmd, or a range of files with
+Shift, to move, download or delete them together. Escape clears the
+selection and Delete deletes it.
+
+Drag files or folders from one Memory's listing to another's, side by side,
+to copy them there. The originals stay.
+
+Hover or focus a row to download it. In Chrome, Edge and other Chromium
+browsers on Windows and macOS you can also drag a file out to your desktop
+or a folder.
 
 Drop local files on the composer to save them in the default or selected
 Memory after confirmation. Drag an existing file from the sidebar or
@@ -192,12 +212,14 @@ embedded objects or external connections.
 
 Open a Markdown file in the own Memory of a room you own. Click directly
 in a Clojure cell or a paragraph to edit it. Click another region to continue
-in the same draft, including the prose below a cell. One editor is active at a
-time. Switching regions starts a new native undo history. Save commits the
-whole file. **Inline** reveals Markdown syntax on the active line.
+with the same text, including the prose below a cell. One editor is active at a
+time. Switching regions starts a new native undo history. The line above the
+note says whether everything is saved. Ctrl+S or **Save** commits the whole
+file and leaves you where you were. **Discard changes** returns to the saved
+text. Markdown syntax shows on the active line.
 
 Click a resolved wiki link to open its target. Use Back to return to your
-draft. Inside the active editor, Alt-click the link to place the caret or
+text. Inside the active editor, Alt-click the link to place the caret or
 use the arrow keys to edit its spelling. **Markdown** also lets you edit
 links in the full source.
 
@@ -205,16 +227,17 @@ In space-indented bullet lists use Tab and Shift+Tab to move an item
 with its children, Enter to continue and ordinary undo to reverse an edit.
 On a blank or plain line Tab indents and Shift+Tab removes indentation.
 Press Escape followed by Tab to move focus out of the editor.
-**Markdown** switches to the entire draft with line numbers, including the
+**Markdown** switches to the entire file with line numbers, including the
 title and fences. **Back to note** returns to the rendered note. With
-unsaved text the server parses the draft for display without committing
+unsaved text the server parses it for display without committing
 it. You can continue editing inline. If a block delimiter is incomplete,
-correct it in source before switching back. Use **Edit file** to start directly in that mode. Type `[[` for suggestions from the first 100 paths.
-Use tree search for other paths. **Save file** commits to Geschichte.
-**Autosave** is opt-in for an existing file and waits for its preceding
-receipt. A changed head stops autosave. Review the other version before
-continuing. **Continue on latest** is available only if the saved text of
-this file has stayed identical. A draft is local to its tab and session.
+correct it in source before switching back. Type `[[` for suggestions from the first 100 paths.
+Use tree search for other paths.
+
+If the note changes elsewhere, it updates in place unless you have unsaved
+text. Then your text stays, and you choose **Load the new version** or
+**Keep mine**, which replaces the other version when you save. Unsaved text is
+local to its tab and session.
 
 For a synthetic example, save the following as `Reports/Intake.md`.
 
@@ -236,11 +259,16 @@ or nested fences can open the whole file for editing instead.
 
 * **Run cell · private draft** sends the displayed code to the personal room
   REPL. Its private execution receipt retains the code. Running does not save
-  the file. If enabled, autosave continues independently. For drafts over
-  4,000 characters, save first.
+  the file. For text over 32,768 characters, save first.
 * **Run cell · line …** runs the unit admitted at the saved revision.
   **Show executed code** reveals the exact input behind a result. Editing
   the input marks the earlier output as a previous result.
+
+A Clojure file, and any other text file that is not Markdown, is one editor
+that is always open. Ctrl+Enter or **Run** evaluates what it shows, saved or
+not. With a selection Ctrl+Enter evaluates only that. Ctrl+S saves. The result
+stays at the bottom of the file. If the file changes elsewhere meanwhile,
+the same choice appears.
 
 Saving never evaluates code. Expect a bar chart and 12. To reuse the
 value, open **Document context → Personal REPL** and evaluate

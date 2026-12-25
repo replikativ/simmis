@@ -35,7 +35,9 @@
   #{:create-room :create-memory :rename-room :rename-memory :link-memory :add-member :remove-member
     :transfer :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
 
-(def file-writes #{:edit-block :save-file :save-entity :install-crm :extend-crm :save-collection})
+(def book-writes #{:create-book :post-entry :reverse-entry})
+
+(def file-writes #{:edit-block :arrange-files :save-file :save-entity :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
@@ -46,13 +48,29 @@
     (assoc (select-keys cmd [:command :room :run :review :decision]) :op :workspace-review)
     (or (= op :adopt-draft) (:adoption cmd)) {:op :execution :command command :room room :adoption true}
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
-    (or (file-writes op) (= :file-receipt op))
+    (or (file-writes op) (book-writes op) (= :file-receipt op))
     (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)
     (organization-writes op) {:op (if (= :create-room op) :recover :receipt) :command command}
     :else (cond-> {:op (if (#{:post :recover} op) :recover :receipt) :command command}
             room (assoc :room room))))
 
 (defn reply-to [pane draft] (or (:reply draft) (panes/thread pane)))
+
+(defn changed?
+  "The text of an editing session differs from the last saved one."
+  [{:keys [text saved]}]
+  (not= text saved))
+
+(defn- undoable
+  "What the last change to whole files did, with the command to take it back."
+  [{:keys [kind files path] :as cmd} revision]
+  (let [[{from :path :keys [destination]} & more] files]
+    {:label (case kind
+              "delete" (if more (str "Deleted " (count files) " files or folders") (str "Deleted " from))
+              "move" (if more (str "Moved " (count files) " files or folders") (str "Moved " from " to " destination))
+              "restore" (str "Restored " path))
+     :command (assoc (select-keys cmd [:op :room :memory :generation])
+                     :kind "undo" :revision revision :basis revision)}))
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
@@ -65,7 +83,7 @@
                                 :invalid :invalid-file
                                 :limit :file-limit
                                 error)
-                              error)
+                              (if (and (= :arrange-files (:op cmd)) (= :conflict error)) :name-taken error))
                    :working? false)
       ;; Shown once, to whoever will pass it on. It is not stored anywhere.
       invitation (assoc :invitation {:person (or (:person receipt) (:id receipt)) :token invitation})
@@ -79,6 +97,9 @@
            (get-in q [:submitted-editor :draft :id])
            (= (get-in q [:submitted-editor :draft :id]) (get-in q [:editors origin :draft :id])))
       (update-in [:editors origin :draft] assoc :basis (:revision receipt) :saved (:text cmd))
+      (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
+      (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
+      (assoc :undo (undoable cmd (:revision receipt)))
       (and (nil? error) origin (= :propose-file (:op cmd)) (:review receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted-review (:review receipt)})
@@ -90,7 +111,12 @@
                (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
       (update :editors dissoc origin)
-      (and (nil? error) origin (#{:post :propose :ask-model} (:op cmd))
+      ;; The form of a block also closes beside a note that is still open.
+      (and (nil? error) origin (= :edit-block (:op cmd))
+           (= (:submitted-editor q) (get-in q [:editors origin]))
+           (not (changed? (get-in q [:editors origin :draft]))))
+      (update :editors dissoc origin)
+      (and (nil? error) origin (#{:post :ask-model :steer-model} (:op cmd))
            (= (:submitted-draft q) (get-in drafts [origin :draft-id])) (= (:text cmd) (get-in drafts [origin :text]))
            (or (:review cmd) (and (:thread cmd) (= (:thread cmd) (panes/thread origin) (reply-to origin (get drafts origin))))
                (= (:reply cmd) (reply-to origin (get drafts origin)))))
@@ -134,19 +160,46 @@
          #?(:cljs (js/encodeURIComponent path)
             :clj (java.net.URLEncoder/encode path "UTF-8")))))
 
-(defn autosave-command [{:keys [layout enquiries status]} pane id text]
-  (let [{:keys [directory waiting]} enquiries
-        draft (get-in enquiries [:editors pane :draft])
-        request (file-request directory pane)
-        result (get-in enquiries [:browsers (panes/route pane)])]
-    (when (and (= :online status) (nil? waiting) (some #{"simmis_save-file"} (actions enquiries pane))
-               (some #{pane} (panes/showing layout)) request
-               (= request (select-keys (:request result) (keys request)))
-               (:auto? draft) id (= id (:id draft)) (= text (:text draft)) (not= text (:saved draft))
-               (= (:path draft) (get-in result [:data :document :path]))
-               (= (:basis draft) (get-in result [:data :head])))
-      (cond-> (merge request (select-keys draft [:basis :path :text]) {:op :save-file})
-        (:region draft) (assoc :inline true)))))
+(defn code-draft
+  "The editing session of a source file. The file is always open for editing:
+   without a session of its own the text starts from the current revision. An
+   untouched session follows the file, a changed one never loses its text."
+  [{:keys [draft discarded path]} {current :text :as document} revision]
+  (let [{:keys [text saved was]} draft]
+    (cond
+      (nil? document) draft
+      (and draft (not= text saved)) (cond-> draft (= saved current) (assoc :basis revision))
+      (and draft (= text current)) (assoc draft :basis revision)
+      ;; Saved, and the browser still shows the revision before that.
+      (and draft was (= was current)) draft
+      :else {:id (str path "@" (hash current) "/" (or discarded 0)) :code? true
+             :path path :text current :saved current :basis revision})))
+
+(defn note-draft
+  "The editing session of a note, which is read and edited in the same place.
+   Changed text always stays. Without changes the session follows the note: a
+   paragraph being edited returns to the rendered note when its text changed
+   elsewhere, the Markdown source shows the new text."
+  [{:keys [draft]} {current :text :as document} revision]
+  (let [{:keys [text saved was inline? preview]} draft]
+    (cond
+      (or (nil? draft) (nil? document)) draft
+      (not= text saved) (cond-> draft (= saved current) (assoc :basis revision))
+      (= text current) (when-not preview (assoc draft :basis revision))
+      (and was (= was current)) draft
+      inline? nil
+      :else (assoc draft :id [(:id draft) revision] :text current :saved current :basis revision))))
+
+(defn unsaved?
+  "Closing this pane would lose text of a file."
+  [q pane]
+  (let [{:keys [draft form-draft entity]} (get-in q [:editors pane])]
+    (boolean (or (changed? draft) form-draft entity))))
+
+(defn moved?
+  "Someone else changed the file under text that is not saved."
+  [{:keys [saved was] :as draft} document]
+  (boolean (and (changed? draft) document (not (contains? #{saved was} (:text document))))))
 
 (defn- window-for [q pane]
   (let [resource (panes/resource pane)]
@@ -207,16 +260,27 @@
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
             (seq (:search entity)) (assoc :reference-search (:search entity)))))))
 
-(defn book-scope [{:keys [directory editors]}]
-  (let [books (filterv :book directory)
-        {:keys [room] :as selection} (:accounting editors)
-        desk (if room (some #(when (= room (:id %)) %) books) (first books))]
+(defn book-scope
+  "The Memories with a book this person can read, each by the path that allows
+   most, the Memories they could start one in, and what to read."
+  [{:keys [directory owned editors]}]
+  (let [paths (concat (for [{room :id :keys [memories]} directory m memories]
+                        (assoc m :room room :writable? (= "write" (:permission m))))
+                      (map #(assoc % :writable? true) owned))
+        memories (->> (sort-by (complement :writable?) paths)
+                      (reduce (fn [[seen rows] {:keys [id] :as m}]
+                                (if (seen id) [seen rows] [(conj seen id) (conj rows m)])) [#{} []])
+                      second
+                      (mapv #(select-keys % [:id :title :book :room :generation :writable? :manage?])))
+        books (filterv :book memories)
+        {:keys [memory] :as selection} (:accounting editors)
+        {:keys [room id generation]} (if memory (some #(when (= memory (:id %)) %) books) (first books))]
     {:books books :picker (:picker selection)
-     ;; Rooms whose owner could start one.
-     :without (filterv #(and (:manage-room? %) (not (:book %))) directory)
-     :request (when desk
-                (merge {:room (:id desk) :view "statements"}
-                       (select-keys selection [:from :through :as-of-tx :view :offset :account])))}))
+     :without (filterv #(and (:manage? %) (not (:book %))) memories)
+     :request (when id
+                (cond-> (merge {:memory id :generation generation :view "statements"}
+                               (select-keys selection [:from :through :as-of-tx :view :offset :account]))
+                  room (assoc :room room)))}))
 
 (defn history-scope [{:keys [directory editors]}]
   (let [{:keys [room source memory cursor trail point slot card] :as selection} (:history editors)
@@ -299,7 +363,7 @@
                  (merge scope (select-keys q [:directory :workspace-reviews :names])
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
-      (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload]) :actions (actions q pane))
+      (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload :undo]) :actions (actions q pane))
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :me (get-in q [:settings :personal :id]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :workspace-reviews])
@@ -326,7 +390,7 @@
                (let [request (select-keys (get-in q [:editors :feed]) [:offset])]
                  {:briefing (when (= request (get-in q [:briefing :request])) (get-in q [:briefing :data]))
                   :offset (:offset request 0)}))
-        true (assoc :workspace (cond (= room "owned") {:files-only? true :memory (second path)}
+        true (assoc :workspace (cond (= room "owned") {:memory (second path)}
                                                        path (get-in q [:documents path])
                                                        (seq window) (when (= (:request page) (assoc window :room room))
                                                                       (:data page))
