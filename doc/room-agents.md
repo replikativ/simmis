@@ -199,6 +199,24 @@ require a propose grant and remain private until submitted for
 [review](proposals.md). Ask the agent to submit its work and check
 **Proposals**. A reply describing a file doesn't publish it.
 
+From its REPL an agent can hire Runs of its own, for example a helper for a part
+of its work or the attempts of an experiment. They get no Memory unless the
+agent hands it over by name:
+
+```clojure
+(agent/hire! team :reviewer
+  {:task "Check the plan against the rules."
+   :resources {"microUSD" 1000000M}
+   :access {"/memories/<rules>" :read, "/memories/<plan>" :copy}})
+```
+
+With `:read` the helper can only read it. With `:copy` it works on a copy of its
+own: what it writes there reaches the agent's copy when the helper's Run ends,
+or vanishes with `:settlement :discard`. Nothing reaches the Memory itself
+without the review that the agent's own changes go through. A helper never gets
+more than the agent has, and only while the agent's Run lives. The name and
+sender that it is given change nothing about that.
+
 ## Query snapshots from the agent REPL
 
 In `clojure_eval` open each authorized Memory by its catalog ID. The
