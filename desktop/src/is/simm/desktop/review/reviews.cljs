@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.review.comparison :as comparison]
+            [is.simm.desktop.review.pushed :as pushed]
             [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.workspace.layout :as layout]
@@ -67,12 +68,18 @@
           (el/summary {} (str "Recent decisions · " (count closed)))
           (mapv #(card dispatch! names %) closed))))))
 
-(defn perspective [{:keys [workspace-reviews names]} dispatch!]
-  (el/div {:class "team-view tasks-view"}
-    (el/div {:class "team-stack review-queue"}
-      (el/h2 {} "Proposals")
-      (el/h3 {} "Pending review")
-      (listing workspace-reviews names dispatch! true))))
+(defn perspective [{:keys [workspace-reviews pushed-proposals names editor] :as state} dispatch!]
+  (if (:proposal editor)
+    (pushed/page state dispatch!)
+    (el/div {:class "team-view tasks-view"}
+      (el/div {:class "team-stack review-queue"}
+        (el/h2 {} "Proposals")
+        (when (seq pushed-proposals)
+          (el/div {}
+            (el/h3 {} "Pushed branches")
+            (pushed/listing pushed-proposals dispatch! true)))
+        (el/h3 {} "Pending review")
+        (listing workspace-reviews names dispatch! true)))))
 
 (defn references [by-run text dispatch!]
   ;; A message can name a change, never authorize access to its contents.

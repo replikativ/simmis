@@ -86,24 +86,49 @@
       (try (if (= id ::review) (repo/init! conn {:name "Review"}) (do (install! conn) (books/guard! conn))) conn
            (catch Throwable e (d/release conn) (throw e))))))
 
+(def ^:private names
+  "How the open stores name people: a function of a person's id, by store."
+  (atom {}))
+
+(defn- store-id [conn] (get-in (:config @conn) [:store :id]))
+
+(defn author
+  "Whom a commit names as its author, for Git: the person's name, with their id
+   in place of an address. A person's address is nobody else's business."
+  [conn actor]
+  (let [name-of (get @names (store-id conn))
+        name (some-> name-of (apply [actor]) (str/replace #"[\p{Cntrl}<>]+" " ") str/trim not-empty)]
+    (if name (str name " <" actor "@people.simmis.invalid>") actor)))
+
+(defn author-id
+  "The person whom `author` named, or else the name the commit gives."
+  [author]
+  (or (second (re-find #"<([^<>@]+)@people\.simmis\.invalid>$" (or author "")))
+      (second (re-matches #"(.*\S)\s*<[^<>]*>" (or author "")))
+      author))
+
 (defn with-stores
   "Inside the host's exclusive profile lease, serve receives a lazy lookup
-   function. Finish all uses of the returned connections before leaving serve."
-  [root serve]
-  (let [stores (atom {})
-        lookup (fn [id]
-                 (locking stores
-                   (check @stores :unavailable)
-                   (or (get @stores id)
-                       (let [conn (open! root id)]
-                         (swap! stores assoc id conn)
-                         conn))))]
-    ;; Unadopted bytes must never enter a queryable Memory or the room journal.
-    (try (serve lookup)
-         (finally
-           (let [all (locking stores (vals (first (reset-vals! stores nil))))
-                 failures (doall (keep #(try (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
-             (when (seq failures) (throw (first failures))))))))
+   function. Finish all uses of the returned connections before leaving serve.
+   `:name-of` gives a person's name by id, for the commits they make."
+  ([root serve] (with-stores root nil serve))
+  ([root {:keys [name-of]} serve]
+   (let [stores (atom {})
+         lookup (fn [id]
+                  (locking stores
+                    (check @stores :unavailable)
+                    (or (get @stores id)
+                        (let [conn (open! root id)]
+                          (when name-of (swap! names assoc (store-id conn) name-of))
+                          (swap! stores assoc id conn)
+                          conn))))]
+     ;; Unadopted bytes must never enter a queryable Memory or the room journal.
+     (try (serve lookup)
+          (finally
+            (let [all (locking stores (vals (first (reset-vals! stores nil))))
+                  _ (swap! names #(apply dissoc % (map store-id all)))
+                  failures (doall (keep #(try (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
+              (when (seq failures) (throw (first failures)))))))))
 
 (defn archive-store [lookup]
   (lookup ::review))
@@ -154,7 +179,7 @@
           {:revision (str (:geschichte.commit/id commit))
            :parents (mapv (comp str :geschichte.commit/id) (:geschichte.commit/parents commit))
            :message (:geschichte.commit/message commit)
-           :author (:geschichte.commit/author commit)
+           :author (author-id (:geschichte.commit/author commit))
            :time (.getTime ^java.util.Date (:geschichte.commit/time commit))})
         commits))
 
@@ -484,7 +509,7 @@
 (defn- prepare! [conn actor message writes]
   ;; This store owns the working tree and index. Whatever an interrupted
   ;; preparation has left in them is undone, also on an unborn branch.
-  (try (repo/prepare-files conn writes {:author actor :message message :discard-changes? true})
+  (try (repo/prepare-files conn writes {:author (author conn actor) :message message :discard-changes? true})
        (catch clojure.lang.ExceptionInfo e
          (check (not= :geschichte.tree/path-conflict (:type (ex-data e))) :conflict)
          (throw e))))

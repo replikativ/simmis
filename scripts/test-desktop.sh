@@ -56,7 +56,7 @@ if [[ ${1:-} != --built ]]; then
   ./scripts/build.sh release
 fi
 # The focused composer and scenario passes reuse the full run's build and unit checks.
-if [[ ${2:-} != --composer && ${2:-} != --scenarios && ${2:-} != --credit ]]; then
+if [[ ${2:-} != --composer && ${2:-} != --scenarios && ${2:-} != --credit && ${2:-} != --git ]]; then
   (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
 fi
@@ -68,6 +68,10 @@ fi
 if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit ]]; then
   start
   node desktop/test/browser.cjs "$2"
+  stop
+elif [[ ${2:-} == --git ]]; then
+  start
+  node desktop/test/git.cjs
   stop
 elif [[ ${2:-} == --autologin || ${2:-} == --directory ]]; then
   if [[ $2 == --directory ]]; then

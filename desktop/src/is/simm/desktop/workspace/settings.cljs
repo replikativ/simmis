@@ -245,6 +245,51 @@
                                    (= :limit (:error reply)) "Too many attempts. Try again in 15 minutes."
                                    :else "The password was not changed. Try again.")))))
 
+(defn- access-tokens
+  "What lets Git act as this person."
+  [{:keys [personal access-token waiting]} dispatch!]
+  (let [tokens (:tokens personal)]
+    (el/div {:class "access-list"}
+      (el/h3 {} "Access tokens")
+      (el/p {} "A token lets Git on your computer act as you: clone the Memories you can read and push branches to them. Each Memory shows its address in its settings.")
+      (when access-token
+        (el/div {:key access-token :class "invitation" :role "status"}
+          (el/strong {} "Copy your new token")
+          (el/p {} "It is shown only now. Git asks for a user name, which can be anything, and for a password, which is this token.")
+          (el/div {:class "file-toolbar"}
+            (el/input {:aria-label "Access token" :readonly true :value access-token :on-focus #(.select (.-target %))})
+            (el/button {:on-click #(.writeText (.-clipboard js/navigator) access-token)} "Copy")
+            (el/button {:on-click #(dispatch! [:discard-token])} "Done"))))
+      (mapv (fn [{:keys [id name until]}]
+              (el/div {:key id :class "settings-row"}
+                (el/div {} (el/strong {} name) (el/p {} (str "Until " (.toLocaleDateString (js/Date. until)))))
+                (act dispatch! waiting "Revoke" name "Whatever uses it loses access at once." {:op :revoke-token :token id})))
+            tokens)
+      (el/form {:class "file-toolbar" :key (str "token-" (count tokens))
+                :on-submit (fn [e]
+                             (.preventDefault e)
+                             (let [data (js/FormData. (.-currentTarget e))
+                                   name (str/trim (.get data "name"))]
+                               (when (seq name)
+                                 (dispatch! [:act {:op :create-token :name name :days (js/parseInt (.get data "days"))} :settings]))))}
+        (el/input {:name "name" :placeholder "Such as: my laptop" :aria-label "Name of the token" :required true :maxlength 80})
+        (el/element :select {:name "days" :aria-label "Valid for"}
+          (mapv (fn [[days label]] (el/element :option {:key (str days) :value (str days) :selected (= 90 days)} label))
+                [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
+        (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
+
+(defn- git-address
+  "How to use a Memory with Git."
+  [address dispatch!]
+  (let [url (str (.. js/window -location -origin) address)]
+    (el/div {}
+      (el/h3 {} "Use with Git")
+      (el/div {:class "file-toolbar git-address"}
+        (el/input {:aria-label "Git address" :readonly true :value url :on-focus #(.select (.-target %))})
+        (el/button {:on-click #(.writeText (.-clipboard js/navigator) url)} "Copy"))
+      (el/p {} "Clone this address with an access token as the password. A branch that you push becomes a proposal. ")
+      (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open :settings])} "Create an access token"))))
+
 (defn- panel [title status & body]
   (el/div {:class "tasks-view room-preferences"}
     (ui/heading title)
@@ -268,6 +313,7 @@
             (el/h3 {} "Memory name")
             (rename dispatch! waiting :rename-memory "Memory name" current)
             (el/p {} "Renaming applies everywhere this Memory is attached. Links and permissions stay the same.")))
+        (when-let [address (:git current)] (git-address address dispatch!))
         (if (:git state)
           (git/panel state dispatch! pane current)
           (when (and (:rename? current) (not (:personal? current)))
@@ -289,7 +335,7 @@
 (defn view [{:keys [personal system theme password-reply] :as state} dispatch! perspective]
   (case perspective
     :settings
-    (panel "Personal settings" nil
+    (panel "Personal settings" (command-status/view state dispatch!)
       (el/div {:class "settings-row"}
         (el/span {} (str (:name personal) " · @" (:handle personal)))
         (el/element :select {:aria-label "Appearance"
@@ -298,6 +344,7 @@
                   (el/element :option {:key k :value (name k) :selected (= k theme)} label))
                 [[:system "Use device theme"] [:light "Light"] [:dark "Dark"]])))
       (when-let [credit (:credit personal)] (my-credit credit))
+      (access-tokens state dispatch!)
       (password password-reply dispatch!))
     :organization
     (panel "People" (command-status/view state dispatch!)

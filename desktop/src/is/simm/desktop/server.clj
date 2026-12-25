@@ -11,6 +11,7 @@
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.sync.directory-replica :as replica]
+            [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.mcp :as mcp]
@@ -226,6 +227,17 @@
         version #(vector (ops/directory-version host)
                          (some->> signed-in parse-uuid (organization/access-revision @organization)))
         cut (volatile! nil)
+        run (fn [actor mcp]
+              (case uri
+                "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
+                                                 (call-membership host actor (:room data))
+                                                 (:meeting host) (get (access/people host) actor) data)
+                "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
+                "/directory" (replica/read! host actor data)
+                "/ticket" (ticket! host token data)
+                "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
+                "/mcp" (mcp/handle! mcp data)
+                {:error :invalid}))
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
@@ -262,20 +274,18 @@
             (when-let [{:keys [actor]} (active host token)]
               (vreset! cut (version))
               (snapshot host actor data cursor)))))
+      ;; These enter the fence by themselves, where they check and publish.
+      (case uri "/command" (ops/slow? (:op data)) "/mcp" (mcp/slow? data) false)
+      (respond
+        (when-let [{:keys [actor mcp]} (locking fence
+                                         (vreset! cut (version))
+                                         (active host token))]
+          (run actor mcp)))
       :else
       (respond
         (locking fence
           (when-let [{:keys [actor mcp]} (active host token)]
-            (let [result (case uri
-                           "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
-                                                         (call-membership host actor (:room data))
-                                                         (:meeting host) (get (access/people host) actor) data)
-                           "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
-                           "/directory" (replica/read! host actor data)
-                           "/ticket" (ticket! host token data)
-                           "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
-                           "/mcp" (mcp/handle! mcp data)
-                           {:error :invalid})]
+            (let [result (run actor mcp)]
               (vreset! cut (version))
               result)))))))
 
@@ -307,6 +317,12 @@
     (try
       (cond
         (nil? origin) (reply! exchange 403 {})
+        ;; Git sends no Origin. A browser does with every push, and must not make
+        ;; one with a password that it remembered.
+        (str/starts-with? uri (str git-server/prefix "/"))
+        (if (.getFirst headers "Origin")
+          (reply! exchange 403 {})
+          (git-server/exchange! (:git-handler host) exchange origin))
         (and (= method "GET") (str/starts-with? uri "/file/"))
         (take-file! host exchange (subs uri 6))
         (= method "GET")
@@ -345,7 +361,7 @@
 
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (cond-> (assoc host :tickets (atom {}))
+    (let [host (cond-> (assoc host :tickets (atom {}) :git-handler (git-server/handler host))
                  (= "1" (System/getenv "SIMMIS_DIRECTORY_REPLICAS")) (assoc :directory-cache (atom {})))
           server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 32)]
       (.setExecutor server executor)

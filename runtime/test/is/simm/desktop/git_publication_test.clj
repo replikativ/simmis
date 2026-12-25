@@ -74,7 +74,7 @@
           {:oid oid :excluded (tip objects) :bytes (exchange/pack-bytes objects oid base)})))))
 
 (defn- prepare! [child incoming receipt]
-  (let [review (exchange/prepare-incoming! child incoming)]
+  (let [review (exchange/prepare-incoming! child incoming {:message "Merge" :author "owner"})]
     (is (= :review (:status review)))
     (is (= 2 (count (:geschichte.commit/parents (repo/head-commit child)))))
     (exchange/record-import! child "owner" (str receipt) review)))

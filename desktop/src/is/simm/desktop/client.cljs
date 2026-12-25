@@ -1,6 +1,7 @@
 (ns is.simm.desktop.client
   (:require [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.pdf :as pdf]
+            [is.simm.desktop.review.pushed :as pushed]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -153,6 +154,7 @@
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
                                                                      :workspace-reviews (:workspace-reviews result)
+                                                                     :pushed-proposals (:pushed-proposals result)
                                                                      :accounting nil :briefing nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
                                                                                  (= (:owned result) (get-in % [:enquiries :owned])))
@@ -165,9 +167,14 @@
               (let [saved (read-item js/localStorage (str "simmis.layout." actor))]
                 (reset! state {:actor name :layout (from-location (layout/restore saved))
                                :status :connecting :enquiries {:waiting (read-item js/sessionStorage (str "simmis.command." (:actor @link)))}}))
-              (.replaceState js/history nil "" (layout/href (:layout @state)))
+              (show-location!)
               (refresh!))
-                        (act! [action source & [done!]]
+            (show-location! []
+              ;; A push prints a link to its proposal.
+              (let [[_ memory id] (re-matches #"#proposal=([a-f0-9-]{36})/([a-f0-9-]{36})" (.-hash js/location))]
+                (.replaceState js/history nil "" (layout/href (:layout @state)))
+                (when id (pushed/open! dispatch! {:memory memory :id id}))))
+            (act! [action source & [done!]]
               (let [{:keys [waiting working? origin]} (:enquiries @state)
                     pane (or source origin
                              (when (#{:create-room :create-memory} (:op action))
@@ -190,9 +197,9 @@
                          (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
                                                           :migration-required :invalid-id :invalid-field :invalid-identity
-                                                          :last-admin :joined :not-joined :room-limit :no-credit :room-spent
+                                                          :decided :merged :managed :special :unrelated :last-admin :joined :not-joined :room-limit :no-credit :room-spent
                                                           :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access
-                                                          :managed :referenced :links :unchanged :changed-since} error)))]
+                                                          :referenced :links :unchanged :changed-since} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
@@ -227,6 +234,11 @@
                      (done! document)
                      (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
                          (done! nil)))))))
+            (read-proposal! [request]
+              ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal)
+               (fn [result]
+                 (when (= request (session/proposal-request @state))
+                   (swap! state assoc-in [:enquiries :proposal] {:request request :data result})))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))
@@ -253,6 +265,14 @@
                 :password ((:password! transport) (:token @link) x
                            #(swap! state assoc-in [:enquiries :password-reply] %))
                 :discard-invitation (swap! state update :enquiries dissoc :invitation)
+                :discard-token (swap! state update :enquiries dissoc :access-token)
+                :proposal-file
+                (let [request (get-in @state [:enquiries :proposal :request])
+                      put! (fn [file] (swap! state update-in [:enquiries :proposal]
+                                             #(cond-> % (= request (:request %)) (assoc-in [:files x] file))))]
+                  (put! :loading)
+                  ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :path x)
+                   (fn [result] (put! (first (get-in result [:proposal :changes]))))))
                 :logout (do (save! js/sessionStorage signed-out-key true)
                             ((:logout! transport) (:token @link))
                             (clear!))
@@ -370,7 +390,7 @@
                                          (if-let [directory (get-in s [:enquiries :directory])]
                                            (layout/reconcile (from-location l) directory (get-in s [:enquiries :owned]) (get-in s [:enquiries :settings]))
                                            (from-location l))))))
-                            (.replaceState js/history nil "" (layout/href (:layout @state)))))]
+                            (show-location!)))]
       (add-watch state ::call (fn [_ _ old next]
                                 (when (not= (get-in old [:meeting :ticket]) (get-in next [:meeting :ticket]))
                                   (when-let [close! (get-in old [:meeting :dispose!])] (close!)))))
@@ -395,6 +415,8 @@
                                  (not= (get-in old [:enquiries :version]) (get-in next [:enquiries :version]))
                                  (not= (get-in old [:enquiries :names]) (get-in next [:enquiries :names])))
                          ((:reset! previews)))
+                       (when-let [request (session/proposal-request next)]
+                         (when (not= request (session/proposal-request old)) (read-proposal! request)))
                        (when (and (= :online (:status next))
                                   (or (and (nil? (get-in old [:enquiries :directory]))
                                            (seq (layout/showing (:layout next))))

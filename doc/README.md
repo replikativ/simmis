@@ -11,6 +11,7 @@
 | Choose an agent, understand its access or inspect a Run | [Agents](room-agents.md) |
 | Organize files, wiki pages and typed records | [Memory](memory.md) |
 | Refer to a page, block, message or revision | [Links](linking.md) |
+| Clone a Memory, push a branch and get it reviewed | [Git](git.md) |
 | Compare a change, ask for revisions or decide what to adopt | [Proposals](proposals.md) |
 
 ## Build on Simmis

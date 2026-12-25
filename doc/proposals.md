@@ -1,5 +1,8 @@
 # Proposal review in a room
 
+This is about proposals that agents make in a room. Branches that people push
+are reviewed in the same place. See [Git](git.md).
+
 A proposal is a review conversation about a change to one attached Memory.
 The first submission identifies the proposal. Each subsequent submission
 has its own cut, Run and decision identity. A Run may finish without

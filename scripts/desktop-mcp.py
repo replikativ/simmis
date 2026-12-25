@@ -20,7 +20,7 @@ def main():
     headers = {"Origin": f"http://127.0.0.1:{args.port}", "Content-Type": "application/json"}
 
     def post(path, data):
-        conn = http.client.HTTPConnection("127.0.0.1", args.port, timeout=30)
+        conn = http.client.HTTPConnection("127.0.0.1", args.port, timeout=300)
         try:
             conn.request("POST", path, json.dumps(data), headers)
             reply = conn.getresponse()

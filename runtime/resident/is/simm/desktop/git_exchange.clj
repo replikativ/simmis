@@ -3,9 +3,9 @@
    objects into a disposable Memory fork, and publish only at the host fence."
   (:require [datahike.api :as d]
             [geschichte.code :as code]
+            [geschichte.content :as content]
             [geschichte.git.budget :as budget]
             [geschichte.git.checkout :as checkout]
-            [geschichte.git.command :as git]
             [geschichte.git.http :as http]
             [geschichte.git.ls-refs :as refs]
             [geschichte.git.pack-write :as pack]
@@ -14,6 +14,7 @@
             [geschichte.git.receive-pack :as wire]
             [geschichte.git.receive-pack-server :as receive]
             [geschichte.git.store :as store]
+            [geschichte.merge :as merge]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.forms :as forms]
@@ -23,14 +24,17 @@
             [is.simm.desktop.search-index :as search])
   (:import [java.io ByteArrayInputStream ByteArrayOutputStream]))
 
-(defn- check [ok reason]
-  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+(defn- check
+  ([ok reason] (check ok reason nil))
+  ([ok reason data] (when-not ok (throw (ex-info (name reason) (assoc data :reason reason))))))
 
 (def ^:private max-pack (* 64 1024 1024))
 
+(def max-changed-files "One exchange or proposal changes at most as many." 5000)
+
 (defn pack-bytes
   "Send only objects reachable from oid and absent from have."
-  [objects oid have]
+  [objects oid have & [{:keys [max-pack max-objects] :or {max-pack max-pack max-objects 20000}}]]
   (let [{:keys [oids known?]} (reachable/missing objects [oid] (if have [have] []))
         out (proxy [ByteArrayOutputStream] []
               (write
@@ -38,7 +42,7 @@
                      (proxy-super write x))
                 ([buf off len] (check (<= (+ (.size this) len) max-pack) :limit)
                                (proxy-super write buf off len))))]
-    (check (<= (count oids) 20000) :limit)
+    (check (<= (count oids) max-objects) :limit)
     (pack/write! objects oids out {:known known?})
     (.toByteArray out)))
 
@@ -64,7 +68,22 @@
           (finally (d/release conn))))
       (finally (d/delete-database cfg)))))
 
-(defn- receive! [child {:keys [oid bytes]}]
+(defn- merge!
+  "Merge the commit `theirs` into the branch of `child`. `:commit?` makes a merge
+   commit also where main could move to `theirs` itself."
+  [child theirs {:keys [message author commit?]}]
+  (let [ours (:geschichte.commit/id (repo/head-commit child))
+        base (merge/merge-base child ours theirs)]
+    (check base :unrelated)
+    (when-not (= base theirs)
+      (if (and (= base ours) (not commit?))
+        (repo/fast-forward! child theirs)
+        (let [{:keys [clean? conflicts] :as plan} (merge/plan child ours theirs)]
+          (check clean? :conflict {:paths (vec (keys conflicts))})
+          (repo/prepare-merge! child plan {:message message})
+          (repo/commit! child {:message message :author author}))))))
+
+(defn- receive! [child {:keys [oid bytes]} {:keys [max-pack] :or {max-pack max-pack} :as merging}]
   (let [empty? (= "empty" (files/head child))
         branch (str "incoming-" (random-uuid))
         ref (if empty? repo/default-branch (str "refs/heads/" branch))
@@ -75,66 +94,113 @@
                       :max-pack-bytes max-pack :pack (ByteArrayInputStream. bytes)})]
         (check (= [update] (:updates result)) :invalid)))
     (when-not empty?
-      (let [merged (git/execute {:conn child :config (atom {})} ["merge" branch])]
-        (check (zero? (:exit merged)) :conflict))
+      (merge! child (get (repo/refs child) ref) merging)
       (repo/delete-branch! child branch {:force? true}))))
 
-(defn- changes [child base]
-  (let [before (if base (repo/tree-at child base) {})
-        after (repo/tree-at child)
-        paths (into (sorted-set) (concat (keys before) (keys after)))
-        changed (filterv #(not= (before %) (after %)) paths)
+(defn- at
+  "The files of a commit, for `raw`. Nil has none. Finding a commit takes much
+   longer than reading a file, so do it once for all of them."
+  [conn commit]
+  (if commit (repo/source-view conn commit) {:tree {}}))
+
+(defn- raw [{:keys [db]} {:keys [content]}]
+  (when content (content/read-by-id (atom db) content)))
+
+(defn- changed
+  "The paths that differ between two trees, with their entries."
+  [before after]
+  (into [] (comp (map (fn [path] [path (before path) (after path)]))
+                 (remove (fn [[_ a b]] (= a b))))
+        (into (sorted-set) (concat (keys before) (keys after)))))
+
+(defn changes
+  "What `after`, by default the head, changes since the commit `base`: per path
+   the kind of change and, where both sides are text, the texts, up to
+   `:max-text` bytes. Without `:strict?`, texts beyond the limits are left out
+   instead of refused. `:only` names the one path to look at."
+  [child base & [{:keys [after strict? only max-text] :or {strict? true max-text (* 2 1024 1024)}}]]
+  (let [old (at child base)
+        new (at child (or after (:geschichte.commit/id (repo/head-commit child))))
+        rows (cond->> (changed (:tree old) (:tree new))
+               only (filterv #(= only (first %))))
         size #(or (:size %) 0)
-        ;; Only what can be compared as text counts, and is loaded.
-        text? (fn [path] (and (not (files/binary? path))
-                              (every? #(<= (size %) files/max-text-bytes) [(before path) (after path)])))]
-    (check (<= (count changed) 500) :limit)
-    (check (<= (reduce + (for [p changed :when (text? p)]
-                           (+ (size (before p)) (size (after p))))) (* 2 1024 1024)) :limit)
-    (mapv (fn [path]
-            (cond-> {:path path :change (cond (nil? (after path)) :removed
-                                              (nil? (before path)) :added :else :modified)
-                     :size (:size (after path))}
-              (text? path)
-              (merge (let [rows {:before (when base (files/source child path (str base)))
-                                 :after (files/source child path (files/head child))}]
+        text? (fn [[path a b]] (and (not (files/binary? path))
+                                    (every? #(<= (size %) files/max-text-bytes) [a b])))
+        _ (check (<= (count rows) (if strict? 500 max-changed-files)) :limit)
+        texts (loop [[row & more] rows left max-text result #{}]
+                (if row
+                  (let [[path a b] row n (if (text? row) (+ (size a) (size b)) 0)]
+                    (check (or (not strict?) (<= n left)) :limit)
+                    (if (and (text? row) (<= n left))
+                      (recur more (- left n) (conj result path))
+                      (recur more left result)))
+                  result))]
+    (mapv (fn [[path a b]]
+            (cond-> {:path path :change (cond (nil? b) :removed (nil? a) :added :else :modified) :size (:size b)}
+              (texts path)
+              (merge (let [found {:before (files/decode (raw old a)) :after (files/decode (raw new b))}]
                        ;; Bytes on either side leave nothing to compare.
-                       (when (and (= (some? (:before rows)) (some? (before path)))
-                                  (= (some? (:after rows)) (some? (after path))))
-                         rows)))))
-          changed)))
+                       (when (and (= (some? (:before found)) (some? a)) (= (some? (:after found)) (some? b)))
+                         found)))))
+          rows)))
 
-(defn- incoming-docs [child revision rows]
-  (into {}
-        (keep (fn [{:keys [path change before after]}]
-                (check (not (or (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)
-                                (and (kg/markdown? path) (or (forms/page? before) (forms/page? after)))))
-                       :managed)
-                (let [{:keys [mode content]} (files/revision-entry @child path)
-                      raw (when-not (= change :removed)
-                            (check (#{33188 33261} mode) :invalid)
-                            (repo/read-at child revision path))]
-                  (files/check-path! path)
-                  (when raw (files/binary-bytes path raw))
-                  (when-not (files/binary? path)
-                    [path [(files/decode raw) content]]))))
-        rows))
+(defn- incoming-docs
+  "Check every file that `revision` changes as a user's edit would be, and read
+   what links and search have to know: `[text content]` by path."
+  [child base revision]
+  (let [old (at child base)
+        new (at child revision)
+        rows (changed (:tree old) (:tree new))]
+    (check (<= (count rows) max-changed-files) :limit)
+    (into {}
+          (keep (fn [[path was {:keys [mode content] :as entry}]]
+                  (try
+                    (let [bytes (when content
+                                  (check (#{33188 33261} mode) :special)
+                                  (raw new entry))
+                          text (files/decode bytes)]
+                      (files/check-path! path)
+                      (when bytes (files/binary-bytes path bytes))
+                      (check (not (or (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)
+                                      (and (kg/markdown? path)
+                                           (or (forms/page? text) (when was (forms/page? (files/decode (raw old was))))))))
+                             :managed)
+                      (when-not (files/binary? path) [path [text content]]))
+                    (catch clojure.lang.ExceptionInfo e
+                      (throw (ex-info (ex-message e) (assoc (ex-data e) :path path) e))))))
+          rows)))
 
-(defn prepare-incoming! [child incoming]
-  (let [before (:geschichte.commit/id (repo/head-commit child))
-        basis (files/head child)]
-    (receive! child incoming)
-    (if (= basis (files/head child))
+(defn merge-incoming!
+  "Merge received commits into the main branch of `child`, a private fork of a
+   Memory, and bring its links and search up to date. Nil if it has them all."
+  [child incoming merging]
+  (let [before (:geschichte.commit/id (repo/head-commit child))]
+    (receive! child incoming merging)
+    (let [revision (:geschichte.commit/id (repo/head-commit child))]
+      (when-not (= before revision)
+        (let [docs (incoming-docs child before revision)]
+          (code/index! child office/options)
+          (d/transact child (into [{:kg/cut (str revision)}]
+                                  (concat (kg/changes @child docs)
+                                          (search/changes @child (update-vals docs first)))))
+          revision)))))
+
+(defn try-incoming!
+  "Whether the commit `theirs`, which `child` already has, can be merged into its
+   main branch and into the Memory `db`. Leaves out what cannot fail. Nil if main
+   has it. `child` is a private fork."
+  [child db theirs merging]
+  (let [before (:geschichte.commit/id (repo/head-commit child))]
+    (when (or (nil? before) (merge! child theirs merging))
+      (kg/changes db (incoming-docs child before (if before (:geschichte.commit/id (repo/head-commit child)) theirs)))
+      true)))
+
+(defn prepare-incoming! [child incoming merging]
+  (let [before (:geschichte.commit/id (repo/head-commit child))]
+    (if-not (merge-incoming! child incoming merging)
       {:status :current}
-      (let [revision (:geschichte.commit/id (repo/head-commit child))
-            after (repo/tree-at child)
-            rows (changes child before)
-            docs (incoming-docs child revision rows)]
-        (code/index! child office/options)
-        (d/transact child (into [{:kg/cut (str revision)}]
-                                (concat (kg/changes @child docs)
-                                        (search/changes @child (update-vals docs first)))))
-        {:status :review :tip (:oid incoming) :changes rows :tree (hasch/uuid after)}))))
+      {:status :review :tip (:oid incoming) :changes (changes child before)
+       :tree (hasch/uuid (repo/tree-at child))})))
 
 (defn- outgoing [child {:keys [send url ref]}]
   (let [op (budget/create (push/recommended-policy 60000))
@@ -175,7 +241,9 @@
         (when expected (check (= checkpoint (:checkpoint expected)) :stale))
         (let [basis (files/head child)
               pull? (= direction :pull)
-              result (if pull? (prepare-incoming! child (fetch remote)) (outgoing child remote))
+              result (if pull? (prepare-incoming! child (fetch remote)
+                                           {:message (str "Merge " (subs ref 11) " from " url)
+                                            :author (files/author live actor)}) (outgoing child remote))
               review (assoc (dissoc result :pack) :basis basis :direction direction :checkpoint checkpoint)]
           (cond
             (nil? expected) review

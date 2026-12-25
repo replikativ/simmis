@@ -9,6 +9,8 @@
     :conflict "The histories could not be merged cleanly. Resolve the differences in Git first."
     :managed "This pull changes managed records. Use the Memory record editor for those files."
     :limit "The exchange exceeds the review limits."
+    :special "The changes include a symbolic link or submodule. Only ordinary files are possible."
+    :unrelated "The two histories have no commit in common."
     :missing "No commit found. Check the branch and source."
     :invalid "The changes include an unsupported file, path or history."
     (:stale :remote-changed) "The Memory or branch changed. Preview again."

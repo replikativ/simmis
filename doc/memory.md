@@ -12,6 +12,9 @@ the Simmis schema or perform a Simmis move. See [link queries and revisions](lin
 
 ## Git synchronization
 
+To work on a Memory with Git on your own computer, [clone it](git.md). This
+section is about exchanging a Memory with a repository elsewhere.
+
 Use **Memory settings** on the original Memory. Its owner can
 exchange one branch with a GitHub repository or another compatible Git
 server over HTTPS. For an existing Obsidian vault, create an empty standalone

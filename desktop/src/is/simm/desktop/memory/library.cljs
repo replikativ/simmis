@@ -7,6 +7,7 @@
             [is.simm.desktop.memory.pdf :as pdf]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
+            [is.simm.desktop.review.pushed :as pushed]
             [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.memory.source-editor :as source]
@@ -227,6 +228,7 @@
         selected (:revision editor)
         memory (:memory (session/file-request directory pane))
         proposals (filterv #(= memory (:memory %)) (:workspace-reviews state))
+        pushed (filterv #(= memory (:memory %)) (:pushed-proposals state))
         readonly? (or selected (not (session/writable? directory pane))
                       (not (some #{"simmis_save-file"} actions)))
         executable? (and (not readonly?) (not (layout/document pane))
@@ -399,6 +401,7 @@
               (when selected
                 (el/button {:disabled locked? :on-click latest!}
                   "Open main"))
+              (when (seq pushed) (pushed/listing pushed dispatch! false))
               (reviews/listing proposals (:names state) dispatch! false))))
         (when (and addressed? document (not draft))
           (icons/tool :download "Download file"
