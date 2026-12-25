@@ -41,6 +41,9 @@ git push origin opening-hours -o title="New opening hours" -o description="From 
 * Everyone who can read the Memory sees its branches. Only the author of a
   branch or a reviewer may replace or delete it.
 
+You can also begin from a branch that somebody else pushed. Your push to it is
+the next version of their proposal.
+
 The room that the Memory came with gets a thread for each proposal.
 
 ## Accept
@@ -54,10 +57,30 @@ Resolve that on your computer and push again:
 git fetch && git merge origin/main
 ```
 
+## Continue what an agent made
+
+Agents commit their changes to branches too, and so does **Propose edit** in
+Simmis. These branches are in a second repository of the Memory, which only its
+reviewers can read. Its address ends in `-review.git`. The page of a proposal
+shows the commands:
+
+```bash
+git fetch https://simmis.example/git/handbook-3454dc9e-review.git mira/opening-hours
+git switch -c opening-hours FETCH_HEAD
+# fix and commit
+git push https://simmis.example/git/handbook-3454dc9e-review.git HEAD:mira/opening-hours
+```
+
+The push is the next version of the same proposal, with the same discussion.
+Commits of an agent name the agent, with an address like
+`<id>@agents.simmis.invalid`. The proposal also says who asked for it.
+
 ## Import a repository
 
-Create a Memory, push the branch you want and accept the proposal. As long as a
-Memory is empty, any history will do:
+Create a Memory, push the branch you want and accept the proposal. A project
+from elsewhere has no commit in common with the Memory. Accepting it keeps the
+files and the history of both, unless both have a different file at the same
+path:
 
 ```bash
 git push https://simmis.example/git/tools-1f0c2a9e.git main:import
@@ -77,7 +100,6 @@ the proposal says why:
 * a record (`Records/`, `Entities/` or a page with a type) that does not fit its
   type, or that both sides changed
 * removing a page that a record still refers to
-* a history without a common commit with `main`, unless the Memory is empty
 * files larger than 16 MiB, or more than 5,000 changed files
 
 One push can bring up to 64 MiB. Tags are refused, and there is no SSH or Git

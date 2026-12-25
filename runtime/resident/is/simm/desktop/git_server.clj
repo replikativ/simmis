@@ -4,12 +4,20 @@
    `branches` keeps what they push."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [datahike.api :as d]
             [dvergr.discourse :as discourse]
+            [geschichte.repo :as repo]
             [geschichte.server :as server]
             [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.comparison :as comparison]
+            [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.speaker :as speaker])
   (:import [com.sun.net.httpserver HttpExchange]
@@ -25,10 +33,7 @@
    reviewers. The title makes it readable. Only the start of the id counts, so an
    address survives a new title."
   [{:keys [id title]} & [space]]
-  (let [slug (-> (java.text.Normalizer/normalize (or title "") java.text.Normalizer$Form/NFD)
-                 (str/replace #"\p{M}" "") str/lower-case
-                 (str/replace #"[^a-z0-9]+" "-") (str/replace #"^-+|-+$" ""))
-        slug (subs slug 0 (min 40 (count slug)))]
+  (let [slug (files/slug title)]
     (str prefix "/" (when (seq slug) (str slug "-")) (subs (str id) 0 8) (when (= :review space) "-review") ".git")))
 
 (defn- memory-at
@@ -62,7 +67,6 @@
                           " is not a valid record of its type."))
            :referenced (str (listed paths) " is still used by " (listed by) ".")
            :special (str (listed paths) " is a symbolic link or submodule. Only ordinary files are possible.")
-           :unrelated "its history has no commit in common with main. Start from a clone of this Memory."
            :limit (if (seq paths) (str (listed paths) " is too large.") "it changes too many files at once.")
            :invalid (if (seq paths) (str (listed paths) " has a name or contents that a Memory does not accept.")
                         "it has contents that a Memory does not accept.")
@@ -98,15 +102,27 @@
 
 (defn- person [host actor] (or (some-> actor (->> (organization/person-name (:organization host)))) "Someone"))
 
+(defn- post [{:keys [id]} root text]
+  (assoc (discourse/message :automation :team text nil
+                            {:role :assistant :object {:kind ::conversation/proposal :id (parse-uuid id)}})
+         :thread-root-id root))
+
+(defn- root!
+  "The id of the message under which people discuss a proposal. Posts it first
+   if it has a thread of its own."
+  [control {:keys [title branch] :as proposal}]
+  (let [root (thread proposal)]
+    (when-not (speaker/lookup-message control root)
+      (require! (nil? (:thread proposal)) :stale)
+      (speaker/ensure-post! control (assoc (post proposal root (str "Proposal · " title "\n\nBranch `" branch "`")) :id root)))
+    root))
+
 (defn- tell-room!
   "Say in the room of a proposal what happened to it. Call under the fence."
-  [host memory {:keys [id title branch] :as proposal} step text]
+  [host memory {:keys [id] :as proposal} step text]
   (when-let [{:keys [control]} (desk-of host memory proposal)]
-    (let [root (thread proposal)
-          post (fn [text] (assoc (discourse/message :automation :team text nil {:role :assistant}) :thread-root-id root))]
-      (when-not (speaker/lookup-message control root)
-        (speaker/ensure-post! control (assoc (post (str "Proposal · " title "\n\nBranch `" branch "`")) :id root)))
-      (speaker/ensure-post! control (assoc (post text) :id (hasch/uuid [::step id step]) :in-reply-to root)))))
+    (let [root (root! control proposal)]
+      (speaker/ensure-post! control (assoc (post proposal root text) :id (hasch/uuid [::step id step]) :in-reply-to root)))))
 
 (defn- pushed! [{:keys [fence notify!] :as host} origin memory repository actor {:keys [updates push-options]}]
   (let [made (branches/pushed! repository actor updates push-options)]
@@ -232,10 +248,42 @@
        (or (= :shared space) (= actor author) (access/memory-can? host actor :decide memory))))
 
 (defn- placed
-  "Leave out the room if `actor` cannot enter it."
-  [{:keys [lookup] :as host} actor {:keys [room] :as row}]
-  (cond-> row
-    (and room (not (some-> (lookup room) (access/can? actor :read)))) (dissoc :room :thread :runs)))
+  "Say in which room and thread people discuss a proposal, if `actor` can enter
+   the room. The thread may have no message yet."
+  [host actor {:keys [memory] :as row}]
+  (let [desk (desk-of host memory row)]
+    (if (and desk (access/can? desk actor :read))
+      (assoc row :room (:room-id desk) :thread (str (thread row)))
+      (dissoc row :room :thread :runs))))
+
+(defn- find-row
+  "One proposal that `actor` can read, with its `:memory`. Never waits."
+  [{:keys [organization branches] :as host} actor id]
+  (some (fn [memory]
+          (let [memory (str (:id memory))
+                row (branches/row branches memory id)]
+            (when (and row (may-read? host actor memory row)) (assoc row :memory memory))))
+        (:memories (organization/directory @organization (access/id actor)))))
+
+(defn in-room
+  "One proposal that people discuss in this `room`, with its `:memory` and
+   `:thread-id`. Never waits."
+  [host actor room id]
+  (let [{:keys [memory] :as row} (find-row host actor id)
+        {:keys [room-id control]} (when row (desk-of host memory row))]
+    (require! (and row (= room room-id)) :denied)
+    (assoc row :thread-id (str (thread row)) :started? (boolean (speaker/lookup-message control (thread row))))))
+
+(defn discuss!
+  "Begin the thread of a proposal unless there is one. Returns its id."
+  [host {:keys [memory] :as row}]
+  (str (root! (:control (desk-of host memory row)) row)))
+
+(defn rows
+  "Those of the proposals `ids` that `actor` can read."
+  [host actor ids]
+  (into [] (keep #(some->> (find-row host actor %) (placed host actor) (named host)))
+        ids))
 
 (defn listing
   "The proposals that `actor` can read, for the directory. Never waits."
@@ -244,35 +292,96 @@
     (vec (for [{:keys [id title]} (:memories (organization/directory db (access/id actor)))
                :let [memory (str id) decide? (access/memory-can? host actor :decide memory)]
                row (branches/listing branches memory) :when (may-read? host actor memory row)]
-           (assoc (placed host actor (named host row)) :memory memory :memory-title title :decide? decide?)))))
+           (assoc (placed host actor (named host (assoc row :memory memory))) :memory-title title :decide? decide?)))))
+
+(defn- compared
+  "The changes of a proposal for people. `main` has what the Memory has now,
+   while that matters."
+  [conn {:keys [base status changes]}]
+  (let [main (atom @conn)
+        head (files/head main)
+        basis (if (some->> base parse-uuid (repo/commit-by-id main)) base head)]
+    (mapv (fn [{:keys [path before after] :as change}]
+            (if-not (contains? change :before)
+              change
+              (let [now (when (= :open status) (files/source main path head))
+                    state (cond (not= :open status) {:state :base}
+                                (= now before) {:state :base}
+                                (= now after) {:state :submitted}
+                                (nil? now) {:state :absent}
+                                :else {:state :changed :text now})]
+                (cond-> (assoc change :comparison (comparison/review-file (partial files/source main)
+                                                                          {:files {path state} :basis basis :revision head} change))
+                  (= :open status) (assoc :main state)))))
+          changes)))
+
+(defn- wiki-impact
+  "How the links between pages change, and which messages the new text cites."
+  [conn changes]
+  (let [pages (filter #(and (kg/markdown? (:path %)) (contains? % :before)) changes)]
+    (when (<= 1 (count pages) 24)
+      (try
+        (let [db @conn
+              staged (d/db-with db (kg/changes db (into {} (for [{:keys [path after]} pages] [path [after (hasch/uuid after)]]))))
+              paths (set (map :path pages))]
+          (into [] (comp (map (fn [{:keys [path before after]}]
+                                (assoc (kg/link-impact db staged paths path) :sources (maintenance/sources-added before after))))
+                         (filter #(some seq ((juxt :links :sources) %))))
+                pages))
+        ;; Why it cannot be merged is told elsewhere.
+        (catch clojure.lang.ExceptionInfo e (when-not (:reason (ex-data e)) (throw e)))))))
+
+(defn- people-and-agents
+  "Who can work on a proposal: the last posts of its thread, and the agents that
+   `actor` may ask for another version."
+  [{:keys [state models] :as desk} actor thread {:keys [space status]}]
+  (cond-> {}
+    thread
+    (assoc :thread thread
+           :discussion (mapv #(select-keys % [:id :author :text :time])
+                             (:chat (conversation/window desk {:thread thread :actor actor :limit 6}))))
+    (and models (= [:review :open] [space status]) (access/can? desk actor :admin))
+    (assoc :agents (let [s @state routes (remove #{"rehearsal"} (:routes models))]
+                     (vec (for [{:keys [id handle active] :as a} (agents/visible s) :when active
+                                :let [route (:route (agents/effective s a))]
+                                model (if (some #{route} routes) [route] (sort routes))]
+                            {:id id :handle handle :route model :usual? (= model route)})))
+           :funded? (nil? (:unfunded (allowance/funds desk))))))
 
 (defn read!
-  "One proposal in full."
-  [{:keys [fence branches] :as host} actor {:keys [memory proposal] :as request}]
+  "One proposal in full, or with `:side` one of its files `before` or `after`."
+  [{:keys [fence branches file-conn] :as host} actor {:keys [memory proposal path side] :as request}]
   (let [row (branches/row branches memory proposal)
         may! #(require! (may-read? host actor memory row) :denied)
-        _ (may!)
-        found (some-> (branches/detail branches memory proposal request)
-                      (update :changes (partial mapv #(cond-> % (contains? % :before)
-                                                        (assoc :comparison (comparison/project %))))))]
-    (require! found :missing)
-    (locking fence
-      (may!)
-      {:proposal
-       (-> (named host found)
-           (assoc :memory memory :decide? (access/memory-can? host actor :decide memory)
-                  :mine? (= actor (:author found)))
-           (update :versions (partial mapv #(assoc % :by-name (person host (:by %)))))
-           (update :commits (partial mapv #(assoc % :author-name (or (organization/person-name (:organization host) (:author %))
-                                                                     (:author %)))))
-           (cond-> (explain (:merge found)) (assoc-in [:merge :explanation] (explain (:merge found))))
-           (dissoc :thread)
-           (as-> found
-             (let [{:keys [room-id control] :as desk} (desk-of host memory found)
-                   root (thread row)]
-               (cond-> (placed host actor found)
-                 (and desk (access/can? desk actor :read) (speaker/lookup-message control root))
-                 (assoc :room room-id :thread (str root))))))})))
+        _ (may!)]
+    (if side
+      (let [bytes (branches/file branches memory proposal request)]
+        (locking fence (may!))
+        {:document {:path path :side side :base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes bytes)}})
+      (let [found (branches/detail branches memory proposal request)
+            _ (require! found :missing)
+            conn (file-conn memory)
+            impact (when (= :open (:status found)) (wiki-impact conn (:changes found)))
+            found (cond-> (assoc found :changes (compared conn found)) (seq impact) (assoc :wiki-impact impact))]
+        (locking fence
+          (may!)
+          (let [desk (desk-of host memory row)
+                enter? (and desk (access/can? desk actor :read))
+                thread (when (and enter? (speaker/lookup-message (:control desk) (thread row))) (str (thread row)))]
+            {:proposal
+             (-> (named host (placed host actor (assoc found :space (:space row) :memory memory)))
+                 (assoc :decide? (access/memory-can? host actor :decide memory)
+                        :mine? (= actor (:author found)))
+                 (dissoc :thread)
+                 (update :versions (partial mapv #(cond-> (assoc % :by-name (person host (:by %))) (not enter?) (dissoc :run))))
+                 (update :commits (partial mapv #(assoc % :author-name (or (organization/person-name (:organization host) (:author %))
+                                                                           (:author %)))))
+                 (cond-> (explain (:merge found)) (assoc-in [:merge :explanation] (explain (:merge found)))
+                         (or (= :shared (:space row)) (access/memory-can? host actor :decide memory))
+                         (assoc :git (address (some #(when (= memory (str (:id %))) %)
+                                                    (:memories (organization/directory @(:organization host) (access/id actor))))
+                                              (:space row))))
+                 (merge (when enter? (people-and-agents desk actor thread row))))}))))))
 
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen."

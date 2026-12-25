@@ -31,11 +31,7 @@
                   (let [ids (publish-graph! conn 252)
                         expected (mapv (comp str :geschichte.commit/id) (repo/log conn {:limit 300}))
                         args {:room c/room :memory c/memory :generation 1}
-                        fetch #(ops/invoke! host owner :file-history (cond-> args % (assoc :page %)))
-                        reviews (vec (repeatedly 205 #(str (random-uuid))))
-                        denied (atom #{})]
-                    (swap! (:state host) assoc-in [:memory-reviews c/memory] reviews)
-                    (with-redefs [ops/review-summary (fn [_ _ _ _ id] (when-not (@denied id) {:review id}))]
+                        fetch #(ops/invoke! host owner :file-history (cond-> args % (assoc :page %)))]
                       (let [a (fetch nil) page (:older-commits a)]
                         (is (string? page) (pr-str (keys a)))
                         (is (= (select-keys a [:page :older-commits]) (select-keys (fetch nil) [:page :older-commits])))
@@ -54,15 +50,9 @@
                             (is (nil? (:older-commits c)))
                             (is (= (peek ids) (:revision b) (:revision c)))
                             (is (= (str tip) (:latest b) (:revision (fetch nil))))
-                            (is (= (:history a) (:history (fetch (:page a)))))
-                            (is (= (:forks a) (:forks b)))))
-                        (swap! denied conj (reviews 101))
-                        (let [b (fetch (:older-proposals a)) c (fetch (:older-proposals b))]
-                          (is (= (:history a) (:history b) (:history c)))
-                          (is (= (remove @denied reviews) (map :review (mapcat :forks [a b c]))))
-                          (is (nil? (:older-proposals c))))
+                            (is (= (:history a) (:history (fetch (:page a)))))))
                         (reset! (:history-pages host) [])
-                        (is (= :stale (:error (fetch page)))))))))))))
+                        (is (= :stale (:error (fetch page))))))))))))
 
 (deftest indexed-changes-match-logical-trees
   (let [dir (.toFile (java.nio.file.Files/createTempDirectory "changes" (make-array java.nio.file.attribute.FileAttribute 0)))]

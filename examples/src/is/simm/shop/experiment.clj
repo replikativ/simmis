@@ -124,9 +124,16 @@
                (experiment/passed? receipt))
       (:agent/program agent))))
 
+(defn retained
+  "An edit that waits for `branches/propose!`, with the text of its files, so
+   that a study can keep it as EDN."
+  [edit]
+  (update edit :files update-vals files/decode))
+
 (defn review!
-  "In the authorized host, archive the exact child program from the certified
-   Attempts. The driver selects IDs. Both must certify the same program."
+  "In the authorized host, make the exact child program from the certified
+   Attempts an edit to propose, see `retained`. The driver selects IDs. Both must
+   certify the same program."
   [room conn access {:keys [basis handle] :as admission}]
   (when-not (= access (:access admission))
     (throw (ex-info "Memory grant changed" {:reason :stale})))
@@ -136,6 +143,6 @@
     (when-not (and (= :completed status) (= :review (:status value))
                    candidate (= candidate (certified-program room id (:validated value) validation)))
       (throw (ex-info "No verified child to review" {:reason :invalid})))
-    (draft/suggest-program! conn (:principal access) access
-                            {:command (str selected) :memory (:id access)
-                             :path path :basis basis :text (:source candidate)})))
+    (retained (draft/program-edit conn (:principal access) access
+                                  {:command (str selected) :memory (:id access)
+                                   :path path :basis basis :text (:source candidate)}))))

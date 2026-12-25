@@ -116,16 +116,19 @@
                         "Written."))
           #(let [{:keys [run reviews]} (ask! kim "Write Plan")]
              (is (= 1 (count reviews)))
-             (is (= :denied (:error (ops/invoke! host kim :workspace-review {:room room :run run}))))
-             (is (= ["Plan.md"] (mapv :path (:notes (ops/invoke! host sam :workspace-review {:room room :run run})))))
-             (ops/invoke! host sam :decide-workspace {:room room :run run :command (first reviews) :decision "approved"})
+             (is (= ["Plan.md"] (mapv :path (:changes (c/proposal host sam (first reviews))))))
+             (testing "who asked can read it, but not decide"
+               (let [mine (c/proposal host kim (first reviews))]
+                 (is (:mine? mine))
+                 (is (= :denied (:error (c/decide! host kim mine "accepted"))))))
+             (is (:receipt (c/decide! host sam (c/proposal host sam (first reviews)) "accepted")))
              (is (= "# Plan" (get-in (ops/invoke! host kim :files (assoc wiki :path "Plan.md")) [:document :text])))
-             (testing "a changed setting makes what is still open stale, as for the owner's own Runs"
+             (testing "a changed setting doesn't take back what is already proposed"
                (doseq [actor [kim sam]]
-                 (let [{:keys [run reviews]} (ask! actor (str "Write " actor))]
+                 (let [{:keys [reviews]} (ask! actor (str "Write " actor))]
                    (is (= 1 (count reviews)))
                    (change! sam {:ask "room"})
-                   (is (= :stale (:error (ops/invoke! host sam :workspace-review {:room room :run run}))) actor))))))))))
+                   (is (= :open (:status (c/proposal host sam (first reviews)))) actor))))))))))
 
 (deftest what-an-agent-keeps-is-not-for-everyone
   ;; Notes were lent to the room and taken back. The agent's workspace and the

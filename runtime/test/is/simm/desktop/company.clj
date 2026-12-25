@@ -76,6 +76,26 @@
   (let [m (some #(when (:native? %) %) (:memories (entry host actor room-id)))]
     {:room room-id :memory (:id m) :generation (:generation m)}))
 
+;; Proposals
+
+(defn proposals
+  "The proposals that a person finds in the directory."
+  [host actor] (:proposals (ops/invoke! host actor :rooms {})))
+
+(defn proposal
+  "One of them in full, or why not."
+  [host actor proposal-id]
+  (if-let [row (some #(when (= proposal-id (:id %)) %) (proposals host actor))]
+    (let [reply (ops/invoke! host actor :read-proposal {:memory (:memory row) :proposal proposal-id})]
+      (or (:proposal reply) reply))
+    {:error :denied}))
+
+(defn decide!
+  "Decide about a proposal as it was read."
+  [host actor {:keys [memory tip] :as row} decision]
+  (ops/invoke! host actor :decide-proposal
+               {:command (id) :memory memory :proposal (:id row) :tip tip :decision decision}))
+
 (defn with-company
   "Call `(f {:host :admin :open})`. `(open g)` restarts the instance and calls
    `(g host)` on the same data."
@@ -106,10 +126,10 @@
                    (and (not (:room args)) (or (contract/room-required op) (#{:receipt :recover} op)))
                    (assoc :room (:room-id host))))))
 
-(defn- open-desk [root conn {:keys [id title] :as room} serve]
+(defn- open-desk [root host {:keys [id title] :as room} serve]
   (ledger/with-room root id title
     (fn [control]
-      (ops/with-workspace control {:organization conn :room room :notify! (constantly nil)} serve))))
+      (ops/with-workspace control (assoc host :room room :notify! (constantly nil)) serve))))
 
 (defn with-rooms
   "Call `(f {:owner :peers :organization :root :open})`. `(open g)` opens the
@@ -135,7 +155,7 @@
                             (fn [lookup] (branches/with-service lookup (map str (organization/git-memories @conn)) (fn [branches]
                               ((fn step [[r & more] desks]
                                  (if r
-                                   (open-desk root conn r #(step more (assoc desks (:id r) %)))
+                                   (open-desk root {:organization conn :branches branches :file-conn lookup} r #(step more (assoc desks (:id r) %)))
                                    (let [host (merge (desks (first rooms))
                                                      {:fence (Object.) :file-conn lookup :branches branches :lookup desks :desks (constantly desks)})]
                                      (ops/with-memory-tools host #(g host)))))

@@ -18,28 +18,30 @@
       (if at (.toLocaleTimeString (js/Date. at) js/undefined #js {:hour "2-digit" :minute "2-digit"}) "—"))
     (el/div {} body)))
 
+(def ^:private at (some-fn :time :started :opened))
+
 (defn- dated [rows render]
   (mapv (fn [group]
           (let [row (first group)]
-            (el/section {:key (or (:id row) (:review row) (:revision row) (:run row))}
-              (el/h3 {} (if-let [ms (or (:time row) (:started row))]
+            (el/section {:key (or (:id row) (:revision row) (:run row))}
+              (el/h3 {} (if-let [ms (at row)]
                           (.toLocaleDateString (js/Date. ms) js/undefined
                                                #js {:month "short" :day "numeric" :year "numeric"})
                           "Undated"))
               (mapv render group))))
-        (partition-by #(some-> (or (:time %) (:started %)) js/Date. .toDateString) rows)))
+        (partition-by #(some-> (at %) js/Date. .toDateString) rows)))
 
 (defn- short-id [id] (subs id 0 7))
 
 (defn- changes [dispatch! desk rows]
-  (mapv (fn [{:keys [review paths memory adopted-revision] :as row}]
+  (mapv (fn [{:keys [id title memory revision] :as row}]
           (let [mount (some #(when (= memory (:id %)) %) (:memories desk))]
-            (el/div {:key review :class "activity-links"}
-              (jump dispatch! (reviews/destination row) (str (reviews/status row) " · " (first paths)))
-              (when (and adopted-revision mount)
+            (el/div {:key id :class "activity-links"}
+              (jump dispatch! (reviews/destination row) (str (reviews/status row) " · " title))
+              (when (and revision mount)
                 (jump dispatch! (layout/address (layout/attachment (:id desk) mount)
-                                                {:revision adopted-revision})
-                      (str "Published · " (short-id adopted-revision)))))))
+                                                {:revision revision})
+                      (str "Published · " (short-id revision)))))))
         rows))
 
 (defn- x [lane] (+ 10 (* 16 lane)))
@@ -58,19 +60,15 @@
                              :stroke-width "1.5" :vector-effect "non-scaling-stroke"})))
       (el/span {:class (str "ancestry-dot" (when head? " main")) :style {:left (str (x at) "px")}}))))
 
-(defn- fork-row [dispatch! open-revision {:keys [review revision basis handle paths adopted-revision] :as fork}]
-  (el/div {:key review :class "ancestry-fork" :data-review review}
+(defn- fork-row [dispatch! open-revision {:keys [id title tip base] :as fork}]
+  (el/div {:key id :class "ancestry-fork" :data-proposal id}
     (el/span {} (reviews/status fork))
-    (jump dispatch! (reviews/destination fork)
-          (str handle " · " (first paths) (when (next paths) (str " +" (dec (count paths))))))
-    (el/element :small {:title revision} (str "Proposed " (short-id revision)))
-    (when (not= "empty" basis)
-      (open-revision basis (str "Base " (short-id basis))))
-    (when adopted-revision
-      (open-revision adopted-revision (str "Published " (short-id adopted-revision))))))
+    (jump dispatch! (reviews/destination fork) (str (reviews/author fork) " · " title))
+    (el/element :small {:title tip} (str "Proposed " (short-id tip)))
+    (when base (open-revision base (str "Base " (short-id base))))))
 
 (defn- paging [{:keys [mount trail result]} select!]
-  (let [{:keys [revision latest page older-commits older-proposals]} result
+  (let [{:keys [revision latest page older-commits]} result
         navigate! #(select! {:memory [(:id mount) (:generation mount)] :cursor (when %1 {:page %1}) :trail %2})
         older! #(navigate! % (conj (vec (take-last 30 trail)) page))]
     (el/div {:class "activity-links"}
@@ -80,12 +78,10 @@
           (el/button {:class "desk-action" :on-click #(navigate! nil nil)}
             (if (= revision latest) "Latest" "Show new commits")))
         (when older-commits
-          (el/button {:class "desk-action" :on-click #(older! older-commits)} "Older commits"))
-        (when older-proposals
-          (el/button {:class "desk-action" :on-click #(older! older-proposals)} "Older proposals")))))
+          (el/button {:class "desk-action" :on-click #(older! older-commits)} "Older commits")))))
 
 (defn- timeline-view [{:keys [desk mount result point cursor trail] :as state} dispatch! select!]
-  (let [{:keys [items position selected pending rejected adopted]} (ancestry/timeline result point)
+  (let [{:keys [items position selected open declined]} (ancestry/timeline result point)
         tab (layout/attachment (:id desk) mount)
         visit #(jump dispatch! (layout/address tab {:revision %1}) %2)
         choose! #(select! {:memory [(:id mount) (:generation mount)] :cursor cursor :trail trail :point %})
@@ -93,8 +89,7 @@
         branch #(fork-row dispatch! visit %)
         latest (:latest result)
         live? (= latest (:revision selected))
-        linked (filterv #(= (:revision selected) (:adopted-revision %)) adopted)
-        bases (set (map :basis pending))]
+        bases (into #{} (keep :base) open)]
     (el/div {:class "memory-timeline"}
       (el/div {:class "timeline-now"}
         (el/strong {} "Published revisions")
@@ -118,48 +113,36 @@
             (el/span {} (stamp selected))
             (el/span {} (or (:author-name selected) (:author selected))))
           (el/div {:title (:message selected)}
-            (if-let [paths (some-> selected :changes first :paths)]
-              (str "Adopt " (first paths) (when (next paths) (str " +" (dec (count paths)))))
-              (if (and (seq linked) (re-matches #"Adopt Memory revision [0-9a-f-]+" (or (:message selected) "")))
-                "Memory adoption"
-                (or (not-empty (:message selected)) "Saved revision"))))
+            (or (some-> selected :changes first :title) (not-empty (:message selected)) "Saved revision"))
           (el/div {:class "activity-links"}
             (visit (:revision selected) (str "Open revision " (short-id (:revision selected))))
             (when point (el/button {:class "desk-action" :on-click #(choose! nil)} "Reset selection")))
-          (if (seq (:changes selected))
-            (changes dispatch! desk (:changes selected))
-            (mapv (fn [row]
-                    (el/div {:key (:review row)}
-                      (jump dispatch! (reviews/destination row)
-                            (str "Recorded outcome · " (first (:paths row))))))
-                  linked)))
+          (changes dispatch! desk (:changes selected)))
         point (el/button {:class "desk-action" :on-click #(choose! nil)} "Revision outside page · reset selection")
         :else (el/p {} "No published revisions yet."))
       (paging state select!)
-      (when (seq pending)
+      (when (seq open)
         (el/section {:class "timeline-options"}
-          (el/h3 {} "Open alternatives")
-          (el/p {:class "team-note"} "Proposed changes branch from a recorded revision. They are awaiting a decision.")
+          (el/h3 {} "Open proposals")
+          (el/p {:class "team-note"} "Each branches from a recorded revision and waits for a decision.")
           (when (some #(bases (:revision %)) items)
             (el/p {:class "team-note"} "Raised marks show where open proposals started."))
-          (mapv branch (take 4 pending))
-          (when (> (count pending) 4)
+          (mapv branch (take 4 open))
+          (when (> (count open) 4)
             (el/details {}
-              (el/summary {} (str (- (count pending) 4) " more alternatives"))
-              (mapv branch (drop 4 pending))))))
-      (mapv (fn [[label rows]]
-              (when (seq rows)
-                (el/details {:class "timeline-decisions" :key label}
-                  (el/summary {} (str label " · " (count rows)))
-                  (mapv branch rows))))
-            [["Adopted proposals" adopted] ["Rejected alternatives" rejected]]))))
+              (el/summary {} (str (- (count open) 4) " more proposals"))
+              (mapv branch (drop 4 open))))))
+      (when (seq declined)
+        (el/details {:class "timeline-decisions"}
+          (el/summary {} (str "Rejected and withdrawn · " (count declined)))
+          (mapv branch declined))))))
 
 (defn- ancestry-view [{:keys [desk mount result] :as state} dispatch! select!]
   (let [{:keys [revision latest history forks]} result
         {:keys [rows width] :as graph} (ancestry/graph history)
         ids (set (map :revision history))
-        by-base (group-by :basis forks)
-        other (remove #(ids (:basis %)) forks)
+        by-base (group-by :base forks)
+        other (remove #(ids (:base %)) forks)
         tab (layout/attachment (:id desk) mount)
         open-revision #(jump dispatch! (layout/address tab {:revision %1}) %2)
         render-fork #(fork-row dispatch! open-revision %)
@@ -189,9 +172,7 @@
                         (el/div {:class "ancestry-title"}
                           (when head? (el/strong {} (if (= revision latest) "main" "Snapshot")))
                           (open-revision id
-                            (if-let [{:keys [paths]} (first changes)]
-                              (str "Adopt " (first paths) (when (next paths) (str " +" (dec (count paths)))))
-                              (or (not-empty message) (short-id id)))))
+                            (or (:title (first changes)) (not-empty message) (short-id id))))
                         (el/div {:class "ancestry-meta"}
                           (el/code {:title id} (short-id id))
                           (el/span {:title author}
@@ -208,9 +189,9 @@
                                       (str (if (some #{parent} outside) "Earlier parent " "Parent ")
                                            (short-id parent))))) parents))
                         (mapv (fn [change]
-                                (el/div {:key (:review change) :class "activity-links"}
+                                (el/div {:key (:id change) :class "activity-links"}
                                   (jump dispatch! (reviews/destination change)
-                                        (str "Proposal by " (:handle change)))))
+                                        (str "Proposal by " (reviews/author change)))))
                               changes)
                         (render-forks (by-base id))))))]
             (mapv (fn [[row & more :as group]]
@@ -287,18 +268,18 @@
                                          :trail (conj (vec trail) (or cursor {:date date :level level}))})}
           "Later in period")))))
 
-(defn- records [{:keys [desk source mount result workspace-reviews cursor trail] :as state} dispatch! select!]
+(defn- records [{:keys [desk source mount result proposals cursor trail] :as state} dispatch! select!]
   (let [room (:id desk)
         message #(layout/address (layout/pane :room room) {:anchor %})
         {:keys [rows older newer]} result
-        reviews (filterv #(= room (:room %)) workspace-reviews)]
+        found (filterv #(= room (:room %)) proposals)]
     (cond
       (= source :changes)
       (el/div {}
-        (el/p {:class "team-note"} "Open proposals and recent decisions you can review, grouped by submission date.")
-        (if (seq reviews)
-          (dated (sort-by :started > reviews)
-                 #(line (:review %) (:started %) (el/div {} (:handle %) (changes dispatch! desk [%]))))
+        (el/p {:class "team-note"} "Open proposals and recent decisions, by the day on which they were opened.")
+        (if (seq found)
+          (dated (sort-by :opened > found)
+                 #(line (:id %) (:opened %) (el/div {} (reviews/author %) (changes dispatch! desk [%]))))
           (el/p {} "No visible proposals in this room.")))
 
       (or (:error result) (and (#{:timeline :revisions} source) (nil? mount)))

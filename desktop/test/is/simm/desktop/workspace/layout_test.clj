@@ -109,7 +109,7 @@
   (let [id (str (random-uuid)) revision (str (random-uuid))]
     (doseq [tab [(layout/address room {:anchor id})
                  (layout/address room {:execution id})
-                 (layout/address room {:review id})
+                 (layout/proposal-tab id revision)
                  (layout/address room {:thread id})
                  (layout/address studio {:path "Docs/Test!.md" :revision revision :block id})
                  (layout/address studio {:path "Docs/Test.md" :fragment "^sample"})
@@ -123,6 +123,21 @@
     (is (= "?workspace=proposals" (layout/href l)))
     (is (= [] (:rooms (layout/interests l))))
     (is (= l (layout/reconcile (layout/restore l) directory [])))))
+
+(deftest a-proposal-is-a-tab-of-its-own
+  (let [[memory id] (repeatedly #(str (random-uuid)))
+        tab (layout/proposal-tab memory id)
+        l (run [:open tab])
+        thread (layout/address room {:thread id})]
+    (is (= {:memory memory :proposal id} (layout/proposal tab)))
+    (is (nil? (layout/proposal room)))
+    (is (nil? (layout/room tab)))
+    (is (= {:rooms []} (layout/interests l)) "it loads by itself")
+    (is (= tab (layout/focused (layout/reconcile (layout/restore l) directory []))))
+    (is (= [tab thread] (layout/showing (layout/step l [:discuss thread tab]))))
+    (is (= l (layout/step l [:duplicate tab])))
+    (doseq [wrong [(assoc tab 2 1) (assoc tab 3 "draft") (conj tab {:path "A.md"}) [:proposal memory]]]
+      (is (= (layout/initial) (run [:open wrong]))))))
 
 (deftest settings-follow-the-room
   (let [settings (layout/address room {:settings true})

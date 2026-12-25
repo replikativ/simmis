@@ -1,7 +1,6 @@
 (ns is.simm.desktop.client
   (:require [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.pdf :as pdf]
-            [is.simm.desktop.review.pushed :as pushed]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -153,13 +152,13 @@
                                            (call/reconcile (:directory result))
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
-                                                                     :workspace-reviews (:workspace-reviews result)
-                                                                     :pushed-proposals (:pushed-proposals result)
+                                                                     :proposals (:proposals result)
                                                                      :accounting nil :briefing nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
-                                                                                 (= (:owned result) (get-in % [:enquiries :owned])))
+                                                                                 (= (:owned result) (get-in % [:enquiries :owned]))
+                                                                                 (= (:proposals result) (get-in % [:enquiries :proposals])))
                                                                               (get-in % [:enquiries :names])
-                                                                              (nav/labels (:directory result) (:owned result)))}
+                                                                              (nav/labels (:directory result) (:owned result) (:proposals result)))}
                                                    (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing])))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
@@ -173,7 +172,7 @@
               ;; A push prints a link to its proposal.
               (let [[_ memory id] (re-matches #"#proposal=([a-f0-9-]{36})/([a-f0-9-]{36})" (.-hash js/location))]
                 (.replaceState js/history nil "" (layout/href (:layout @state)))
-                (when id (pushed/open! dispatch! {:memory memory :id id}))))
+                (when id (dispatch! [:layout :open (layout/proposal-tab memory id)]))))
             (act! [action source & [done!]]
               (let [{:keys [waiting working? origin]} (:enquiries @state)
                     pane (or source origin
@@ -194,10 +193,10 @@
                                                  (get-in @state [:enquiries :editors pane])) :issue nil :recovered nil)
                       ((:send! transport) token cmd
                        (fn [{:keys [error] :as reply}]
-                         (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing
+                         (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing :parent
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
                                                           :migration-required :invalid-id :invalid-field :invalid-identity
-                                                          :decided :merged :managed :record :referenced :special :unrelated :last-admin :joined :not-joined :room-limit :no-credit :room-spent
+                                                          :decided :merged :managed :record :referenced :special :last-admin :joined :not-joined :room-limit :no-credit :room-spent
                                                           :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access
                                                           :links :unchanged :changed-since} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
@@ -222,23 +221,22 @@
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
                            (refresh!)
                            (when done! (done! reply))))))))))
-            (read-file! [{:keys [path revision side room] :as target} done!]
-              (let [cmd (if side
-                          {:op :workspace-review :room room :review revision
-                           :document {:path path :side side}}
+            (read-file! [{:keys [path revision proposal side] :as target} done!]
+              (let [cmd (if proposal
+                          (-> (select-keys target [:memory :proposal :version :path :side]) (assoc :op :read-proposal))
                           (assoc target :op :files :download true))]
                 ((:send! transport) (:token @link) cmd
                  (fn [{:keys [document error]}]
                    (if (and (:base64 document) (= path (:path document))
-                            (= side (:side document)) (= revision (:revision document)))
+                            (= side (:side document)) (or proposal (= revision (:revision document))))
                      (done! document)
                      (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
                          (done! nil)))))))
-            (read-proposal! [request]
+            (read-proposal! [pane request]
               ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal)
                (fn [result]
-                 (when (= request (session/proposal-request @state))
-                   (swap! state assoc-in [:enquiries :proposal] {:request request :data result})))))
+                 (when (= request (get (session/proposal-requests @state) pane))
+                   (swap! state assoc-in [:enquiries :opened pane] {:request request :data result})))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))
@@ -267,11 +265,11 @@
                 :discard-invitation (swap! state update :enquiries dissoc :invitation)
                 :discard-token (swap! state update :enquiries dissoc :access-token)
                 :proposal-file
-                (let [request (get-in @state [:enquiries :proposal :request])
-                      put! (fn [file] (swap! state update-in [:enquiries :proposal]
-                                             #(cond-> % (= request (:request %)) (assoc-in [:files x] file))))]
+                (let [request (get-in @state [:enquiries :opened x :request])
+                      put! (fn [file] (swap! state update-in [:enquiries :opened x]
+                                             #(cond-> % (= request (:request %)) (assoc-in [:files y] file))))]
                   (put! :loading)
-                  ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :path x)
+                  ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :path y)
                    (fn [result] (put! (first (get-in result [:proposal :changes]))))))
                 :logout (do (save! js/sessionStorage signed-out-key true)
                             ((:logout! transport) (:token @link))
@@ -415,8 +413,9 @@
                                  (not= (get-in old [:enquiries :version]) (get-in next [:enquiries :version]))
                                  (not= (get-in old [:enquiries :names]) (get-in next [:enquiries :names])))
                          ((:reset! previews)))
-                       (when-let [request (session/proposal-request next)]
-                         (when (not= request (session/proposal-request old)) (read-proposal! request)))
+                       (let [before (session/proposal-requests old)]
+                         (doseq [[pane request] (session/proposal-requests next) :when (not= request (get before pane))]
+                           (read-proposal! pane request)))
                        (when (and (= :online (:status next))
                                   (or (and (nil? (get-in old [:enquiries :directory]))
                                            (seq (layout/showing (:layout next))))

@@ -15,6 +15,7 @@
             [geschichte.git.receive-pack-server :as receive]
             [geschichte.git.store :as store]
             [geschichte.merge :as merge]
+            [geschichte.merge.core :as trees]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
@@ -33,9 +34,9 @@
 (def max-changed-files "One exchange or proposal changes at most as many." 5000)
 
 (defn pack-bytes
-  "Send only objects reachable from oid and absent from have."
-  [objects oid have & [{:keys [max-pack max-objects] :or {max-pack max-pack max-objects 20000}}]]
-  (let [{:keys [oids known?]} (reachable/missing objects [oid] (if have [have] []))
+  "Send only objects reachable from oid and from none of `haves`."
+  [objects oid haves & [{:keys [max-pack max-objects] :or {max-pack max-pack max-objects 20000}}]]
+  (let [{:keys [oids known?]} (reachable/missing objects [oid] (vec haves))
         out (proxy [ByteArrayOutputStream] []
               (write
                 ([x] (check (< (.size this) max-pack) :limit)
@@ -68,17 +69,30 @@
           (finally (d/release conn))))
       (finally (d/delete-database cfg)))))
 
-(defn- merge!
+(defn- plan
+  "How to merge `theirs` into `ours`. Without a common commit, as when a Memory
+   got its first file while somebody proposed another one, or for a project from
+   elsewhere, both keep all their files."
+  [child base ours theirs]
+  (if base
+    (merge/plan child ours theirs)
+    (let [views (map #(repo/source-view child %) [ours theirs])
+          {:keys [clean? tree] :as merged} (trees/plan-trees nil ours theirs {} (:tree (first views)) (:tree (second views)))]
+      (when clean?
+        (repo/ensure-tree-content! child tree (fn [path {:keys [content]}]
+                                                (some #(when (= content (get-in % [:tree path :content])) (:db %)) views))))
+      merged)))
+
+(defn merge!
   "Merge the commit `theirs` into the branch of `child`. `:commit?` makes a merge
    commit also where main could move to `theirs` itself."
   [child theirs {:keys [message author commit?]}]
   (let [ours (:geschichte.commit/id (repo/head-commit child))
         base (merge/merge-base child ours theirs)]
-    (check base :unrelated)
     (when-not (= base theirs)
       (if (and (= base ours) (not commit?))
         (repo/fast-forward! child theirs)
-        (let [{:keys [clean? conflicts] :as plan} (merge/plan child ours theirs)]
+        (let [{:keys [clean? conflicts] :as plan} (plan child base ours theirs)]
           (check clean? :conflict {:paths (vec (keys conflicts))})
           (repo/prepare-merge! child plan {:message message})
           (repo/commit! child {:message message :author author}))))))
@@ -117,6 +131,13 @@
                  (remove (fn [[_ a b]] (= a b))))
         (into (sorted-set) (concat (keys before) (keys after)))))
 
+(defn difference
+  "The files of the commit `after` that differ in the commit `before`: bytes by
+   path, nil where it has none."
+  [conn before after]
+  (let [new (at conn after)]
+    (into {} (map (fn [[path _ entry]] [path (raw new entry)])) (changed (:tree (at conn before)) (:tree new)))))
+
 (defn changes
   "What `after`, by default the head, changes since the commit `base`: per path
    the kind of change and, where both sides are text, the texts, up to
@@ -145,7 +166,9 @@
               (merge (let [found {:before (files/decode (raw old a)) :after (files/decode (raw new b))}]
                        ;; Bytes on either side leave nothing to compare.
                        (when (and (= (some? (:before found)) (some? a)) (= (some? (:after found)) (some? b)))
-                         found)))))
+                         found)))
+              (and (not strict?) (office/office? path) (or only (<= (count rows) 8)))
+              (merge (office/compare-files path (raw old a) (raw new b)))))
           rows)))
 
 (defn- incoming-facts
@@ -183,9 +206,9 @@
 
 (defn merge-incoming!
   "Merge received commits into the main branch of `child`, a private fork of a
-   Memory, and bring its links, records and search up to date. Nil if it has
-   them all."
-  [child incoming merging]
+   Memory, and bring its links, records and search up to date. `:receipt` makes
+   transaction data to keep with that from the revision. Nil if it has them all."
+  [child incoming {:keys [receipt] :as merging}]
   (let [db @child
         before (:geschichte.commit/id (repo/head-commit child))
         theirs (receive! child incoming merging)
@@ -193,7 +216,7 @@
     (when-not (= before revision)
       (let [facts (vec (incoming-facts child db before theirs revision))]
         (code/index! child office/options)
-        (d/transact child (into [{:kg/cut (str revision)}] facts))
+        (d/transact child (-> [{:kg/cut (str revision)}] (into facts) (into (when receipt (receipt revision)))))
         revision))))
 
 (defn try-incoming!
@@ -233,7 +256,7 @@
               (check (or (not exists?) prior) :behind)
               {:status :review :tip tip :old old
                :changes (changes child prior)
-               :pack (pack-bytes objects tip (when exists? old))})))))))
+               :pack (pack-bytes objects tip (when exists? [old]))})))))))
 
 (defn record-import! [child actor command review]
   (d/transact child [{:file-save/id (parse-uuid command) :file-save/actor actor

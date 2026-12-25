@@ -1,12 +1,16 @@
 (ns is.simm.desktop.review.reviews
-  "One destination for an authorized workspace cut, wherever it appears."
+  "Proposals: branches that people pushed and that agents made. One card and one
+   page, wherever they appear."
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.review.comparison :as comparison]
-            [is.simm.desktop.review.pushed :as pushed]
+            [is.simm.desktop.sync.session :as session]
+            [is.simm.desktop.ui.command-status :as command-status]
+            [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.icons :as icons]
-            [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.workspace.layout :as layout]
+            [is.simm.desktop.workspace.navigation :as navigation]
+            [is.simm.desktop.workspace.preview :as preview]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn ancestry-link [dispatch! {:keys [room memory generation]}]
@@ -17,90 +21,13 @@
                              (dispatch! [:layout :open :history]))}
       "View ancestry")))
 
-(defn status [{:keys [decision stale? superseded? parent-state]}]
-  (case (some-> decision name)
-    "approved" "Adopted"
-    "rejected" "Rejected"
-    (cond superseded? "Superseded"
-          (= parent-state :pending) "Waiting for parent"
-          (#{:rejected :superseded} parent-state) "Parent unavailable"
-          stale? "Base changed"
-          :else "Needs review")))
-
-(defn destination [{:keys [room run review]}]
-  (layout/address (layout/pane :room room) {:review (or review run)}))
-
-(defn open-thread! [dispatch! pane thread]
-  (let [tab (layout/address pane {:thread thread})]
+(defn open-thread!
+  "Open a thread of a room beside `source`, by default the room."
+  [dispatch! room-pane thread & [source]]
+  (let [tab (layout/address room-pane {:thread thread})]
     (dispatch! (if (.-matches (js/matchMedia "(max-width: 850px)"))
                  [:layout :open tab]
-                 [:layout :discuss tab pane]))))
-
-(defn card [dispatch! names {:keys [room run paths handle decision] :as row}]
-  (let [tab (destination row)
-        title (get names (layout/pane :room room))]
-    (el/a {:key (or (:review row) run) :class (str "proposal-link" (when-not decision " pending-review"))
-           :href (layout/link tab)
-           :on-click (fn [e]
-                       (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e))
-                         (.preventDefault e)
-                         (some-> (.-currentTarget e) (.closest "details.proposal-menu") (aset "open" false))
-                         (dispatch! [:layout (if (.-shiftKey e) :alongside :open) tab])))}
-      (el/span {}
-        (el/strong {} (first paths))
-        (when (next paths) (el/span {} (str " +" (dec (count paths)) " more")))
-        (el/element :small {} (str (when title (str title " · ")) handle
-                                  (when (:previous row) " · Revision")
-                                  (when (:parent-review row) " · Dependent")
-                                  " · " (subs run 0 7))))
-      (el/span {:class (str "proposal-status" (when (= "Needs review" (status row)) " awaiting"))}
-        (status row)))))
-
-(defn listing [rows names dispatch! expanded?]
-  (let [pending (remove :decision rows)
-        closed (filter :decision rows)]
-    (el/div {:class "proposal-list"}
-      (if (seq pending)
-        (mapv #(card dispatch! names %) pending)
-        (el/span {:class "team-note"} "No pending workspace proposals"))
-      (when (seq closed)
-        (el/details {:open expanded?}
-          (el/summary {} (str "Recent decisions · " (count closed)))
-          (mapv #(card dispatch! names %) closed))))))
-
-(defn perspective [{:keys [workspace-reviews pushed-proposals names editor] :as state} dispatch!]
-  (if (:proposal editor)
-    (pushed/page state dispatch!)
-    (el/div {:class "team-view tasks-view"}
-      (el/div {:class "team-stack review-queue"}
-        (el/h2 {} "Proposals")
-        (when (seq pushed-proposals)
-          (el/div {}
-            (el/h3 {} "Pushed branches")
-            (pushed/listing pushed-proposals dispatch! true)))
-        (el/h3 {} "Pending review")
-        (listing workspace-reviews names dispatch! true)))))
-
-(defn references [by-run text dispatch!]
-  ;; A message can name a change, never authorize access to its contents.
-  (when (and (seq by-run) (string? text))
-    (into []
-          (keep (fn [[token run index]]
-                  (when-let [row (get by-run run)]
-                    (when-let [path (get (:paths row) (js/Number index))]
-                      (el/button {:key token :class "thread-action"
-                                  :on-click #(dispatch! [:layout :open (destination row)])}
-                        (str "Review · " path))))))
-          (distinct (re-seq #"simmis:proposal/([a-f0-9-]{36})/([0-7])\b" text)))))
-
-(defn menu [rows dispatch!]
-  (let [n (count (remove :decision rows))]
-    (preview/control :proposals "Room proposals"
-                     (case n
-                       0 "No changes awaiting review. Browse recent decisions."
-                       1 "One change awaiting review. Open it to compare revisions."
-                       (str n " changes awaiting review. Select one to inspect the diff."))
-                     nil (when (pos? n) n) (listing rows nil dispatch! false))))
+                 [:layout :discuss tab (or source room-pane)]))))
 
 (defn short-id [s] (if (= "empty" s) "empty" (subs s 0 7)))
 
@@ -112,7 +39,97 @@
                 (el/button {:key label :on-click #(dispatch! [:layout :open tab])} label))))
           [["Show request" trigger] ["Show reply" response]])))
 
-(defn- wiki-impact [pages pane dispatch!]
+(defn- time-text [ms] (.toLocaleString (js/Date. ms)))
+
+;; In lists
+
+(defn destination [{:keys [memory id]}] (layout/proposal-tab memory id))
+
+(defn status [{:keys [status decide?]}]
+  (case status
+    :accepted "Accepted" :rejected "Rejected" :withdrawn "Withdrawn"
+    (if decide? "Needs review" "Open")))
+
+(defn author [{:keys [agent author-name]}]
+  (cond (and agent author-name) (str agent " for " author-name)
+        :else (or agent author-name "Someone")))
+
+(defn- files-text [paths]
+  (when (seq paths) (str (first paths) (when (next paths) (str " +" (dec (count paths)))))))
+
+(defn card [dispatch! {:keys [id title memory-title version paths parent] :as row}]
+  (let [tab (destination row) open? (= :open (:status row))]
+    (el/a {:key id :class (str "proposal-link" (when open? " pending-review"))
+           :href (layout/link tab)
+           :on-click (fn [e]
+                       (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e))
+                         (.preventDefault e)
+                         (some-> (.-currentTarget e) (.closest "details.proposal-menu") (aset "open" false))
+                         (dispatch! [:layout (if (.-shiftKey e) :alongside :open) tab])))}
+      (el/span {}
+        (el/strong {} title)
+        (el/element :small {}
+          (str/join " · " (remove nil? [(author row) memory-title (files-text paths)
+                                        (when (< 1 version) (str "Version " version))
+                                        (when parent "Builds on another")]))))
+      (el/span {:class (str "proposal-status" (when (and open? (:decide? row)) " awaiting"))} (status row)))))
+
+(defn listing [rows dispatch! expanded?]
+  (let [{open true decided false} (group-by #(= :open (:status %)) rows)]
+    (el/div {:class "proposal-list"}
+      (if (seq open)
+        (mapv #(card dispatch! %) open)
+        (el/span {:class "team-note"} "No open proposals"))
+      (when (seq decided)
+        (el/details {:open expanded?}
+          (el/summary {} (str "Recent decisions · " (count decided)))
+          (mapv #(card dispatch! %) decided))))))
+
+(defn perspective [{:keys [proposals] :as state} dispatch!]
+  (el/div {:class "team-view tasks-view"}
+    (command-status/view state dispatch!)
+    (el/div {:class "team-stack review-queue"}
+      (el/h2 {} "Proposals")
+      (listing proposals dispatch! true))))
+
+(defn menu [rows dispatch!]
+  (let [n (count (session/awaiting rows))]
+    (preview/control :proposals "Room proposals"
+                     (case n
+                       0 "Nothing waits for your review. Browse recent decisions."
+                       1 "One proposal waits for your review. Open it to compare the files."
+                       (str n " proposals wait for your review. Select one to compare the files."))
+                     nil (when (pos? n) n) (listing rows dispatch! false))))
+
+(defn references
+  "Buttons for the proposals, of those in `rows`, whose files a message cites."
+  [rows text dispatch!]
+  ;; A message can name a change, never authorize access to its contents.
+  (when (and (seq rows) (string? text))
+    (into []
+          (keep (fn [[token id file]]
+                  (when-let [{:keys [title] :as row} (some #(when (= id (:id %)) %) rows)]
+                    (el/button {:key token :class "thread-action"
+                                :on-click #(dispatch! [:layout :open (destination row)])}
+                      ;; Older messages have only the position of the file.
+                      (str "Review · " (if (re-matches #"[0-7]" file) title
+                                           (try (js/decodeURIComponent file) (catch :default _ title))))))))
+          (distinct (re-seq #"simmis:proposal/([a-f0-9-]{36})/([^\s)>\]]+)" text)))))
+
+;; The page
+
+(defn- merge-state [{:keys [state explanation]} {:keys [title status] :as parent}]
+  (let [waiting? (and parent (not= :accepted status))]
+    (when (or state waiting?)
+      (el/p {:class (when (or waiting? (#{:conflict :refused} state)) "patch-warning") :role "status"}
+        (cond
+          (and waiting? (= :open status)) (str "This builds on “" title "”. Accept that one first.")
+          waiting? (str "This builds on “" title "”, which was not accepted.")
+          (= :ready state) "This merges cleanly into the Memory as it is now."
+          (= :merged state) "The Memory already has these commits."
+          :else explanation)))))
+
+(defn- wiki-impact [pages room dispatch!]
   (when (seq pages)
     (el/details {:class "review-source"}
       (el/summary {} (str "Wiki links and evidence · " (count (distinct (mapcat :sources pages))) " sources"))
@@ -120,11 +137,12 @@
        (fn [{:keys [path sources links related more-links? more-related?]}]
          (el/div {:key path :class "schedule-result"}
            (el/strong {} path)
-           (el/div {:class "file-toolbar"}
-             (mapv (fn [id]
-                     (el/button {:class "thread-action" :key id :title id
-                                 :on-click #(dispatch! [:layout :open (layout/address pane {:anchor id})])}
-                       (str "Source " (short-id id)))) sources))
+           (when room
+             (el/div {:class "file-toolbar"}
+               (mapv (fn [id]
+                       (el/button {:class "thread-action" :key id :title id
+                                   :on-click #(dispatch! [:layout :open (layout/address (layout/pane :room room) {:anchor id})])}
+                         (str "Source " (short-id id)))) sources)))
            (mapv (fn [{:keys [link status from to]}]
                    (el/div {:key link}
                      (str (case status :removed "Removed" :unresolved "Unresolved" :redirected "Redirected" "Linked")
@@ -135,150 +153,186 @@
              (el/p {} (str "Also referenced by " (str/join ", " related)
                            (when more-related? " and others")))))) pages))))
 
-(defn- discussion [{:keys [workspace pane waiting editor]} row dispatch!]
-  (let [{:keys [id thread discussion previous latest superseded? decision parent-review parent-state]} row
-        visit #(dispatch! [:layout :open (layout/address pane %)])
-        base {:room (layout/room pane) :review id}
-        routes (set (remove #{"rehearsal"} (get-in workspace [:models :routes])))
-        agents (sort-by #(not= (:agent row) (:id %))
-                        (for [{:keys [active id route] :as a} (:agents workspace)
-                              :when (and active id)
-                              model (if (routes route) [route] (sort routes))]
-                          (assoc a :choice (str id "/" model) :model model)))
-        open? (not (or decision superseded?))
-        funded? (nil? (get-in workspace [:models :unfunded]))
-        can-run? (and open? (seq agents) funded? (not (#{:rejected :superseded} parent-state)))]
-    (el/div {:class "proposal-discussion"}
-      (el/div {:class "file-toolbar"}
-        (when previous (el/button {:on-click #(visit {:review previous})} "Previous revision"))
-        (when superseded? (el/button {:on-click #(visit {:review latest})} "Latest revision"))
-        (when parent-review
-          (el/button {:on-click #(visit {:review parent-review})}
-            (str "Parent proposal · " (name parent-state))))
-        (when thread (el/button {:on-click #(open-thread! dispatch! pane thread)} "Open room thread")))
-      (when (seq discussion)
-        (el/div {:class "review-comments"}
-          (mapv (fn [{:keys [id author text]}]
-                  (el/p {:key id} (el/strong {} author) " " text)) discussion)))
-      (when open?
-        (el/form {:class "review-feedback" :key (str id (:feedback-sent editor))
-                  :on-submit
-                  (fn [e]
-                    (.preventDefault e)
-                    (let [data (js/FormData. (.-currentTarget e))
-                          text (.get data "feedback")
-                          agent (some #(when (= (:choice %) (.get data "assignment")) %) agents)
-                          action (some-> e .-submitter .-value)]
-                      (when (and (not waiting) (not (str/blank? text)))
-                        (if (= action "comment")
-                          (dispatch! [:act (assoc base :op :post :text text) pane])
-                          (when (and can-run? agent (#{"revise" "stack"} action))
-                            (dispatch! [:act (assoc base :op :ask-model :agent (:id agent)
-                                                   :route (:model agent) :text text :stack (= action "stack")) pane]))))))}
-          (el/element :textarea {:name "feedback" :rows 2 :required true :maxLength 4000
-                                 :disabled (boolean waiting) :aria-label "Proposal feedback"
-                                 :placeholder "Feedback visible in the room thread…"})
-          (el/div {:class "file-toolbar"}
-            (el/button {:type "submit" :value "comment" :disabled (boolean waiting)} "Comment")
-            (when can-run?
-              (el/element :select {:name "assignment" :aria-label "Revision agent"}
-                (mapv (fn [{:keys [choice handle model route]}]
-                        (el/element :option {:key choice :value choice}
-                          (str handle " · " model (when (not= model route) " (once)")))) agents)))
-            (when can-run?
-              (el/button {:type "submit" :value "revise" :disabled (boolean waiting)
-                          :title "Use the room budget to revise this proposal"} "Request changes"))
-            (when can-run?
-              (el/button {:type "submit" :value "stack" :disabled (boolean waiting)
-                          :title "Ask for a separate change based on this revision"} "Build on this"))
-            (when-not can-run?
-              (el/span {:class "team-note"}
-                (cond (#{:rejected :superseded} parent-state) "Parent revision unavailable"
-                      (not funded?) "No credit left for agent revisions"
-                      :else "Enable an agent model in room settings to request changes")))))))))
+(defn- commits [{:keys [commits commit-count]}]
+  (el/details {:class "review-source"}
+    (el/summary {} (str commit-count (if (= 1 commit-count) " commit" " commits")))
+    (mapv (fn [{:keys [oid title author-name time]}]
+            (el/div {:key oid :class "schedule-result"}
+              (el/element :code {:title oid} (short-id oid))
+              (el/span {} (str " " title " "))
+              (el/element :small {} (str author-name " · " (time-text time)))))
+          commits)
+    (when (< (count commits) commit-count)
+      (el/p {} (str "The last " (count commits) " are shown.")))))
 
-(defn workspace-review [{:keys [workspace pane waiting editor] :as state} info dispatch!]
-  (el/div {:class "workspace-comparison"}
-    (el/div {:class "review-location"}
-      (icons/tool :back "Back to proposals" #(dispatch! [:layout :open :proposals]))
-      (el/strong {} "Proposals")
-      (when info
-        (el/span {} " / "))
-      (when info
-        (el/button {:title "Open conversation"
-                    :on-click #(dispatch! [:layout :open (layout/base pane)])}
-          (:title info))))
-    (if-let [{:keys [memory id run notes comparisons decision stale? basis revision adopted-revision main live] :as row}
-             (:selected-review workspace)]
-      (let [rebase? (and stale? (every? #(not (comparison/touched? % (get-in main [:files (:path %)]))) notes))
-            attachment (some #(when (= memory (:id %)) %) (:memories info))
-            open! (fn [path rev]
-                    (dispatch! [:follow (layout/attachment (:id info) attachment)
-                                {:path path :revision rev}]))]
-        (el/div {:class "review-content"}
-          (el/div {:class "review-meta"}
-            (el/strong {} (status row))
-            (when (and attachment (not= (:title info) (:title attachment)))
-              (el/span {} (:title attachment)))
-            (when attachment
-              (ancestry-link dispatch! {:room (:id info) :memory memory
-                                        :generation (:generation attachment)})))
-          (when-let [reports (seq (:evaluations row))]
-            (el/span {}
-              (str "Evaluation · " (reduce + (map :passed reports)) " of "
-                   (reduce + (map :total reports)) " passed")))
-          (el/details {:class "review-source"}
-            (el/summary {} "Source and revisions")
-            (when (:trigger row)
-              (conversation-links pane dispatch! (:trigger row) (:response row)))
-            (el/div {:class "review-ancestry"}
-              (when (:trigger row) (el/span {:title run} (str "Run " (short-id run))))
-              (el/span {:title basis} (str "Base " (short-id basis)))
-              (el/span {:title revision} (str "→ Submitted " (short-id revision)))
-              (when adopted-revision
-                (el/span {:title adopted-revision} (str "→ Adopted " (short-id adopted-revision))))))
-          (wiki-impact (:wiki-impact row) pane dispatch!)
-          (when (next notes)
-            (el/details {:class "review-index"}
-              (el/summary {} (str (count notes) " changed files"))
-              (mapv (fn [i {:keys [path]}]
-                      (el/button {:key path
-                                  :on-click (fn [e]
-                                              (let [root (.closest (.-currentTarget e) ".review-content")
-                                                    file (aget (.querySelectorAll root ".review-file") i)]
-                                                (.focus file)
-                                                (.scrollIntoView file #js {:block "start"})))}
-                        path))
-                    (range) notes)))
-          (mapv (fn [i {:keys [path before after] :as note}]
-                  (el/div {:key path :class "review-file" :tabindex -1}
-                    (el/div {:class "file-toolbar"}
-                      (el/h2 {} path)
-                      (when (and attachment before (not (:parent-review row)))
-                        (icons/tool :history "Open base" #(open! path basis)))
-                      (when (and attachment after adopted-revision)
-                        (icons/tool :memory "Open adopted revision" #(open! path adopted-revision)))
-                      (icons/tool :thread "Discuss file"
-                        #(dispatch! [:cite (layout/base pane) (str "simmis:proposal/" id "/" i)])))
-                    (if-let [report (:office (get comparisons i))]
-                      (el/div {}
-                        (office/review-layout (layout/room pane) id note (get-in editor [:pages path])
-                          #(dispatch! [:editor pane (update-in editor [:pages path] not)]) dispatch!)
-                        (office/review report (get-in main [:files path])))
-                      (comparison/view note (get comparisons i) (get-in main [:files path]) live stale?
-                                       (get-in editor [:modes path])
-                                       #(dispatch! [:editor pane (assoc-in editor [:modes path] %)])))))
-                (range) notes)
-          (discussion state row dispatch!)
-          (when-not (or decision (:superseded? row))
+(defn- checkout [{:keys [git branch] :as proposal}]
+  (when (and git (= :open (:status proposal)))
+    (let [address (str js/location.origin git)]
+      (el/details {:class "review-source"}
+        (el/summary {} "Continue it on your computer")
+        (el/pre {} (str "git fetch " address " " branch "\n"
+                        "git switch -c " (peek (str/split branch #"/")) " FETCH_HEAD\n"
+                        "# edit and commit\n"
+                        "git push " address " HEAD:" branch))
+        (el/p {:class "team-note"} "In a clone of this Memory, or in an empty repository made with git init. Your push becomes the next version.")))))
+
+(defn- versions [{:keys [versions shown]} {:keys [pane editor]} dispatch!]
+  (when (next versions)
+    (el/div {:class "patch-controls"}
+      (mapv (fn [{:keys [number by-name agent at oid]}]
+              (el/button {:key (str number) :type "button" :aria-pressed (str (= number (:number shown)))
+                          :title (str (author {:agent agent :author-name by-name}) " · " (time-text at) " · " (short-id oid))
+                          :on-click #(dispatch! [:editor pane (cond-> (select-keys editor [:feedback-sent])
+                                                                (not= number (:number (peek versions))) (assoc :version number))])}
+                (str "Version " number)))
+            versions))))
+
+(defn- file-index [changes]
+  (when (next changes)
+    (el/details {:class "review-index"}
+      (el/summary {} (str (count changes) " changed files"))
+      (mapv (fn [i {:keys [path]}]
+              (el/button {:key path
+                          :on-click (fn [e]
+                                      (let [root (.closest (.-currentTarget e) ".review-content")
+                                            file (aget (.querySelectorAll root ".review-file") i)]
+                                        (.focus file)
+                                        (.scrollIntoView file #js {:block "start"})))}
+                path))
+            (range) changes))))
+
+(defn- file-view [{:keys [pane editor files]} {:keys [id memory room base revision shown builds-on] :as proposal} mount {:keys [path change size] :as note} dispatch!]
+  (let [loaded (get files path)
+        note (if (map? loaded) loaded note)
+        open! (fn [revision] #(dispatch! [:layout :open (layout/address (:pane mount) {:path path :revision revision})]))]
+    (el/div {:key path :class "review-file" :tabindex -1}
+      (el/div {:class "file-toolbar"}
+        (el/h2 {} path)
+        ;; What it builds on is in the Memory once that is accepted.
+        (when (and mount base (not= :added change) (or (nil? builds-on) (= :accepted (:status builds-on))))
+          (icons/tool :history "Open base" (open! base)))
+        (when (and mount revision (not= :removed change))
+          (icons/tool :memory "Open accepted revision" (open! revision)))
+        (when room
+          (icons/tool :thread "Discuss file"
+            #(dispatch! [:cite (layout/pane :room room) (str "simmis:proposal/" id "/" (js/encodeURIComponent path))]))))
+      (cond
+        (:office note)
+        (el/div {}
+          (office/review-layout {:memory memory :proposal id :version (:number shown)} note (get-in editor [:pages path])
+                                #(dispatch! [:editor pane (update-in editor [:pages path] not)]) dispatch!)
+          (office/review (:office note)))
+        (contains? note :before)
+        (comparison/view note {:conflict? (some #{path} (when (= :conflict (get-in proposal [:merge :state])) (get-in proposal [:merge :paths])))
+                               :mode (get-in editor [:modes path])
+                               :choose! #(dispatch! [:editor pane (assoc-in editor [:modes path] %)])})
+        (= :loading loaded) (el/p {} "Loading comparison…")
+        (contains? files path) (el/p {} (str (case change :added "Added" :removed "Deleted" "Modified") " · No text to compare"
+                                             (when size (str " · " size " bytes")) "."))
+        :else (el/button {:class "thread-action" :on-click #(dispatch! [:proposal-file pane path])} "Show changes")))))
+
+(defn- discussion [{:keys [pane waiting editor]} {:keys [id room discussion agents funded? agent] :as proposal} dispatch!]
+  (let [base {:room room :review id}
+        agents (sort-by #(vector (not= (:handle %) (str "@" agent)) (not (:usual? %))) agents)
+        choice #(str (:id %) "/" (:route %))
+        can-run? (and (seq agents) funded?)]
+    (when room
+      (el/div {:class "proposal-discussion"}
+        (when (seq discussion)
+          (el/div {:class "review-comments"}
+            (mapv (fn [{:keys [id author text]}]
+                    (el/p {:key id} (el/strong {} author) " " text)) discussion)))
+        (when (= :open (:status proposal))
+          (el/form {:class "review-feedback" :key (str id (:feedback-sent editor))
+                    :on-submit
+                    (fn [e]
+                      (.preventDefault e)
+                      (let [data (js/FormData. (.-currentTarget e))
+                            text (.get data "feedback")
+                            agent (some #(when (= (choice %) (.get data "assignment")) %) agents)
+                            action (some-> e .-submitter .-value)]
+                        (when (and (not waiting) (not (str/blank? text)))
+                          (if (= action "comment")
+                            (dispatch! [:act (assoc base :op :post :text text) pane])
+                            (when (and can-run? agent (#{"revise" "stack"} action))
+                              (dispatch! [:act (assoc base :op :ask-model :agent (:id agent) :route (:route agent)
+                                                      :text text :stack (= action "stack")) pane]))))))}
+            (el/element :textarea {:name "feedback" :rows 2 :required true :maxLength 4000
+                                   :disabled (boolean waiting) :aria-label "Proposal feedback"
+                                   :placeholder "Feedback visible in the room thread…"})
             (el/div {:class "file-toolbar"}
-              (when stale? (el/span {} "Memory has changed since this proposal."))
-              (mapv (fn [[choice label]]
-                      (el/button {:key choice :class "desk-action" :disabled (boolean (or waiting (and (= :approved choice) (or (and stale? (not rebase?)) (and (:parent-review row) (not= :approved (:parent-state row)))))))
-                                  :on-click #(dispatch! [:act (cond-> {:op :decide-workspace :room (layout/room pane)
-                                                                       :run run :review id :command id :decision choice}
-                                                              (and rebase? (= choice :approved))
-                                                              (assoc :onto (:revision main))) pane])}
-                        label))
-                    [[:approved (if rebase? "Rebase and adopt" "Adopt changes")] [:rejected "Reject"]])))))
-      (if workspace (el/p {:role "alert"} "Review unavailable.") (el/p {} "Loading proposal…")))))
+              (el/button {:type "submit" :value "comment" :disabled (boolean waiting)} "Comment")
+              (when can-run?
+                (el/element :select {:name "assignment" :aria-label "Revision agent"}
+                  (mapv (fn [{:keys [handle route usual?] :as row}]
+                          (el/element :option {:key (choice row) :value (choice row)}
+                            (str handle " · " route (when-not usual? " (once)")))) agents)))
+              (when can-run?
+                (el/button {:type "submit" :value "revise" :disabled (boolean waiting)
+                            :title "Use the room budget for the next version of this proposal"} "Request changes"))
+              (when can-run?
+                (el/button {:type "submit" :value "stack" :disabled (boolean waiting)
+                            :title "Ask for a separate proposal on top of this one"} "Build on this"))
+              ;; Others cannot ask an agent for changes.
+              (when (and (some? funded?) (not can-run?))
+                (el/span {:class "team-note"}
+                  (if funded? "Enable an agent model in room settings to request changes" "No credit left for agents"))))))))))
+
+(defn- decisions [{:keys [pane waiting]} {:keys [memory id tip merge decide? mine? shown builds-on] :as proposal} dispatch!]
+  (when (= :open (:status proposal))
+    (let [latest? (= tip (:oid shown))
+          button (fn [label decision enabled? warning]
+                   (el/button {:key decision :class "desk-action" :disabled (boolean (or waiting (not enabled?)))
+                               :on-click #(when (or (nil? warning) (js/confirm warning))
+                                            (dispatch! [:act {:op :decide-proposal :memory memory :proposal id
+                                                              :tip tip :decision decision} pane]))}
+                     label))]
+      (el/div {:class "file-toolbar"}
+        (when-not latest? (el/span {} "This is an earlier version. Open the last one to decide."))
+        (when decide? (button "Accept" "accepted" (and latest? (= :ready (:state merge))
+                                                       (or (nil? builds-on) (= :accepted (:status builds-on)))) nil))
+        (when decide? (button "Reject" "rejected" latest? nil))
+        (when mine? (button "Withdraw" "withdrawn" latest? "Withdraw this proposal?\n\nThe branch stays. Pushing it again opens a new proposal."))
+        (when-not (or decide? mine?)
+          (el/span {:class "team-note"} "People who can change this Memory decide."))))))
+
+(defn page [{:keys [pane directory proposal waiting] :as state} dispatch!]
+  (el/div {:class "team-view tasks-view"}
+    (el/div {:class "workspace-comparison review-queue"}
+      (el/div {:class "review-location"}
+        (icons/tool :back "Back to proposals" #(dispatch! [:layout :open :proposals]))
+        (el/strong {} "Proposals"))
+      (command-status/view state dispatch!)
+      (cond
+        (nil? proposal) (el/p {} "Loading proposal…")
+        (:error proposal) (el/p {:role "alert"} (if (#{:denied :missing} (:error proposal))
+                                                  "This proposal does not exist, or you cannot read its Memory."
+                                                  "The proposal could not be loaded. Reload the page to try again."))
+        :else
+        (let [{:keys [memory title text branch opened changes room thread decided decided-name builds-on] :as p} (:proposal proposal)
+              mount (navigation/mount directory room memory)]
+          (el/div {:class "review-content" :key (:id p)}
+            (el/h2 {} title)
+            (el/div {:class "review-meta"}
+              (el/strong {} (status p))
+              (el/span {} (str (author p) " · " (time-text opened)))
+              (el/element :code {} branch)
+              (when decided (el/span {} (str (status p) " by " (or decided-name "the branch") " · " (time-text decided))))
+              (when builds-on
+                (el/span {} "Builds on " (ui/jump dispatch! (destination {:memory memory :id (:id builds-on)}) (:title builds-on)))))
+            (el/div {:class "file-toolbar"}
+              (when mount (el/button {:on-click #(dispatch! [:layout :open (:pane mount)])} "Open Memory"))
+              (when mount (ancestry-link dispatch! mount))
+              (when (and room thread)
+                (el/button {:on-click #(open-thread! dispatch! (layout/pane :room room) thread pane)} "Open room thread")))
+            (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
+            (merge-state (:merge p) builds-on)
+            (versions p state dispatch!)
+            (commits p)
+            (checkout p)
+            (wiki-impact (:wiki-impact p) room dispatch!)
+            (file-index changes)
+            (when (empty? changes) (el/p {} "No file differs."))
+            (mapv #(file-view state p mount % dispatch!) changes)
+            (discussion state p dispatch!)
+            (decisions state p dispatch!)))))))

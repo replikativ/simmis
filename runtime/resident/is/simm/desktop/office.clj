@@ -44,12 +44,6 @@
 (defn descriptor [raw]
   (when raw {:content (blob/blob-id raw) :size (alength ^bytes raw)}))
 
-(defn retain! [archive path raw]
-  (when raw
-    (validate! path raw)
-    {:content (content/transact-content! archive raw nil (constantly []))
-     :size (alength ^bytes raw)}))
-
 (defn load! [archive ref]
   (when ref
     (let [raw (content/read-by-id archive (:content ref))]
@@ -71,12 +65,15 @@
      :total (count forms) :rows (mapv #(-> (select-keys % [:name :kind :text]) (update :text excerpt))
                                      (take 100 forms))}))
 
-(defn review [archive {:keys [path before after]}]
-  (let [report (code/diff path (load! archive before) (load! archive after) options)]
-    (check (and report (empty? (:errors report))) :unavailable)
-    {:office (-> (select-keys report [:moves :parts])
-                 (assoc :changes (mapv #(select-keys % [:kind :name :was :before :after]) (:changes report))
-                        :affected (mapv #(select-keys % [:name :text]) (:affected report))))}))
+(defn compare-files
+  "What changed in a document, as its sheets, paragraphs or slides, or nil if
+   that cannot be read."
+  [path before after]
+  (let [report (code/diff path before after options)]
+    (when (and report (empty? (:errors report)))
+      {:office (-> (select-keys report [:moves :parts])
+                   (assoc :changes (mapv #(select-keys % [:kind :name :was :before :after]) (:changes report))
+                          :affected (mapv #(select-keys % [:name :text]) (:affected report))))})))
 
 (defn- encode [file path]
   (let [out (ByteArrayOutputStream.)]

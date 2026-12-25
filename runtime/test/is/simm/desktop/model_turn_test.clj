@@ -137,6 +137,14 @@
   (let [control (:control host)]
     (store/-load-run (:store control) (:id control) (parse-uuid id))))
 
+(defn- proposed
+  "What a Run proposed, as its owner reads it."
+  [host run] (c/proposal host (:owner host) (first (get-in @(:state host) [:turns run :reviews]))))
+
+(defn- texts "The proposed text by path." [proposal] (into {} (map (juxt :path :after)) (:changes proposal)))
+
+(defn- decide! [host proposal decision] (c/decide! host (:owner host) proposal decision))
+
 (deftest context-preview-is-passive-and-can-bind-dispatch
   (fixture
    (fn [open request]
@@ -855,56 +863,52 @@
                 (join! host 60000)
                 (is (= :completed (:status (turn/receipt host run))) (pr-str (select-keys (get-in @(:state host) [:turns run]) [:run :reason :status :review-unavailable])))
                 (is (str/includes? (str @result) "Prior value 0.19") (subs (str @result) 0 (min 320 (count (str @result)))))
-                (let [review (call :workspace-review {:run run})
-                      report (get-in review [:comparisons (.indexOf (mapv :path (:notes review)) path) :office])]
-                  (is (= (conj (set (map first documents)) path) (set (map :path (:notes review)))) (pr-str (select-keys review [:error])))
-                  (is (= #{:size :content} (set (keys (get-in review [:notes 0 :after])))))
+                (let [review (proposed host run)
+                      report (some #(when (= path (:path %)) (:office %)) (:changes review))]
+                  (is (= (conj (set (map first documents)) path) (set (map :path (:changes review)))) (pr-str (select-keys review [:error])))
+                  (is (not-any? (fn [change] (string? (:after change))) (:changes review)) "bytes are not text")
                   (is (= ["Budget!B1" "0.19" "0.21"] ((juxt :name :before :after) (first (:changes report)))))
                   (is (= ["Budget!B5"] (mapv :name (:affected report))))
                   (is (= @base (files/head conn)))
                   (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (office/dependencies @conn)))
-                  (reset! decision {:command (:id review) :run run :decision :approved})))))))
+                  (reset! decision review)))))))
        (open
         (fn [host _]
           (let [call (call-for host)
                 conn ((:file-conn host) c/memory)
                 snapshot @conn
-                report (call :workspace-review (select-keys @decision [:run]))]
-            (is (= "0.21" (get-in report [:comparisons (.indexOf (mapv :path (:notes report)) path) :office :changes 0 :after])))
-            (let [fetch #(call :workspace-review {:review (:id report) :document {:path %1 :side %2}})]
+                {:keys [id memory] :as report} (c/proposal host (:owner host) (:id @decision))]
+            (is (= "0.21" (some #(when (= path (:path %)) (get-in % [:office :changes 0 :after])) (:changes report))))
+            (let [fetch #(call :read-proposal {:memory memory :proposal id :path %1 :side %2})]
               (doseq [[side text] [["before" "Old plan"] ["after" "New plan"]]]
                 (let [doc (:document (fetch "Brief.docx" side))
                       raw (.decode (java.util.Base64/getDecoder) ^String (:base64 doc))]
-                  (is (= (:id report) (:revision doc)))
                   (is (= text (-> (is.simm.desktop.office/preview "Brief.docx" raw) :rows first :text)))))
-              (is (= :invalid (:error (fetch "Unrelated.docx" "after")))))
-            (is (:receipt (call :decide-workspace @decision)))
+              (is (= :missing (:error (fetch "Unrelated.docx" "after")))))
+            (is (:receipt (decide! host @decision "accepted")))
             (let [head (files/head conn)]
               (is (not= @base head))
               (doseq [[file] documents]
                 (is (= "New plan" (get-in (files/document conn {:path file}) [:office :rows 0 :text])) file))
               (is (= #{["Budget!B1" "0.21" "Budget!B5"]} (office/dependencies @conn)))
               (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (office/dependencies snapshot)))
-              (is (= (:command @decision) (files/publishing-review conn head)))
-              (is (:receipt (call :decide-workspace @decision)))
+              (is (= id (files/publishing-review conn head)))
+              (is (:receipt (decide! host @decision "accepted")))
               (is (= head (files/head conn)))))))))))
 
 (deftest a-proposal-holds-a-whole-set-of-files
-  (doseq [[n submitted?] [[15 true] [(inc contract/review-files) false]]]
-    (fixture
-     (fn [open request]
-       (open
-        (fn [host _]
-          (let [call (c/as host (:owner host))
-                code (str "(doseq [i (range " n ")] (spit (str \"Case/\" i \".md\") (str \"# Record \" i)))")]
-            (with-model
-              (fn [{:keys [step]}] (if (zero? step) (tool-call "clojure_eval" {:code code} 7) "Ready"))
-              (let [run (get-in (call :ask-model request) [:receipt :run])]
-                (join! host 60000)
-                (is (= (when-not submitted? :limit) (get-in @(:state host) [:turns run :review-unavailable])))
-                (is (= (if submitted? n 0) (count (:notes (call :workspace-review {:run run})))))
-                (is (= (when-not submitted? :limit)
-                       (some #(get-in % [:model-run :review-unavailable]) (:chat (call :workspace {}))))))))))))))
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host _]
+        (let [call (c/as host (:owner host))
+              code "(doseq [i (range 60)] (spit (str \"Case/\" i \".md\") (str \"# Record \" i)))"]
+          (with-model
+            (fn [{:keys [step]}] (if (zero? step) (tool-call "clojure_eval" {:code code} 7) "Ready"))
+            (let [run (get-in (call :ask-model request) [:receipt :run])]
+              (join! host 60000)
+              (is (nil? (get-in @(:state host) [:turns run :review-unavailable])))
+              (is (= 60 (count (:changes (proposed host run)))))))))))))
 
 (deftest an-agent-sees-what-people-changed-since-its-last-run
   (fixture
@@ -923,110 +927,122 @@
                        (let [run (get-in (call :ask-model (assoc request :command (uuid))) [:receipt :run])]
                          (join! host 60000)
                          (is (= :completed (get-in @(:state host) [:turns run :status])))
-                         (mapv (juxt :path :before :after) (:notes (call :workspace-review {:run run}))))))]
+                         (when-let [review (when (seq (get-in @(:state host) [:turns run :reviews])) (proposed host run))]
+                           (is (= :ready (get-in review [:merge :state])))
+                           (assoc (select-keys review [:id :version])
+                                  :paths (:paths review)
+                                  :changes (mapv (juxt :path :before :after) (:changes review)))))))]
           (save! "Shared.md" "one")
           (save! "Old.md" "old")
-          (is (= [["Mine.md" nil "mine"]] (run! "(spit \"Mine.md\" \"mine\")")))
-          (testing "a file that people changed and changed back"
-            (doseq [text ["a" "b" "c" "d" "e" "one"]] (save! "Shared.md" text))
-            (is (= [] (run! "(slurp \"Shared.md\")"))))
-          (save! "Shared.md" "two")
-          (save! "New.md" "new")
-          (testing "an uploaded and an edited file are there, and are not the agent's changes"
-            (is (= [["Mine.md" nil "mine"] ["Second.md" nil "two new"]]
-                   (run! "(spit \"Second.md\" (str (slurp \"Shared.md\") \" \" (slurp \"New.md\")))"))))
-          (testing "a file both changed keeps the workspace as it was"
-            (save! "Mine.md" "theirs")
-            (save! "Later.md" "later")
-            (is (= [["Mine.md" nil "mine"] ["Second.md" nil "two new"] ["Third.md" nil "mine false"]]
-                   (run! "(do (require '[babashka.fs :as fs]) (spit \"Third.md\" (str (slurp \"Mine.md\") \" \" (fs/exists? \"Later.md\"))))")))
-            (is (= "theirs" (files/source conn "Mine.md" (files/head conn)))))))))))
+          (let [{:keys [id] :as first-version} (run! "(spit \"Mine.md\" \"mine\")")]
+            (is (= {:version 1 :paths ["Mine.md"] :changes [["Mine.md" nil "mine"]]} (dissoc first-version :id)))
+            (save! "Shared.md" "two")
+            (save! "New.md" "new")
+            (testing "an uploaded and an edited file are there, and are not the agent's changes"
+              (is (= {:id id :version 2 :paths ["Second.md"]
+                      :changes [["Mine.md" nil "mine"] ["Second.md" nil "two new"]]}
+                     (run! "(spit \"Second.md\" (str (slurp \"Shared.md\") \" \" (slurp \"New.md\")))"))))
+            (testing "a file that people changed and changed back"
+              (doseq [text ["a" "b" "c" "d" "e" "two"]] (save! "Shared.md" text))
+              (is (nil? (run! "(slurp \"Shared.md\")"))))
+            (testing "taking them in is no version by itself"
+              (save! "New.md" "newer")
+              (is (nil? (run! "(slurp \"New.md\")")))
+              (is (= 2 (:version (c/proposal host (:owner host) id)))))
+            (testing "a file that a person changed can be changed further"
+              (is (= {:id id :version 3 :paths ["Shared.md"]
+                      :changes [["Mine.md" nil "mine"] ["Second.md" nil "two new"] ["Shared.md" "two" "two three"]]}
+                     (run! "(spit \"Shared.md\" (str (slurp \"Shared.md\") \" three\"))"))))
+            (testing "a file both changed keeps the workspace as it was"
+              (save! "Mine.md" "theirs")
+              (save! "Later.md" "later")
+              (with-model
+                (fn [{:keys [step]}]
+                  (if (zero? step)
+                    (tool-call "clojure_eval" {:code "(do (require '[babashka.fs :as fs]) (spit \"Third.md\" (str (slurp \"Mine.md\") \" \" (fs/exists? \"Later.md\"))))"} 7)
+                    "Ready"))
+                (let [run (get-in (call :ask-model (assoc request :command (uuid))) [:receipt :run])]
+                  (join! host 60000)
+                  (let [{:keys [changes merge]} (proposed host run)]
+                    (is (= "mine false" (some #(when (= "Third.md" (:path %)) (:after %)) changes)))
+                    (is (= {:state :conflict :paths ["Mine.md"]} (select-keys merge [:state :paths])))
+                    (is (= "theirs" (files/source conn "Mine.md" (files/head conn)))))))))))))))
 
-(deftest workspace-review-survives-restart
-  (doseq [decision [:approved :rejected]]
+(deftest a-proposal-survives-restart
+  (doseq [decision ["accepted" "rejected"]]
     (fixture
      (fn [open request]
        (let [saved (atom nil)
-             actor-call (fn [host] (c/as host (:owner host)))
              text "# A proposal\nKeep this private until adoption."
              path "Notes/Proposal.md"]
          (open
           (fn [host _]
-            (let [call (actor-call host)]
+            (let [call (c/as host (:owner host))]
               (with-model
                 (fn [{:keys [step]}]
                   (if (zero? step)
                     (tool-call "write_file" {:path path :content text} 17)
                     "Ready"))
-                (let [id (get-in (call :ask-model request) [:receipt :run])]
+                (let [run (get-in (call :ask-model request) [:receipt :run])]
                   (join! host 60000)
-                  (let [row (get-in @(:state host) [:turns id])
-                        review (call :workspace-review {:run id})]
+                  (let [row (get-in @(:state host) [:turns run])
+                        review (proposed host run)]
                     (is (= :completed (:status row)))
-                    (is (= 17 (:charged (turn/receipt host id))))
+                    (is (= 17 (:charged (turn/receipt host run))))
                     (is (= (- budget 17) (:microdollars (turn/view host (:owner host)))))
-                    (is (= :open (get-in review [:live :status])))
-                    (is (= {path {:state :submitted}} (get-in review [:live :files])))
-                    (is (= :absent (get-in review [:main :files path :state])))
-                    (is (= [text] (mapv :after (:notes review))) (pr-str [review (:review-unavailable row)]))
-                    (is (nil? (:workspace-proposal (turn/receipt host id))))
-                    (let [entry (first (:workspace-reviews (call :rooms {})))]
-                      (is (= [id [path] nil] ((juxt :run :paths :decision) entry)))
-                      (is (not (contains? entry :notes))))
+                    (is (= {path text} (texts review)) (pr-str [review (:review-unavailable row)]))
+                    (is (= [:open :ready "ada" (:owner host) [run]]
+                           ((juxt :status (comp :state :merge) :agent :author :runs) review)))
+                    (is (= {:state :base} (:main (first (:changes review)))))
+                    (is (= ["Check draft" (:trigger row)] ((juxt :title :thread) review)))
+                    (let [entry (first (c/proposals host (:owner host)))]
+                      (is (= [[run] [path] :open] ((juxt :runs :paths :status) entry)))
+                      (is (not (contains? entry :changes))))
                     (is (= "empty" (files/head ((:file-conn host) c/memory))))
-                    (reset! saved {:run id :decision decision :command (:id review)})))))))
+                    (reset! saved {:run run :review review})))))))
          (open
           (fn [host _]
-            (let [call (actor-call host)
-                  cmd @saved
+            (let [{:keys [review]} @saved
                   conn ((:file-conn host) c/memory)]
-              (is (= :closed (get-in (call :workspace-review {:run (:run cmd)}) [:live :status])))
-              (is (= text (get-in (call :workspace {:review (:run cmd)}) [:selected-review :notes 0 :after])))
-              (is (= :conflict (:error (call :decide-workspace (assoc cmd :command (uuid))))))
-              ;; Simulate a lost acknowledgement by retrying without using the first receipt.
-              (let [reply (call :decide-workspace cmd)] (is (:receipt reply) (pr-str reply)))
+              (is (= {path text} (texts (c/proposal host (:owner host) (:id review)))))
+              (is (= :stale (:error (decide! host (assoc review :tip (apply str (repeat 40 "0"))) decision))))
+              (let [reply (decide! host review decision)] (is (:receipt reply) (pr-str reply)))
               (let [head (files/head conn)]
-                (is (:receipt (call :decide-workspace cmd)))
+                ;; As after a lost acknowledgement.
+                (is (:receipt (decide! host review decision)))
                 (is (= (- budget 17) (:microdollars (turn/view host (:owner host)))))
                 (is (= head (files/head conn)))
-                (is (= (when (= decision :approved) text) (files/source conn path head))))
-              (is (= :conflict (:error (call :decide-workspace
-                                             (assoc cmd :decision ({:approved :rejected :rejected :approved} decision)))))))))
+                (is (= (when (= decision "accepted") text) (files/source conn path head))))
+              (is (= :decided (:error (decide! host review ({"accepted" "rejected" "rejected" "accepted"} decision))))))))
          (open
           (fn [host _]
-            (let [call (actor-call host)]
-              (is (= {:recorded true} (call :workspace-review @saved)))
-              (is (= decision (get-in (call :rooms {}) [:workspace-reviews 0 :decision])))
-              (let [view (call :workspace-review {:run (:run @saved)})
-                    receipt (:run (call :model-run {:run (:run @saved)}))
-                    history (call :run-history {:room c/room})
-                    refs (:changes receipt)
-                    change (first refs)
-                    graph (call :file-history {:room c/room :memory c/memory :generation 1})
-                    commits (:history graph)]
-                (is (= 17 (:charged receipt)))
-                (is (= (- budget 17) (:microdollars (turn/view host (:owner host)))))
-                (is (= 1 (count refs)))
-                (is (= refs (:forks graph)))
-                (is (= [(:trigger receipt) (:message receipt)] ((juxt :trigger :response) view)))
-                (is (string? (:workspace view)))
-                (is (= [(:id view) (:run @saved) decision [path]]
-                       ((juxt :review :run :decision :paths) change)))
-                (is (not-any? change [:notes :answer :text :live :main]))
-                (is (= refs (get-in history [:rows 0 :changes])))
-                (let [messages (:rows (call :message-history {:room c/room}))
-                      linked (filter #(= (:run @saved) (get-in % [:model-run :run])) messages)]
-                  (is (= #{(:trigger view) (:response view)} (set (map :id linked))))
-                  (is (every? #(= refs (:changes %)) linked)))
-                (if (= decision :approved)
-                  (do (is (= (get-in view [:main :revision]) (:adopted-revision view)
-                             (:revision (first commits))))
-                      (is (= refs (:changes (first commits)))))
-                  (do (is (nil? (:adopted-revision view)))
-                      (is (empty? commits)))))
-              (is (= decision (:decision (call :workspace-review (select-keys @saved [:run])))))))))))))
+            (let [call (c/as host (:owner host))
+                  {:keys [run review]} @saved
+                  view (proposed host run)
+                  receipt (:run (call :model-run {:run run}))
+                  refs (:changes receipt)
+                  change (first refs)
+                  graph (call :file-history {:room c/room :memory c/memory :generation 1})
+                  commits (:history graph)]
+              (is (= [(:id review) (keyword decision) {path text}] ((juxt :id :status texts) view)))
+              (is (= 17 (:charged receipt)))
+              (is (= (- budget 17) (:microdollars (turn/view host (:owner host)))))
+              (is (= 1 (count refs)))
+              (is (= [(:id review) [run] (keyword decision) [path]] ((juxt :id :runs :status :paths) change)))
+              (is (not-any? change [:changes :text :main]))
+              (is (= refs (get-in (call :run-history {:room c/room}) [:rows 0 :changes])))
+              (let [linked (filter #(= run (get-in % [:model-run :run])) (:rows (call :message-history {:room c/room})))]
+                (is (= #{(:trigger receipt) (:message receipt)} (set (map :id linked))))
+                (is (every? #(= refs (:changes %)) linked)))
+              (if (= decision "accepted")
+                (do (is (empty? (:forks graph)))
+                    (is (= (:revision view) (:revision (first commits))))
+                    (is (= refs (:changes (first commits)))))
+                (do (is (= (map :id refs) (map :id (:forks graph))))
+                    (is (nil? (:revision view)))
+                    (is (empty? commits))))))))))))
 
-(deftest workspace-review-rechecks-the-memory-and-assignment
+(deftest a-proposal-meets-later-changes-of-its-memory
   (fixture
    (fn [open request]
      (open
@@ -1044,26 +1060,20 @@
                 "Ready"))
             (let [run (get-in (call :ask-model request) [:receipt :run])]
               (join! host 60000)
-              (let [review (call :workspace-review {:run run})
-                    cmd {:run run :command (:id review) :decision :approved}]
-                (is (= [{:before "Original" :after "Proposed" :path path}] (:notes review)))
+              (let [review (proposed host run)]
+                (is (= [["Original" "Proposed" path]] (mapv (juxt :before :after :path) (:changes review))))
                 (save "Concurrent")
-                (is (:stale? (call :workspace-review {:run run})))
-                (is (= {:state :changed :text "Concurrent"}
-                       (get-in (call :workspace-review {:run run}) [:main :files path])))
-                (is (get-in (call :rooms {}) [:workspace-reviews 0 :stale?]))
-                (is (= :stale (:error (call :decide-workspace cmd))))
-                (is (= :stale (:error (call :decide-workspace (assoc cmd :onto (files/head conn))))))
+                (let [now (proposed host run)]
+                  (is (= [:conflict [path]] ((juxt :state :paths) (:merge now))))
+                  (is (= {:state :changed :text "Concurrent"} (:main (first (:changes now))))))
+                (is (= :conflict (:error (decide! host review "accepted"))))
                 (is (= "Concurrent" (files/source conn path (files/head conn))))
+                ;; Whoever may decide about the Memory can still do so once the
+                ;; agent may no longer work.
                 (is (:receipt (call :set-agent {:agent (:agent request) :basis 1 :command (uuid) :policy "pause"})))
-                (is (= :denied (:error (call :workspace-review {:run run}))))
-                (is (empty? (:workspace-reviews (call :rooms {}))))
-                (is (nil? (:forks (call :file-history {:room c/room :memory c/memory :generation 1}))))
-                (is (nil? (get-in (call :run-history {}) [:rows 0 :changes])))
-                (is (nil? (get-in (call :model-run {:run run}) [:run :changes])))
-                (is (nil? (get-in (call :model-run {:run run}) [:run :reviews])))
-                (is (nil? (get-in (call :workspace {}) [:models :runs 0 :reviews])))
-                (is (= :denied (:error (call :decide-workspace (assoc cmd :decision :rejected))))))))))))))
+                (is (= [run] (:runs (proposed host run))))
+                (is (:receipt (decide! host review "rejected")))
+                (is (= "Concurrent" (files/source conn path (files/head conn)))))))))))))
 
 (deftest tool-progress-is-scoped-to-the-offered-tools-and-run
   (let [id (random-uuid)
@@ -1162,7 +1172,7 @@
                     (is (= (- budget cost charged) (:microdollars (turn/view host (:owner host))))))))))))))))
 
 (deftest refresh-after-review-does-not-drop-newer-work
-  (doseq [decision [:approved :rejected]]
+  (doseq [decision ["accepted" "rejected"]]
     (fixture
      (fn [open request]
        (open
@@ -1178,18 +1188,17 @@
                                     (tool-call "write_file" {:path (str "/memories/" c/memory "/Story.md") :content "draft"} 0)
                                     "Ready"))
                       (ask))
-                review (call :workspace-review {:run run})
+                review (proposed host run)
                 reset-cmd (fn [] (let [{:keys [position workspaces]} (turn/view host (:owner host))]
                                    {:command (uuid) :agent agent :workspace (workspaces agent) :basis position}))
                 old (reset-cmd)]
             (is (:id review))
             (files/save! conn (:owner host) {:command (uuid) :memory c/memory :generation 1
                                            :basis (files/head conn) :path "Other.md" :text "human"})
-            (let [cmd {:run run :review (:id review) :command (:id review) :decision decision :onto (files/head conn)}]
-              (is (:receipt (call :decide-workspace cmd)))
-              (is (:receipt (call :decide-workspace cmd))))
+            (is (:receipt (decide! host review decision)))
+            (is (:receipt (decide! host review decision)))
             (is (= "human" (files/source conn "Other.md" (files/head conn))))
-            (is (= (when (= decision :approved) "draft") (files/source conn "Story.md" (files/head conn))))
+            (is (= (when (= decision "accepted") "draft") (files/source conn "Story.md" (files/head conn))))
             (with-model (constantly "ok")
               (let [next-run (ask)]
                 (is (nil? (:reviews (turn/receipt host next-run))))
@@ -1200,7 +1209,7 @@
                 (ask)
                 (is (:receipt (call :refresh-workspace cmd)))
                 (is (not= (:workspace cmd) (:workspace (reset-cmd))))
-                (is (= decision (:decision (call :workspace-review {:run run})))))))))))))
+                (is (= (keyword decision) (:status (proposed host run)))))))))))))
 
 (deftest supervise-at-the-next-model-step
   (fixture
@@ -1301,14 +1310,14 @@
                     (let [id (get-in (call :ask-model (assoc request :room c/room)) [:receipt :run])]
                       (join! host 60000)
                       id))]
-          (let [review (call :workspace-review {:room c/room :run run})]
+          (let [review (proposed host run)]
             (is (= pin (files/head conn)))
-            (let [table (some :properties (:comparisons review))]
+            (let [table (some (comp :properties :comparison) (:changes review))]
               (is (= "Task" (:title table)))
               (is (= [nil nil "Follow up"] (get-in table [:rows 0 :values])))
               (is (= [nil nil pin] (:pins table))))
-            (is (= #{"worker.clj" "Outdated.md" path} (set (map :path (:notes review)))) (pr-str [review (turn/receipt host run)]))
-            (let [ack (call :decide-workspace {:room c/room :run run :decision :approved :command (:id review)})]
+            (is (= #{"worker.clj" "Outdated.md" path} (set (keys (texts review)))) (pr-str [review (turn/receipt host run)]))
+            (let [ack (decide! host review "accepted")]
               (is (:receipt ack) (pr-str ack)))
             (is (nil? (files/source conn "Outdated.md" (files/head conn))))
             (is (= code (files/source conn "worker.clj" (files/head conn))))
@@ -1341,16 +1350,14 @@
           (let [initial (ask bob [(tool-call "read_file" {:path (str "/memories/" c/memory "/user.clj")} 0)])
                 work (ask (:agent request) [(tool-call "write_file" {:path path :content code} 0) activate])
                 run (:run work)
-                review (call :workspace-review {:run run})]
+                review (proposed host run)]
             (is (= (:revision seed) (get-in (turn/receipt host run) [:project :basis])))
-            (is (= (:revision review) (get-in (turn/receipt host run) [:project :revision])))
             (is (str/includes? (:answer initial) "(ns user)"))
             (is (str/includes? (:answer work) "42") (:answer work))
             (is (= (:revision seed) (files/head conn)))
             (is (nil? (files/source conn "src/shared.clj" (files/head conn))))
             (is (:id review) (pr-str review))
-            (is (:receipt (call :decide-workspace {:run run :review (:id review)
-                                                   :command (:id review) :decision :approved})))
+            (is (:receipt (decide! host review "accepted")))
             (is (= code (files/source conn "src/shared.clj" (files/head conn))))
             (let [seen (:answer (ask bob [(tool-call "read_file" {:path path} 0)
                                           (evaluate "(if (resolve 'shared-score) :leaked :unloaded)")]))]
@@ -1468,37 +1475,33 @@
     (fn [open agent]
       (let [run (open (fn [host call] (write-both! host call agent (constantly "Ready"))))
             summary (fn [call] (get-in (call :model-run {:run run}) [:run :changes]))
-            decide (fn [call {:keys [review memory]}]
-                     (call :decide-workspace {:run run :command review :review review
-                                              :decision (if (= c/memory memory) :approved :rejected)}))
+            decide (fn [host {:keys [memory] :as row}]
+                     (decide! host row (if (= c/memory memory) "accepted" "rejected")))
+            stated (fn [row] (dissoc row :main :decide? :memory-title))
             saved
             (open
-              (fn [{:keys [file-conn]} call]
+              (fn [{:keys [file-conn] :as host} call]
                 (let [rows (summary call)]
                   (is (= #{c/memory c/other-memory} (set (map :memory rows))))
-                  (is (= [run] (distinct (map :run rows))))
-                  (is (string? (:workspace (first rows))))
-                  (is (apply = (map :workspace rows)))
-                  (is (= 2 (count (set (map :review rows)))))
+                  (is (= [[run]] (distinct (map :runs rows))))
+                  (is (= 2 (count (set (map :id rows)))))
                   (doseq [row rows]
-                    (is (= "empty" (:basis row) (files/head (file-conn (:memory row)))))
-                    (is (= :closed (get-in (call :workspace-review {:run run :review (:review row)}) [:live :status])))
-                    (is (:receipt (decide call row))))
-                  (summary call))))]
+                    (is (= "empty" (files/head (file-conn (:memory row)))))
+                    (is (:receipt (decide host row))))
+                  (map stated (summary call)))))]
         (open
-          (fn [{:keys [file-conn]} call]
-            (doseq [row saved] (is (:receipt (decide call row))))
-            (is (= saved (summary call) (get-in (call :run-history {:room c/room}) [:rows 0 :changes])))
-            (doseq [{:keys [memory generation decision adopted-revision stale?] :as row} saved]
-              (let [history (call :file-history {:room c/room :memory memory :generation generation})]
-                (is (= [row] (:forks history)))
-                (is (false? stale?))
+          (fn [{:keys [file-conn] :as host} call]
+            (doseq [row saved] (is (:receipt (decide host row))))
+            (is (= saved (map stated (summary call)) (map stated (get-in (call :run-history {:room c/room}) [:rows 0 :changes]))))
+            (doseq [{:keys [memory status revision] :as row} saved]
+              (let [history (call :file-history {:room c/room :memory memory :generation (if (= c/memory memory) 1 2)})]
                 (if (= c/memory memory)
-                  (do (is (= :approved decision))
-                      (is (= adopted-revision (files/head (file-conn memory))))
-                      (is (= [[row]] (mapv :changes (:history history)))))
-                  (do (is (= :rejected decision))
-                      (is (nil? adopted-revision))
+                  (do (is (= :accepted status))
+                      (is (= revision (files/head (file-conn memory))))
+                      (is (= [row] (map stated (:changes (first (:history history)))))))
+                  (do (is (= :rejected status))
+                      (is (nil? revision))
+                      (is (= [row] (map stated (:forks history))))
                       (is (= "empty" (files/head (file-conn memory))))))))))))))
 
 (deftest a-conflict-or-revocation-is-local-to-one-memory
@@ -1508,13 +1511,12 @@
         (fn [{:keys [file-conn owner] :as host} call]
           (let [run (write-both! host call agent (constantly "Ready"))
                 receipt #(get-in (call :model-run {:run run}) [:run])
-                changes (into {} (map (juxt :memory :review)) (:changes (receipt)))
-                approve #(call :decide-workspace {:run run :review (changes %) :command (changes %)
-                                                  :decision :approved})
+                changes (into {} (map (juxt :memory identity)) (:changes (receipt)))
+                approve #(decide! host (changes %) "accepted")
                 studio (file-conn c/other-memory)]
             (is (:receipt (files/save! studio owner {:command (uuid) :basis "empty" :generation 1
                                                      :memory c/other-memory :path "Study.md" :text "Concurrent"})))
-            (is (= :stale (:error (approve c/other-memory))))
+            (is (= :conflict (:error (approve c/other-memory))))
             (is (:receipt (approve c/memory)))
             (is (= "First" (files/source (file-conn c/memory) "Plan.md" (files/head (file-conn c/memory)))))
             (is (= "Concurrent" (files/source studio "Study.md" (files/head studio))))
@@ -1526,10 +1528,10 @@
               (is (= :busy (:error (call :link-memory (assoc change :command (uuid) :permission "propose")))))
               (is (:receipt (call :refresh-workspace {:agent agent :basis position
                                                        :workspace (workspaces agent) :command (uuid)}))))
-            (is (= [c/memory] (mapv :memory (:changes (receipt)))))
-            (is (= [(changes c/memory)] (:reviews (receipt))
-                   (get-in (call :workspace {}) [:models :runs 0 :reviews])))
-            (is (nil? (:receipt (approve c/other-memory))))))))))
+            ;; Its owner still decides about it, whatever this room may do.
+            (is (= #{c/memory c/other-memory} (set (map :memory (:changes (receipt))))))
+            (is (= :conflict (:error (approve c/other-memory))))
+            (is (:receipt (decide! host (changes c/other-memory) "rejected")))))))))
 
 (deftest an-agent-uses-the-search-key-without-seeing-it
   ;; The launcher's own configuration, with a made-up key in place of the variable.
@@ -1651,13 +1653,13 @@
                 "Review the new contact."))
             (let [run (get-in (call :ask-model request) [:receipt :run])]
               (join! host 60000)
-              (let [review (call :workspace-review {:run run})]
-                (is (= [path] (mapv :path (:notes review))) (pr-str [@seen review]))
+              (let [review (proposed host run)]
+                (is (= [path] (mapv :path (:changes review))) (pr-str [@seen review]))
                 (is (some #(and (= "customer/status" (:label %)) (= [nil nil "Active"] (:values %)))
-                          (get-in review [:comparisons 0 :properties :rows])))
+                          (get-in review [:changes 0 :comparison :properties :rows])))
                 (is (= rev (files/head conn)))
                 (is (empty? (:rows (call :wiki ref))))
-                (is (:receipt (call :decide-workspace {:run run :decision :approved :command (:id review)})))
+                (is (:receipt (decide! host review "accepted")))
                 (is (= ["Elena"] (mapv :title (:rows (call :wiki ref)))))
                 (let [record (call :wiki (assoc ref :path path))]
                   (is (= ["customer/status"] (:card record)))
@@ -1666,11 +1668,10 @@
                 (let [change (assoc ref :command (uuid) :basis (files/head conn) :path path
                                     :kind "patch" :text "{\"append\":\"Do not keep this\"}")
                       ack (call :propose-file change)
-                      id (get-in ack [:receipt :review])]
+                      id (get-in ack [:receipt :proposal])]
                   (is id (pr-str ack))
                   (is (= ack (call :propose-file change)))
-                  (is (:receipt (call :decide-workspace {:run (:command change) :review id
-                                                         :command id :decision :rejected})))
+                  (is (:receipt (decide! host (c/proposal host (:owner host) id) "rejected")))
                   (is (= "" (:body (call :wiki (assoc ref :path path)))))))))))))))
 
 (defn- publish-evidence! [host id]
@@ -1685,10 +1686,9 @@
                               {:roles ["evidence"]
                                :set {"evidence/locator" (str (str "simmis:message/" c/room "/") id)
                                      "evidence/revision" "fixture-v1"}}))
-          review (get-in (call :propose-file input) [:receipt :review])]
-      (is review)
-      (is (:receipt (call :decide-workspace {:room c/room :run (:command input) :review review
-                                             :command review :decision :approved}))))))
+          id (get-in (call :propose-file input) [:receipt :proposal])]
+      (is id)
+      (is (:receipt (decide! host (c/proposal host (:owner host) id) "accepted"))))))
 
 (deftest automatic-excerpts-and-explicit-room-queries
   (fixture
@@ -1818,14 +1818,14 @@
               (is (:receipt (configure (uuid) "resume" wiki)))
               (is (= :denied (:error (call :wiki-note (assoc request :message (uuid))))))
               (let [ack (call :wiki-note request)
-                    id (get-in ack [:receipt :review])
-                    review (call :workspace-review {:run (:command request) :review id})]
+                    id (get-in ack [:receipt :proposal])
+                    review (c/proposal host (:owner host) id)]
                 (is id (pr-str ack))
                 (is (= ack (call :wiki-note request)))
                 (is (= :conflict (:error (call :wiki-note (assoc request :command (uuid))))))
                 (is (= before (files/head conn)))
-                (is (= (str "Notes/" msg ".md") (get-in review [:notes 0 :path])) (pr-str review))
-                (is (str/includes? (str (:notes review)) (str (str "simmis:message/" c/room "/") msg)))
+                (is (= (str "Notes/" msg ".md") (get-in review [:changes 0 :path])) (pr-str review))
+                (is (str/includes? (str (texts review)) (str (str "simmis:message/" c/room "/") msg)))
                 (is (= id (:wiki-review (last (:chat (call :workspace {}))))))
                 (reset! saved [request ack]))))))
        (open
@@ -1834,9 +1834,7 @@
                 [request ack] @saved]
             (is (= #{timer wiki} (set (map #(get-in % [:plan :id]) (:activities (automation/view host))))))
             (is (= ack (call :wiki-note request)))
-            (is (:receipt (call :decide-workspace {:run (:command request) :review (get-in ack [:receipt :review])
-                                                   :command (get-in ack [:receipt :review])
-                                                   :decision :approved}))))))))))
+            (is (:receipt (decide! host (c/proposal host (:owner host) (get-in ack [:receipt :proposal])) "accepted"))))))))))
 
 (deftest agent-prepares-a-claim-and-its-source-together
   (fixture
@@ -1874,10 +1872,10 @@
                   "Please review the two proposed records."))
               (let [run (get-in (call :ask-model request) [:receipt :run])]
                 (join! host 60000)
-                (let [review (call :workspace-review {:run run})]
-                  (is (= #{claim-path source-path} (set (map :path (:notes review)))) (pr-str review))
+                (let [review (proposed host run)]
+                  (is (= #{claim-path source-path} (set (keys (texts review)))) (pr-str review))
                   (is (= before (files/head conn)))
-                  (is (:receipt (call :decide-workspace {:run run :decision :approved :command (:id review)})))
+                  (is (:receipt (decide! host review "accepted")))
                   (is (= [claim-path] (mapv :path (:incoming (call :wiki (assoc route :path source-path)))))))))))))))
 
 (deftest selected-wiki-synthesis
@@ -1918,14 +1916,13 @@
                     run (get-in ack [:receipt :run])]
                 (is run (pr-str ack))
                 (join! host 60000)
-                (let [review (call :workspace-review {:run run})]
-                  (is (= linked (get-in review [:notes 0 :after])) (pr-str review))
+                (let [review (proposed host run)]
+                  (is (= linked (get (texts review) "Notes/Dispute.md")) (pr-str review))
                   (is (= (sort ids) (get-in review [:wiki-impact 0 :sources])))
                   (is (= :unresolved (get-in review [:wiki-impact 0 :links 0 :status])))
                   (is (= before (files/head conn)))
-                  (is (= :closed (get-in review [:live :status])))
                   (is (= ids (:wiki-sources (turn/receipt host run))))
-                  (is (:receipt (call :decide-workspace {:run run :decision :approved :command (:id review)})))
+                  (is (:receipt (decide! host review "accepted")))
                   (is (= linked (:text (files/document conn {:path "Notes/Dispute.md"}))))
                   (is (= :conflict (:error (ask (first ids)))))
                   (is (= run (get-in (call :ask-model cmd) [:receipt :run]))))))
@@ -1954,14 +1951,14 @@
         old (str "---\nsimmis-id: " (uuid) (str "\n---\n# Original\n\n[Earlier](simmis:message/" c/room "/2)\n"))
         assess (fn [text]
                  (try
-                   (maintenance/assess batch [{:access {:id "project"} :cut {:basis "old"}
+                   (maintenance/assess batch [{:memory "project" :basis "old"
                                                :notes [{:path "Case.md" :before old :after text}]}])
                    (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))]
     (is (= :preservation (assess source)))
     (is (= :preservation (assess (str (first (str/split old #"\[Earlier")) source))))
     (is (= :missing-source (assess (str old "!" source))))
     (is (= :missing-source (assess (str old source (str "\n[Other](simmis:message/" c/room "/3)")))))
-    (is (:workspace-proposals (assess (str old source))))))
+    (is (contains? (assess (str old source)) :answer))))
 
 (deftest authored-room-requests-remain-selectable
   (let [post {:id (random-uuid) :from :owner :to nil
@@ -2146,9 +2143,9 @@
                 (join! desk 60000))
               (let [plan (get-in @(:state desk) [:activities id :plan])
                     run (:last-run plan)
-                    review (call :workspace-review {:run run})]
+                    review (proposed desk run)]
                 (reset! original plan)
-                (let [texts (into {} (map (juxt :path :after) (:notes review)))]
+                (let [texts (texts review)]
                   (is (str/includes? (str (texts (first pages))) (str (str "simmis:message/" c/room "/") other)))
                   (doseq [[child parent] (partition 2 1 pages)]
                     (is (str/includes? (str (texts parent)) (str "[[" (str/replace child #"\.md$" "") "]]")))))
@@ -2160,7 +2157,7 @@
                   (is (= :configuration (ops/drive-wiki! (assoc root :lookup {c/room swapped}) swapped id
                                                          (:clock @(:monitor-service desk))))))
                 (is (= :review (drive)))
-                (is (:receipt (call :decide-workspace {:run run :decision :rejected :command (:id review)})))
+                (is (:receipt (decide! desk review "rejected")))
                 (is (= :caught-up (drive)))
                 (is (= :waiting (drive)))
                 (let [again (share "Same information, still no new facts")]
@@ -2225,20 +2222,18 @@
                        :path (str "Entities/" customer ".md") :kind "create" :command (uuid)
                        :text (json/write-value-as-string
                               {:roles ["customer"] :set {"party/name" "Ada" "customer/status" "Active"}})}
-                  id (get-in (call :propose-file cmd) [:receipt :review])]
+                  id (get-in (call :propose-file cmd) [:receipt :proposal])]
               (is id)
-              (is (:receipt (call :decide-workspace {:room c/room :review id :run (:command cmd)
-                                                     :decision :approved :command id})))
+              (is (:receipt (decide! host (c/proposal host (:owner host) id) "accepted")))
               ;; A room agent can recover the review from the published
               ;; page in one query, without a separate history tool.
               (let [code (str (str "(do (require '[simmis.memory :as mem] '[datahike.api :as d])
                                    (d/q '[:find ?commit ?review ?actor :in $ ?path
-                                          :where [?page :kg/page ?path]
-                                                 [?page :kg/content _ ?tx]
-                                                 [?r :file-save/published ?commit ?tx]
+                                          :where [?r :file-save/published ?commit ?tx]
                                                  [?r :file-save/id ?review]
                                                  [?r :file-save/actor ?actor]
-                                                 [_ :geschichte.commit/id ?commit ?tx]]
+                                                 [?page :kg/content _ ?tx]
+                                                 [?page :kg/page ?path]]
                                         (:db (mem/open \"" c/memory "\")) ") (pr-str (:path cmd)) "))")
                     answer (ask (fn [{:keys [step results]}]
                                   (if (zero? step) (evaluate code) (first results))))]
@@ -2371,7 +2366,7 @@
               (let [activity (first (:activities (automation/view desk)))
                     run (get-in activity [:plan :last-run])
                     receipt (turn/receipt desk run)
-                    review (call :workspace-review {:run run})]
+                    review (proposed desk run)]
                 (is (= ids (:wiki-sources receipt)))
                 (let [batches (call :wiki-history {})]
                   (is (= run (get-in batches [:rows 0 :node])))
@@ -2385,7 +2380,7 @@
                 (is (= basis (files/head conn)))
                 (is (nil? (get-in (calendar "day") [:journal :page])))
                 (is (= :stale (:error (call :calendar {:memory c/memory :generation 2}))))
-                (is (:receipt (call :decide-workspace {:run run :decision :approved :command (:id review)})))
+                (is (:receipt (decide! desk review "accepted")))
                 (is (= "R-017 disputed cohort: 120 or 210 samples." (get-in (call :wiki-history {}) [:rows 0 :summary])))
                 (doseq [[level page child] (map vector ["year" "month" "day"] (reverse pages) [(second pages) (first pages) nil])]
                   (let [view (:journal (calendar level))]
@@ -2415,9 +2410,9 @@
                     (is (= :running (drive)))
                     (join! desk 60000))
                   (let [run (get-in @(:state desk) [:activities activation :plan :last-run])
-                        review (call :workspace-review {:run run})]
-                    (is (= [path] (mapv :path (:notes review))))
-                    (is (:receipt (call :decide-workspace {:run run :decision :approved :command (:id review)})))
+                        review (proposed desk run)]
+                    (is (= [path] (mapv :path (:changes review))))
+                    (is (:receipt (decide! desk review "accepted")))
                     (is (str/starts-with? (:text (files/document conn {:path path})) text))
                     (let [group (first (:rows (call :wiki-history {})))]
                       (is (= "R-017 remains disputed." (:summary group)))
@@ -2425,7 +2420,7 @@
                              (mapv :summary (:rows (call :wiki-history {:node (:node group)}))))))
                     (is (= :caught-up (drive)))))
                 (is (= :waiting (drive)))
-                (reset! saved {:activation activation :run run :review (:id review)
+                (reset! saved {:activation activation :run run :review review
                                :revision (files/head conn) :ids ids :result result
                                :journal (first pages) :history (call :wiki-history {})})))))))
      ;; A lost acknowledgment for the first review arrives after a second
@@ -2435,11 +2430,10 @@
         (let [{:keys [activation run review revision ids result journal history]} @saved
               root desk
               call (c/as desk (:owner desk))
-              conn ((:file-conn desk) c/memory)
-              retry {:run run :decision :approved :command review}]
+              conn ((:file-conn desk) c/memory)]
           (is (= revision (files/head conn)))
-          (is (:receipt (call :decide-workspace retry)))
-          (is (= :conflict (:error (call :decide-workspace (assoc retry :decision :rejected)))))
+          (is (:receipt (decide! desk review "accepted")))
+          (is (= :decided (:error (decide! desk review "rejected"))))
           (is (= :waiting (ops/drive-wiki! root desk activation (:clock @(:monitor-service desk)))))
           (is (= history (call :wiki-history {})))
           (is (= ids (:wiki-sources (turn/receipt desk run))))
@@ -2464,7 +2458,7 @@
               "Cases/Atlas.md" (str "# Atlas\n" citation)}
         assess (fn [docs]
                  (try
-                   (maintenance/assess batch [{:access {:id c/memory} :cut {:basis "cut"}
+                   (maintenance/assess batch [{:memory c/memory :basis "cut"
                                                :notes (for [[path text] docs]
                                                         {:path path :after text
                                                          :before (when (= path month)
@@ -2475,7 +2469,7 @@
     (is (= {:cursor 1 :ids ["a"]}
            (maintenance/next-batch {} [{:cursor 1 :id "a" :size 1 :day (digest/day (dec midnight))}
                                        {:cursor 2 :id "b" :size 1 :day (digest/day midnight)}])))
-    (is (:workspace-proposals (assess docs)))
+    (is (contains? (assess docs) :answer))
     (doseq [bad [(dissoc docs year)
                  (assoc docs day "[[Cases/Atlas]]")
                  (assoc docs day (str "No subject " citation))
@@ -2522,15 +2516,12 @@
                         (is run (pr-str ack))
                         (join! host 60000)
                         (is (= ack (call :ask-model request)))
-                        (let [r (call :workspace-review {:run run})]
-                          (is (= content (get-in r [:notes 0 :after]))
+                        (let [r (proposed host run)]
+                          (is (= content (get (texts r) path))
                               (pr-str [r (select-keys (get-in @(:state host) [:turns run])
                                                        [:status :reason :review-unavailable])]))
                           r))))
-           decide (fn [call row decision & [onto]]
-                    (call :decide-workspace (cond-> {:command (:id row) :run (:run row)
-                                                     :review (:id row) :decision decision}
-                                              onto (assoc :onto onto))))]
+           read! (fn [host row] (c/proposal host (:owner host) (:id row)))]
        (open (fn [host _]
                (let [call (actor-call host)
                      first-cut (write! host call req nil "# Original")
@@ -2546,34 +2537,34 @@
                      request #(assoc req :command (uuid) :text "Revise" :review (:id %))
                      b (write! host call (request a) "Original" "# Revised")
                      c (write! host call (assoc (request b) :stack true) "Revised" "# Dependent")
-                     conn ((:file-conn host) c/memory)]
-                 (is (= (:id a) (:proposal b) (:previous b)))
-                 (is (= (:id b) (:parent-review c)))
-                 (is (= "# Revised" (get-in c [:notes 0 :before])))
+                     conn ((:file-conn host) c/memory)
+                     path-main #(files/source conn path (files/head conn))]
+                 (testing "a revision is the next version, a change on top is another proposal"
+                   (is (= [(:id a) (:branch a) 2] ((juxt :id :branch :version) b)))
+                   (is (not= (:id b) (:id c)))
+                   (is (= (:id b) (:parent c)))
+                   (is (= "# Revised" (get-in c [:changes 0 :before]))))
                  (is (= thread (:thread b)))
-                 (is (= (:id b) (get-in (call :workspace {:thread thread}) [:thread-review :review])))
                  (is (= ["Ready" "Please cite sources" "Revise" "Ready" "Revise" "Ready"]
                         (mapv :text (:chat (call :workspace {:thread thread})))))
-                 (is (= #{(:id b) (:id c)} (set (map :review (:workspace-reviews (call :rooms {}))))))
+                 (is (= #{(:id b) (:id c)} (set (map :id (c/proposals host (:owner host))))))
                  (with-model (constantly "No further changes")
-                   (let [reply (call :ask-model (request b))]
-                     (is (get-in reply [:receipt :run]))
-                     (join! host 60000)
-                     (is (= (:id b) (:latest (call :workspace-review {:review (:id b)}))))))
-                 (let [child (write! host call (assoc (request c) :stack true) "Dependent" "# Grandchild")
-                       blocked (write! host call (assoc (request child) :stack true) "Grandchild" "# Blocked")
-                       replacement (write! host call (request child) "Grandchild" "# Replaced")]
-                   (is (= :superseded (:parent-state (call :workspace-review {:review (:id blocked)}))))
-                   (is (= :stale (:error (call :ask-model (request blocked)))))
-                   (is (:receipt (decide call replacement :rejected))))
+                   (is (get-in (call :ask-model (request b)) [:receipt :run]))
+                   (join! host 60000)
+                   (is (= (:tip b) (:tip (read! host b)))))
+                 (testing "what somebody has read is decided, nothing newer"
+                   (is (= :stale (:error (decide! host a "accepted")))))
+                 (testing "the change on top waits for the one below"
+                   (is (= :parent (:error (decide! host c "accepted")))))
+                 (let [child (write! host call (assoc (request c) :stack true) "Dependent" "# Grandchild")]
+                   (is (:receipt (decide! host child "rejected")))
+                   (is (= :stale (:error (call :ask-model (request child))))))
                  (is (= "empty" (files/head conn)))
-                 (is (= :stale (:error (decide call a :approved))))
-                 (is (= :stale (:error (decide call c :approved))))
+                 (is (:receipt (decide! host b "accepted")))
+                 (is (= "# Revised" (path-main)))
                  (is (= :stale (:error (call :ask-model (request a)))))
-                 (is (:receipt (decide call b :approved)))
-                 (is (= "# Revised" (files/source conn path (files/head conn))))
-                 (is (:receipt (decide call c :approved (files/head conn))))
-                 (is (= "# Dependent" (files/source conn path (files/head conn)))))))))))
+                 (is (:receipt (decide! host c "accepted")))
+                 (is (= "# Dependent" (path-main))))))))))
 
 (deftest focused-thread-dispatch
   (fixture

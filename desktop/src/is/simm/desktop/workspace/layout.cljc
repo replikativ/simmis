@@ -4,14 +4,20 @@
   (:require [clojure.string :as str]))
 
 (def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
-                         :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"})
+                         :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"
+                         :proposal "Proposal"})
 
 (def perspectives [:feed :inbox :proposals :history :accounting])
 (def home :inbox)
 (def ^:private fixed-tabs (conj perspectives :search :settings :organization :system))
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
-(defn room [tab] (when (vector? tab) (second tab)))
+(defn room [tab] (when (and (vector? tab) (not= :proposal (kind tab))) (second tab)))
+(defn proposal-tab [memory id] [:proposal memory 0 id])
+(defn proposal
+  "The Memory and proposal that a tab shows."
+  [tab]
+  (when (= :proposal (kind tab)) {:memory (nth tab 1) :proposal (nth tab 3)}))
 (defn resource [tab] (when (and (vector? tab) (map? (peek tab))) (peek tab)))
 (defn base [tab] (if (resource tab) (pop tab) tab))
 (defn thread [tab] (:thread (resource tab)))
@@ -41,12 +47,12 @@
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
 (defn- uuid-text? [x] (and (string? x) (re-matches #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}" x)))
 (defn- valid-target? [tab]
-  (let [{:keys [thread anchor execution review path revision block fragment] :as t} (resource tab)]
+  (let [{:keys [thread anchor execution path revision block fragment] :as t} (resource tab)]
     (or (nil? t) (= t {:settings true})
         (and (= :memory (kind tab)) (= t {:revision revision}) (uuid-text? revision))
         (case (kind tab)
-          :room (and (= 1 (count t)) (every? #{:thread :anchor :execution :review} (keys t))
-                     (uuid-text? (or thread anchor execution review)))
+          :room (and (= 1 (count t)) (every? #{:thread :anchor :execution} (keys t))
+                     (uuid-text? (or thread anchor execution)))
           :memory (and (every? #{:path :revision :block :fragment} (keys t))
                        (string? path) (<= 1 (count path) 512)
                        (or (nil? revision) (uuid-text? revision))
@@ -56,6 +62,8 @@
           false))))
 (defn- known [tab]
   (or (some #{tab} fixed-tabs)
+      (and (= :proposal (kind tab)) (vector? tab) (= 4 (count tab)) (= 0 (nth tab 2))
+           (uuid-text? (nth tab 1)) (uuid-text? (nth tab 3)))
       (and (vector? tab) (valid-target? tab) (#{3 5} (count (base tab))) (#{:room :memory} (kind tab))
            (id? (room tab)) (nat-int? (nth tab 2)) (<= (nth tab 2) 9999)
            (or (= 3 (count (base tab)))
@@ -117,6 +125,8 @@
                                                                                 (cons (pane :room id) (map #(attachment id %) memories))) directory))]
      (normalize layout
                 #(or (some #{%} tabs)
+                     ;; Its page says so if one is gone.
+                     (and (= :proposal (kind %)) (known %))
                      (and (room %) (known %) (destinations (assoc (base %) 2 0))))))))
 
 (defn- toggle [s k] ((if (contains? s k) disj conj) s k))
@@ -169,7 +179,8 @@
                                         (when (and (not= source j) (thread selected)) j))
                                       columns))]
         (cond
-          (not (and source (known k) (thread k) (= (room target) (room k)))) l
+          (not (and source (known k) (thread k)
+                    (or (= :proposal (kind target)) (= (room target) (room k))))) l
           (and i (not= source i)) (select-tab l i k)
           side (if i
                  (step l [:move k {:column side}])
@@ -227,25 +238,29 @@
       l)))
 
 (defn route [tab]
-  (if (room tab)
+  (cond
+    (= :proposal (kind tab)) (str "proposal." (nth tab 1) "." (nth tab 3))
+    (room tab)
     (str (name (kind tab)) "." (room tab)
          (when-let [[_ id generation] (document tab)] (str "." id "." generation))
          (when (pos? (nth tab 2)) (str "~" (nth tab 2)))
-         (when-let [{:keys [thread anchor execution review path revision block fragment]} (resource tab)]
+         (when-let [{:keys [thread anchor execution path revision block fragment]} (resource tab)]
            (cond (:settings (resource tab)) "!settings"
                  thread (str "!" thread)
                  anchor (str "!message:" anchor)
                  execution (str "!execution:" execution)
-                 review (str "!review:" review)
                  (and revision (nil? path)) (str "!revision:" revision)
                  :else (str "!" revision (cond block (str "^" block) fragment (str "@" fragment)) "!" path))))
-    (name tab)))
+    :else (name tab)))
 (defn link [tab]
   (str "?workspace=" #?(:cljs (js/encodeURIComponent (route tab))
                        :clj (str/replace (java.net.URLEncoder/encode (route tab) "UTF-8") "%7E" "~"))))
 (defn href [layout] (link (focused layout)))
 (defn from-url [layout workspace]
-  (if-let [k (some #(when (= (name %) workspace) %) fixed-tabs)]
+  (if-let [k (or (some #(when (= (name %) workspace) %) fixed-tabs)
+                 (when-let [[_ memory id] (and (string? workspace)
+                                               (re-matches #"proposal\.([a-f0-9-]{36})\.([a-f0-9-]{36})" workspace))]
+                   (proposal-tab memory id)))]
     (step layout [:open k])
     (let [[root item path] (when (string? workspace) (str/split workspace #"!" 3))]
       (if-let [[_ dest id source gen copy]
@@ -263,6 +278,5 @@
                                            (= item "settings") {:settings true}
                                            (str/starts-with? item "message:") {:anchor (subs item 8)}
                                            (str/starts-with? item "execution:") {:execution (subs item 10)}
-                                           (str/starts-with? item "review:") {:review (subs item 7)}
                                            :else {:thread item})))])
         layout))))

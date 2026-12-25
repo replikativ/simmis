@@ -29,3 +29,14 @@
     (is (= 8 (:next (page 0))))
     (is (= ["8"] (mapv :id (:groups (page 8)))))
     (is (nil? (:next (page 8))))))
+
+(deftest proposals-in-their-rooms
+  (let [row {:id "p" :memory "notes" :room "team" :title "Fix the invoice" :agent "mira" :author-name "Ada" :paths ["Invoice.md"]}
+        roster {:directory [{:id "team" :title "Team"} {:id "studio" :title "Studio"}]
+                :proposals [row (assoc row :id "q" :room "elsewhere") (dissoc row :room)]}
+        find! (fn [query] (mapv (comp (partial mapv :id) :proposals)
+                                (:groups (search/page roster {:query query} (constantly {}) nil))))]
+    (doseq [query ["invoice" "fix type:proposal" "mira" "ada" "from:mira" "type:proposal from:@ada"]]
+      (is (= [["p"] []] (find! query)) query))
+    (is (= [[] []] (find! "from:someone")))
+    (is (= [[] []] (find! "contract")))))

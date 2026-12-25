@@ -9,7 +9,7 @@ const origin = 'http://127.0.0.1:' + port;
     const page = await browser.newPage({viewport:{width:1320,height:760}});
     const errors = [];
     page.on('pageerror', e=>errors.push(e.message));
-    page.on('request', r=>{if(r.url().endsWith('/command')) errors.push('Unexpected command')});
+    page.on('request', r=>{if(r.url().endsWith('/command') && !r.postData().includes(':read-proposal')) errors.push('Unexpected command')});
     page.setDefaultTimeout(7000);
     await page.goto(origin + '/?workspace=room.09714542-7553-510f-9547-de1d4b9f60a5');
     const button = name=>page.getByRole('button',{name,exact:true});

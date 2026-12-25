@@ -3,8 +3,8 @@
             [is.simm.desktop.chat.room-settings :as room-settings]
             [is.simm.desktop.chat.team :as team]
             [is.simm.desktop.memory.library :as library]
-            [is.simm.desktop.review.pushed :as pushed]
             [is.simm.desktop.review.reviews :as reviews]
+            [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.icons :as icons]
@@ -21,21 +21,21 @@
         (icons/tool :settings "Memory settings" #(dispatch! [:layout :open (layout/settings-tab (:pane state))]))))
     (library/view state dispatch!)))
 
-(defn- briefing [{:keys [briefing names workspace-reviews pushed-proposals pane offset]} dispatch!]
+(defn- briefing [{:keys [briefing names proposals pane offset]} dispatch!]
   (let [feed? (= pane :feed)
         rows (if feed? (:rows briefing) (filter :direct? (:rows briefing)))
-        reviews (if feed? (filter :decision workspace-reviews) (remove :decision workspace-reviews))
+        decided (when feed? (remove #(= :open (:status %)) proposals))
         change-page #(dispatch! [:editor :feed {:offset %}])]
     (el/div {:class "activity-view"}
       (el/h2 {} (if feed? "Feed" "Inbox"))
       (if feed?
-        (when (seq reviews)
+        (when (seq decided)
           (el/details {}
             (el/summary {} "Recent decisions")
-            (mapv #(reviews/card dispatch! names %) (take 8 reviews))))
+            (mapv #(reviews/card dispatch! %) (take 8 decided))))
         (el/div {:class "activity-links"}
           (ui/open-tab dispatch! "Review proposals" :proposals)
-          (let [n (+ (count reviews) (count (pushed/awaiting pushed-proposals)))]
+          (let [n (count (session/awaiting proposals))]
             (when (pos? n) (el/span {} (str n " pending"))))))
       (el/h3 {} (if feed? "Across rooms" "Mentions and replies"))
       (el/p {:class "team-note"} "From the five latest posts in each room.")
@@ -58,8 +58,8 @@
 
 (defn view [{:keys [pane context?] :as state} dispatch! perspective]
   (el/component
-    (let [{:keys [settings review]} (layout/resource pane)
-          context-pane? (and (layout/room pane) (not settings) (not review))]
+    (let [{:keys [settings]} (layout/resource pane)
+          context-pane? (and (layout/room pane) (not settings))]
       (el/div {:class (str "pane-frame" (when (:bottom? state) " dock-bottom")
                            (when (and context? context-pane?) " context-open"))
                :on-keydown (fn [event]
@@ -70,7 +70,6 @@
         (el/div {:class "team-view tasks-view"}
           (command-status/view state dispatch!)
           (cond
-            review (reviews/workspace-review state (navigation/room-info (:directory state) (layout/room pane)) dispatch!)
             (and (= :room perspective) (not settings)) (sp/await (team/view state dispatch!))
             :else ((case perspective :room room-settings/view :memory memory
                    :feed briefing :inbox briefing)

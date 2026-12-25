@@ -21,9 +21,9 @@
                 (let [label (str handle " · " (name status) " · Run " (subs run 0 7))]
                   (if-let [anchor (or trigger response)] (jump dispatch! (message anchor) label)
                           (el/span {} label))))) runs)
-      (mapv (fn [{:keys [review paths run] :as row}]
-              (el/div {:key (str "proposal-" (or review run))}
-                (jump dispatch! (reviews/destination row) (str "Proposal · " (first paths))))) proposals)
+      (mapv (fn [{:keys [id title] :as row}]
+              (el/div {:key (str "proposal-" id)}
+                (jump dispatch! (reviews/destination row) (str "Proposal · " title)))) proposals)
       (when unavailable? (el/p {:class "team-note"} "Search index unavailable for this source."))
       (when limited? (el/p {:class "team-note"} "Showing the first 12 matches. Add another word to narrow the results.")))))
 

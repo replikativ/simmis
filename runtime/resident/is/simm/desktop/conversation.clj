@@ -14,8 +14,7 @@
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
-            [is.simm.desktop.transcript :as transcript]
-            [is.simm.desktop.proposal :as proposal]))
+            [is.simm.desktop.transcript :as transcript]))
 
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -64,13 +63,13 @@
 
 (defn comment!
   "A room-visible review comment never dispatches an agent, even with @mentions."
-  [{:keys [control notify!]} actor command review text]
+  [{:keys [control notify! discuss!]} actor command {review :id} text]
   (let [id (post-id command)
-        thread (proposal/discuss! control review)
+        thread (discuss! review)
         parent (speaker/lookup-message control (parse-uuid thread))]
     (speaker/ensure-post! control
       (assoc (d/reply (keyword actor) :team text parent
-                      {:role :user :object {:kind ::comment :id (parse-uuid (:id review))}})
+                      {:role :user :object {:kind ::comment :id (parse-uuid review)}})
              :id id))
     (notify!)
     {:receipt {:command command :message (str id) :thread thread}}))
@@ -242,6 +241,7 @@
                              {:activation activation :run (get-in state [:activities activation :plan :run])}))
       (and (:wiki-cursor turn) (:published? turn) (= (str id) (:response turn)))
       (assoc :schedule-ref (select-keys turn [:run :activation]))
+      (= ::proposal (get-in msg [:metadata :object :kind])) (assoc :proposal (str (get-in msg [:metadata :object :id])))
       (= ::transcript (get-in msg [:metadata :object :kind])) (assoc :transcript? true :meeting (str (get-in msg [:metadata :object :id])))
       (seq (get-in msg [:metadata :audience]))
       (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
@@ -439,7 +439,9 @@
                     run (or (get-in s [:trigger-run (str id)]) (some-> (:message/run-id row) str))]
                 {:cursor eid :id (str id) :size (count (:message/content row))
                  :day (digest/day (inst-ms (:message/created-at row)))
-                 :generated? (boolean (get-in s [:turns run :maintenance]))})) rows)
+                 ;; What Simmis says about a proposal is no evidence.
+                 :generated? (boolean (or (get-in s [:turns run :maintenance])
+                                          (= ::proposal (:message/object-kind row))))})) rows)
       (or (ffirst rows) 0))))
 
 (defn install-time-index! [conn]

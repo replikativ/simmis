@@ -60,6 +60,8 @@
          [:simmis.version/at :db.type/instant]
          [:simmis.version/agent :db.type/string]
          [:simmis.version/run :db.type/string :db/index true]
+         [:simmis.version/base :db.type/uuid] ; the last commit it then had in common with main
+         [:simmis.version/source :db.type/uuid :db/unique :db.unique/identity] ; what `archive` made it from
          [:simmis.version/paths :db.type/string :db/cardinality :db.cardinality/many]]))
 
 ;; Repositories. Open one per Memory and space, when it is first needed.
@@ -172,9 +174,11 @@
 
 (defn- present [m] (into {} (remove (comp nil? val)) m))
 
-(defn- version-tx [oid actor number {:keys [run agent paths at]}]
+(defn- version-tx [conn oid actor number {:keys [run agent paths at source]}]
   (present {:simmis.version/number number :simmis.version/oid oid :simmis.version/at (or at (java.util.Date.))
-            :simmis.version/by actor :simmis.version/run run :simmis.version/agent agent
+            :simmis.version/base (when-let [head (main conn)]
+                                   (merge/merge-base conn (:geschichte.commit/id head) (:geschichte.commit/id (commit-of conn oid))))
+            :simmis.version/by actor :simmis.version/run run :simmis.version/agent agent :simmis.version/source source
             :simmis.version/paths (not-empty (vec (take 24 paths)))}))
 
 (defn- merged? [{:keys [objects] :as repository} oid]
@@ -190,7 +194,8 @@
         id (:simmis.proposal/id prior)
         put! (fn [status data] (d/transact conn [(merge {:simmis.proposal/id id :simmis.proposal/status status
                                                          :simmis.proposal/decided (java.util.Date.)} data)]))
-        accepted (when (and prior (open? prior)) (d/entity @live [:file-save/id id]))]
+        saved (when (and prior (open? prior)) (d/entity @live [:file-save/id id]))
+        accepted (when (:file-save/revision saved) saved)]
     (cond
       ;; The Memory has it, but this was interrupted before it could say so.
       accepted
@@ -209,7 +214,7 @@
       (and prior (open? prior))
       (let [{:keys [title text]} (describe nil branch given)]
         (d/transact conn [(cond-> {:simmis.proposal/id id
-                                   :simmis.proposal/versions [(version-tx oid actor (inc (count (versions prior))) given)]}
+                                   :simmis.proposal/versions [(version-tx conn oid actor (inc (count (versions prior))) given)]}
                             (:title given) (assoc :simmis.proposal/title title)
                             (:text given) (assoc :simmis.proposal/text text))])
         {:event :updated :id id})
@@ -219,7 +224,7 @@
             {:keys [title text]} (describe (new-commits repository oid) branch given)]
         (d/transact conn [(present {:simmis.proposal/id id :simmis.proposal/branch branch :simmis.proposal/title title
                                     :simmis.proposal/text text :simmis.proposal/opened (or at (java.util.Date.))
-                                    :simmis.proposal/status :open :simmis.proposal/versions [(version-tx oid actor 1 given)]
+                                    :simmis.proposal/status :open :simmis.proposal/versions [(version-tx conn oid actor 1 given)]
                                     :simmis.proposal/author actor :simmis.proposal/agent agent :simmis.proposal/room room
                                     :simmis.proposal/thread thread :simmis.proposal/parent parent})])
         {:event :opened :id id}))))
@@ -268,6 +273,7 @@
                       :agent agent :room room :thread thread :parent (some-> parent str) :runs (not-empty runs)
                       :paths (not-empty (vec (sort (some (comp seq :simmis.version/paths) (rseq all)))))})
       decided (assoc :decided (inst-ms decided) :decided-by decided-by)
+      (:simmis.version/base (peek all)) (assoc :base (str (:simmis.version/base (peek all))))
       revision (assoc :revision revision))))
 
 (defn listing
@@ -343,6 +349,44 @@
   (let [parent (proposal-at repository (:simmis.proposal/parent proposal))]
     (when (and parent (not= :accepted (:simmis.proposal/status parent))) parent)))
 
+(defn version-oid
+  "The commit that `archive` made from an old proposal, or nil. Never waits."
+  [service memory source]
+  (some-> (opened service memory :review) :conn deref
+          (d/entity [:simmis.version/source (parse-uuid source)]) :simmis.version/oid))
+
+(defn- sides
+  "What to compare for a version of a proposal, by default the last one: the
+   commit `:after`, and the last one it has in common with main, `:base`."
+  [{:keys [conn] :as repository} proposal version]
+  (let [all (versions proposal)
+        shown (if version (some #(when (= version (:simmis.version/number %)) %) all) (peek all))
+        _ (check shown :missing)
+        revision (:simmis.proposal/revision proposal)
+        ;; An accepted proposal is compared to the main it was merged into.
+        against (if revision
+                  (let [commit (repo/commit-by-id conn (parse-uuid revision))]
+                    ;; Into an empty Memory it came as it was, without a merge.
+                    (when-not (= (tip proposal) (:geschichte.commit/git-oid commit))
+                      (:geschichte.commit/id (first (:geschichte.commit/parents commit)))))
+                  ;; One that builds on another shows what it adds to that.
+                  (or (when-let [parent (waiting-for repository proposal)]
+                        (:geschichte.commit/id (commit-of conn (tip parent))))
+                      (:geschichte.commit/id (main conn))))
+        after (:geschichte.commit/id (commit-of conn (:simmis.version/oid shown)))]
+    {:shown shown :against against :after after :base (when against (merge/merge-base conn against after))}))
+
+(defn file
+  "The bytes of one file `before` or `after` a version of a proposal."
+  [service memory id {:keys [version path side]}]
+  (call service memory {:space (space-of service memory id)}
+    (fn [{:keys [conn] :as repository}]
+      (let [{:keys [base after]} (sides repository (find! repository id) version)
+            commit (case side "before" base "after" after)
+            bytes (when commit (repo/read-at conn commit path))]
+        (check bytes :missing)
+        bytes))))
+
 (defn detail
   "One proposal with its versions, commits, the files that it changes and whether
    it can be accepted. `:version` selects an earlier one. Texts come for the
@@ -352,26 +396,13 @@
     (fn [{:keys [conn objects] :as repository}]
       (let [proposal (find! repository id)
             all (versions proposal)
-            shown (if version (some #(when (= version (:simmis.version/number %)) %) all) (peek all))
-            _ (check shown :missing)
+            {:keys [shown against after base]} (sides repository proposal version)
             oid (:simmis.version/oid shown)
-            revision (:simmis.proposal/revision proposal)
-            ;; An accepted proposal is compared to the main it was merged into.
-            against (if revision
-                      (let [commit (repo/commit-by-id conn (parse-uuid revision))]
-                        ;; Into an empty Memory it came as it was, without a merge.
-                        (when-not (= (tip proposal) (:geschichte.commit/git-oid commit))
-                          (:geschichte.commit/id (first (:geschichte.commit/parents commit)))))
-                      ;; One that builds on another shows what it adds to that.
-                      (or (when-let [parent (waiting-for repository proposal)]
-                            (:geschichte.commit/id (commit-of conn (tip parent))))
-                          (:geschichte.commit/id (main conn))))
-            after (:geschichte.commit/id (commit-of conn oid))
-            base (when against (merge/merge-base conn against after))
             commits (reverse (map #(commit-of conn (:oid %))
                                   (:commits (reachable/new-commits objects [oid] (when against [(oid-of conn against)]) #{}))))]
         (cond-> (assoc (summary proposal)
                        :text (:simmis.proposal/text proposal)
+                       :base (some-> base str)
                        :shown {:number (:simmis.version/number shown) :oid oid}
                        :versions (mapv (fn [v] (present {:number (:simmis.version/number v) :oid (:simmis.version/oid v)
                                                          :by (:simmis.version/by v) :at (inst-ms (:simmis.version/at v))
@@ -389,19 +420,28 @@
 
 (defn- commit-aside!
   "Commit `files`, bytes or nil by path, on top of the commit `from`, nil for
-   none. Returns the OID and a pack, which leaves the refs as they are."
-  [{:keys [conn]} from files {:keys [message author]}]
+   none, and of the Memory's commit `onto`, if `from` does not have it yet.
+   Returns the OID, the paths that `files` change, and a pack, which leaves the
+   refs as they are. Nil if they change nothing."
+  [{:keys [conn] main-objects :objects} from onto files {:keys [message author]}]
   (checkout/with-workspace! conn
     (fn [child]
       (if from
         (do (repo/create-ref! child "aside" from) (repo/checkout! child "aside" {:force? true}))
         ;; Two histories without a common commit could never be merged.
         (check (nil? (main child)) :stale))
-      (when-let [commit (repo/commit-files! child files {:message message :author author :discard-changes? true})]
+      (when (and from onto)
+        (exchange/merge! child onto {:message "Take in what changed in the Memory" :author author}))
+      (when-let [commit (let [before (:geschichte.commit/id (main child))]
+                          (some-> (repo/commit-files! child files {:message message :author author :discard-changes? true})
+                                  (assoc ::before before)))]
         (with-open [objects (store/open child)]
           (project/persist-missing! child objects (:geschichte.commit/id commit))
           (let [oid (oid-of child (:geschichte.commit/id commit))]
-            {:oid oid :bytes (exchange/pack-bytes objects oid (some->> (:geschichte.commit/id from) (oid-of child)) exchange-limits)}))))))
+            {:oid oid :paths (sort (keys (exchange/difference child (::before commit) (:geschichte.commit/id commit))))
+             :bytes (exchange/pack-bytes objects oid (filter #(store/stored? main-objects %)
+                                                                   (keep #(some->> % (oid-of child)) [(:geschichte.commit/id from) onto]))
+                                                           exchange-limits)}))))))
 
 (defn- free-branch [conn name]
   (let [taken (set (keys (heads conn)))]
@@ -411,31 +451,35 @@
 (defn propose!
   "Commit `files`, bytes or nil by path, to a branch of the review repository.
    They are changes to the commit `from`: `{:revision id}` of the Memory, or
-   `{:oid oid}` of a proposal. With `:proposal`, they are its next version as
+   `{:oid oid}` of a proposal, there with `:onto` the revision of the Memory that
+   they were made on. With `:proposal`, they are its next version as
    long as `from` is still its last one. If it was decided or somebody pushed to
    it meanwhile, they become a proposal of their own, so that nothing is lost.
    `:branch` names a new branch. `actor` proposes it, by the `:agent` with this
-   handle if there is one. `settle!` takes more. Returns a summary with the
-   `:event`, or nil if the files change nothing."
-  [service memory actor {:keys [from proposal branch files message author] :as given}]
+   handle if there is one. `settle!` takes more. Repeating a call with the same
+   `:id` finds the proposal it made. Returns a summary with the `:event`, or nil
+   if the files change nothing."
+  [service memory actor {:keys [id from proposal branch files message author] :as given}]
   (check (<= 1 (count files) exchange/max-changed-files) :limit)
   (call service memory {:create? true :space :review}
     (fn [{:keys [conn objects] :as repository}]
-      (let [{:keys [oid revision]} from
+     (if-let [made (some->> id (proposal-at repository))]
+      (assoc (summary made) :event :current)
+      (let [{:keys [oid revision onto]} from
             start (cond oid (commit-of conn oid)
                         (not= "empty" revision) (repo/commit-by-id conn (parse-uuid revision)))
             _ (check (or start (= "empty" revision)) :missing)
             prior (some->> proposal (proposal-at repository))
             continue? (and prior (open? prior) (= oid (tip prior)))
             branch (if continue? (:simmis.proposal/branch prior) (free-branch conn branch))]
-        (when-let [{:keys [oid bytes]} (commit-aside! repository start files {:message message :author author})]
+        (when-let [{:keys [oid paths bytes]} (commit-aside! repository start (when-not (= "empty" onto) (some-> onto parse-uuid)) files {:message message :author author})]
           (let [update {:ref (str "refs/heads/" branch) :old (when continue? (tip prior)) :new oid}
                 result (receive/update-refs! objects [update] {:pack (ByteArrayInputStream. bytes) :max-pack-bytes max-pack})]
             (check (= [update] (:updates result)) :unavailable)
             (let [{:keys [id event]} (settle! repository branch oid actor
-                                              (cond-> (assoc given :paths (sort (keys files)))
+                                              (cond-> (assoc given :paths paths)
                                                 continue? (dissoc :title :text)))]
-              (assoc (summary (find! repository id)) :event event))))))))
+              (assoc (summary (find! repository id)) :event event)))))))))
 
 (defn pushed!
   "Record what a push did to the branches of `repository`, which `call` gave to
@@ -448,6 +492,15 @@
          (cond-> {:branch branch :event (or event :unchanged)}
            id (merge (summary (find! repository (str id))) made {:id (str id)})
            (#{:opened :updated} event) (assoc :merge (trial repository new))))))
+
+(defn files-of
+  "What a proposal's commit `oid` has different from the Memory's `revision`:
+   bytes by path, nil where it has no file."
+  [service memory id oid revision]
+  (call service memory {:space (space-of service memory id)}
+    (fn [{:keys [conn]}]
+      (exchange/difference conn (when-not (= "empty" revision) (parse-uuid revision))
+                           (:geschichte.commit/id (commit-of conn oid))))))
 
 (defn author?
   "Whether `actor` opened the last proposal from this branch, or nobody did."
@@ -470,6 +523,17 @@
                                           :simmis.proposal/decided-by actor :simmis.proposal/decided (java.util.Date.)}]))
               (summary (find! repository id))))))))
 
+(defn decided!
+  "Record a decision from before the proposal was a branch."
+  [service memory id {:keys [status by revision]}]
+  (call service memory {:space :review}
+    (fn [{:keys [conn] :as repository}]
+      (find! repository id)
+      (d/transact conn [(present {:simmis.proposal/id (parse-uuid id) :simmis.proposal/status status :simmis.proposal/decided-by by
+                                  :simmis.proposal/revision revision
+                                  :simmis.proposal/decided (or (some->> revision parse-uuid (repo/commit-by-id conn) :geschichte.commit/time)
+                                                               (java.util.Date.))})]))))
+
 (def ^:private attempts "How often to start over when somebody else changes the Memory meanwhile." 5)
 
 (defn accept!
@@ -487,18 +551,19 @@
             (let [_ (check (open? proposal) :decided)
                   _ (check (= oid (tip proposal)) :stale)
                   _ (check (not (waiting-for repository proposal)) :parent)
-                  incoming {:oid oid :bytes (exchange/pack-bytes objects oid (main-oid repository) exchange-limits)}
+                  incoming {:oid oid :bytes (exchange/pack-bytes objects oid (keep identity [(main-oid repository)]) exchange-limits)}
                   published?
                   (checkout/with-workspace! live
                     (fn [child]
                       (let [checkpoint (d/commit-id @child)
                             revision (exchange/merge-incoming!
                                       child incoming (assoc exchange-limits :commit? true :message message
-                                                            :author (files/author live actor)))]
+                                                            :author (files/author live actor)
+                                                            :receipt (fn [revision]
+                                                                       [{:file-save/id (parse-uuid id) :file-save/actor actor
+                                                                         :file-save/revision revision :file-save/published revision
+                                                                         :file-save/digest (hasch/uuid [::accepted id oid])}])))]
                         (check revision :merged)
-                        (d/transact child [{:file-save/id (parse-uuid id) :file-save/actor actor
-                                            :file-save/revision revision :file-save/published revision
-                                            :file-save/digest (hasch/uuid [::accepted id oid])}])
                         (fence! (fn []
                                   (locking live
                                     (when (= checkpoint (d/commit-id @live))

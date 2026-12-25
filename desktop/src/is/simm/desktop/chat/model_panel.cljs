@@ -156,7 +156,7 @@
                 :else (owned-runs children))
           (when limited? (el/p {} "Showing a limited family snapshot.")))))))
 
-(defn history [{:keys [workspace pane] :as state} dispatch!]
+(defn history [{:keys [workspace pane proposals] :as state} dispatch!]
   (when-let [models (:models workspace)]
     (el/div {:class "room-source room-runs"}
       (when (empty? (:runs models)) (el/p {} "No model requests in this room yet."))
@@ -167,7 +167,7 @@
                                       "replied with tool errors" (name status))
                        (when (and started ended)
                          (str " · " (.toFixed (/ (- ended started) 1000) 1) " s"))
-                       (when (:workspace-review? entry) " · proposal")))
+                       (when (:reviews entry) " · proposal")))
                 (el/p {} (summary entry))
                 (el/element :small {}
                   (str (cond (:published? entry) "Reply published"
@@ -190,10 +190,11 @@
                   (el/p {} (str "Admitted model · " provider " · " model " · " adapter)))
                 (family state dispatch! run)
                 (review state dispatch! entry)
-                (mapv (fn [i key]
-                        (el/button {:key key :on-click #(dispatch! [:layout :open (layout/address pane {:review key})])}
-                          (str "Review workspace changes" (when (> (count (:reviews entry)) 1) (str " · " (inc i))))))
-                      (range) (:reviews entry))
+                (mapv (fn [id]
+                        ;; Without a row, the person cannot read it or it was decided long ago.
+                        (when-let [row (some #(when (= id (:id %)) %) proposals)]
+                          (reviews/card dispatch! row)))
+                      (:reviews entry))
                 (unsubmitted entry)
                 (when-let [n (get-in entry [:harness :model-steps])]
                   (el/p {} (str n (if (= 1 n) " model step" " model steps"))))

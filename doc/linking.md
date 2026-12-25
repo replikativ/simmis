@@ -142,7 +142,8 @@ entity UUID. Join the latter to `:simmis.row/id` in the same cut.
 ## Trace a published page to its review
 
 In a room agent's REPL, use the Memory snapshot to join a changed page
-to the adoption receipt and Geschichte commit by Datahike transaction.
+to the receipt of the accepted proposal by Datahike transaction. `?review` is
+the id of the proposal and `?commit` the merge that accepted it.
 For example, pass the path of an adopted Markdown page in the team Memory.
 
 ```clojure
@@ -151,12 +152,11 @@ For example, pass the path of an adopted Markdown page in the team Memory.
   (let [db (:db (mem/open memory))]
     (d/q '[:find ?commit ?review ?actor
            :in $ ?path
-           :where [?page :kg/page ?path]
-                  [?page :kg/content _ ?tx]
-                  [?r :file-save/published ?commit ?tx]
+           :where [?r :file-save/published ?commit ?tx]
                   [?r :file-save/id ?review]
                   [?r :file-save/actor ?actor]
-                  [_ :geschichte.commit/id ?commit ?tx]]
+                  [?page :kg/content _ ?tx]
+                  [?page :kg/page ?path]]
          db path)))
 ```
 

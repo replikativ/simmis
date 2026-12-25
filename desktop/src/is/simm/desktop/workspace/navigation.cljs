@@ -16,12 +16,26 @@
   (for [{:keys [id title memories personal?]} directory m memories]
     (assoc m :personal? personal? :room id :room-title title :pane (layout/attachment id m))))
 
-(defn labels [directory owned]
-  (into (into (into {} (map (fn [m] [(layout/attachment "owned" m) (:title m)]) owned)) (map (fn [{:keys [id title]}] [(layout/pane :room id) title])) directory)
-        (map (fn [{:keys [pane title native? room-title]}]
-               [pane (str title (cond (not native?) (str " · " room-title)
-                                      (= title room-title) " · Memory"))]))
-        (paths directory)))
+(defn mount
+  "A room in which this person can open a Memory, with its generation there. It
+   is `room` if possible."
+  [directory room memory]
+  (let [in (fn [{:keys [id memories]}]
+             (some #(when (= memory (:id %)) {:room id :memory memory :generation (:generation %) :pane (layout/attachment id %)})
+                   memories))]
+    (or (in (room-info directory room)) (some in directory))))
+
+(defn labels
+  "The title of every place by its tab."
+  [directory owned proposals]
+  (into {} cat
+        [(map (fn [m] [(layout/attachment "owned" m) (:title m)]) owned)
+         (map (fn [{:keys [id title]}] [(layout/pane :room id) title]) directory)
+         (map (fn [{:keys [pane title native? room-title]}]
+                [pane (str title (cond (not native?) (str " · " room-title)
+                                       (= title room-title) " · Memory"))])
+              (paths directory))
+         (map (fn [{:keys [memory id title]}] [(layout/proposal-tab memory id) title]) proposals)]))
 
 (defn created-tab [names id]
   (some (fn [tab]
@@ -33,10 +47,9 @@
         (keys names)))
 
 (defn label [names tab]
-  (when-let [title (and (layout/room tab) (get names (assoc (layout/base tab) 2 0)))]
+  (when-let [title (get names (when (vector? tab) (assoc (layout/base tab) 2 0)))]
     (str (cond (:settings (layout/resource tab)) (str title " · Settings")
                (:anchor (layout/resource tab)) (str "Message · " title)
-               (:review (layout/resource tab)) (str "Review · " title)
                (:execution (layout/resource tab)) (str "Execution · " title)
                (layout/thread tab) (str "Thread · " title)
                (:path (layout/resource tab)) (str (collections/file-label (:path (layout/resource tab)))

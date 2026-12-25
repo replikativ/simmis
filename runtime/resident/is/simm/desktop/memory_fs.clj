@@ -12,9 +12,7 @@
    now, any write the propose right, both for the same live Run. Writes land
    in the Run's branch of the Memory and move into the workspace when the
    Run completes; the Memory itself changes only through reviewed adoption."
-  (:require [is.simm.desktop.contract :as limits]
-            [is.simm.desktop.office :as office]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [dvergr.agent.checkpoint :as checkpoint]
             [dvergr.agent.workspace :as ws]
             [dvergr.resource.world :as resource-world]
@@ -25,6 +23,7 @@
             [geschichte.repo :as repo]
             [geschichte.workspace :as gw]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.memory-mount :as memory-mount]
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.yggdrasil :as ygg]
@@ -129,17 +128,6 @@
 (defn- snapshot [world sid]
   (atom @(gy/connection (systems/system world sid))))
 
-(defn review-snapshot
-  "Read an existing assignment fork only. A review must never reopen a
-   workspace or follow its replacement after retirement or restart."
-  [control endpoint workspace-id memory]
-  (when-let [w (some #(when (= workspace-id (:workspace/id %)) %)
-                     (ws/workspaces control endpoint))]
-    (let [world (:ctx (ws/room-of w))
-          sid (system-id memory)]
-      (when (systems/has? world sid)
-        (snapshot world sid)))))
-
 (defn- branches [w lookup visible?]
   (let [world (:ctx (ws/room-of w))]
     (for [[sid {:keys [workspace-id base]}] (ygg/locators (ygg/fork-of world))
@@ -208,7 +196,7 @@
          " or [[Case/Overview]], never as code. In a reply use [[/memories/<id>/path|label]] for another Memory. "
          (if (contains? rights :propose)
            (str "When asked to record, propose, draft or change something, write it to files there. When the Run ends,"
-                " the files you changed become one proposal of up to " limits/review-files " files, which a person"
+                " the files you changed become one proposal, which a person"
                 " compares and adopts. A record or page that you"
                 " only describe in your reply is not proposed and is lost. In the reply link the files and say what to check."
                 " Never claim publication.")
@@ -269,42 +257,25 @@
     (mounts/register! id (provider access) {:admit (admit access)})
     (try (f) (finally (mounts/unregister! id)))))
 
-(defn resume-review!
-  "Recreate the submitted files in a disposable agent overlay. Reconstruct
-   open ancestors first. Capture a child's baseline before applying its own
-   edits so it never proposes the parent changes a second time."
-  [w lookup state {:keys [memory ancestors review stack]}]
+(defn seed!
+  "Put the files of a proposal into a disposable workspace of a new Run, so that
+   it goes on from there. `files` gets the revision that the workspace has, and
+   returns the bytes that differ from it by path. Returns the revision to compare
+   the Run's work with."
+  [w lookup memory files]
   (let [world (:ctx (ws/room-of w))
-        parent (lookup memory)
         handle (systems/system world (system-id memory))
-        conn (gy/connection handle)
-        apply-cut!
-        (fn [id]
-          (let [{:keys [notes access]} (get-in state [:review-cuts id])
-                basis (files/head conn)]
-            (when-not (and (= memory (:id access)) (seq notes)
-                           (every? #(= (:before %) (files/review-value conn (:path %) basis)) notes))
-              (throw (ex-info "Review base changed" {:reason :stale})))
-            (repo/commit-files!
-             conn
-             (into {} (for [{:keys [path after]} notes]
-                        [path (when after
-                                (if (office/office? path)
-                                  (office/load! (files/archive-store lookup) after)
-                                  (.getBytes ^String after java.nio.charset.StandardCharsets/UTF_8)))]))
-             {:message (str "Resume proposal " id) :author "simmis"})))]
+        conn (gy/connection handle)]
     (when-not (and (ygg/fork-of world) (not (:workspace/default? w))
-                   (not= (gy/workspace-id handle) (gy/workspace-id (gy/create parent)))
+                   (not= (gy/workspace-id handle) (gy/workspace-id (gy/create (lookup memory))))
                    (:clean? (repo/status conn)))
       (refuse memory :propose))
-    (run! apply-cut! ancestors)
-    (let [before (atom @conn)]
-      (apply-cut! review)
-      {:before (if stack (atom @conn) before) :seed (atom @conn)})))
+    (repo/commit-files! conn (files (files/head conn)) {:message "Resume a proposal" :author "simmis"})
+    (files/head conn)))
 
-(defn revision-change [change {:keys [before seed]}]
-  (let [{:keys [after revision]} change
-        basis (files/head before)
-        paths (files/changed-paths before basis after revision)]
-    (when (and (seq paths) (seq (files/changed-paths seed (files/head seed) after revision)))
-      (assoc change :before before :basis basis :unadopted paths))))
+(defn written
+  "The files that a Run has written since `revision`: bytes by path, nil where it
+   removed one."
+  [{:keys [after]} revision]
+  (exchange/difference after (when-not (= "empty" revision) (parse-uuid revision))
+                       (some-> (repo/head-commit after) :geschichte.commit/id)))

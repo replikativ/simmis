@@ -1,81 +1,68 @@
-# Proposal review in a room
+# Proposals
 
-This is about proposals that agents make in a room. Branches that people push
-are reviewed in the same place. See [Git](git.md).
+A proposal is a branch of a Memory that waits for somebody to accept it. People
+push branches with [Git](git.md) or choose **Propose edit** on a page. When an
+agent has changed files in a Memory, its Run ends with a commit on a branch,
+such as `mira/opening-hours`. All of them look the same in **Proposals**.
 
-A proposal is a review conversation about a change to one attached Memory.
-The first submission identifies the proposal. Each subsequent submission
-has its own cut, Run and decision identity. A Run may finish without
-submitting anything. Discussion alone never advances the branch.
+## Review
 
-* A new top-level agent request with a single submission uses the
-  request's existing Dvergr thread. The original answer carries the
-  current proposal card. Dvergr preserves the request as the root when
-  replying, so this also keeps the original question in context.
-  Submissions made in an existing thread, multi-Memory submissions,
-  background maintenance and imported recordings get separate review
-  threads on first discussion. A generic root avoids disclosing file
-  contents or private evaluation results. Following a link to a cut
-  still requires current review rights. Feedback is visible to the room.
-* A proposal changes up to 40 files with 256 Ki characters of text, before
-  and after together. Above that nothing is submitted. The files stay in
-  the agent's workspace until Simmis restarts, and the chat says so under
-  the answer.
-* A request for changes explicitly targets one immutable submission and
-  assignment. It uses the normal model admission, command identity, ledger
-  and Run. A fresh workspace starts with the submitted files. The selected
-  agent can read them even if the original interpreter has been retired.
-  Only the selected Memory contributes to the resulting review. Failure
-  or no edits leaves the submitted version open. An accepted request is
-  not an approval. A replacement supersedes its predecessor for decisions.
-* A stacked change is a separate proposal and thread. Its diff starts at
-  the named parent submission and contains only further edits. Adoption
-  waits for that exact parent to be adopted. A rejected or superseded
-  parent requires explicit reconsideration. Rebase onto the reviewed
-  Memory head still checks every affected path and graph constraint.
-* Evaluation dependencies alone never create ancestry. Scores remain
-  attached to the exact tasks and runs evaluated. Editing a task does
-  not transfer a passing result or activate a new automation.
+The page of a proposal shows who made it, its commits and versions, the files
+that it changes, and whether it can be merged with the Memory as it is now.
 
-The graph records logical ancestry of immutable cuts. Temporary Geschichte
-overlays can be discarded. Resuming applies retained bytes only after
-checking the destination, without restoring a previous process or wallet.
+* **Accept** merges the branch and keeps its commits. The merge names the
+  proposal.
+* **Reject** closes it. The branch and all versions stay readable.
+* **Withdraw** is for whoever made it, or asked an agent to.
 
-## Using the thread
+A decision applies to the version you see. If there is a new one meanwhile,
+Simmis asks you to look at that first. If the Memory changed in other places,
+nothing has to be done. If both changed the same lines, the page says where.
+Then ask the agent for a new version, or merge `main` into the branch yourself.
 
-Select a reply count or the message's thread icon to read and respond
-beside the room. The thread is an ordinary pinnable tab with its own
-message window, scroll position and draft. Opening another thread reuses
-the side stack. Narrow windows open a tab in the current stack. The
-desktop folds replies only while the root is visible in the loaded page.
-Following a message link shows the full window so the target remains
-reachable. Search, history and the room database retain the full transcript.
-A reply count above 50 is displayed as 50+.
+Whoever may change the Memory may decide. Proposals of agents and from **Propose
+edit** can only be read by them and by the person who made or asked for it.
+Branches that people pushed can be read by everyone who can read the Memory.
 
-For a review you can access, **Comment** posts feedback without hiring an
-agent, even if you mention one. **Request changes** sends the feedback to
-the selected assignment and spends the room owner’s credit. A model marked
-“once” applies only to that Run. In the open thread an initial address
-such as `@mira cite the original invoice` has the same revision semantics
-when the composer says **Request changes**. Ordinary replies are discussion.
-The review shows recent replies and links to the full thread. The agent
-receives the request, target paths and thread ID. A focused request
-quotes the public root and up to five recent replies, with up to 480
-characters per excerpt, subject to the model input budget. These posts
-can include earlier post-only messages. Pinned message IDs and the
-content digest are rechecked before dispatch. Other room messages remain
-queryable under existing access. No thread owns a wallet or interpreter.
+## Discuss and ask for changes
 
-For an ordinary conversation, send an explicitly addressed request to
-a configured agent. MCP clients supply `thread` instead of `review` to
-`simmis_ask-model` for this operation. This starts a focused Run without
-resuming a proposal. Passing `review` explicitly instead identifies the
-exact revision to seed into a fresh fork.
+Each proposal has a thread in a room: the room where it was made, or the one
+that the Memory came with. If a request in the room led to one proposal, that is
+the thread of the request. Otherwise the thread begins with the first comment.
 
-Choose **Build on this** when both changes should be independently
-reviewable. The request and answer stay in the parent conversation.
-Discussion of the resulting child opens its own thread. If A is revised
-to A2, a child of A cannot silently move to A2. Reject the blocked child
-and build again on A2. The implementation supports one target Memory
-per request and up to 15 open ancestors. It does not perform automatic
-restacking or preserve a live REPL across revision requests.
+* **Comment** posts to the thread. It never starts an agent, even if you
+  mention one.
+* **Request changes** gives your feedback to an agent, which starts from the
+  files of the last version. What it changes is the next version. If somebody
+  pushed or decided meanwhile, it becomes a proposal of its own, so that nothing
+  is lost. If the agent changes nothing, the proposal stays as it is.
+* **Build on this** asks for a separate proposal on top of this one. It shows
+  only what it adds, and has to wait until the first one is accepted.
+
+The last two are for the owner of the room, whose credit they use. They are
+offered for proposals made in Simmis, not for branches that people pushed. A
+model marked “once” is used for this request only. In the thread, a message that
+begins with the name of an agent, such as `@mira cite the original invoice`,
+also asks for the next version if the composer says **Request changes**.
+
+The agent gets your request, the paths and the thread: its first message and up
+to five recent replies, with up to 480 characters of each. These can include
+messages that were only posted to the room.
+
+## Threads
+
+Select a reply count or the thread icon of a message to read and respond beside
+the room. A thread is an ordinary tab with its own scroll position and draft.
+Opening another one reuses the column. Narrow windows open it in the current
+column. Search, history and the room database have all messages. More than 50
+replies are shown as 50+.
+
+For a question that is not about a proposal, address an agent in a thread. MCP
+clients pass `thread` to `simmis_ask-model` for this, and `review` with the id of
+a proposal for a new version of it.
+
+## Older proposals
+
+Before they were branches, proposals were kept in the journal of a room. Simmis
+turns them into branches when it first opens such a room, with their versions,
+decisions and threads.

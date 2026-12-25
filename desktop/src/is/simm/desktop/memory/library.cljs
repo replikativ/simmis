@@ -1,13 +1,13 @@
 (ns is.simm.desktop.memory.library
   "A file editor belongs to one pane and one admitted Memory path."
   (:require [is.simm.desktop.memory.transfer :as transfer]
+            [is.simm.desktop.ui.controls :refer [jump]]
             [is.simm.desktop.ui.icons :as icons]
             [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.memory.pdf :as pdf]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
-            [is.simm.desktop.review.pushed :as pushed]
             [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.memory.source-editor :as source]
@@ -227,8 +227,7 @@
         paths (set (map :path (:files files)))
         selected (:revision editor)
         memory (:memory (session/file-request directory pane))
-        proposals (filterv #(= memory (:memory %)) (:workspace-reviews state))
-        pushed (filterv #(= memory (:memory %)) (:pushed-proposals state))
+        proposals (filterv #(= memory (:memory %)) (:proposals state))
         readonly? (or selected (not (session/writable? directory pane))
                       (not (some #{"simmis_save-file"} actions)))
         executable? (and (not readonly?) (not (layout/document pane))
@@ -395,14 +394,13 @@
           (el/details {:class "proposal-menu"}
             (el/summary {:title revision} (if selected "Historical revision" "Branch · main"))
             (el/div {:class "proposal-popover"}
-              (el/strong {} "Branches & workspace proposals")
+              (el/strong {} "Branches & proposals")
               (el/span {} (str "main · " (if selected "latest" (subs revision 0 (min 7 (count revision))))))
               (reviews/ancestry-link dispatch! (session/file-request directory pane))
               (when selected
                 (el/button {:disabled locked? :on-click latest!}
                   "Open main"))
-              (when (seq pushed) (pushed/listing pushed dispatch! false))
-              (reviews/listing proposals (:names state) dispatch! false))))
+              (reviews/listing proposals dispatch! false))))
         (when (and addressed? document (not draft))
           (icons/tool :download "Download file"
                       #(dispatch! [:download (assoc (session/file-request directory pane)
@@ -465,8 +463,9 @@
             "Restore this version")))
       (when (and error (some editor [:as-type :property :after-path]))
         (el/button {:on-click #(select! {})} "Reset property view"))
-      (when (:submitted-review editor)
-        (el/p {:role "status"} "Submitted for review. The published note is unchanged."))
+      (when-let [{:keys [memory proposal]} (:submitted editor)]
+        (el/p {:role "status"} "Submitted for review. The published note is unchanged. "
+          (jump dispatch! (layout/proposal-tab memory proposal) "Open proposal")))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
       (when (or ready? draft)
