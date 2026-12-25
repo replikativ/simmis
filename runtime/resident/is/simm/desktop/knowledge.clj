@@ -259,14 +259,16 @@
                  :when (and k (= 1 (count rows)))]
              [k (:kg/from (first rows))])))
 
-(defn destinations [db path]
+(defn destinations
+  "`file` names one that is not in the graph, such as a PDF, if there is one."
+  [db path & [file]]
   ;; Include unresolved occurrences so clients never guess after ambiguity.
   (into {}
         (for [edge (by db :kg/file path) :when (:kg/source edge)
               :let [fragment (:kg/fragment edge)
                     key (if-let [href (:kg/href edge)] (str "url:" href)
                           (str "wiki:" (:kg/target edge) (when fragment (str "#" fragment))))
-                    page (target-page db edge)
+                    page (or (target-page db edge) (when (and file (not fragment)) (file (:kg/target edge))))
                     id (bound-id db edge)
                     anchor (when (and page fragment (not id))
                              (unique-match (filter #(= fragment (:kg/anchor %)) (by db :kg/file page))))]]

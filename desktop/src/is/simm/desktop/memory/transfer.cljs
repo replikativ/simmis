@@ -57,6 +57,21 @@
         (read-head! (assoc target :op :files :folder "/")
                     (fn [{:keys [revision error]}] (if error (finish! error) (step 0 revision [])))))))
 
+(defn pasted
+  "Files on the clipboard as [path file] pairs, such as a screenshot, or nil.
+   Text wins: an office program adds a picture of what was copied."
+  [^js event]
+  (let [data (.-clipboardData event) files (vec (array-seq (.-files data)))]
+    (when (and (seq files) (not (.includes (.-types data) "text/plain")))
+      (let [now (js/Date.) two #(.padStart (str %) 2 "0")
+            stamp (str (.getFullYear now) "-" (two (inc (.getMonth now))) "-" (two (.getDate now)) " "
+                       (two (.getHours now)) "." (two (.getMinutes now)) "." (two (.getSeconds now)))]
+        (into [] (map-indexed (fn [i ^js file]
+                                ;; Browsers call every pasted picture image.png.
+                                (if-let [[_ extension] (re-matches #"image\.(\w+)" (.-name file))]
+                                  [(str "Pictures/" stamp (when (pos? i) (str " " (inc i))) "." extension) file]
+                                  [(.-name file) file]))) files)))))
+
 (defn- named [files] (mapv (juxt #(.-name %) identity) files))
 
 (defn- entries!

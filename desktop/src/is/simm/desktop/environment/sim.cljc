@@ -47,7 +47,8 @@
    (measured :overrun "Work takes, compared to the estimate" "×" (map (fn [[e a]] (/ a (double e))) projects) "6 projects")
    (guess :reminder "A reminder shortens the delay by" "%" 40 0)
    (guess :lost "Customers lost by asking for a deposit" "%" 10 0)
-   (guess :overtime "An extra hour from Noor costs" "CAD" 45 0)])
+   (guess :overtime "An extra hour from Noor costs" "CAD" 45 0)
+   (guess :wage "A second developer costs a month" "CAD" 4800 0)])
 
 (def rules
   {:remind "Send reminders before invoices are due"
@@ -121,6 +122,23 @@
 (defn extra [state on?] (assoc state :extra (if on? 2 0)))
 (defn buy-credit [state n] (-> state (update :credit + n) (update :money - n)))
 
+(defn hire "Starts two weeks later." [state] (update state :hire-from #(or % (+ 14 (:day state)))))
+
+(defn- holds? [{:keys [world day money base signs paid receivables]} condition]
+  (and (<= day (get-in w/conditions [condition :day]))
+       (case condition
+         :signed (>= (+ base (reduce + 0 (map second signs))) 60000)
+         :paid (or (contains? (:done world) :inv14) (some #(= :inv14 (:id %)) paid))
+         :unpaid (and (= day (get-in w/conditions [:unpaid :day])) (some #(= :inv14 (:id %)) receivables))
+         :low (< money 5000))))
+(defn- carry-out [state [kind id n]]
+  (case kind
+    :hire (hire state) :hours (assoc state :planned n) :credit (buy-credit state n) :remind (remind state id) :rule (update state :rules conj id)))
+(defn- agreed-plans "Decisions agreed for the case that something holds take effect on the day it does." [state]
+  (reduce (fn [s {:keys [change] :as plan}]
+            (if (holds? s (:if plan)) (-> (carry-out s change) (update :plans (partial remove #{plan})) (update :fired conj plan)) s))
+          state (:plans state)))
+
 (defn begin "Day 0 of one future." [world assumed run]
   (let [in (w/inside :harbor) open (w/open world) opens (into {} (map (juxt :id identity)) open)
         name-of #(if (#{:juniper :larch} %) % (w/label %))
@@ -129,13 +147,13 @@
         state {:run run :assumed assumed :world world :day 0 :money (reduce + (vals (:levels world)))
                :credit (:credit world) :burn (normal run :burn (:burn world) 3) :hours 5 :planned (max 0 (- (:hours world) 5)) :ill (:ill world) :extra 0
                :receivables [] :queue [] :offers [] :signs [] :done {} :balance [] :lost [] :extra-days 0 :reminders 0
-               :base (w/signed world) :rules (:rules world #{}) :coming (sort-by :day (into (map-indexed (fn [i o] (assoc o :k (+ 6 i))) (:rush world)) (leads run assumed)))}
+               :base (w/signed world) :rules (:rules world #{}) :plans (:plans world) :fired [] :coming (sort-by :day (into (map-indexed (fn [i o] (assoc o :k (+ 6 i))) (:rush world)) (leads run assumed)))}
         state (reduce (fn [s {:keys [id from what qty] :as c}]
                         (owed s (cond-> {:id id :who (name-of from) :what what :amount qty :due (w/due world c)}
                                   ;; work starts when it is paid, for a plan as for an assistant
                                   (:at-signing? c) (assoc :pays (w/due world c))
                                   (get-in world [:asked id]) (assoc :pays (let [d (get-in world [:asked id])] (if (< d 900) (normal run [:late id] d 2) d))))))
-                      state (filter #(contains? in (:to %)) pays))]
+                      (cond-> state (:hired world) hire) (filter #(contains? in (:to %)) pays))]
     (-> (reduce remind state (:reminded world)) (assoc :reminders 0)
         (assoc :payables (vec (concat (for [[day n what] monthly] {:day day :amount n :what what})
                                       (for [c pays :when (contains? in (:from c))] {:day (max 0 (w/due world c)) :amount (:qty c) :what (:what c) :tax? (= :cra (:to c))})))
@@ -153,8 +171,10 @@
 
 (defn extra-today "Extra hours asked for this week, or planned until the end of January." [{:keys [day extra planned]}]
   (max extra (if (<= day 38) planned 0)))
+(defn- hired? [{:keys [day hire-from]}] (and hire-from (> day hire-from)))
 (defn hours-today [{:keys [day hours ill] :as state}]
-  (if (and ill (<= (:from ill) day (dec (:until ill)))) (- hours (:hours ill)) (+ hours (extra-today state))))
+  (+ (if (hired? state) 5 0)
+  (if (and ill (<= (:from ill) day (dec (:until ill)))) (- hours (:hours ill)) (+ hours (extra-today state)))))
 
 (defn- labour [{:keys [day queue] :as state}]
   (loop [left (hours-today state) queue (sort-by :due queue) kept [] finished []]
@@ -167,11 +187,12 @@
               :else (recur 0 (rest queue) (conj kept (-> (update t :left - left) (update :began #(or % day)))) finished))))))
 
 (defn tick "One day. `decide` acts on the state after the day's offers are in." [state decide]
-  (let [{:keys [day] :as state} (labour (decide (arrive state)))
+  (let [{:keys [day] :as state} (labour (decide (agreed-plans (arrive state))))
         paid? #(<= (:pays %) day)
         in (filter paid? (:receivables state)) out (filter #(= day (:day %)) (:payables state))
-        extra (max 0 (- (hours-today state) (:hours state)))
-        money (- (+ (:money state) (reduce + 0 (map :amount in))) (reduce + 0 (map :amount out)) (* extra (:value ((:assumed state) :overtime))))
+        extra (if (zero? (extra-today state)) 0 (max 0 (- (hours-today state) (if (hired? state) 5 0) (:hours state))))
+        money (- (+ (:money state) (reduce + 0 (map :amount in))) (reduce + 0 (map :amount out)) (* extra (:value ((:assumed state) :overtime)))
+                 (if (hired? state) (/ (:value ((:assumed state) :wage)) 30.0) 0))
         credit (- (:credit state) (:burn state))]
     (-> state
         (assoc :money money :credit (max 0 credit) :day (inc day))
@@ -227,6 +248,8 @@
       :work (into {} (for [id (distinct (mapcat (comp keys :done) runs)) :when (contains? (:commitments world) id)
                            :let [done (map #(get-in % [:done id]) runs) sorted (fn [i] (vec (sort (map #(if % (nth % i) horizon) done))))]]
                        [id {:from (at (sorted 2) 0.5) :to (at (sorted 0) 0.5) :late-to (at (sorted 0) 0.9)}]))
+      ;; how often the condition of each agreed plan holds
+      :fires (into {} (for [p (:plans world)] [p (/ (count (filter #(some #{p} (:fired %)) runs)) (double n))]))
       :broke (/ (count (filter neg? lows)) (double n))
       :end (at ends 0.5) :end-poor (at ends 0.1)})))
 

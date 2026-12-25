@@ -125,7 +125,7 @@
     (fn [world]
       (let [world (w/tell world i :you {:did? true :text (str "decided: " label)})]
         ;; what needs somebody else's yes waits for it as a branch
-        (if (some (comp tl/agrees first) changes)
+        (if (some tl/agrees changes)
           (let [id (random-uuid)] (-> (tl/fork world {:id id :name label :by :you :solves (select-keys i [:id :title :room])} [] changes) (tl/approve id)))
           (w/settle world i label changes))))))
 (defn- did! "A change to an issue, and a line about it in the discussion." [dispatch! e {:keys [id] :as i} change text]
@@ -609,8 +609,8 @@
 
 (defn- waits-for "Who has not answered yet." [world id] (distinct (for [{:keys [branch who no?]} (vals (:requests world)) :when (and (= id branch) (not no?))] (w/label who))))
 
-(defn- node [k lane day {:keys [kind wrong?] :as step}]
-  (el/i {:key k :class (str "env-node " (name kind) (when wrong? " wrong")) :title (str (kind-names kind) ": " (step-text step))
+(defn- node [k lane day {:keys [kind wrong? change] :as step}]
+  (el/i {:key k :class (str "env-node " (name kind) (when wrong? " wrong") (when (tl/condition change) " waits")) :title (str (kind-names kind) ": " (step-text step))
          :style {:left (str (across day) "%") :top (str (down lane) "px")}}))
 
 (defn- days-axis []
@@ -645,17 +645,18 @@
         (el/div {:key "nodes" :aria-hidden "true"}
           (-> (into [] (map-indexed (fn [i {:keys [day] :as s}] (node (str "past" i) 0 day s))) tl/past)
               (into (map-indexed (fn [i text] (node (str "log" i) 0 (- (* 0.8 i) (* 0.8 (dec (count (:log world))))) {:kind (if (str/starts-with? text "Happened") :happened :decision) :text text})) (:log world)))
+              (into (map-indexed (fn [i {:keys [change] :as plan}] (let [c [:when (:if plan) change]] (node (str "plan" i) 0 (min 38 (get-in w/conditions [(:if plan) :day])) {:kind :decision :change c})))) (:plans world))
               (into (mapcat (fn [{:keys [lane steps]}] (map (fn [s] (node (str (:id s)) lane (:at s) s)) steps)) lanes)))))
       (days-axis)
       (el/p {:class "env-meta env-kinds"}
-        (el/span {} (el/i {:class "env-node happened"}) "Happened") (el/span {} (el/i {:class "env-node decision"}) "Decision, ours to make") (el/span {} (el/i {:class "env-node assumption"}) "Assumption")))))
+        (el/span {} (el/i {:class "env-node happened"}) "Happened") (el/span {} (el/i {:class "env-node decision"}) "Decision, ours to make") (el/span {} (el/i {:class "env-node decision waits"}) "Only if something holds") (el/span {} (el/i {:class "env-node assumption"}) "Assumption")))))
 
-(defn- step-row [dispatch! {:keys [world] :as e} {:keys [id kind change made wrong?] :as s} skipped? asked?]
+(defn- step-row [dispatch! {:keys [world] :as e} {:keys [id kind change made wrong?] :as s} skipped? asked? holds]
   (el/div {:key (str id) :class "env-row"}
-    (el/i {:class (str "env-node " (name kind) (when wrong? " wrong"))})
+    (el/i {:class (str "env-node " (name kind) (when wrong? " wrong") (when (tl/condition change) " waits"))})
     (el/span {:class "env-what"} (step-text s)
-      (el/element :small {} (str " " (kind-names kind)
-                       (when-let [who (tl/agrees (first change))]
+      (el/element :small {} (str " " (kind-names kind) (when holds (str ". Comes true in " (percent holds) " of the futures"))
+                       (when-let [who (tl/agrees change)]
                          (let [who' (w/label who)] (cond (:no? s) (str ". " who' " said no") (:yes? s) (str ". " who' " agreed") (= who (:by s)) (str ", proposed by " who') asked? (str ". Asked " who') :else (str ", needs a yes from " who'))))
                        (when (neg? made) (str ", added " (date made)))
                        (cond wrong? ". It did not happen." skipped? ". Already so, or no longer possible."))))
@@ -667,10 +668,28 @@
       (el/span {:class "env-settle"}
         (button "It happened" #(put! dispatch! (-> (assoc e :before world) (update :world tl/settle id true))) "thread-action")
         (button "It did not" #(put! dispatch! (-> (assoc e :before world) (update :world tl/settle id false))) "thread-action")))
+    (when (and (= :decision kind) (tl/may-wait? change))
+      (el/element :select {:class "env-if" :aria-label (str "When to " (step-text s)) :title "Whether this is done in any case"
+                           :on-change #(let [v (.. % -target -value)] (put! dispatch! (update e :world tl/wait-for (:branch e) id (when (seq v) (keyword v)) (random-uuid))))}
+        (into [(el/element :option {:key "always" :value "" :selected (nil? (tl/condition change))} "In any case")]
+              (map (fn [[c {:keys [text]}]] (el/element :option {:key c :value (name c) :selected (= c (tl/condition change))} (str "Only if " text)))) w/conditions)))
     (el/button {:type "button" :class "thread-action" :aria-label (str "Remove " (step-text s)) :title "Remove from this branch"
                 :on-click (fn [_] (put! dispatch! (update e :world tl/drop-step (:branch e) id (random-uuid))))} "×")))
 
-(defn- branch-view [dispatch! {:keys [world branch why] :as e} {:keys [heads by] :as b}]
+(defn- plans-view "What is agreed for the case that something holds." [dispatch! {:keys [world] :as e} {:keys [fires]}]
+  (when (seq (:plans world))
+    (el/div {:key "plans"}
+      (el/h4 {} "Agreed for later")
+      (mapv (fn [{:keys [change] :as plan}]
+              (let [settle (fn [true?] #(put! dispatch! (-> (assoc e :before world) (update :world w/come-true plan true?))))]
+                (el/div {:key (pr-str plan) :class "env-row"}
+                  (el/i {:class "env-node decision waits"})
+                  (el/span {:class "env-what"} (w/text [:when (:if plan) change])
+                    (el/element :small {} (str " Comes true in " (percent (get fires plan 0)) " of the futures")))
+                  (el/span {:class "env-settle"} (button "It came true" (settle true) "thread-action") (button "It did not" (settle false) "thread-action")))))
+            (:plans world)))))
+
+(defn- branch-view [dispatch! {:keys [world branch why] :as e} {:keys [heads by] :as b} {:keys [fires]}]
   (let [steps (tl/path (tl/graph world) heads) skipped (set (map :id (:skipped (tl/replay world heads)))) kind (tl/status world b) needs (distinct (keep tl/needs (remove (comp skipped :id) steps)))
         options (tl/options world heads) others (remove #(= branch (:id %)) (:branches (tl/graph world)))
         choose (fn [label groups f]
@@ -693,7 +712,7 @@
           :declined "Somebody it needs said no. Take that step out to propose the rest."
           :scenario "A scenario. It assumes something nobody here can decide, so it cannot be approved."
           :ruled-out "Ruled out, because something it assumed did not happen."))
-      (el/div {:key "steps"} (mapv #(step-row dispatch! e % (contains? skipped (:id %)) (= :waiting kind)) steps))
+      (el/div {:key "steps"} (mapv #(step-row dispatch! e % (contains? skipped (:id %)) (= :waiting kind) (when-let [c (tl/condition (:change %))] (get fires {:if c :change (tl/plain (:change %))}))) steps))
       (when why (el/p {:class "env-bad"} why))
       (el/div {:class "env-actions env-branch-actions"}
         (when (= :proposal kind)
@@ -756,7 +775,7 @@
         (button "New branch" #(let [id (random-uuid)] (put! dispatch! (-> (assoc e :branch id) (update :world tl/fork {:id id :name "New branch" :by :you} [] [])))))
         (button "Search for a better one" #(let [{:keys [changes rules]} (sim/improve (dissoc world :graph :log :talk) a 100) all (into (vec changes) (map tl/rule) rules)]
                                              (explore! dispatch! e "Found by search" "Search" (from-present all) all)) "thread-action"))
-      (when b (branch-view dispatch! e b))
+      (if b (branch-view dispatch! e b (second chosen)) (plans-view dispatch! e (second real)))
       (el/div {:key "effect" :class "env-line env-effect"}
         (el/h4 {} (if b "What it changes" "Where the real timeline leads"))
         (when b

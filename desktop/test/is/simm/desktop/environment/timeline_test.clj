@@ -112,3 +112,27 @@
     (is (< 0 (day after) (day world)))
     (is (= :decision (tl/kind-of [:remind :inv14])))
     (is (= :assumption (tl/kind-of [:ask :inv14 5])))))
+
+(deftest waiting-for-a-condition
+  (let [hire (tl/fork world {:id :hire :name "Hire" :by :you} [] [[:hire]]) step [:hire 0]
+        later (tl/wait-for hire :hire step :signed :s1) approved (tl/approve later :hire) plan {:if :signed :change [:hire]}
+        a (sim/assume {} :average) run #(sim/simulate % a 60)]
+    (is (= [[:when :signed [:hire]]] (changes later :hire)))
+    (is (= "If at least 60,000 of work is signed by 31 January: hire a second developer" (w/text (first (changes later :hire)))))
+    (is (= :proposal (kind later :hire)) "a decision for later is still ours to take")
+    (is (= [[:hire]] (changes (tl/wait-for later :hire (:id (first (tl/path (tl/graph later) (:heads (tl/branch later :hire))))) nil :s2) :hire)))
+    (testing "approved, it is agreed and not yet done"
+      (is (= [[plan] nil nil] [(:plans approved) (:hired approved) (tl/branch approved :hire)]))
+      (is (= [true []] ((juxt :hired :plans) (w/come-true approved plan true))))
+      (is (= [nil []] ((juxt :hired :plans) (w/come-true approved plan false)))))
+    (testing "it is done in the futures where the condition holds, and only there"
+      (let [ends (fn [w] (map #(vector (:fired %) (:hire-from %)) (map #(sim/play w a %) (range 60)))) share (get-in (run approved) [:fires plan])]
+        (is (< 0 share 1))
+        (is (every? (fn [[fired from]] (= (some? (seq fired)) (some? from))) (ends approved)))
+        (is (every? #(<= 14 (second %) 52) (filter second (ends approved))))
+        (is (every? (fn [i] (let [w (sim/play approved a i)] (or (seq (:fired w)) (= (:balance w) (:balance (sim/play world a i)))))) (range 60)) "where it does not, nothing changes")
+        (is (= 1.0 (get-in (run (-> (w/apply-change world [:keep :inv14]) (assoc :plans [{:if :paid :change [:hire]}]))) [:fires {:if :paid :change [:hire]}])))))
+    (testing "a yes to the plain decision is not a yes to the conditional one"
+      (let [plan (tl/wait-for (tl/fork world {:id :p :name "" :by :noor} [] [[:hours nil 2]]) :p [:p 0] :unpaid :s3)]
+        (is (= [nil :noor] [(tl/needs (first (tl/path (tl/graph (tl/fork world {:id :p :by :noor} [] [[:hours nil 2]])) [[:p 0]])))
+                            (tl/needs (first (tl/path (tl/graph plan) (:heads (tl/branch plan :p)))))]))))))

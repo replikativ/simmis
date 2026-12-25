@@ -65,7 +65,8 @@
           "pdf" :pdf
           ("doc" "docx" "odt") :word
           ("xls" "xlsx" "ods" "csv" "tsv") :sheet
-          ("png" "jpg" "jpeg" "gif" "webp") :image
+          ("png" "jpg" "jpeg" "gif" "webp" "avif" "bmp" "ico" "svg") :image
+          ("mp4" "m4v" "mov" "webm" "ogv" "mp3" "m4a" "aac" "ogg" "oga" "opus" "wav" "flac") :play
           "zip" :archive
           ("edn" "json" "yaml" "yml") :data
           ("clj" "cljc" "cljs" "bb" "js" "ts" "py" "sup") :inspect

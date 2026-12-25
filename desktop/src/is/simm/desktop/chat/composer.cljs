@@ -89,16 +89,22 @@
      ;; A paste can change the prefix while keeping the same mention.
      :prefix (when token (subs text 0 (- (count text) (count token))))}))
 
-(defn- attachments [{:keys [pane directory citation actions waiting]} dispatch!]
+(defn- uploader "Saves files to the Memory that attachments come from, and adds them to the draft." [{:keys [pane directory citation actions waiting]} dispatch!]
   (let [room (layout/room pane)
-        memories (:memories (navigation/room-info directory room))
-        target (some #(when (if citation (= (:memory citation) (:id %)) (:default? %)) %) memories)]
+        target (some #(when (if citation (= (:memory citation) (:id %)) (:default? %)) %) (:memories (navigation/room-info directory room)))]
+    (when (and (not waiting) (= "write" (:permission target)) (some #{"simmis_save-file"} actions))
+      (with-meta #(dispatch! [:upload pane {:files % :folder (:folder citation)
+                                            :target {:room room :memory (:id target) :generation (:generation target)}}])
+        {:title (:title target)}))))
+
+(defn- attachments [{:keys [pane directory]} upload! dispatch!]
+  (let [room (layout/room pane)
+        memories (:memories (navigation/room-info directory room))]
     (transfer/drop-target
-      (when (and (not waiting) (= "write" (:permission target)) (some #{"simmis_save-file"} actions))
+      (when upload!
         (fn [local]
-          (when (js/confirm (str "Save to " (:title target) " now and attach to your draft?"))
-            (dispatch! [:upload pane {:files local :folder (:folder citation)
-                                      :target {:room room :memory (:id target) :generation (:generation target)}}]))))
+          (when (js/confirm (str "Save to " (:title (meta upload!)) " now and attach to your draft?"))
+            (upload! local))))
       (fn [{:keys [memory path revision]}]
         (if-let [m (some #(when (= memory (:id %)) %) memories)]
           (dispatch! [:append-file pane (session/reference directory (layout/attachment room m) path revision)])
@@ -106,7 +112,8 @@
 
 (defn view [{:keys [workspace drafts waiting pane] :as state} dispatch!]
   (let [{:keys [agents chat root]} workspace
-        drop (attachments state dispatch!)
+        upload! (uploader state dispatch!)
+        drop (attachments state upload! dispatch!)
         draft (get drafts pane)
         text (or (:text draft) "")
         replying (session/reply-to pane draft)
@@ -187,6 +194,11 @@
          :on-commit (fn [^js box]
                       (when (not= text (.-value box)) (set! (.-value box) text))
                       nil)
+         :on-paste (fn [event]
+                     (when-let [files (transfer/pasted event)]
+                       (.preventDefault event)
+                       (if upload! (upload! files)
+                         (js/alert "This room has no Memory that you can add files to."))))
          :rows 2 :maxlength 4000
          :on-input (fn [event]
                      (let [next (changed (.. event -target -value))

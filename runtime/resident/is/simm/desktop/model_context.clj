@@ -55,6 +55,17 @@
         {:provider provider :model model :adapter (provider/api-type implementation)}))
     (catch Exception _ nil)))
 
+(defn- pictures-note
+  "How an agent looks at a picture. It asks its own model, so a picture goes
+   nowhere that the room's text does not."
+  [model]
+  (if (registry/supports? model :vision)
+    (str "\nLook at a picture, photo or scan with clojure_eval: (vision/describe \"path/to/picture.png\" {:model \"" model
+         "\" :prompt \"what you need to know\"}). It answers in text and costs a model call. "
+         "An attached simmis:memory/<id>/<generation>/<revision>/<path> is the file /memories/<id>/<path>, with %2F for / and %20 for a space. "
+         "Never say what a picture shows without looking at it. Show a picture of a Memory in a reply or note with ![[path]].\n")
+    "\nYour model cannot see pictures. Say so if a request depends on one.\n"))
+
 (defn agent-def
   "The assignment as a Dvergr AgentDef for this one Run: the projected
    system message and workspace status as its prompt, tools and model.
@@ -66,7 +77,7 @@
                  (model-policy turn))]
     (roster/make-agent
      (roster/make-roster)
-     {:id endpoint :prompt prompt
+     {:id endpoint :prompt (cond-> prompt (not (:maintenance turn)) (str (pictures-note (:model policy))))
       :sandbox (if (:maintenance turn) #{} #{:foerster/inference})
       :tools (if (:maintenance turn)
                maintenance/tools

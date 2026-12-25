@@ -392,6 +392,20 @@
           reordered (outline/transfer {"a" source} "a" outer "a" target-id)]
       (is (= [outer inner target-id] (mapv :id (:groups (outline/parse (reordered "a")))))))))
 
+(deftest links-to-files-without-text
+  (rehearsal
+   (fn [root]
+     (files/with-store root c/other-memory
+       (fn [c]
+         (let [upload! (fn [path] (files/save! c "editor" (-> (edit (files/head c) path nil) (dissoc :text) (assoc :base64 "AAEC"))))
+               note "[[Docs/Letter.pdf|letter]] [same](Letter.pdf) ![dot](<My dot.png>) ![dot](My%20dot.png) ![[Docs/My dot.png]] ![none](None.png) ![web](https://example.com/Letter.pdf) [[Docs/None.pdf]]"]
+           (upload! "Docs/Letter.pdf") (upload! "Docs/My dot.png")
+           (files/save! c "editor" (edit (files/head c) "Docs/Note.md" note))
+           (is (= {"wiki:Docs/Letter.pdf" {:path "Docs/Letter.pdf"} "url:Letter.pdf" {:path "Docs/Letter.pdf"}
+                   "url:My%20dot.png" {:path "Docs/My dot.png"} "wiki:Docs/My dot.png" {:path "Docs/My dot.png"} "wiki:Docs/None.pdf" nil "url:None.png" nil}
+                  (dissoc (get-in (files/browse c {:path "Docs/Note.md"}) [:document :destinations]) "url:My dot.png")))
+           (is (= {:path "Docs/My dot.png"} (get-in (files/browse c {:path "Docs/Note.md"}) [:document :destinations "url:My dot.png"])))))))))
+
 (deftest portable-links-and-temporal-renames
   (rehearsal
    (fn [root]

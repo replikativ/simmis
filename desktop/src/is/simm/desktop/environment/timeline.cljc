@@ -10,17 +10,21 @@
    proposal and can be approved, which replays it on the present. With an
    assumption it is a scenario. Some decisions need somebody else's yes. An
    approved proposal waits until it has them all, and then takes effect as a
-   whole, because it was only ever looked at as a whole. A step has two times: the day it takes effect
+   whole, because it was only ever looked at as a whole. A decision can wait for
+   a condition: it is agreed now and done if the condition comes true. A step has two times: the day it takes effect
    and the day somebody added it."
   (:require [is.simm.desktop.environment.sim :as sim]
             [is.simm.desktop.environment.world :as w]))
 
 (defn rule [id] [:rule id (sim/rules id)])
 (defn kind-of [[kind]] (if (w/events kind) :assumption :decision))
+(defn condition "What a decision waits for, if anything." [[kind id]] (when (= :when kind) id))
+(defn plain "The decision without its condition." [[kind _ change :as c]] (if (= :when kind) change c))
+(defn may-wait? "Whether a decision can be agreed now for later." [change] (contains? #{:hire :hours :credit :remind :rule} (first (plain change))))
 
 (def ^:private effect {:ill 7 :rush 7 :never 12 :ask 5 :later 3 :accept 1})
 (defn- step [id parents change & [more]]
-  (merge {:id id :parents (vec parents) :change change :kind (kind-of change) :day (get effect (first change) 0) :made 0} more))
+  (merge {:id id :parents (vec parents) :change change :kind (kind-of change) :day (if-let [c (condition change)] (min 38 (get-in w/conditions [c :day])) (get effect (first change) 0)) :made 0} more))
 
 (def past "What happened before the draft begins."
   [{:day -20 :kind :happened :text "Milestone 1 delivered to Juniper Logistics"}
@@ -52,8 +56,9 @@
     (cond (and (= :ask kind) (has? :never)) "This branch assumes that the invoice is never paid."
           (and (= :never kind) (has? :ask)) "This branch assumes that the invoice is paid.")))
 
-(defn- open? [world [kind id :as change]]
+(defn- open? [world [kind id n :as change]]
   (case kind
+    :when (and (open? world n) (not-any? #(= {:if id :change n} %) (:plans world)))
     :hours (= (:hours world) (:hours w/start))
     :rule (not (contains? (:rules world) id))
     :ill (nil? (:ill world)) :rush (nil? (:rush world))
@@ -73,15 +78,16 @@
 
 (defn options "Changes a branch could take as its next step." [world heads]
   (let [{after :world} (replay world heads) steps (path (graph world) heads)]
-    (filterv #(and (open? after %) (not (clash steps %)) (not-any? (comp #{%} :change) steps)) (concat w/tries (map rule (keys sim/rules))))))
+    (filterv #(and (open? after %) (not (clash steps %)) (not-any? (comp #{%} plain :change) steps)) (concat w/tries (map rule (keys sim/rules))))))
 
 (defn- put-branch [world {:keys [id] :as b}]
   (update-in world [:graph :branches] (fn [bs] (if (some #(= id (:id %)) bs) (mapv #(if (= id (:id %)) b %) bs) (conj (vec bs) b)))))
 (defn- put-step [world s] (assoc-in world [:graph :steps (:id s)] s))
 
-(def agrees "Whose yes a decision needs besides ours." {:hours :noor :later :cedar})
+(def ^:private whose {:hours :noor :accept :noor :later :cedar})
+(defn agrees "Whose yes a decision needs besides ours: who gives their time, or is owed something." [change] (whose (first (plain change))))
 (defn needs "Who still has to agree to a step. Whoever added it has." [{:keys [kind change by yes?]}]
-  (when-let [who (and (= :decision kind) (not yes?) (agrees (first change)))] (when (not= who by) who)))
+  (when-let [who (and (= :decision kind) (not yes?) (agrees change))] (when (not= who by) who)))
 (defn- needed "Steps of a branch that wait for a yes. What the present has already needs none." [world {:keys [heads]}]
   (filter needs (:steps (replay world heads))))
 
@@ -97,7 +103,7 @@
   (assoc world :requests
          (into {} (for [b (:branches (graph world)) :let [status (status world b)] :when (and (:approved b) (#{:waiting :declined} status))
                         {:keys [id change no?] :as s} (if (= :waiting status) (needed world b) (filter :no? (path (graph world) (:heads b))))]
-                    [id {:step id :who (agrees (first change)) :what (w/text change) :branch (:id b) :name (:name b) :no? no?}]))))
+                    [id {:step id :who (agrees change) :what (w/text change) :branch (:id b) :name (:name b) :no? no?}]))))
 
 (defn extend-branch [world id change new-id & [by]]
   (let [b (branch world id)]
@@ -111,23 +117,34 @@
     (if-let [why (some #(clash mine (:change %)) theirs)] {:why why}
       {:world (put-branch world (assoc new :heads (vec (distinct (concat (:heads a) (:heads b))))))})))
 
-(defn without
-  "Heads that end in the same steps except those `drop?` picks. Steps after a
-   dropped one are new steps, since they now follow something else; what comes
-   before stays shared."
-  [world heads drop? new-id]
+(defn- edited
+  "Heads that end in the same steps, each as `f` returns it, or without it for
+   nil. Steps after a changed one are new steps, since they now follow
+   something else; what comes before stays shared."
+  [world heads f new-id]
   (let [found (atom {}) added (atom []) steps (:steps (graph world))]
     (letfn [(kept [id]
               (or (get @found id)
                   (let [{:keys [parents real] :as s} (steps id)
                         out (cond real [id]
-                                  (drop? s) (vec (distinct (mapcat kept parents)))
-                                  :else (let [ps (vec (distinct (mapcat kept parents)))]
-                                          (if (= ps parents) [id]
-                                              (let [s (assoc s :id [new-id id] :parents ps :from id)] (swap! added conj s) [(:id s)]))))]
+                                  (nil? (f s)) (vec (distinct (mapcat kept parents)))
+                                  :else (let [ps (vec (distinct (mapcat kept parents))) s' (f s)]
+                                          (if (and (= ps parents) (= s s')) [id]
+                                              (let [s (assoc s' :id [new-id id] :parents ps :from id)] (swap! added conj s) [(:id s)]))))]
                     (swap! found assoc id out) out)))]
       (let [heads (vec (distinct (mapcat kept heads)))]
         {:heads heads :world (reduce put-step world @added)}))))
+(defn without "Heads that end in the same steps except those `drop?` picks." [world heads drop? new-id] (edited world heads #(when-not (drop? %) %) new-id))
+
+(defn wait-for "Makes a decision of a branch wait for a condition, or for nothing. It is another decision then, so a yes to it has to be given again."
+  [world id step-id condition new-id]
+  (let [b (branch world id)
+        {:keys [heads world]} (edited world (:heads b)
+                                      (fn [{:keys [change] :as s}]
+                                        (if (not= step-id (:id s)) s
+                                            (let [change' (plain change) change' (if condition [:when condition change'] change')]
+                                              (if (= change change') s (step (:id s) (:parents s) change' {:made 0 :by :you}))))) new-id)]
+    (with-requests (put-branch world (assoc b :heads heads)))))
 
 (defn drop-step [world id step-id new-id]
   (let [b (branch world id) {:keys [heads world]} (without world (:heads b) #(= step-id (:id %)) new-id)] (with-requests (put-branch world (assoc b :heads heads)))))
@@ -169,7 +186,7 @@
   (with-requests (put-branch (reopened world (branch world id)) (dissoc (branch world id) :approved))))
 
 (defn answer "Somebody agrees to a step or not. An answer holds in every branch with that step." [world step-id yes?]
-  (let [{:keys [change] :as s} (get-in world [:graph :steps step-id]) who (agrees (first change)) i (request-issue who s)
+  (let [{:keys [change] :as s} (get-in world [:graph :steps step-id]) who (agrees change) i (request-issue who s)
         world (-> (assoc-in world [:graph :steps step-id (if yes? :yes? :no?)] true)
                   (w/tell i who {:did? true :text (if yes? "agreed" "said no")}))]
     (if yes?

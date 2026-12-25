@@ -5,7 +5,7 @@
             [is.simm.desktop.ui.icons :as icons]
             [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
-            [is.simm.desktop.memory.pdf :as pdf]
+            [is.simm.desktop.memory.media :as media]
             [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
@@ -143,15 +143,14 @@
   (some #(when (and (= id (:id %)) (= gen (str (:generation %)))) %) (:memories room)))
 
 (defn message-body [room text]
-  ;; Only standalone, trailing attachment lines have a corresponding card.
+  ;; An attachment on a line of its own has a corresponding card.
   (if (str/includes? text "simmis:memory/")
     (->> (str/split-lines text)
-         reverse
-         (drop-while (fn [line]
+         (remove (fn [line]
                        (when-let [[_ id gen _ path] (re-matches memory-link line)]
                          (and (admitted room id gen)
                               (try (js/decodeURIComponent path) (catch :default _ nil))))))
-         reverse (str/join "\n"))
+         (str/join "\n"))
     text))
 
 (defn citation [state room message text dispatch!]
@@ -179,7 +178,9 @@
                                 :on-click #(dispatch! [:follow (layout/attachment (:id room) attachment)
                                                        {:path path :revision revision}])}
                           (str "Open revision · " path))
-                          (icons/tool :download (str "Download " path) #(dispatch! [:download ref])))))))))
+                          (icons/tool :download (str "Download " path) #(dispatch! [:download ref]))
+                          (when (= :image (media/kind path))
+                            (media/picture ref nil token dispatch! #(dispatch! [:follow (layout/attachment (:id room) attachment) {:path path :revision revision}]))))))))))
         (distinct (re-seq memory-link text))))
 
 (defn references [{:keys [pane files editor directory]} dispatch!]
@@ -242,7 +243,10 @@
         open! #(if (:room %)
                  (dispatch! [:follow (layout/pane :room (:room %)) (:resource %)])
                  (visit! (merge (select-keys editor [:revision]) (if (map? %) % {:path %}))))
-        wiki {:paths paths :destinations (:destinations document) :rooms (set (map :id directory)) :open! open!}
+        wiki {:paths paths :destinations (:destinations document) :rooms (set (map :id directory)) :open! open!
+              :picture (fn [dest label k]
+                         (when-let [path (let [path (if (string? dest) dest (:path dest))] (when (and path (= :image (media/kind path))) path))]
+                           (media/picture (assoc (session/file-request directory pane) :path path :revision revision) label k dispatch! #(open! path))))}
         edit! #(select! (assoc editor :draft %))
         save! (fn [data]
                 (dispatch! [:act (merge (session/file-request directory pane)
@@ -378,7 +382,7 @@
     (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
              :class (if addressed? "file-browser open-document" "file-browser")
              :data-memory-scope (pr-str (merge (session/file-request directory pane) (select-keys editor [:revision])))
-             :data-wiki-scope (when (:inline? (or note draft)) (pr-str (dissoc wiki :open!)))}
+             :data-wiki-scope (when (:inline? (or note draft)) (pr-str (dissoc wiki :open! :picture)))}
       (el/div {:class (if addressed? "file-toolbar document-heading" "file-toolbar")}
         (when addressed?
           (el/div {:class "document-title" :title path}
@@ -490,6 +494,8 @@
             (scene/view document (session/file-request directory pane) dispatch! #(select! (assoc editor :source? true)))
             code
             (el/div {:class "file-editor"}
+              (when (and document (= :image (media/kind path)))
+                (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!))
               (notebook/code-file state dispatch! code executable? save!))
             note?
             (el/div {:class "file-editor"}
@@ -556,8 +562,8 @@
             (office/preview document (session/file-request directory pane) pane dispatch!
                             (when-not readonly? write!) locked? (boolean (or waiting (:refreshing? files))) editor select!)
 
-            (and (:binary document) (pdf/pdf? path))
-            (pdf/view document (session/file-request directory pane) dispatch!)
+            (and (:binary document) (media/kind path))
+            (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!)
             (:binary document)
             (el/p {} (str (:size document) " bytes · Download to open this file."))
             (:domain document)
