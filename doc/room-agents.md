@@ -207,12 +207,13 @@ agent hands it over by name:
 (agent/hire! team :reviewer
   {:task "Check the plan against the rules."
    :resources {"microUSD" 1000000M}
-   :access {"/memories/<rules>" :read, "/memories/<plan>" :copy}})
+   :access {"/memories/<rules>" :read, "/memories/<plan>" :fork}})
 ```
 
-With `:read` the helper can only read it. With `:copy` it works on a copy of its
-own: what it writes there reaches the agent's copy when the helper's Run ends,
-or vanishes with `:settlement :discard`. Nothing reaches the Memory itself
+With `:read` the helper can only read it. With `:fork` it can also write, in a
+fork of its own: its changes reach the agent's fork when the helper's Run ends,
+or vanish with `:settlement :discard`. Forks share their content, so handing over
+a large Memory costs no more than a small one. Nothing reaches the Memory itself
 without the review that the agent's own changes go through. A helper never gets
 more than the agent has, and only while the agent's Run lives. The name and
 sender that it is given change nothing about that.

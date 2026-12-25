@@ -741,14 +741,14 @@
 
 (defn- handed-over
   "`grants` of a Run that was handed `access`: only the Memories named there, to read, and
-   to propose changes to where it has a copy of its own."
+   to propose changes to where it has a fork of its own."
   [grants room access]
   (into {} (for [[path mode] access
                  :let [[_ id] (re-matches #"/memories/([^/]+)" path)
                        target [room [id :main]]
                        grant (get grants target)]
                  :when grant]
-             [target (update grant :rights set/intersection (if (= :copy mode) #{:read :propose} #{:read}))])))
+             [target (update grant :rights set/intersection (if (= :fork mode) #{:read :propose} #{:read}))])))
 
 (defn- run-scope
   "The catalog and scope a live Run reads Memories under, or :denied."
