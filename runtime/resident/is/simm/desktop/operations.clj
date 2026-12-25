@@ -4,6 +4,7 @@
    or writer."
   (:require [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.office :as office]
+            [clojure.set :as set]
             [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
@@ -720,22 +721,34 @@
                    (files/knowledge conn (select-keys input [:path :identity :alias :revision :query])))))
 
 (defn- run-principals
-  "Who a live Run of host's rooms acts for: the room, the assignment (its
-   actor is the Run's actor) and the initiator (its trigger's sender). Nil
-   when the Run is not live or not an assignment's. A Run that another Run
-   hired is none: its hirer chose its actor and sender, which so give no
-   right. Call under the host lock."
+  "Who a live Run of host's rooms acts for: the room, the `:run` of the assignment, the
+   assignment (its actor is that Run's actor) and the initiator (its trigger's sender).
+   For a Run that another one hired, these are the assignment's at the top of the chain,
+   and `:access` is what was handed down to it (`dvergr.agent.run/on-behalf-of`), else
+   `:all`. Nil when a Run of the chain is not live or none is an assignment's. Call under
+   the host lock."
   [host control-id run-id]
   (when-let [room (room-of host control-id)]
     (let [desk (room-host host room)
           control (:control desk)
-          row (when (uuid? run-id) (run/run control run-id))
+          {row :run access :access} (run/on-behalf-of control run-id)
           trigger (some->> (:run/trigger row) (speaker/lookup-message control))
           initiator (some-> (:from trigger) name)
           actor (:run/actor row)
           agent (some (fn [[id a]] (when (= actor (:actor a)) id)) (:roster @(:state desk)))]
-      (when (and agent initiator (= :running (:run/status row)) (nil? (:run/parent row)))
-        {:room room :agent agent :initiator initiator :actor actor}))))
+      (when (and agent initiator)
+        {:room room :run (:run/id row) :access access :agent agent :initiator initiator :actor actor}))))
+
+(defn- handed-over
+  "`grants` of a Run that was handed `access`: only the Memories named there, to read, and
+   to propose changes to where it has a copy of its own."
+  [grants room access]
+  (into {} (for [[path mode] access
+                 :let [[_ id] (re-matches #"/memories/([^/]+)" path)
+                       target [room [id :main]]
+                       grant (get grants target)]
+                 :when grant]
+             [target (update grant :rights set/intersection (if (= :copy mode) #{:read :propose} #{:read}))])))
 
 (defn- run-scope
   "The catalog and scope a live Run reads Memories under, or :denied."
@@ -744,8 +757,10 @@
     (require! p :denied)
     (let [desk (room-host host room)
           state @(:state desk)
-          turn (get-in state [:turns (str run-id)])
-          scope (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn)]
+          turn (get-in state [:turns (str (:run p))])
+          hired? (not= :all (:access p))
+          scope (cond-> (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn :hired? hired?)
+                  hired? (update-in [:scope :grants] handed-over room (:access p)))]
       (if-let [id (get-in turn [:maintenance :memory])]
         (do
           (require! (and (= :enabled (get-in state [:activities (:activation turn) :plan :state]))
@@ -769,13 +784,14 @@
           run-id (or (:run-id run) run-id)]
       (when-let [room (room-of host control-id)]
         (locking (:fence host)
-          (let [{owner :actor turn :turn} (run-scope host control-id run-id)]
+          (let [{owner :actor turn :turn hired? :hired?} (run-scope host control-id run-id)]
             (if run
               ;; SCI has no tool-call actor. Bind it to the active desktop
               ;; assignment. Maintenance has its own narrower tool policy.
               (require! (and (= :running (:status turn)) (= owner (:endpoint turn))
                              (not (:maintenance turn))) :denied)
-              (require! (= owner actor) :denied)))
+              ;; a hired Run was let in by its hirer, under a name of its own
+              (require! (or hired? (= owner actor)) :denied)))
           (fn [op {:keys [memory] :as input}]
             (if (= :room-db op)
               ;; Only the SCI path above supplies a Run. It has already
@@ -783,8 +799,8 @@
               (let [desk (room-host host room)]
                 (require! run :denied)
                 (locking (:fence host)
-                  (let [{:keys [initiator]} (run-principals host control-id run-id)]
-                    (require! (and initiator (or (can? desk initiator :admin) (steps/open-to? desk initiator))) :denied)))
+                  (let [{:keys [initiator access]} (run-principals host control-id run-id)]
+                    (require! (and initiator (= :all access) (or (can? desk initiator :admin) (steps/open-to? desk initiator))) :denied)))
                 @(:conn desk))
               (let [[grant basis]
                     (locking (:fence host)

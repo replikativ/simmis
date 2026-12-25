@@ -1385,16 +1385,25 @@
       (join! host 60000)
       run)))
 
-(deftest a-hired-run-has-no-rights-of-its-own
+(deftest a-hired-run-gets-the-memories-it-is-handed
   (let [asked (atom []) scope @#'ops/agent-scope
-        code (fn [id from]
+        rules (str "/memories/" c/memory "/Rules.md")
+        code (fn [id opts body]
                (str "(do (require '[dvergr.agent :as agent])
                         (let [me (:run/actor (agent/observe (agent/current-run-id)))
                               team (agent/make-agent (agent/roster)
                                      {:id " id " :tools #{} :sandbox #{}
                                       :program {:kind :sci :entrypoint 'child/main :timeout-ms 30000
-                                                :source \"(ns child) (defn main [path & _] (slurp path))\"}})]
-                          (:run/value @(agent/result (agent/hire! team " id " {:task \"/memories/" c/memory "/Rules.md\" :from " from " :settlement :discard})))))"))]
+                                                :source " (pr-str (str "(ns child) (defn main [path & _] " body ")")) "}})]
+                          [(:run/value @(agent/result (agent/hire! team " id " (merge {:task " (pr-str rules) "} " opts "))))
+                           (slurp " (pr-str rules) ")]))"))
+        handed #(str "{:access {" (pr-str (str "/memories/" c/memory)) " " % "}" %2 "}")
+        write "(do (spit path \"Count thrice.\") (slurp path))"
+        steps [["none" (code "me" "{:from :mallory :settlement :discard}" "(slurp path)")]
+               ["read" (code ":a" (handed ":read" "") "(slurp path)")]
+               ["read, then write" (code ":b" (handed ":read" "") write)]
+               ["a copy, dropped" (code ":c" (handed ":copy" " :settlement :discard") write)]
+               ["a copy" (code ":d" (handed ":copy" "") write)]]]
     (with-composite
       (fn [open agent]
         (open
@@ -1405,16 +1414,21 @@
               (with-redefs [ops/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
                 (with-model (fn [{:keys [step] seen :results}]
                               (reset! results seen)
-                              (case step
-                                0 (tool-call "clojure_eval" {:code (code ":reader" ":reader")} 0)
-                                1 (tool-call "clojure_eval" {:code (code "me" ":mallory")} 0)
+                              (if-let [[_ code] (get steps step)]
+                                (tool-call "clojure_eval" {:code code} 0)
                                 "Done"))
                   (is (:receipt (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Try it"})))
-                  (join! host 60000)))
-              (testing "whatever name and sender it was given"
-                (is (= 2 (count @results)))
-                (is (not-any? #(re-find #"Count twice" (str %)) @results))
-                (is (not-any? #{"mallory" ":mallory"} @asked))))))))))
+                  (join! host 120000)))
+              (let [[none read written dropped copy] (map str @results)
+                    count-of (fn [re s] (count (re-seq re s)))]
+                (is (= 5 (count @results)))
+                (is (= [1 0] [(count-of #"Count twice" none) (count-of #"thrice" none)]) "only the hirer reads it")
+                (is (= 2 (count-of #"Count twice" read)))
+                (is (= [1 0] [(count-of #"Count twice" written) (count-of #"thrice" written)]) "read only")
+                (is (= [1 1] [(count-of #"Count twice" dropped) (count-of #"Count thrice" dropped)]) "its copy is its own")
+                (is (= 2 (count-of #"Count thrice" copy)) "and reaches the hirer's when it is merged"))
+              (is (= "Count twice." (:text (files/document conn {:path "Rules.md"}))) "never the Memory itself")
+              (is (= #{owner} (set @asked)) "whatever sender was given"))))))))
 
 (deftest interrupted-composite-checkpoint
   (with-composite
