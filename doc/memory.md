@@ -110,9 +110,58 @@ requires access to the Memory.
 Through MCP use `simmis_save-file` with `base64` instead of `text`, and
 `simmis_files` with `download: true` for the bytes.
 
+## Edit workbooks
+
+Open an `.xlsx` file to see it as a grid, or choose **New workbook** in the
+file listing. In a writable Memory type into a cell, or start with `=` for a
+formula and click cells to refer to them. Everything recalculates as you type,
+in your browser. Copy and paste works with Excel in both directions, and the
+corner of the selection fills down or to the right.
+
+The toolbar has fonts, colours, borders, alignment, merged cells and number
+formats. **Cells** and the menu on the row and column headings insert, delete,
+hide and size rows and columns, and formulas follow. **Data** sorts, filters
+and freezes. The chart button draws columns, bars, lines or a pie from the
+selection. Ctrl+F finds and replaces. The menu on a sheet's tab renames, moves
+and deletes it.
+
+**Save** publishes a revision, until then the changes stay in this window. If
+the Memory advanced meanwhile, **Continue on latest** applies your changes to
+the newer revision and counts the cells that changed in both.
+
+Saving writes only what changed, and the results that depend on it, into the
+original file. The rest stays as it was. Notes, links, choice lists,
+conditional formatting and pictures are shown but cannot be edited. Pivot
+tables and macros stay in the file and are not shown. A formula shows one
+value and does not spill. When a result differs from the one Excel stored, the
+grid says so.
+
+### Ask what if
+
+The curve button opens **What if?** next to the cells. Select a number you
+typed, add it as uncertain and enter its lowest and highest value. Select a
+result and watch it. **Run** calculates the workbook 5,000 times in your
+browser and shows how the result spreads, how often it falls below zero and
+which uncertain numbers it depends on most.
+
+Each run draws one value per uncertain cell for the whole plan, most often
+near the value in the plan and independent of the other cells. The outcome is
+only as good as the ranges. They are kept in an ordinary sheet named
+`Simulation`, so they are saved, reviewed and opened in Excel with the rest.
+**Keep in the sheet** writes the spread there too.
+
+Agents use `office/simulate`, which leaves the file alone, and
+`office/with-simulation`, which returns it with that sheet.
+
+### Edit from an agent
+
+Agents make the same changes with `simmis.office/edit`, which takes the
+commands the editor uses. The editor is a separate script, `sheet.js`, loaded
+when the first workbook opens.
+
 ## Review Office files
 
-For `.xlsx`, `.docx`, `.pptx`, `.ods`, `.odt` and `.odp` the preview shows up to 100 entries, with long text shortened.
+For `.docx`, `.pptx`, `.ods`, `.odt` and `.odp` the preview shows up to 100 entries, with long text shortened.
 For example, upload `Budget.xlsx` into a room's project Memory. Ask an
 agent to change the numeric value in `Budget!B1` from 0.19 to 0.21. The
 agent works in its fork. **Proposals** shows the old and new values and
@@ -139,10 +188,16 @@ file in the Run. Replace the example Memory ID with the attached ID.
                 [?other :code.form/name ?dependent]] db))
 
 (let [path "/memories/team/Budget.xlsx"]
-  (fs/write-bytes path (office/set-number (fs/read-all-bytes path)
-                                         "Budget" "B1" 0.21))
+  (fs/write-bytes path (office/edit (fs/read-all-bytes path)
+                                   [{:sheet "Budget" :cell "B1" :number 0.21}]))
   :ready-for-review)
 ```
+
+An edit names a sheet, a cell and one of `:number`, `:text`, `:logical`,
+`:formula "=B1*2"` or `:clear true`, and optionally `:format "0.0%"`.
+`{:sheet "Plan" :add true}` adds a sheet. `(office/create ["Budget"])` starts a
+new workbook and `office/grid` describes one with its cells and formats.
+Through MCP pass `edits` to `simmis_save-file`.
 
 ### Try a scenario without saving
 
@@ -157,7 +212,7 @@ file in the Run. Replace the example Memory ID with the attached ID.
 snapshot. Each scenario recalculates independently in the room JVM and
 leaves the file unchanged. Reopen after a file edit. For a single query,
 pass the XLSX bytes directly to `office/analyze`. Omit `:inputs` to read
-the original values. Use `office/set-number` for an explicit file edit.
+the original values. Use `office/edit` to change the file.
 
 Ask for up to 256 cells in 32 ranges and vary up to 64 numeric inputs.
 The report includes direct references, dependents and the first 100

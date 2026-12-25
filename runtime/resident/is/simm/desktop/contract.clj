@@ -39,6 +39,22 @@
    :as-of-tx {:type "integer" :minimum 0 :maximum 253402300799999}
    :offset {:type "integer" :minimum 0 :maximum 100000000}})
 
+(def ^:private sheet-edit
+  "A change to a workbook, as `is.simm.sheet.book` describes them."
+  (let [cells (assoc text-field :maxLength 24) flag {:type "boolean"} words (assoc text-field :maxLength 255 :minLength 0) reference (assoc text-field :maxLength 300)]
+    (object {:sheet (assoc text-field :maxLength 31)
+             :cell cells :formula (assoc text-field :maxLength 8192) :number {:type "number"} :text (assoc text-field :maxLength 32767 :minLength 0) :logical flag :clear flag
+             :style (object (merge (zipmap [:bold :italic :underline :strike :wrap :top :bottom :left :right] (repeat flag))
+                                   {:format words :ink words :fill words :align words :valign words :size {:type "number"}}) [])
+             :add flag :rename (assoc text-field :maxLength 31) :remove flag :position {:type "integer" :minimum 0 :maximum 250}
+             :insert cells :delete cells :size cells :pixels {:type "integer" :minimum 0 :maximum 2000}
+             :merge cells :unmerge cells :freeze cells
+             :filter cells :column cells :values {:type "array" :maxItems 10000 :items (assoc text-field :maxLength 32767 :minLength 0)} :unfilter flag
+             :sort cells :by cells :descending flag
+             :chart (assoc text-field :maxLength 20) :data cells :title words :at cells :remove-chart {:type "integer" :minimum 0 :maximum 1000}
+             :series {:type "array" :minItems 1 :maxItems 50 :items (object {:name reference :name-ref reference :categories reference :values reference} [:values])}}
+            [:sheet])))
+
 (def ^:private operations
   {:create-room ["Create a room only you can open, with its own Memory. The command id becomes the room id. Optional parent groups rooms without sharing access." :create-room
                  create-fields [:command :title]]
@@ -106,7 +122,7 @@
    :file-history ["Page through Memory ancestry without file bodies. Forks are the proposals that it has not taken. Pass older-commits as page. Omit page to return to latest." :read
                   (assoc file-fields :page id-field) [:memory :generation]]
    :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read
-           (assoc file-selector :path text-field :if-head text-field :download {:type "boolean"}
+           (assoc file-selector :path text-field :if-head text-field :download {:type "boolean"} :grid {:type "boolean"}
                   :as-type text-field :property text-field :equals text-field
                   :locate id-field :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
                   :focused {:type "boolean"} :compact {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
@@ -148,12 +164,13 @@
                                   :items (object {:path text-field :destination text-field} [:path])}
                           :path text-field :revision text-field :command id-field :basis text-field)
                    [:memory :generation :kind :command :basis]]
-   :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement." :admin
+   :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement. For an XLSX supply edits instead, done in order. Each names a sheet and one change: cell (B2 or a range) with formula, number, text, logical or clear and optionally style; insert or delete rows (3:4) or columns (B:C); size with pixels; merge, unmerge, freeze, filter with column and values, sort with by; chart with data, title and at; add, rename, remove or position for sheets. With create-only the edits make a new workbook that begins with Sheet1." :admin
                (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 262144 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
                                            :text (assoc text-field :maxLength 8192)
                                            :replacement (assoc text-field :minLength 0 :maxLength 8192)}
                                           [:part :index :text :replacement])
+                       :edits {:type "array" :minItems 1 :maxItems 10000 :items sheet-edit}
                       :base64 (assoc text-field :maxLength max-base64 :minLength 0) :create-only {:type "boolean"}
                       :command id-field :basis text-field) [:memory :generation :path :command :basis]]
    :file-receipt ["Check a file or book command after interruption." :admin
@@ -274,6 +291,7 @@
                   (or (not= format "uuid") (= v (str (parse-uuid v))))
                   (or (nil? enum) (some #{v} enum)))
     "integer" (and (integer? v) (<= minimum v (or maximum Long/MAX_VALUE)))
+    "number" (and (number? v) (Double/isFinite (double v)))
     "boolean" (boolean? v)
     "array" (and (sequential? v) (<= (or minItems 0) (count v) (or maxItems 1000)) (every? #(valid? items %) v))
     false))

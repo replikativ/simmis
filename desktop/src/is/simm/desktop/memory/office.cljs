@@ -1,6 +1,7 @@
 (ns is.simm.desktop.memory.office
   "Document layout runs in an opaque frame. Edits target the original revision."
   (:require [clojure.string :as str]
+            [is.simm.desktop.memory.sheet :as sheet]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- grid [columns rows]
@@ -59,11 +60,21 @@
                     (word-layout (assoc target :path path :revision (:proposal target) :side side) dispatch!)))
                 (cond-> [] (not= :added change) (conj ["before" "Original"]) (not= :removed change) (conj ["after" "Proposed"]))))))))
 
-(defn preview [{:keys [office path revision]} target pane dispatch! write! locked? editor select!]
+(defn- workbook [path revision target pane dispatch! write! busy? editor select!]
+  (el/div {:class "file-editor sheet-document"}
+    (sheet/view
+     {:id pane :path path :revision revision :held (:sheet editor) :read-only? (nil? write!) :busy? busy?
+      :open! (fn [reply] (dispatch! [:read-sheet (assoc target :path path :revision revision) reply]))
+      :hold! #(select! (if % (assoc editor :sheet %) (dissoc editor :sheet)))
+      :save! (fn [basis edits] (write! {:op :save-file :path path :basis basis :edits edits}))})))
+
+(defn preview [{:keys [office path revision]} target pane dispatch! write! locked? busy? editor select!]
   (let [{:keys [rows total format runs]} office
         correct (when (and write! (seq runs))
                   (corrections runs path revision write! locked? editor select!))]
-    (if (= format :docx)
+    (case format
+      :xlsx (workbook path revision target pane dispatch! write! busy? editor select!)
+      :docx
       (el/div {:class "file-editor word-document"}
         (el/div {:class "word-actions"}
           (el/span {} "Word preview")
@@ -79,7 +90,7 @@
       (el/div {:class "file-editor"}
         correct
         (el/span {} (str "Preview · " (count rows) " of " total " entries"
-                         (when (#{:xlsx :ods} format) " · formulas shown as written")))
+                         (when (= :ods format) " · formulas shown as written")))
         (grid ["Location" "Content"] (map (juxt :name :text) rows))))))
 
 (defn review [{:keys [changes affected moves parts]}]

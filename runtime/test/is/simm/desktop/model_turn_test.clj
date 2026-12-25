@@ -840,7 +840,7 @@
                            wb (office/workbook bytes)
                            study (office/analyze wb {:ranges [\"Budget!B5\"] :inputs {\"Budget!B1\" 0.21}})]
                        (assert (= 21.0 (get-in study [:cells 1 :value :v])))
-                       (fs/write-bytes path (office/set-number bytes \"Budget\" \"B1\" 0.21))
+                       (fs/write-bytes path (office/edit bytes [{:sheet \"Budget\" :cell \"B1\" :number 0.21}]))
                        (doseq [name [\"Brief.docx\" \"Slides.pptx\" \"Brief.odt\" \"Slides.odp\" \"Data.ods\"]]
                          (let [p (str \"/memories/" c/memory "/\" name)
                                raw (fs/read-all-bytes p)

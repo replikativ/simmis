@@ -6,11 +6,7 @@
             [datahike.blob :as blob]
             [geschichte.code :as code]
             [geschichte.content :as content]
-            [lesart.office :as reader])
-  (:import [java.io ByteArrayInputStream ByteArrayOutputStream]
-           [org.apache.poi.ss.usermodel CellType]
-           [org.apache.poi.ss.util CellReference]
-           [org.apache.poi.xssf.usermodel XSSFWorkbook]))
+            [lesart.office :as reader]))
 
 (def ^:private options {:readers [(reader/reader)]})
 (def max-bytes package/max-bytes)
@@ -35,7 +31,9 @@
                       (= (str "application/vnd.oasis.opendocument." odf)
                          (some-> (get (package/read-parts raw) "mimetype") (String. "UTF-8"))))) :invalid))
     ;; Cap the expanded semantic payload independently of compressed size.
-    (check (and (not error) (<= (count forms) 5000)
+    ;; Of a large workbook the reader indexes the formulas and texts it has room for.
+    (check (and (or (not error) (and (= :xlsx (format-of path)) (re-find #"^Only \d+ of \d+ cells" error)))
+                (<= (count forms) (if (= :xlsx (format-of path)) 10000 5000))
                 (<= (reduce + (map #(+ (count (:name %)) (count (:text %))) forms)) (* 1024 1024))) :limit)
     forms))
 
@@ -74,22 +72,6 @@
       {:office (-> (select-keys report [:moves :parts])
                    (assoc :changes (mapv #(select-keys % [:kind :name :was :before :after]) (:changes report))
                           :affected (mapv #(select-keys % [:name :text]) (:affected report))))})))
-
-(defn- encode [file path]
-  (let [out (ByteArrayOutputStream.)]
-    (.write file out)
-    (validate! path (.toByteArray out))))
-
-(defn set-number [raw sheet address value]
-  (check (and (string? sheet) (string? address) (re-matches #"[A-Z]{1,3}[1-9][0-9]{0,6}" address)
-              (number? value) (Double/isFinite (double value))) :invalid)
-  (with-open [book (XSSFWorkbook. (ByteArrayInputStream. (validate! "edit.xlsx" raw)))]
-    (let [ref (CellReference. ^String address)
-          cell (some-> (.getSheet book sheet) (.getRow (.getRow ref)) (.getCell (.getCol ref)))]
-      (check (and cell (= CellType/NUMERIC (.getCellType cell))) :invalid)
-      (.setCellValue cell (double value))
-      (.setForceFormulaRecalculation book true)
-      (encode book "edit.xlsx"))))
 
 (defn inspect
   ([path raw] (inspect path raw 0))

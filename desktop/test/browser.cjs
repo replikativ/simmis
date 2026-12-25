@@ -967,6 +967,40 @@ async function arrangeFiles(page, call, ref) {
   console.log('Delete, undo, rename, move and restore of files passed');
 }
 
+async function workbook(page, call, ref) {
+  const name = 'Workbook.xlsx';
+  const cell = text => page.locator('simmis-sheet .sheet-cell').getByText(text,{exact:true});
+  const cells = page.locator('simmis-sheet .sheet-scroll');
+  const grid = () => call('files',{...ref,path:name,grid:true}).document.grid;
+  await page.getByRole('button',{name:'New workbook',exact:true}).click();
+  await cells.waitFor();
+  const type = async (at, text) => {
+    await page.getByLabel('Go to cell').fill(at);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+  };
+  await type('B1','20');
+  await type('B2','22');
+  await type('B3','=SUM(B1:B2)');
+  await cell('42').waitFor();
+  const save = page.locator('simmis-sheet').getByRole('button',{name:'Save',exact:true});
+  await save.click();
+  await save.waitFor({state:'hidden'});
+  assert.match(JSON.stringify(grid()),/SUM\(B1:B2\)/);
+  // Agents make the same changes. The open workbook follows.
+  const latest = call('files',{...ref,path:name});
+  assert.ok(call('save-file',{...ref,path:name,basis:latest.head||latest.revision,edits:[{sheet:'Sheet1',cell:'B1',number:30}],
+                              command:require('node:crypto').randomUUID()}).receipt);
+  await cell('52').waitFor();
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  const row = page.locator('.file-listing [data-file="'+name+'"]');
+  await row.hover();
+  await page.getByRole('button',{name:'Delete '+name,exact:true}).click();
+  await row.waitFor({state:'detached'});
+  console.log('New workbook, calculation, saving and an edit from outside passed');
+}
+
 async function officeImport(page, call, ref) {
   const bytes = execFileSync('python3', ['-c', `
 import io, sys, zipfile
@@ -1068,6 +1102,7 @@ sys.stdout.buffer.write(out.getvalue())`]);
   await tabAction(page,'Research studio · Memory','Close');
   await listings.nth(1).waitFor({state:'detached'});
   await arrangeFiles(page, call, ref);
+  await workbook(page, call, ref);
   console.log('Office import, preview, access and exact download passed');
 }
 

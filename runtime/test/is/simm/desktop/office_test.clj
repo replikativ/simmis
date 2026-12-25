@@ -67,7 +67,6 @@
             (is (thrown? Exception (save (upload conn file (byte-array (inc office/max-bytes))))))
             (is (thrown? Exception (save (assoc (dissoc request :base64) :command (str (random-uuid)) :text "invalid"))))
             (is (= revision (files/head conn)))
-            (is (thrown? Exception (office/set-number (workbook) "Budget" "B5" 1)))
             (is (thrown? Exception (office/replace-text original "Missing" "Other")))
             (save (upload conn file edit))
             (is (= "New plan" (read-text (files/head conn))))
