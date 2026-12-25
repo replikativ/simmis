@@ -3,6 +3,7 @@
    and holds its policy fence until publication. This store owns its entire
    working tree and index. Readers see only published commits."
   (:require [clojure.java.io :as io]
+            [clojure.set :as set]
             [clojure.string :as str]
             [datahike.api :as d]
             [datahike.experimental.diff :as delta]
@@ -228,7 +229,8 @@
 (defn changed-paths
   "Compare a workspace to its own ancestor. Persistent index differences
    supply candidates only. Compare logical entries to exclude staged
-   rewrites, including a change later reverted in the same workspace."
+   rewrites, including a change later reverted in the same workspace. The
+   ancestor may have seen more transactions, if it moved without changing files."
   [before basis after revision]
   (cond
     (= basis revision) []
@@ -236,7 +238,10 @@
     :else
     (let [a (revision-db before basis)
           b (revision-db after revision)
-          {:keys [added removed]} (delta/diff a b)
+          ;; `diff` wants the one with fewer transactions first.
+          {:keys [added removed]} (if (> (:max-tx a) (:max-tx b))
+                                    (set/rename-keys (delta/diff b a) {:added :removed :removed :added})
+                                    (delta/diff a b))
           paths (fn [db datoms]
                   (into #{} (comp (filter #(= "geschichte.stage" (namespace (:a %))))
                                   (map :e) (distinct)
