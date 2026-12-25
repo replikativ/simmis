@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.memory.pdf :as pdf]
+            [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.review.reviews :as reviews]
@@ -409,7 +410,7 @@
                                             #(visit! (assoc location :revision % :path path))
                                             #(visit! {:revision %})))
         (when (and (:source? editor) (not draft))
-          (el/button {:on-click #(select! (dissoc editor :source?))} "Back to note"))
+          (el/button {:on-click #(select! (dissoc editor :source?))} (if (scene/scene? path) "Run scene" "Back to note")))
         (when (and (:record-source document) (not (:source? editor)) (not (:entity editor)))
           (el/button {:on-click #(select! (assoc editor :source? true))} "View source"))
         (when (and addressed? document (not draft) (not (:domain document)))
@@ -485,6 +486,8 @@
             (file-tree (:files files) open! path locked?
                        (assoc scope :revision revision) changes dispatch!))
           (cond
+            (and (scene/scene? path) (:text document) (not (:source? editor)) (not (session/changed? code)))
+            (scene/view document (session/file-request directory pane) dispatch! #(select! (assoc editor :source? true)))
             code
             (el/div {:class "file-editor"}
               (notebook/code-file state dispatch! code executable? save!))

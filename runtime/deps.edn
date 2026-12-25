@@ -19,7 +19,7 @@
         is.simm/sheet {:local/root "../sheet"}
         org.replikativ/katzen {:mvn/version "0.1.12"}
         org.replikativ/foerster {:mvn/version "0.2.169"}
-        org.replikativ/sci {:mvn/version "0.15.60-replikativ.4"}}
+        org.replikativ/sci {:mvn/version "0.15.60-replikativ.5"}}
  :aliases {:distributed-test {:extra-paths ["optional"]
                               :extra-deps {org.replikativ/spindel-distributed {:local/root "../../spindel-distributed"}}
                               :main-opts ["-m" "is.simm.desktop.distributed-test"]}

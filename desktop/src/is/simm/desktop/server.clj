@@ -2,7 +2,9 @@
   "HTTP host of one organization. It listens on loopback only; put a TLS proxy
    in front to serve it elsewhere. Identity comes from the session, never from a
    request, and every answer is cut and checked under the host's fence."
-  (:require [clojure.edn :as edn]
+  (:require [is.simm.desktop.camera :as camera]
+            [is.simm.desktop.world-tools :as world-tools]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [dvergr.model.providers :as providers]
@@ -15,6 +17,7 @@
             [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.mcp :as mcp]
+            [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.agents :as agents]
@@ -41,14 +44,50 @@
     "/docx-preview-frame.js" ["application/javascript" "docx-preview-frame.js"]
     "/vendor/docx/jszip.min.js" ["application/javascript" "node_modules/jszip/dist/jszip.min.js"]
     "/vendor/docx/docx-preview.min.js" ["application/javascript" "node_modules/docx-preview/dist/docx-preview.min.js"]
+    "/scene.html" ["text/html" "scene.html"]
+    "/scene-frame.js" ["application/javascript" "scene-frame.js"]
+    "/scene-kit.js" ["application/javascript" "scene-kit.js"]
     "/logo.png" ["image/png" "logo.png"]
     "/main.css" ["text/css" "base.css"]
     "/fonts/space-grotesk.woff2" ["font/woff2" "fonts/space-grotesk.woff2"]
     "/fonts/ibm-plex-sans.woff2" ["font/woff2" "fonts/ibm-plex-sans.woff2"]
     "/fonts/LICENSE.txt" ["text/plain" "fonts/LICENSE.txt"]
     "/shell.css" ["text/css" "shell.css"]
-    (when (re-matches #"/js/(?:cljs-runtime/)?[\w.-]+\.js" uri)
-      ["application/javascript" (str (if (Boolean/getBoolean "simmis.watch") "target/watch" "target") uri)])))
+    (cond
+      (re-matches #"/js/(?:cljs-runtime/)?[\w.-]+\.js" uri)
+      ["application/javascript" (str (if (Boolean/getBoolean "simmis.watch") "target/watch" "target") uri)]
+      (re-matches #"/vendor/three/three\.(?:module|core)\.min\.js" uri)
+      ["application/javascript" (str "node_modules/three/build/" (subs uri 14))]
+      (re-matches #"/vendor/three/addons/(?:[a-z]+/)+\w+\.js" uri)
+      ["application/javascript" (str "node_modules/three/examples/jsm/" (subs uri 21))])))
+
+(def ^:private scene-policy
+  "Code of a scene comes from a Memory. It runs without an origin, and nothing
+   that it was told can leave the frame other than through its port."
+  (str "sandbox allow-scripts; default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'sha256-Zkc6nHgiiuWw67aFJ61A5j6lCgXG+LWfMdKFpxs6srI='; "
+       "worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; "
+       "connect-src data: blob:; frame-src 'none'; base-uri 'none'; form-action 'none'"))
+
+(defn- page-policy
+  "A frame could otherwise carry what it knows to another site by going there."
+  []
+  (str/trim (str "frame-src 'self' blob: " (System/getenv "SIMMIS_JITSI_URL"))))
+
+(defn- policies [uri]
+  (cond
+    (= uri "/") {"Content-Security-Policy" (page-policy)}
+    (= uri "/scene.html") {"Content-Security-Policy" scene-policy}
+    ;; Modules are fetched with CORS, and a scene has no origin. Public code.
+    (or (= uri "/scene-kit.js") (str/starts-with? uri "/vendor/three/")) {"Access-Control-Allow-Origin" "*"}))
+
+(defn- scene-file
+  "What the camera may load, as browsers get it."
+  [uri]
+  (when (re-matches #"/(?:scene\.html|scene-(?:frame|kit)\.js|vendor/three/.+)" uri)
+    (when-let [[mime path] (asset uri)]
+      (let [file (io/file path)]
+        (when (.isFile file)
+          {:headers (assoc (policies uri) "Content-Type" mime) :body (Files/readAllBytes (.toPath file))})))))
 
 (defn- respond! [^HttpExchange exchange status mime ^bytes body]
   (let [headers (.getResponseHeaders exchange)]
@@ -289,6 +328,28 @@
               (vreset! cut (version))
               result)))))))
 
+(defn- world-source
+  "The rules of a world, if this person may read them now."
+  [{:keys [fence] :as host} token file]
+  (locking fence
+    (when-let [{:keys [actor]} (active host token)]
+      (let [{:keys [document]} (ops/invoke! host actor :files (select-keys file [:room :memory :generation :path]))]
+        (when (string? (:text document))
+          {:text (:text document) :person (get (access/people host) actor "Someone")})))))
+
+(defn- world! [{:keys [live] :as host} ^HttpExchange exchange]
+  (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
+        {:keys [file viewer]} (payload exchange false)
+        source #(world-source host token file)]
+    (cond
+      (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (not (and (map? file) (string? viewer) (<= 8 (count viewer) 64))) (reply! exchange 400 {:error :invalid})
+      (not (source)) (reply! exchange 404 {})
+      :else (if-let [ticket (live/ticket! @live ((juxt :memory :generation :path) file)
+                                          {:viewer viewer :actor (:actor (active host token)) :source source})]
+              (reply! exchange 200 ticket)
+              (reply! exchange 409 {})))))
+
 (defn- local-narrator []
   ;; The Dvergr speech chain tries hosted services first. Do not offer
   ;; local-only narration if the host could route microphone audio there.
@@ -328,6 +389,7 @@
         (= method "GET")
         (if-let [[mime path] (asset uri)]
           (let [file (io/file path)]
+            (doseq [[name value] (policies uri)] (.set (.getResponseHeaders exchange) name value))
             (if (.isFile file)
               (if (and (= uri "/") (:dev-login host) (= origin (str "http://" local)))
                 (respond! exchange 200 mime
@@ -346,6 +408,10 @@
             (reply! exchange 401 {})
             (let [result ((:narrate host) (.getRequestBody exchange))]
               (if (active host token) (reply! exchange 200 result) (reply! exchange 401 {})))))
+        (and (= method "POST") (= "/world" uri)
+             (= origin (.getFirst headers "Origin"))
+             (= "application/edn" (.getFirst headers "Content-Type")))
+        (world! host exchange)
         (and (= method "POST")
              (= origin (.getFirst headers "Origin"))
              (if (json? exchange) (contains? #{"/login" "/logout" "/mcp"} uri)
@@ -363,7 +429,13 @@
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
     (let [host (cond-> (assoc host :tickets (atom {}) :git-handler (git-server/handler host))
                  (= "1" (System/getenv "SIMMIS_DIRECTORY_REPLICAS")) (assoc :directory-cache (atom {})))
-          server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 32)]
+          server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 32)
+          ;; Opens when somebody first runs a scene.
+          live (delay (live/open! (or (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)
+                                      (inc (.getPort (.getAddress server))))
+                                  (System/getenv "SIMMIS_LIVE_URL")))
+          host (assoc host :live live)]
+      (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
       (.setExecutor server executor)
       (.createContext server "/" (reify HttpHandler (handle [_ request] (handle! host request))))
       (.start server)
@@ -372,6 +444,7 @@
         (finally
           (reset! (:sessions host) {})
           (run! channel/invalidate! (vals @(:streams host)))
+          (when (realized? live) (live/close! @live))
           (.stop server 0)
           (.shutdownNow executor))))))
 

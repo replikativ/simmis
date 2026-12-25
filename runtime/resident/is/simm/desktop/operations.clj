@@ -42,6 +42,7 @@
             [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-tools :as memory-tools]
+            [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.memory-query :as memory-query]
             [dvergr.sandbox :as sandbox]
             [dvergr.agent.workspace :as ws]
@@ -861,6 +862,7 @@
    also start programs."
   [host f]
   (memory-tools/register!)
+  (world-tools/register!)
   (sandbox/register-ns-injector! memory-query/inject!)
   (let [token (memory-tools/bind! (memory-reader host))]
     (try (memory-fs/serve (memory-access host) #(programs/serve (programs-of host) f))

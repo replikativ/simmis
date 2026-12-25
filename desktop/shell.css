@@ -1185,3 +1185,15 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .sheet-pop { position:fixed; inset:auto; margin:0; padding:5px; border:1px solid var(--mono-border); border-radius:var(--radius-md); background:var(--mono-bg-base); color:var(--mono-text-primary); box-shadow:0 6px 24px #0004; max-height:min(70vh,520px); overflow:auto; font-size:13px; } .sheet-pop hr { border:0; border-top:1px solid var(--mono-border); margin:4px 0; } .sheet-pop p { max-width:230px; margin:4px 6px; font-size:12px; color:var(--mono-text-secondary); }
 .file-browser simmis-sheet .sheet-pop > button { display:flex; width:100%; justify-content:flex-start; font-size:13px; padding:5px 12px; opacity:1; } .sheet-pop.menu { min-width:180px; } .sheet-pop.filter-menu { width:250px; } .sheet-pop .sheet-search { width:100%; margin:4px 0; box-sizing:border-box; } .sheet-values { max-height:220px; overflow:auto; } .sheet-check { display:flex; gap:7px; align-items:center; padding:3px 6px; cursor:pointer; } .file-editor .sheet-check input { width:auto; flex:none; margin:0; } .sheet-row { display:flex; justify-content:space-between; margin-top:4px; }
 .sheet-swatches { display:grid; grid-template-columns:repeat(12,20px); gap:3px; padding:4px; } .file-browser simmis-sheet .sheet-swatches button { width:20px; height:20px; min-width:0; min-height:0; padding:0; opacity:1; box-shadow:inset 0 0 0 1px #8886; } .sheet-colors label, .sheet-pop.colors label { display:flex; align-items:center; gap:8px; padding:4px 12px; } .file-editor .sheet-custom { width:34px; height:22px; padding:0; border:0; background:none; }
+/* Scenes of a Memory */
+.scene-view { display:flex; flex-direction:column; gap:8px; width:100%; }
+.scene-frame { display:block; width:100%; height:calc(100vh - 290px); min-height:22rem; border:1px solid var(--mono-border); border-radius:6px; }
+.scene-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:13px; }
+.scene-bar [hidden] { display:none; }
+.scene-bar > input[type=range] { flex:1 1 120px; min-width:80px; }
+.scene-people, .scene-time { opacity:.7; font-variant-numeric:tabular-nums; }
+.scene-branches { flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; }
+.scene-branches > button { display:flex; flex-direction:column; align-items:flex-start; gap:1px; padding:5px 10px; font-variant-numeric:tabular-nums; }
+.scene-branches > button[aria-pressed=true] { outline:2px solid currentColor; outline-offset:-2px; }
+.scene-branches span { font-size:12px; opacity:.75; }
+.scene-issue { flex-basis:100%; margin:0; color:#b3372b; }

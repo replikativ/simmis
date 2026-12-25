@@ -8,6 +8,8 @@
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.instance :as instance]
+            is.simm.desktop.live-test
+            is.simm.desktop.camera-test
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
@@ -233,5 +235,5 @@
         (finally (run! d/release [conn crowd]) (run! d/delete-database [config elsewhere]))))))
 
 (defn -main []
-  (let [result (t/run-tests 'is.simm.desktop.server-test)]
+  (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test)]
     (System/exit (if (t/successful? result) 0 1))))
