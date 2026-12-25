@@ -376,7 +376,7 @@
                           "Manage attachment"))))) rooms)
           (el/p {} "No attached rooms visible."))))))
 
-(defn view [{:keys [personal system theme password-reply] :as state} dispatch! perspective]
+(defn view [{:keys [personal system theme draft? password-reply] :as state} dispatch! perspective]
   (case perspective
     :settings
     (panel "Personal settings" (command-status/view state dispatch!)
@@ -387,6 +387,10 @@
           (mapv (fn [[k label]]
                   (el/element :option {:key k :value (name k) :selected (= k theme)} label))
                 [[:system "Use device theme"] [:light "Light"] [:dark "Dark"]])))
+      (el/div {:class "settings-row"}
+        (el/span {} "Draft of Issues, Goals, Relations, Resources and Timelines, with a made-up company. Only you see it.")
+        (el/button {:class "desk-action" :aria-pressed (str (boolean draft?)) :on-click (fn [_] (dispatch! [:layout :draft]))}
+          (if draft? "Turn draft off" "Try the draft")))
       (when-let [credit (:credit personal)] (my-credit credit))
       (access-tokens state dispatch!)
       (password password-reply dispatch!))

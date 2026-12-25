@@ -6,10 +6,16 @@
 (def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
                          :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"
                          :proposal "Proposal"})
+(def ^:private draft-titles (assoc titles :inbox "Issues" :goals "Goals" :relations "Relations" :accounting "Resources"))
 
 (def perspectives [:feed :inbox :proposals :history :accounting])
+(def ^:private draft-perspectives [:feed :inbox :goals :relations :accounting :history :proposals])
+(defn names
+  "What the perspectives are called. A person who tries the draft screens has others."
+  [layout] (if (:draft? layout) draft-titles titles))
+(defn shown [layout] (if (:draft? layout) draft-perspectives perspectives))
 (def home :inbox)
-(def ^:private fixed-tabs (conj perspectives :search :settings :organization :system))
+(def ^:private fixed-tabs (conj draft-perspectives :search :settings :organization :system))
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
 (defn room [tab] (when (and (vector? tab) (not= :proposal (kind tab))) (second tab)))
@@ -87,7 +93,8 @@
   (first (keep-indexed #(when (some #{k} (:tabs %2)) %1) columns)))
 
 (defn- normalize [layout allowed?]
-  (let [{:keys [columns focus cuts theme]} layout
+  (let [{:keys [columns focus cuts theme draft?]} layout
+        allowed? (if (true? draft?) allowed? #(and (not (#{:goals :relations} %)) (allowed? %)))
         original (when (vector? columns) (take 3 columns))
         active (when (nat-int? focus) (:selected (get columns focus)))
         cols (reduce (fn [out {:keys [tabs selected height]}]
@@ -104,7 +111,7 @@
                       (every? #(>= (- (second %) (first %)) 20)
                               (partition 2 1 (concat [0] cuts [100]))))
                cuts (case (count cols) 2 [50] 3 [33 67] []))]
-    (assoc (initial) :columns (if (seq cols) cols [(stack home)])
+    (assoc (cond-> (initial) (true? draft?) (assoc :draft? true)) :columns (if (seq cols) cols [(stack home)])
            :cuts cuts :focus (or (index-of cols active) 0)
            :pins (keep-open (:pins layout)) :contexts (keep-open (:contexts layout))
            :bottom (keep-open (:bottom layout))
@@ -120,7 +127,7 @@
   ([layout directory] (reconcile layout directory []))
   ([layout directory owned] (reconcile layout directory owned nil))
   ([layout directory owned settings]
-   (let [tabs (into (conj perspectives :settings :search) (management-tabs settings))
+   (let [tabs (into (conj (shown layout) :settings :search) (management-tabs settings))
          destinations (into (set (map #(attachment "owned" %) owned)) (mapcat (fn [{:keys [id memories]}]
                                                                                 (cons (pane :room id) (map #(attachment id %) memories))) directory))]
      (normalize layout
@@ -235,6 +242,7 @@
                                           (max (+ (get cuts (dec k) 0) 20) target))) l)
       :appearance (if (contains? themes k) (assoc l :theme k) l)
       :theme (update l :theme themes)
+      :draft (restore (if (:draft? l) (dissoc l :draft?) (assoc l :draft? true)))
       l)))
 
 (defn route [tab]

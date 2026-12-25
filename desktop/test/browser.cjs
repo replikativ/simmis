@@ -2109,6 +2109,25 @@ async function team(context, page, button, restored) {
 }
 
 // Company books and the credit that pays for agents, as an admin uses them.
+async function draftScreens(page) {
+  const nav = name => page.getByRole('link',{name,exact:true});
+  await nav('Inbox').waitFor();
+  assert.equal(await nav('Goals').count(),0);
+  await page.locator('.shell-actor').click();
+  await page.getByRole('button',{name:'Try the draft',exact:true}).click();
+  for (const name of ['Goals','Relations','Resources','Timelines','Issues']) {
+    await nav(name).click();
+    await page.locator('.env').getByRole('heading',{name,exact:true}).waitFor();
+    await page.locator('.env').getByText('Draft with a made-up company.',{exact:false}).waitFor();
+  }
+  await page.locator('.shell-actor').click();
+  await page.getByRole('button',{name:'Turn draft off',exact:true}).click();
+  await nav('Goals').waitFor({state:'detached'});
+  await nav('Inbox').click();
+  await page.locator('.activity-view').getByRole('heading',{name:'Inbox',exact:true}).waitFor();
+  console.log('Draft screens are off until somebody tries them');
+}
+
 async function creditAndBooks(page) {
   const button = name => page.getByRole('button', {name, exact:true}).first();
   const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
@@ -2214,6 +2233,7 @@ async function creditAndBooks(page) {
     await page.getByText('Online', {exact: true}).waitFor();
     console.log('Initial subscription recovered after a disconnect');
     if (process.argv.includes('--composer')) {
+      await draftScreens(page);
       await composerTest(page);
       await listeningTest(page);
       await wikiActivity(page);
