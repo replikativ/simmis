@@ -45,6 +45,7 @@ async function check() {
     git(work,'checkout','-q','-b','opening-hours');
     fs.writeFileSync(path.join(work,'Opening hours.md'),'# Opening hours\n\nNine to five\n');
     fs.writeFileSync(path.join(work,'hours.py'),'OPEN = range(9, 17)\n');
+    fs.writeFileSync(path.join(work,'shop.py'),'from hours import OPEN\n\n\ndef open_at(hour):\n    return hour in OPEN\n');
     git(work,'add','-A');
     git(work,'commit','-q','-m','Write down the opening hours');
     const link = git(work,'push','-q','origin','opening-hours').match(/(#proposal=\S+)/)[1];
@@ -54,7 +55,7 @@ async function check() {
     const page = admin.locator('.review-content');
     await page.getByRole('heading',{name:'Write down the opening hours'}).waitFor();
     await page.getByText('This merges cleanly').waitFor();
-    assert.equal(await page.locator('.review-file').count(),2);
+    assert.equal(await page.locator('.review-file').count(),3);
     await page.getByText('OPEN = range(9, 17)').waitFor();
     if (process.env.SIMMIS_SCREENSHOTS) await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/proposal.png'});
 
@@ -75,6 +76,17 @@ async function check() {
     await admin.getByRole('button',{name:'Back to proposals'}).click();
     await admin.locator('.proposal-link',{hasText:'Write down the opening hours'}).waitFor();
     if (process.env.SIMMIS_SCREENSHOTS) await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/proposals.png'});
+
+    // What still uses something that a proposal removes comes first.
+    git(work,'checkout','-q','-b','rename','origin/main');
+    fs.writeFileSync(path.join(work,'hours.py'),'HOURS = range(8, 17)\n');
+    git(work,'commit','-q','-am','Rename the opening hours');
+    git(work,'push','-q','origin','rename');
+    await admin.locator('.proposal-link',{hasText:'Rename the opening hours'}).click();
+    await page.getByText('1 still uses something removed').or(page.getByText('2 still use something removed')).waitFor();
+    await page.getByText('open_at uses OPEN').waitFor();
+    await page.locator('.review-file .file-effects',{hasText:'Removes OPEN'}).waitFor();
+    if (process.env.SIMMIS_SCREENSHOTS) await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/effects.png'});
 
     // The colleague ends the token.
     mine.on('dialog', d => d.accept());

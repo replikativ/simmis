@@ -13,7 +13,7 @@
             [geschichte.repo :as repo]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
-            [is.simm.desktop.office :as office]
+            [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.office-test :as fixture]
             [is.simm.desktop.search-index :as search])
   (:import [java.io ByteArrayInputStream]
@@ -100,7 +100,7 @@
                         (let [report (d/fast-forward! live target)]
                           (is (empty? (:tx-data report)))
                           (is (= target (d/commit-id @live)))
-                          (is (= [(:oid incoming)] (mapv :commit (code/history @live "Budget.xlsx#Budget!B1" office/options))))
+                          (is (= [(:oid incoming)] (mapv :commit (code/history @live "Budget.xlsx#Budget!B1" {:readers (meaning/index! live)}))))
                           (is (= ["Brief.md"] (matching @live "newword")))
                           (is (= ["Brief.md"] (matching before "oldword")))))))
                   incoming)))]
@@ -113,7 +113,7 @@
             (is (store/object live oid))
             (is (= #{repo/default-branch} (set (keys (repo/refs live)))))
             (is (= #{["Budget!B1" "0.19" "Budget!B5"]} (fixture/dependencies @live)))
-            (is (= [oid] (mapv :commit (code/history @live "Budget.xlsx#Budget!B1" office/options))))
+            (is (= [oid] (mapv :commit (code/history @live "Budget.xlsx#Budget!B1" {:readers (meaning/index! live)}))))
             (is (nil? (store/object live excluded)))
             (is (= 2 (count (:geschichte.commit/parents (repo/head-commit live)))))
             (is (= (files/head live) (str (get-in (d/entity @live [:code.ref/name repo/default-branch])

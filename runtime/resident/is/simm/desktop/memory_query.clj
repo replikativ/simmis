@@ -65,6 +65,11 @@
     (assoc (sdh/seal (select-keys info [:revision :fields :types]))
            :db (sdh/query-source #(resolve! run :query-view selector)))))
 
+(defn- ask [question]
+  (fn [memory name]
+    (when-not (and (string? memory) (string? name)) (throw (ex-info "Expected a Memory ID and a name" {:reason :invalid})))
+    (resolve! (current-run) :code {:memory memory :name name :question question})))
+
 (defn- room-db []
   ;; Keep only the Run identity and commit in the forkable interpreter.
   ;; The host selects the control room again on every use.
@@ -74,7 +79,11 @@
     (sdh/query-source #(snapshot-at (resolve! run :room-db {}) commit))))
 
 (defn inject! [ctx _]
-  (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source}
+  (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source
+                                                    'definitions (ask "definitions")
+                                                    'uses (ask "uses")
+                                                    'impact (ask "impact")
+                                                    'history (ask "history")}
                                     'simmis.office {'workbook sheet/workbook
                                                     'analyze sheet/analyze
                                                     'inspect office/inspect
@@ -99,7 +108,8 @@
          " Join independent snapshots via :in $a $b with [$a ...] and [$b ...]. Use stable IDs or IRIs, never cross-DB entity numbers."
          " For full-text joins (require '[dvergr.search.secondary :as ft]) then pass (ft/search db :finder/fulltext text) to d/q as :in $ [[?e ?score]]. Ranked candidates are limited before joining."
          " (require '[is.simm.memory-query :as wiki]) and use :in $ % with db wiki/rules. Pass :fields as ?fields for (property ?row ?fields :party/name ?name) or (claim-evidence ?claim ?fields ?source ?locator ?revision). Inspect wiki/rules for page, outline and link joins. bound-target matches stored UUID links only."
-         " Office: join [?file :code.file/path ?path] [?file :code.file/forms ?f] [?f :code.form/name ?cell] [?f :code.form/text ?text]. For direct dependencies join [?f :code.form/defines ?id] [?dependent :code.form/uses ?id]."
+         " Before changing something others may rely on, ask what breaks: (mem/impact id \"app.model.Task.run\") lists what uses it with :distance 1, what uses that with 2, and so on. Also (mem/uses id name), (mem/definitions id name) and (mem/history id name). Names are \"namespace/name\" in Clojure, \"doc/guide.md#use\" for a section, \"budget.xlsx#Costs!B3\" for a cell, or a path. Cite the :revision or :citation of the answer. No uses found is a hint and no proof."
+         " To join code with documents and history use wiki/rules in d/q: (defined ?name ?path ?form), (used ?name ?path ?form) and (changed ?name ?commit), with :code.form/text and :code.form/kind of a form and :geschichte.commit/author, /message and /time of a commit. Cells and sections are forms, too."
          " (require '[simmis.office :as office] '[babashka.fs :as fs]). Use fs/read-all-bytes on the mounted path, then (office/set-number bytes \"Budget\" \"B1\" 0.21) for an existing numeric XLSX cell or (office/replace-text bytes old new) for one exact DOCX text run. Save returned bytes with fs/write-bytes to the same path for review. Never print bytes. For repeated scenarios open an immutable (office/workbook bytes) once as wb. Use (office/analyze wb {:ranges [\"Budget!B1:B5\"] :inputs {\"Budget!B1\" 0.21}}) for Rechentafel calculations, input references, dependents and what-if changes without saving. Omit :inputs for current values. Limit 256 cells. Check errors before relying on results."
          " For XLSX DOCX PPTX ODT ODP ODS use (office/inspect path bytes offset) to page 100 entries and list package parts. For documents and slides inspect (take 10 (office/runs bytes)), then (office/correct bytes selected-run new-text). For tables, formulas or structural edits use (office/xml bytes part-name) and (office/with-xml bytes part-name updated-tree), retaining tags, namespace attributes and relationships. Inspect the edited bytes before writing. Only XLSX supports analyze. ODS numeric edits must update attributes as well as display text."
          " Unadopted edits are files only.")))

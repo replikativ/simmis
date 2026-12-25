@@ -15,6 +15,7 @@
             [is.simm.desktop.books :as books]
             [is.simm.desktop.automation :as automation]
             [is.simm.desktop.maintenance :as maintenance]
+            [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.period :as period]
             [is.simm.desktop.coverage :as coverage]
             [is.simm.desktop.rollup :as rollup]
@@ -440,7 +441,7 @@
 
 (defn- file-operation! [host actor {:keys [op room memory generation revision path command] :as cmd}]
   (let [{:keys [catalog scope]} (directory-view host actor)
-        action (if (#{:file-history :files :wiki :knowledge :book-report :create-book} op) :read :decide)
+        action (if (#{:file-history :files :wiki :knowledge :code :book-report :create-book} op) :read :decide)
         basis (if room
                 (memory/admit catalog scope room [memory :main] action)
                 (do (require! (access/memory-can? host actor :manage memory) :denied)
@@ -478,6 +479,7 @@
         :file-history (history-page host actor cmd conn)
         :wiki (wiki/query conn cmd)
         :knowledge (files/knowledge conn cmd)
+        :code (meaning/answer conn cmd)
         :files (let [snapshot (atom @conn)
                      revision (if (or (:db-commit cmd) (:as-of cmd))
                                 (:revision (files/publication snapshot cmd)) revision)
@@ -574,7 +576,7 @@
               :search (find-visible host actor cmd)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:git-status :git-sync) (git-operation! host actor cmd)
-              (:file-history :evaluate :files :wiki :knowledge :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection
+              (:file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection
                              :book-report :create-book :post-entry :reverse-entry) (file-operation! host actor cmd)
               :execution (let [result (notebook/lookup host actor (:command cmd))
                                row (draft/projection (:file-conn host) actor (:execution result))]
@@ -706,6 +708,7 @@
 (defn- memory-read [conn op {:keys [path folder search revision after_path identity] :as input}]
   (case op
     (:query-description :query-view) (memory-query/published conn op input)
+    :code (meaning/answer conn input)
     :wiki (if (:kind input)
             (wiki/preview conn input)
             (wiki/query conn (assoc input :as-type (:as_type input) :after-path after_path)))

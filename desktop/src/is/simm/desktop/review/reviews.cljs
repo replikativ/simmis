@@ -153,6 +153,46 @@
              (el/p {} (str "Also referenced by " (str/join ", " related)
                            (when more-related? " and others")))))) pages))))
 
+(defn- called [{:keys [name]}]
+  ;; What has no name is the top of a file, with what it imports.
+  (if name (str/replace name #"^property-" "") "the file"))
+
+(defn- file-effects
+  "What changes in a file, by name, and what else in it uses that."
+  [{:keys [changes affected unreadable?]}]
+  (let [names (fn [rows]
+                (str (str/join ", " (take 12 (distinct (map called rows))))
+                     (when (< 12 (count rows)) (str " and " (- (count rows) 12) " more"))))
+        says (fn [label rows] (when (seq rows) (str label " " (names rows))))
+        changed (fn [change] (filter #(= change (:change %)) changes))
+        parts (remove nil? [(says "Edits" (changed :edited)) (says "Adds" (changed :added))
+                            (says "Removes" (changed :removed)) (says "Also used here by" affected)
+                            (when unreadable? "Not all of it could be read")])]
+    (when (seq parts) (el/p {:class "file-effects"} (str/join " · " parts)))))
+
+(defn- uses-elsewhere
+  "What the rest of the Memory has that uses what this changes or removes."
+  [{:keys [uses more?] :as effects} mount dispatch!]
+  (when (seq uses)
+    (let [broken (count (filter :gone? uses))]
+      (el/details {:class "review-source effects" :open (pos? broken)}
+        (el/summary {}
+          (str "Used elsewhere · " (count uses) (if (= 1 (count uses)) " place" " places")
+               (when (pos? broken) (str " · " broken " still " (if (= 1 broken) "uses" "use") " something removed"))))
+        (mapv (fn [{:keys [path line of gone?] :as use}]
+                (let [place (str path (when line (str ":" line)))
+                      used (str/join ", " (distinct (map called of)))]
+                 (el/div {:key (str place ":" (:name use)) :class "schedule-result"}
+                  (if mount
+                    (el/button {:class "thread-action"
+                                :on-click #(dispatch! [:layout :open (layout/address (:pane mount) {:path path})])} place)
+                    (el/element :code {} place))
+                  (el/span {} (str " " (called use) " uses " used))
+                  (when gone? (el/strong {:class "patch-warning"} " Removed here")))))
+              uses)
+        (el/p {:class "file-effects"}
+          (str (when more? "Not all are shown. ") "Found by reading the files. A use that they leave open is missing."))))))
+
 (defn- commits [{:keys [commits commit-count]}]
   (el/details {:class "review-source"}
     (el/summary {} (str commit-count (if (= 1 commit-count) " commit" " commits")))
@@ -201,7 +241,7 @@
                 path))
             (range) changes))))
 
-(defn- file-view [{:keys [pane editor files]} {:keys [id memory room base revision shown builds-on] :as proposal} mount {:keys [path change size] :as note} dispatch!]
+(defn- file-view [{:keys [pane editor files effects]} {:keys [id memory room base revision shown builds-on] :as proposal} mount {:keys [path change size] :as note} dispatch!]
   (let [loaded (get files path)
         note (if (map? loaded) loaded note)
         open! (fn [revision] #(dispatch! [:layout :open (layout/address (:pane mount) {:path path :revision revision})]))]
@@ -216,6 +256,7 @@
         (when room
           (icons/tool :thread "Discuss file"
             #(dispatch! [:cite (layout/pane :room room) (str "simmis:proposal/" id "/" (js/encodeURIComponent path))]))))
+      (file-effects (get-in effects [:files path]))
       (cond
         (:office note)
         (el/div {}
@@ -330,6 +371,7 @@
             (versions p state dispatch!)
             (commits p)
             (checkout p)
+            (uses-elsewhere (:effects state) mount dispatch!)
             (wiki-impact (:wiki-impact p) room dispatch!)
             (file-index changes)
             (when (empty? changes) (el/p {} "No file differs."))

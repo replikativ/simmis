@@ -416,6 +416,14 @@
                                     (select-keys [:id :title :status])))
           (open? proposal) (assoc :merge (trial repository (tip proposal))))))))
 
+(defn compared
+  "What a version of a proposal changes, see `git-exchange/compared`."
+  [service memory id {:keys [version]}]
+  (call service memory {:space (space-of service memory id)}
+    (fn [{:keys [conn] :as repository}]
+      (let [{:keys [base after]} (sides repository (find! repository id) version)]
+        (exchange/compared conn base after)))))
+
 ;; Changing them
 
 (defn- commit-aside!

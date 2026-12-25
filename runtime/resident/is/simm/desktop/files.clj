@@ -17,6 +17,7 @@
             [is.simm.desktop.search-index :as finder]
             [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.outline :as outline]
             [is.simm.desktop.properties :as properties])
@@ -66,13 +67,8 @@
   (install-search! conn)
   (code/install! conn)
   ;; Publishing needs an index that is at the head and made by these versions of
-  ;; the readers. Building it also creates the Git objects of new commits, so do
-  ;; not do that at every start.
-  (let [{:code.ref/keys [commit readers]} (d/entity @conn [:code.ref/name repo/default-branch])
-        wanted (map #(str (name (:name %)) "/" (:version %)) (:readers office/options))]
-    (when-not (and (= (:geschichte.commit/id (repo/head-commit conn)) (:geschichte.commit/id commit))
-                   (every? (set readers) wanted))
-      (code/index! conn office/options))))
+  ;; the readers.
+  (meaning/index! conn))
 
 (defn- open! [root id]
   (check (or (= id ::review) (uuid-text? id)) :invalid)
@@ -549,6 +545,7 @@
                                             :else (write-bytes p value))]))
                         message (if cut (str "Adopt Memory revision " (:revision cut))
                                     (or message (str "Save " path)))
+                        readers (meaning/index! conn)
                         plan (prepare! conn actor message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row (cond-> {:file-save/id id :file-save/actor actor
@@ -558,7 +555,7 @@
                                                                   (pr-str cut))))
                         index (repo/index-tree conn)
                         semantic (when (:commit plan)
-                                   (or (code/commit-tx @conn plan writes office/options)
+                                   (or (code/commit-tx @conn plan writes {:readers readers})
                                        (throw (ex-info "Memory index needs repair" {:reason :unavailable}))))
                         docs (into {} (for [[p text] sources
                                            :let [content (get-in index [p :content])]]
@@ -577,6 +574,8 @@
                                          cut (conj [:db.fn/call kg/verify-projection-tx
                                                     (vec (keys (:changes cut))) (:graph cut)])
                                          (not= target (:head plan)) (conj {:kg/cut (str target)}))]])
+                    ;; The commit may have changed how files are called.
+                    (meaning/index! conn)
                     target)))]
         {:receipt (cond-> {:command command :revision (str revision)}
                     cut (assoc :adoption cut)

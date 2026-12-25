@@ -381,12 +381,12 @@
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
-      :proposal (let [{:keys [request data files]} (get-in q [:opened pane])]
+      :proposal (let [{:keys [request data files effects]} (get-in q [:opened pane])]
                   (assoc (select-keys q [:proposals :directory :owned :waiting :working? :issue :recovered])
                          :editor editor
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
-                         :files files))
+                         :files files :effects effects))
       :search (let [request (get-in q [:editors :search])]
                 {:request request :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})

@@ -2238,7 +2238,14 @@
                     answer (ask (fn [{:keys [step results]}]
                                   (if (zero? step) (evaluate code) (first results))))]
                 (is (str/includes? (str answer) id) answer)
-                (is (str/includes? (str answer) (files/head team)) answer)))
+                (is (str/includes? (str answer) (files/head team)) answer))
+              (testing "and ask what the Memory defines and uses, citing the revision"
+                (let [code (str "(do (require '[simmis.memory :as mem])
+                                  [(mapv :kind (:rows (mem/definitions \"" c/memory "\" " (pr-str (:path cmd)) ")))
+                                   (:revision (mem/impact \"" c/memory "\" " (pr-str (:path cmd)) "))])")
+                      answer (ask (fn [{:keys [step results]}]
+                                    (if (zero? step) (evaluate code) (first results))))]
+                  (is (str/includes? (str answer) (str "[[:document] \"" (files/head team) "\"]")) answer))))
             (is (:receipt (write! team "Plan.md" "---\naliases: [Shared]\n---\nPlan")))
             (is (:receipt (write! studio "Study.md" "---\naliases: [Shared]\n---\nStudy")))
             (dh/transact studio [{:db/ident :lab/owner :db/valueType :db.type/string

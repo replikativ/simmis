@@ -2,7 +2,6 @@
   "Exchange one branch. Fetch into an unrelated database, copy only reachable
    objects into a disposable Memory fork, and publish only at the host fence."
   (:require [datahike.api :as d]
-            [geschichte.code :as code]
             [geschichte.content :as content]
             [geschichte.git.budget :as budget]
             [geschichte.git.checkout :as checkout]
@@ -20,6 +19,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.search-index :as search]
             [is.simm.desktop.typed :as typed])
@@ -138,6 +138,8 @@
   (let [new (at conn after)]
     (into {} (map (fn [[path _ entry]] [path (raw new entry)])) (changed (:tree (at conn before)) (:tree new)))))
 
+(def ^:private max-compared "Bytes on both sides." (* 16 1024 1024))
+
 (defn changes
   "What `after`, by default the head, changes since the commit `base`: per path
    the kind of change and, where both sides are text, the texts, up to
@@ -170,6 +172,19 @@
               (and (not strict?) (office/office? path) (or only (<= (count rows) 8)))
               (merge (office/compare-files path (raw old a) (raw new b)))))
           rows)))
+
+(defn compared
+  "What the commit `after` changes since `before`, as functions, sections, cells
+   and so on, see `meaning/compare-files`. `:more?` if it is too much to read all."
+  [conn before after]
+  (let [old (at conn before)
+        new (at conn after)
+        rows (remove (fn [[_ a b]] (some #(< files/max-bytes (or (:size %) 0)) [a b])) (changed (:tree old) (:tree new)))
+        sized (reductions (fn [[total] [_ a b :as row]] [(+ total (or (:size a) 0) (or (:size b) 0)) row]) [0 nil] rows)
+        fits (map second (rest (take-while #(<= (first %) max-compared) sized)))]
+    {:files (meaning/compare-files (meaning/readers (repo/source-view conn after))
+                                   (map (fn [[path a b]] [path (raw old a) (raw new b)]) fits))
+     :more? (not= (count fits) (count rows))}))
 
 (defn- incoming-facts
   "Check every file that the merge `revision` changes in main, `base`, as a
@@ -215,7 +230,7 @@
         revision (:geschichte.commit/id (repo/head-commit child))]
     (when-not (= before revision)
       (let [facts (vec (incoming-facts child db before theirs revision))]
-        (code/index! child office/options)
+        (meaning/index! child)
         (d/transact child (-> [{:kg/cut (str revision)}] (into facts) (into (when receipt (receipt revision)))))
         revision))))
 

@@ -23,4 +23,13 @@
     [(link-source ?link ?node)
      [?link :kg/source ?id] [?node :kg/id ?id]]
     [(bound-target ?link ?block)
-     [?link :kg/destination ?id] [?block :kg/id ?id] [?block :kg/kind :group]]])
+     [?link :kg/destination ?id] [?block :kg/id ?id] [?block :kg/kind :group]]
+    ;; Functions, sections, cells: names as others use them, "app.model.Task.run".
+    [(defined ?name ?path ?form)
+     [?form :code.form/defines ?name] [?file :code.file/forms ?form] [?file :code.file/path ?path]]
+    [(used ?name ?path ?form)
+     [?form :code.form/uses ?name] [?file :code.file/forms ?form] [?file :code.file/path ?path]]
+    [(changed ?name ?commit)
+     [?form :code.form/defines ?name] [?change :code.change/added ?form] [?change :code.change/commit ?commit]]
+    [(changed ?name ?commit)
+     [?form :code.form/defines ?name] [?change :code.change/removed ?form] [?change :code.change/commit ?commit]]])
