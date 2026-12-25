@@ -8,6 +8,7 @@
            [org.xml.sax InputSource]
            [org.xml.sax.helpers DefaultHandler]))
 
+(def max-bytes "Of an Office file, which is unpacked and read." (* 4 1024 1024))
 (def max-part-parse-bytes (* 8 1024 1024))
 
 (defn- fail! [kind msg] (throw (ex-info msg {:reason :invalid :error kind})))
@@ -15,8 +16,8 @@
 (defn read-parts [raw]
   ;; Use the central directory. POI emits Zip64 entries which streaming
   ;; ZipInputStream readers may reject, even for tiny packages.
-  (when-not (and (bytes? raw) (<= (alength ^bytes raw) 1048576))
-    (fail! :invalid "Expected Office bytes up to 1 MiB"))
+  (when-not (and (bytes? raw) (<= (alength ^bytes raw) max-bytes))
+    (fail! :invalid "Expected Office bytes up to 4 MiB"))
   (let [tmp (Files/createTempFile "simmis-package" ".zip" (make-array java.nio.file.attribute.FileAttribute 0))]
     (try
       (Files/write tmp ^bytes raw (make-array java.nio.file.OpenOption 0))

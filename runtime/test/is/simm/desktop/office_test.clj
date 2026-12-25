@@ -137,7 +137,8 @@
             (is (= :invalid (reason (assoc (upload conn "Bad.txt" (byte-array 1)) :text "also text"))))
             (is (= :limit (reason {:command (str (random-uuid)) :basis revision :path "Big.txt"
                                    :text (apply str (repeat (inc files/max-text-bytes) "a"))})))
-            (is (= :limit (reason (upload conn "Big.pdf" (byte-array 1048577)))))
+            (is (= :limit (reason (upload conn "Big.pdf" (byte-array (inc files/max-bytes))))))
+            (is (= :limit (reason (upload conn "Big.docx" (byte-array (inc office/max-bytes))))))
             (is (= revision (files/head conn)))
             (is (:receipt (save (upload conn "Note.md" (.getBytes "Changed" "UTF-8")))))
             (is (= (:base64 cmd) (:base64 (files/download conn {:path "Note.md" :revision revision}))))

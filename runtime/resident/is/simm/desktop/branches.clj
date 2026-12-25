@@ -420,19 +420,28 @@
 
 (defn- commit-aside!
   "Commit `files`, bytes or nil by path, on top of the commit `from`, nil for
-   none. Returns the OID and a pack, which leaves the refs as they are."
-  [{:keys [conn]} from files {:keys [message author]}]
+   none, and of the Memory's commit `onto`, if `from` does not have it yet.
+   Returns the OID, the paths that `files` change, and a pack, which leaves the
+   refs as they are. Nil if they change nothing."
+  [{:keys [conn] main-objects :objects} from onto files {:keys [message author]}]
   (checkout/with-workspace! conn
     (fn [child]
       (if from
         (do (repo/create-ref! child "aside" from) (repo/checkout! child "aside" {:force? true}))
         ;; Two histories without a common commit could never be merged.
         (check (nil? (main child)) :stale))
-      (when-let [commit (repo/commit-files! child files {:message message :author author :discard-changes? true})]
+      (when (and from onto)
+        (exchange/merge! child onto {:message "Take in what changed in the Memory" :author author}))
+      (when-let [commit (let [before (:geschichte.commit/id (main child))]
+                          (some-> (repo/commit-files! child files {:message message :author author :discard-changes? true})
+                                  (assoc ::before before)))]
         (with-open [objects (store/open child)]
           (project/persist-missing! child objects (:geschichte.commit/id commit))
           (let [oid (oid-of child (:geschichte.commit/id commit))]
-            {:oid oid :bytes (exchange/pack-bytes objects oid (some->> (:geschichte.commit/id from) (oid-of child)) exchange-limits)}))))))
+            {:oid oid :paths (sort (keys (exchange/difference child (::before commit) (:geschichte.commit/id commit))))
+             :bytes (exchange/pack-bytes objects oid (filter #(store/stored? main-objects %)
+                                                                   (keep #(some->> % (oid-of child)) [(:geschichte.commit/id from) onto]))
+                                                           exchange-limits)}))))))
 
 (defn- free-branch [conn name]
   (let [taken (set (keys (heads conn)))]
@@ -442,7 +451,8 @@
 (defn propose!
   "Commit `files`, bytes or nil by path, to a branch of the review repository.
    They are changes to the commit `from`: `{:revision id}` of the Memory, or
-   `{:oid oid}` of a proposal. With `:proposal`, they are its next version as
+   `{:oid oid}` of a proposal, there with `:onto` the revision of the Memory that
+   they were made on. With `:proposal`, they are its next version as
    long as `from` is still its last one. If it was decided or somebody pushed to
    it meanwhile, they become a proposal of their own, so that nothing is lost.
    `:branch` names a new branch. `actor` proposes it, by the `:agent` with this
@@ -455,19 +465,19 @@
     (fn [{:keys [conn objects] :as repository}]
      (if-let [made (some->> id (proposal-at repository))]
       (assoc (summary made) :event :current)
-      (let [{:keys [oid revision]} from
+      (let [{:keys [oid revision onto]} from
             start (cond oid (commit-of conn oid)
                         (not= "empty" revision) (repo/commit-by-id conn (parse-uuid revision)))
             _ (check (or start (= "empty" revision)) :missing)
             prior (some->> proposal (proposal-at repository))
             continue? (and prior (open? prior) (= oid (tip prior)))
             branch (if continue? (:simmis.proposal/branch prior) (free-branch conn branch))]
-        (when-let [{:keys [oid bytes]} (commit-aside! repository start files {:message message :author author})]
+        (when-let [{:keys [oid paths bytes]} (commit-aside! repository start (when-not (= "empty" onto) (some-> onto parse-uuid)) files {:message message :author author})]
           (let [update {:ref (str "refs/heads/" branch) :old (when continue? (tip prior)) :new oid}
                 result (receive/update-refs! objects [update] {:pack (ByteArrayInputStream. bytes) :max-pack-bytes max-pack})]
             (check (= [update] (:updates result)) :unavailable)
             (let [{:keys [id event]} (settle! repository branch oid actor
-                                              (cond-> (assoc given :paths (sort (keys files)))
+                                              (cond-> (assoc given :paths paths)
                                                 continue? (dissoc :title :text)))]
               (assoc (summary (find! repository id)) :event event)))))))))
 
@@ -541,7 +551,7 @@
             (let [_ (check (open? proposal) :decided)
                   _ (check (= oid (tip proposal)) :stale)
                   _ (check (not (waiting-for repository proposal)) :parent)
-                  incoming {:oid oid :bytes (exchange/pack-bytes objects oid (main-oid repository) exchange-limits)}
+                  incoming {:oid oid :bytes (exchange/pack-bytes objects oid (keep identity [(main-oid repository)]) exchange-limits)}
                   published?
                   (checkout/with-workspace! live
                     (fn [child]

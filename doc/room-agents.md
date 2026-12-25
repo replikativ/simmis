@@ -16,8 +16,13 @@ contextual assistant. In a group, start with `@mira compare A and B` or
 only one assistant can be mentioned to start it directly. The composer names the recipient before Enter.
 **Post only** skips immediate dispatch. For a proposal thread check whether
 the composer says **Request changes**. Room agents can still query those
-posts. The room header shows active work and Stop. Open
-Activity → Runs for charges, tools and settlement.
+posts. The room header shows active work. While an agent works for you, a
+message to it goes into that work: the agent reads it before its next step and
+the conversation shows it above the answer. If the agent is already writing its
+answer, that answer is held back and it writes one that covers both. A message
+stays unread if the Run was stopped, failed or ran out of steps or credit
+first. **Send now** then asks again. **Stop** is next to
+the composer. Open Activity → Runs for charges, tools and settlement.
 
 ## Decide who may ask and when an agent answers
 
@@ -27,7 +32,7 @@ Both are settings of one agent in one room, under **Room settings → Agents**.
 room* lets the others start this agent too, and the owner pays. They use the
 model and instructions the owner chose and can only send words, in the room or
 in a thread. One-off models, pinned files, handoffs, proposal revisions and
-wiki work stay with the owner. They can steer and stop their own Runs. The
+wiki work stay with the owner. They can add to and stop their own Runs. The
 owner can stop any. If the room changes hands, the new owner decides again.
 
 A Run for somebody else reads only Memories that this person may read too.
@@ -186,10 +191,32 @@ the estimate in **Room context → Activity → Runs** or via `simmis_model-run`
 ## Agent workspace
 
 An assignment has its own SCI session and workspace. A successful Run
-can leave files there for the next Run. Changes under `/memories/<id>`
+can leave files there for the next Run. Before each Run the workspace takes
+in what people changed in the attached Memories, and keeps the agent's own
+unadopted files. If both changed the same file, that Memory stays as the
+workspace last had it, and the agent is told. Changes under `/memories/<id>`
 require a propose grant and remain private until submitted for
 [review](proposals.md). Ask the agent to submit its work and check
 **Proposals**. A reply describing a file doesn't publish it.
+
+From its REPL an agent can hire Runs of its own, for example a helper for a part
+of its work or the attempts of an experiment. They get no Memory unless the
+agent hands it over by name:
+
+```clojure
+(agent/hire! team :reviewer
+  {:task "Check the plan against the rules."
+   :resources {"microUSD" 1000000M}
+   :access {"/memories/<rules>" :read, "/memories/<plan>" :fork}})
+```
+
+With `:read` the helper can only read it. With `:fork` it can also write, in a
+fork of its own: its changes reach the agent's fork when the helper's Run ends,
+or vanish with `:settlement :discard`. Forks share their content, so handing over
+a large Memory costs no more than a small one. Nothing reaches the Memory itself
+without the review that the agent's own changes go through. A helper never gets
+more than the agent has, and only while the agent's Run lives. The name and
+sender that it is given change nothing about that.
 
 ## Query snapshots from the agent REPL
 

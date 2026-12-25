@@ -134,7 +134,8 @@
           :let [[_ id] (re-matches #"simmis-memory-(.+)" (str sid))]
           :when (and id workspace-id (visible? id))
           :let [memory (lookup id)
-                based (atom (gw/resolve-checkpoint memory (:checkpoint base)))
+                based (or (get-in @(:meta (ws/room-of w)) [::caught-up id])
+                          (atom (gw/resolve-checkpoint memory (:checkpoint base))))
                 branch (snapshot world sid)
                 basis (files/head based)
                 revision (files/head branch)
@@ -142,6 +143,36 @@
                 behind? (not= basis (files/head memory))]]
       {:memory id :parent memory :before based :after branch :basis basis :revision revision
        :unadopted paths :behind? behind?})))
+
+(defn catch-up!
+  "Before a Run, bring what people changed in each Memory since workspace `w`
+   opened into its branch, which from then on is compared to that revision.
+   The agent's own unadopted files stay. A Memory with a file that both
+   changed differently stays as it is, so that a proposal never undoes the
+   other change; `status` reports it as behind. The caller holds the idle
+   workspace: no Run may be active in it."
+  [w lookup visible?]
+  (let [room (ws/room-of w)]
+    (doseq [{:keys [memory parent before after basis revision unadopted behind?]} (branches w lookup visible?)
+            :when behind?
+            :let [published (atom @parent)
+                  head (files/head published)
+                  conn (gy/connection (systems/system (:ctx room) (system-id memory)))]
+            :when (and (not= "empty" head) (:clean? (repo/status conn)))]
+      (let [theirs (files/revision-db published head)
+            ours (when-not (= "empty" revision) (files/revision-db after revision))
+            entry #(when %1 (files/revision-entry %1 %2))
+            incoming (remove #(= (entry theirs %) (entry ours %))
+                             (files/changed-paths before basis published head))]
+        (when-not (some (set unadopted) incoming)
+          (doseq [path incoming]
+            (if-let [{:keys [mode]} (entry theirs path)]
+              (repo/write! conn path (repo/read-at published (parse-uuid head) path) {:mode mode})
+              (repo/remove! conn path)))
+          (when (seq incoming)
+            (repo/stage! conn incoming)
+            (repo/commit! conn {:message (str "Catch up with the Memory at " head) :author "simmis"}))
+          (swap! (:meta room) assoc-in [::caught-up memory] published))))))
 
 (defn status
   "What an agent should know about workspace `w` (a workspace value) before
@@ -161,8 +192,14 @@
 (defn working-directory-note [authority]
   (if-let [{:keys [id rights]} (project authority)]
     (str "Relative file paths start in /memories/" id ", the room project. "
+         "Link every file you name or cite, in replies and in notes, as [[path|label]], such as [[Documents/Contract.pdf|contract]]"
+         " or [[Case/Overview]], never as code. In a reply use [[/memories/<id>/path|label]] for another Memory. "
          (if (contains? rights :propose)
-           "For shared edits use relative paths. Eligible changes go to human review after the Run. Never claim publication."
+           (str "When asked to record, propose, draft or change something, write it to files there. When the Run ends,"
+                " the files you changed become one proposal, which a person"
+                " compares and adopts. A record or page that you"
+                " only describe in your reply is not proposed and is lost. In the reply link the files and say what to check."
+                " Never claim publication.")
            "The project is read-only. Report that limitation instead of writing a private substitute."))
     "No readable room project is attached. Relative paths are private scratch. Use explicit Memory paths for shared work."))
 
@@ -209,7 +246,7 @@
                                       (str " (" (count unadopted) " changed: "
                                            (str/join ", " (take 5 unadopted))
                                            (when (> (count unadopted) 5) ", ...") ")"))
-                                    (when behind? " (the Memory changed since your workspace opened)"))))
+                                    (when behind? " (someone else changed the same files, so you still see the Memory as it was before; say so if it matters)"))))
               "."))))
 
 (defn serve

@@ -29,14 +29,14 @@
   ([ok reason] (check ok reason nil))
   ([ok reason data] (when-not ok (throw (ex-info (name reason) (assoc data :reason reason))))))
 
-(def ^:private max-pack (* 16 1024 1024))
+(def ^:private max-pack (* 64 1024 1024))
 
 (def max-changed-files "One exchange or proposal changes at most as many." 5000)
 
 (defn pack-bytes
-  "Send only objects reachable from oid and absent from have."
-  [objects oid have & [{:keys [max-pack max-objects] :or {max-pack max-pack max-objects 20000}}]]
-  (let [{:keys [oids known?]} (reachable/missing objects [oid] (if have [have] []))
+  "Send only objects reachable from oid and from none of `haves`."
+  [objects oid haves & [{:keys [max-pack max-objects] :or {max-pack max-pack max-objects 20000}}]]
+  (let [{:keys [oids known?]} (reachable/missing objects [oid] (vec haves))
         out (proxy [ByteArrayOutputStream] []
               (write
                 ([x] (check (< (.size this) max-pack) :limit)
@@ -52,7 +52,7 @@
              :schema-flexibility :write :keep-history? true :commit-graph? true}
         op (budget/create {:timeout-ms 60000
                            :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
-                                    :object-bytes files/max-file-bytes :inflated-bytes (* 4 max-pack)
+                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
                                     :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})]
     (d/create-database cfg)
     (try
@@ -83,7 +83,7 @@
                                                 (some #(when (= content (get-in % [:tree path :content])) (:db %)) views))))
       merged)))
 
-(defn- merge!
+(defn merge!
   "Merge the commit `theirs` into the branch of `child`. `:commit?` makes a merge
    commit also where main could move to `theirs` itself."
   [child theirs {:keys [message author commit?]}]
@@ -256,7 +256,7 @@
               (check (or (not exists?) prior) :behind)
               {:status :review :tip tip :old old
                :changes (changes child prior)
-               :pack (pack-bytes objects tip (when exists? old))})))))))
+               :pack (pack-bytes objects tip (when exists? [old]))})))))))
 
 (defn record-import! [child actor command review]
   (d/transact child [{:file-save/id (parse-uuid command) :file-save/actor actor

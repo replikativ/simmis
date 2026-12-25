@@ -12,6 +12,7 @@
             [clojure.string :as str]
             [datahike.api :as d]
             [hasch.core :as hasch]
+            [is.simm.desktop.books :as books]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-tools :as memory-tools]
             [is.simm.memory :as memory]
@@ -90,6 +91,7 @@
              :folders (->> folders (sort-by (juxt (comp - val) key)) (take (:folders limits))
                            (mapv (fn [[path n]] {:path path :files n})))}
       (seq collections) (assoc :collections (vec (take (:collections limits) (sort collections))))
+      (books/title snapshot) (assoc :book? true)
       (some #{m/path} paths) (assoc :types (types snapshot revision)))))
 
 (defn catalog
@@ -118,6 +120,7 @@
                       default? (assoc :default? true)
                       (= id (get-in directory [:rooms room :native])) (assoc :native? true)
                       (seq (:types summary)) (update :operations conj (:name memory-tools/wiki-tool))
+                      (:book? summary) (update :operations conj (:name memory-tools/book-tool))
                       true (merge summary))))))
      :truncated? (> (count paths) (:memories limits))}))
 
@@ -128,14 +131,14 @@
   {:room room :truncated? truncated? :mounts mounts
    :memories (mapv #(select-keys % [:id :generation :grant :rights :default? :native?]) memories)})
 
-(defn- line [{:keys [id rights native? default? pages sources files]}]
+(defn- line [{:keys [id rights native? default? pages sources files book?]}]
   ;; Titles, folder and type names can be sensitive on their own. Until the
   ;; agent can read a Memory, it learns only its id, rights and size.
   (str "- memory " id
        " (" (str/join ", " (concat (when native? ["project"]) (when default? ["default"])
                                    (map name (filter #(and (rights %) (operations %)) [:read :propose]))))
        ")"
-       (when files (str ": " files " files, " pages " pages, " sources " Clojure sources"))))
+       (when files (str ": " files " files, " pages " pages, " sources " Clojure sources" (when book? ", a business book")))))
 
 (defn prompt
   "What the model reads about the catalog: ids, offered rights and counts."

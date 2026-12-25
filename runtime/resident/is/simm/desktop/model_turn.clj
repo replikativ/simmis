@@ -111,8 +111,8 @@
                                                          (:started row)))))
       :steer-model (-> s (assoc-in [:receipts command] row)
                        (update-in [:turns run :guidance] (fnil conj []) (select-keys row [:command :text])))
-      :guidance-taken (assoc-in s [:turns run :guidance (dec (count (get-in s [:turns run :guidance]))) :step]
-                                (:step row))
+      :guidance-taken (update-in s [:turns run :guidance]
+                                 (partial mapv #(if (:step %) % (assoc % :step (:step row)))))
       :stop-model (-> s (assoc-in [:receipts command] row)
                       (assoc-in [:turns run :status] :stopping))
       :model-result
@@ -362,7 +362,8 @@
 (defn- submit!
   "Make what a finished Run wrote to its Memories proposals. `seed` says from
    which proposal it started. Otherwise it continues what its workspace has
-   proposed before. Nothing that it wrote is left out: what cannot be accepted
+   proposed before, on the state of the Memory that the workspace has caught up
+   with. Nothing that it wrote is left out: what cannot be accepted
    as it is says so in the proposal."
   [{:keys [file-conn state propose!] :as host} w {:keys [run actor agent handle revision-plan maintenance] :as turn} result seed]
   (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)))
@@ -384,7 +385,7 @@
                                {:files (memory-fs/written change (:revision (or seed prior) basis))}
                                (cond seed {:from {:oid (:tip revision-plan)}
                                            (if (:stack revision-plan) :builds-on :proposal) (:review revision-plan)}
-                                     prior {:from {:oid (:oid prior)} :proposal (:proposal prior)}
+                                     prior {:from {:oid (:oid prior) :onto basis} :proposal (:proposal prior)}
                                      :else {:from {:revision basis}}))))
             changes (into [] (filter (comp seq :files)) changes)
             _ (check (<= (count changes) 8) :limit)
@@ -445,13 +446,13 @@
   (allowance/refill! host)
   (locking state
     (let [turn (get-in @state [:turns run])
-          note (peek (:guidance turn))]
+          notes (seq (remove :step (:guidance turn)))]
       (when (and (= run (:run @(:active models))) (= :running (:status turn)))
         (swap! (:active models) assoc :preview "" :step step)
-        (when (and note (nil? (:step note)))
+        (when notes
           (journal/record! host fold {:op :guidance-taken :run run :step step})
           (notify!)
-          (:text note))))))
+          (str/join "\n\n" (map :text notes)))))))
 
 (defn- perform! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop?]
   (let [id (parse-uuid (:run turn))]
@@ -461,6 +462,7 @@
           w (workspace! endpoint (context/separate? turn))]
       (swap! proposals assoc id nil)
       (try
+        (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (try (assoc plan :revision
                                  (memory-fs/seed! w (:file-conn host) memory #((:proposal-files host) memory review tip %)))
@@ -680,7 +682,6 @@
         (let [turn (get-in @state [:turns run])
               notes (:guidance turn)]
           (check (and (= run (:run active)) (= actor (:actor turn)) (= :running (:status turn))) :stale)
-          (check (or (empty? notes) (:step (peek notes))) :busy)
           (check (< (count notes) 16) :limit)
           (journal/record! host fold (assoc request :intent request)))
         :stop-model

@@ -49,6 +49,10 @@
       nil)
     (when (or value-truncated? stdout-truncated? stderr-truncated?) (el/element :small {} "Output truncated"))))
 
+(def ^:private code-limit
+  "What one private evaluation accepts, as the server checks it."
+  32768)
+
 (defn- body [code] (str/replace code #"\r?\n$" ""))
 
 (defn- cell [{:keys [pane workspace directory waiting editor files cell-runs actions]} dispatch!
@@ -81,7 +85,7 @@
                    (and (not busy?) (not (str/blank? input))
                         (or (nil? draft) (:executable? active))
                         (or (not (private? input))
-                            (and (some #{"simmis_repl"} actions) (<= (count input) 4000)))))
+                            (and (some #{"simmis_repl"} actions) (<= (count input) code-limit)))))
         run! (fn [input]
                (when (enabled? input)
                  (if (private? input)
@@ -99,11 +103,10 @@
                   :title (when end "Run this cell · Ctrl/⌘ + Enter while editing")
                   :on-click #(run! current)}
         (cond running? "Evaluating…"
-              (not end) "Run saved file"
               (private? current) "Run cell · private draft"
               :else (str "Run cell · line " (count (str/split (subs text 0 offset) #"\r\n|[\r\n]" -1)))))
-      (when (and (private? current) (> (count current) 4000))
-        (el/span {} " Save the file to run cells over 4,000 characters."))
+      (when (and (private? current) (> (count current) code-limit))
+        (el/span {} " This is too long to run without saving it first."))
       (when displayed
         (el/details {:class "cell-receipt"}
           (el/summary {}
@@ -157,6 +160,19 @@
         pos (if next-region caret (shift caret))]
     (assoc draft :inline? inline? :region next-region :selection {:anchor pos :head pos})))
 
+(defn rebase-region
+  "Without unsaved changes the active region belongs to the current revision
+   again, so its cell can run as saved and later clicks start from there."
+  [{:keys [text region] :as draft} {:keys [sections units] :as document}]
+  (let [{:keys [start end cell]} region
+        within? (fn [from to] (and (<= from start) (<= end to)))
+        unit (when cell (some #(when (within? (:offset %) (or (:end %) 0)) %) units))]
+    (if (and region (= text (:text document)) (or unit (not cell))
+             (some #(within? (:from %) (:to %)) sections))
+      (assoc draft :region (cond-> (assoc region :original (select-keys document [:text :path :revision :units :sections]))
+                             unit (assoc :cell (:id unit))))
+      draft)))
+
 (defn- follow-block! [node]
   (let [scroll! (fn []
                   (when-let [target (.querySelector node "[data-jump]")]
@@ -167,8 +183,8 @@
     #(.disconnect observer)))
 
 (defn page [state dispatch! wiki body-start {:keys [text units sections] :as document} edit! & [active]]
-  ;; Keep exact original boundaries throughout an edit, including after
-  ;; autosave moves the head. Only the active region contributes new bytes.
+  ;; Keep exact original boundaries throughout an edit, including after a
+  ;; save moves the head. Only the active region contributes new bytes.
   (let [prose (fn [from to]
                 (let [raw (subs text from to)
                       start (+ from (count (re-find #"^(?:\r?\n)+" raw)))
@@ -206,9 +222,77 @@
                  (prose from to)))))
          (filterv #(>= (:from %) body-start) sections))))))
 
-(defn file-control [state dispatch! document]
-  (when-let [unit (first (:units document))]
-    (when-not (:end unit) (cell state dispatch! document unit))))
+(defn edit-bar
+  "What can be done with the text of an open file. `actions` come before Save."
+  [{:keys [draft document waiting discard! store! keep!]} actions & [run]]
+  (let [dirty? (session/changed? draft)
+        moved? (session/moved? draft document)]
+    (el/div {:class "edit-state"}
+      (el/div {:class "code-bar"}
+        (el/element :small {:role "status"}
+          (cond (nil? draft) "" moved? "Changed elsewhere" dirty? "Not saved" :else "Saved"))
+        actions
+        (when (and dirty? (not moved?))
+          (el/button {:disabled (boolean waiting) :on-click discard!} "Discard changes"))
+        (when draft
+          (el/button {:disabled (boolean (or waiting moved? (not dirty?))) :title "Ctrl/⌘ + S" :on-click store!} "Save"))
+        run)
+      (when moved?
+        (el/div {:class "file-toolbar" :role "alert"}
+          (el/span {} "This file was changed elsewhere while you were editing. Your text is still here.")
+          (el/button {:on-click discard!} "Load the new version")
+          (el/button {:on-click keep!} "Keep mine"))))))
+
+(defn code-file
+  "A source file as one editor. Ctrl+Enter runs what it shows, or the selected
+   part, saved or not. Ctrl+S saves it."
+  [{:keys [pane workspace directory waiting editor files cell-runs actions]} dispatch! draft executable? save!]
+  (let [{:keys [id path text saved basis selection]} draft
+        document (:document files)
+        dirty? (session/changed? draft)
+        moved? (session/moved? draft document)
+        unit (when-not dirty? (first (:units document)))
+        rows (:executions workspace)
+        commands (into {} cell-runs)
+        mine (filter #(or (= id (commands (:command %)))
+                          (and (:unit %) (= (:unit %) (:id unit)))) rows)
+        running? (= :running (:status (first mine)))
+        busy? (boolean (or waiting (some #(= :running (:status %)) rows)))
+        edit! #(dispatch! [:editor pane (assoc editor :draft %)])
+        discard! #(dispatch! [:editor pane (-> editor (dissoc :draft) (update :discarded inc))])
+        run! (fn [source]
+               (when-not (or busy? (str/blank? source))
+                 (if (and unit (= source text))
+                   (dispatch! [:act (merge (session/file-request directory pane)
+                                           {:op :evaluate :path path :basis basis :unit (:id unit)}) pane])
+                   (when (and (some #{"simmis_repl"} actions) (<= (count source) code-limit))
+                     (dispatch! [:run-draft pane {:cell id :code source}])))))
+        store! (fn [source]
+                 (when-not (or waiting moved? (= source saved))
+                   (let [next (assoc draft :text source :was (:text document))]
+                     (edit! next)
+                     (save! next))))]
+    (el/div {:class "code-file"}
+      (edit-bar {:draft draft :document document :waiting waiting :discard! discard! :store! #(store! text)
+                 :keep! #(edit! (assoc draft :saved (:text document) :basis (:revision files)))}
+                nil
+                (when executable?
+                  (el/button {:class "code-run" :disabled (boolean (or busy? (str/blank? text) (> (count text) code-limit)))
+                              :title "Ctrl/⌘ + Enter. Runs only the selection when there is one."
+                              :on-click #(run! text)}
+                    (if running? "Running…" "Run"))))
+      (source/view {:id [(layout/route pane) id] :path path :value text :selection selection
+                    :label (str "Source of " path)
+                    :on-change (fn [v selection] (edit! (assoc draft :text v :selection selection)))
+                    :on-save store! :on-evaluate (when executable? run!) :evaluate-part? true})
+      (when-let [{:keys [code] :as latest} (first mine)]
+        (el/div {:class "code-result" :aria-label "Result" :role "region"}
+          (el/div {:class "code-result-body"}
+            (output latest)
+            (when (and (not running?) (not= (body code) (body text)))
+              (el/details {}
+                (el/summary {} (if (str/includes? text (body code)) "Result of the selected part" "The code has changed since this ran"))
+                (el/pre {} code)))))))))
 
 (defn- review-note [{:keys [room input draft command adopted]} busy? dispatch! pane]
   (when draft
@@ -227,7 +311,7 @@
 
 (defn controls [{:keys [pane workspace waiting editor directory files]} dispatch!]
   (let [rows (:executions workspace)
-        busy? (boolean (or (:draft editor) waiting (some #(= :running (:status %)) rows)))
+        busy? (boolean (or (session/changed? (:draft editor)) waiting (some #(= :running (:status %)) rows)))
         agents (when (:models workspace) (filterv #(and (:id %) (:active %)) (:agents workspace)))
         agent (some #(when (= (:id %) (:repl-agent editor)) %) agents)
         {:keys [path revision form] :as note} (:document files)
