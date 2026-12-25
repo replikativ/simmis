@@ -1402,8 +1402,8 @@
         steps [["none" (code "me" "{:from :mallory :settlement :discard}" "(slurp path)")]
                ["read" (code ":a" (handed ":read" "") "(slurp path)")]
                ["read, then write" (code ":b" (handed ":read" "") write)]
-               ["a copy, dropped" (code ":c" (handed ":copy" " :settlement :discard") write)]
-               ["a copy" (code ":d" (handed ":copy" "") write)]]]
+               ["a fork, dropped" (code ":c" (handed ":fork" " :settlement :discard") write)]
+               ["a fork" (code ":d" (handed ":fork" "") write)]]]
     (with-composite
       (fn [open agent]
         (open
@@ -1425,7 +1425,7 @@
                 (is (= [1 0] [(count-of #"Count twice" none) (count-of #"thrice" none)]) "only the hirer reads it")
                 (is (= 2 (count-of #"Count twice" read)))
                 (is (= [1 0] [(count-of #"Count twice" written) (count-of #"thrice" written)]) "read only")
-                (is (= [1 1] [(count-of #"Count twice" dropped) (count-of #"Count thrice" dropped)]) "its copy is its own")
+                (is (= [1 1] [(count-of #"Count twice" dropped) (count-of #"Count thrice" dropped)]) "its fork is its own")
                 (is (= 2 (count-of #"Count thrice" copy)) "and reaches the hirer's when it is merged"))
               (is (= "Count twice." (:text (files/document conn {:path "Rules.md"}))) "never the Memory itself")
               (is (= #{owner} (set @asked)) "whatever sender was given"))))))))
