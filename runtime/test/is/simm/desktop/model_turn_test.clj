@@ -1414,7 +1414,7 @@
               (testing "whatever name and sender it was given"
                 (is (= 2 (count @results)))
                 (is (not-any? #(re-find #"Count twice" (str %)) @results))
-                (is (not-any? #{"mallory" ":mallory"} @asked)))))))))))
+                (is (not-any? #{"mallory" ":mallory"} @asked))))))))))
 
 (deftest interrupted-composite-checkpoint
   (with-composite
