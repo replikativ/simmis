@@ -183,7 +183,7 @@
                     cmd (or waiting (cond-> action
                                       (and (not= :import (:op action)) (nil? (:command action))) (assoc :command (str (random-uuid)))))]
                 (when (and (not working?) (if waiting (= action :retry) (map? action)))
-                  (if-not (save! js/sessionStorage k (if (or (:base64 cmd) (:correction cmd)) (session/interrupted cmd) cmd))
+                  (if-not (save! js/sessionStorage k (if (some cmd [:base64 :correction :edits]) (session/interrupted cmd) cmd))
                     (do (swap! state assoc-in [:enquiries :issue] :storage) (when done! (done! {:error :storage})))
                     (do
                       (swap! state update :enquiries assoc :working? true :waiting cmd :origin pane
@@ -298,7 +298,7 @@
                 :create (swap! state assoc :creating x)
                 :tree (swap! state update :enquiries session/change-tree x y)
                 :upload (upload! x y)
-                :act (when-not (get-in @state [:enquiries :upload]) (act! x y))
+                :act (when-not (get-in @state [:enquiries :upload]) (act! x y (or z (fn [_] nil))))
                 ;; Text may be newer than the last visible change of controls.
                 :send-chat (when-let [text (get-in @state [:enquiries :drafts y :text])]
                              (act! (assoc x :text text) y))
@@ -323,6 +323,11 @@
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
                 :show-pdf (read-file! x #(when % (pdf/show! y %)))
+                :read-sheet
+                ((:send! transport) (:token @link) (assoc x :op :files :grid true)
+                 (fn [{:keys [document error]}]
+                   (when error (swap! state assoc-in [:enquiries :issue] error))
+                   (y (:grid document))))
                 (:download :word-layout)
                 (read-file! x
                   (fn [document]

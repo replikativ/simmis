@@ -11,6 +11,7 @@
             [geschichte.code :as code]
             [is.simm.desktop.books :as books]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.grid :as grid]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.package :as package]
             [hasch.core :as hasch]
@@ -412,6 +413,12 @@
         raw (file-bytes snapshot path r)]
     {:path path :revision r :base64 (.encodeToString (java.util.Base64/getEncoder) raw)}))
 
+(defn grid [snapshot {:keys [path revision]}]
+  (check-path! path)
+  (check (= :xlsx (office/format-of path)) :invalid)
+  (let [r (revision! snapshot revision)]
+    {:path path :revision r :grid (grid/describe (file-bytes snapshot path r))}))
+
 (defn- binary-document
   "A file that is not shown as text."
   [snapshot path revision]
@@ -519,7 +526,7 @@
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (:correction cmd) (#{:edit-block :arrange-files} (:op cmd)))
+        digest (hasch/uuid (if (or cut (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files} (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
@@ -632,6 +639,11 @@
 (defn save! [conn actor {:keys [path basis] :as cmd}]
   (check-path! path)
   (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
+  (if-let [edits (:edits cmd)]
+    (do (check (and (= :xlsx (office/format-of path))
+                    (not-any? #(contains? cmd %) [:text :base64 :inline :correction])) :invalid)
+        (publish-files! conn actor cmd
+          (fn [snapshot] [{path (grid/edit (if (:create-only cmd) (grid/create ["Sheet1"]) (file-bytes snapshot path basis)) edits)} (constantly [])])))
   (if-let [correction (:correction cmd)]
     (do (check (and (#{:docx :odt :odp :pptx} (office/format-of path))
                     (not-any? #(contains? cmd %) [:text :base64 :inline :create-only])) :invalid)
@@ -657,4 +669,4 @@
              (outline/check-inline! (source snapshot path basis) text))
            (let [form (when (kg/markdown? path)
                         (forms/admit! path text basis (fn [p r] (check-path! p) (source snapshot p r))))]
-             (fn [content] (properties/facts content form))))))))))
+             (fn [content] (properties/facts content form)))))))))))

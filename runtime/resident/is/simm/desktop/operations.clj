@@ -491,6 +491,7 @@
                      request (assoc cmd :path path :revision revision)]
                  (cond
                    (:download cmd) {:document (files/download snapshot request)}
+                   (:grid cmd) {:document (files/grid snapshot request)}
                    (collections/managed? path) (collections/browse snapshot request)
                    (:compact cmd) {:document (files/compact-document snapshot request)}
                    :else (block-editor/browse snapshot request)))

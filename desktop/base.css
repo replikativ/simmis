@@ -126,10 +126,16 @@ body {
   height: 14px;
   flex-shrink: 0;
 }
+/* Every button starts bare, so a new class never shows the browser's border.
+   Use the shared kinds: .desk-action for an action, .thread-action for a
+   quiet one, .wiki-link inside text, .shell-tool for an icon. */
 :where(button) {
   font: inherit;
   color: inherit;
   background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
 }
 :where(button:not([class]), button[class=""]) {
   padding: 6px 10px;

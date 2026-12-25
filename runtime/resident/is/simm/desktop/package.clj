@@ -95,7 +95,7 @@
    Comments and processing instructions are dropped in parts edited through
    this structural API. Untouched parts retain their raw bytes; this is not
    a source-preserving XML editor."
-  [^bytes bs]
+  [^bytes bs & {:keys [max-nodes] :or {max-nodes 100000}}]
   (when (> (alength bs) max-part-parse-bytes)
     (fail! :part-too-large "XML part exceeds the parser byte limit"))
   (let [stack (java.util.ArrayDeque.)
@@ -104,7 +104,7 @@
         handler
         (proxy [DefaultHandler] []
           (startElement [_uri _local qname attrs]
-            (when (or (>= (.size stack) 256) (> (vswap! nodes inc) 100000))
+            (when (or (>= (.size stack) 256) (> (vswap! nodes inc) max-nodes))
               (fail! :xml-too-complex "XML exceeds the bounded depth or element count"))
             (let [am (persistent!
                        (reduce (fn [m i]
@@ -141,7 +141,8 @@
   (-> (str s)
       (str/replace "&" "&amp;")
       (str/replace "<" "&lt;")
-      (str/replace "\"" "&quot;")))
+      (str/replace "\"" "&quot;")
+      (str/replace "\n" "&#10;")))
 
 (defn- emit-node! [^StringBuilder sb node]
   (cond
@@ -190,8 +191,8 @@
 (defn emit-xml
   "Serialise a plain-data tree back to an XML byte array (UTF-8, flat — no
    reindentation, so `xml:space=\"preserve\"` text is untouched)."
-  ^bytes [tree]
-  (bounded-tree! tree)
+  ^bytes [tree & {:keys [trusted?]}]
+  (when-not trusted? (bounded-tree! tree))
   (let [sb (StringBuilder. "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")]
     (emit-node! sb tree)
     (.getBytes (.toString sb) "UTF-8")))

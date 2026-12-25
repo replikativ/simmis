@@ -19,6 +19,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
     "@docx-editor.dev/core": "2.46.0",
+    "@js-joda/core": "^6.3.2",
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.3",
     "@replikativ/zstd": "^0.1.3",

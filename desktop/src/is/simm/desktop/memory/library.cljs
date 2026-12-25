@@ -265,7 +265,7 @@
                     note? (when (session/changed? note) note)
                     :else editing)
         stale? (and draft (not= revision (:basis draft)))
-        locked? (boolean (or draft waiting (:refreshing? files) (:form-draft editor) (:entity editor)))
+        locked? (boolean (or draft waiting (:refreshing? files) (:form-draft editor) (:entity editor) (:sheet editor)))
         suggest? (and md? (not selected)
                       (not (some #(and (= (:id %) (layout/room pane)) (:personal? %)) directory)) (= "propose" (session/permission directory pane))
                       (some #{"simmis_propose-file"} actions)
@@ -452,6 +452,15 @@
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
         (when (and (not addressed?) ready? (not readonly?))
+          (el/button {:disabled locked?
+                      :on-click (fn [_]
+                                  (let [path (first (remove paths (cons "Workbook.xlsx" (map #(str "Workbook " % ".xlsx") (iterate inc 2)))))]
+                                    ;; The first command keeps Sheet1 where it is, so the workbook starts empty.
+                                    (dispatch! [:act (merge (session/file-request directory pane)
+                                                            {:op :save-file :path path :basis revision :create-only true :edits [{:sheet "Sheet1" :position 0}]})
+                                                pane #(when-not (:error %) (visit! {:path path}))])))}
+                     "New workbook"))
+        (when (and (not addressed?) ready? (not readonly?))
           (transfer/upload "Upload file" locked? #(upload! "/" %)))
         (when (or selected error)
           (el/button {:disabled locked? :on-click latest!} "Return to latest"))
@@ -542,7 +551,7 @@
                   (edit-body draft (when-not (or new? suggest?) #(when-not invalid? (save! (assoc draft :text %))))))))
             (:office document)
             (office/preview document (session/file-request directory pane) pane dispatch!
-                            (when-not readonly? write!) locked? editor select!)
+                            (when-not readonly? write!) locked? (boolean (or waiting (:refreshing? files))) editor select!)
 
             (and (:binary document) (pdf/pdf? path))
             (pdf/view document (session/file-request directory pane) dispatch!)
