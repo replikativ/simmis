@@ -4,7 +4,6 @@
   (:require [clojure.java.io :as io]
             [datahike.api :as d]
             [dvergr.system.db :as system]
-            [is.simm.desktop.books :as books]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -107,10 +106,10 @@
                    (and (not (:room args)) (or (contract/room-required op) (#{:receipt :recover} op)))
                    (assoc :room (:room-id host))))))
 
-(defn- open-desk [root conn books {:keys [id title] :as room} serve]
+(defn- open-desk [root conn {:keys [id title] :as room} serve]
   (ledger/with-room root id title
     (fn [control]
-      (ops/with-workspace control {:organization conn :books books :room room :notify! (constantly nil)} serve))))
+      (ops/with-workspace control {:organization conn :room room :notify! (constantly nil)} serve))))
 
 (defn with-rooms
   "Call `(f {:owner :peers :organization :root :open})`. `(open g)` opens the
@@ -132,12 +131,12 @@
               (doseq [p peers] (change! {:op :add-member :room (parse-uuid (first rooms)) :person (parse-uuid p)}))
               (f {:owner owner :peers peers :organization conn :root root
                   :open (fn [g]
-                          (books/with-books root (fn [books] (files/with-stores root {:name-of (partial organization/person-name conn)}
+                          (files/with-stores root {:name-of (partial organization/person-name conn)}
                             (fn [lookup] (branches/with-service lookup (map str (organization/git-memories @conn)) (fn [branches]
                               ((fn step [[r & more] desks]
                                  (if r
-                                   (open-desk root conn books r #(step more (assoc desks (:id r) %)))
+                                   (open-desk root conn r #(step more (assoc desks (:id r) %)))
                                    (let [host (merge (desks (first rooms))
                                                      {:fence (Object.) :file-conn lookup :branches branches :lookup desks :desks (constantly desks)})]
                                      (ops/with-memory-tools host #(g host)))))
-                               stored {}))))))))}))))))))
+                               stored {}))))))}))))))))

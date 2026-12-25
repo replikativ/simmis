@@ -42,6 +42,8 @@
   (when (str/starts-with? (or fragment "") "^")
     (identity/canonical-uuid (subs fragment 1))))
 
+(defn basename [path] (last (str/split path #"/")))
+
 (defn- names-for [path doc]
   (let [base (last (str/split path #"/"))
         aliases (get-in doc [:frontmatter :properties "aliases"])]
@@ -49,7 +51,7 @@
                       (filter #(and (string? %) (not (str/blank? %)))
                               (if (sequential? aliases) aliases [aliases]))))))
 
-(defn- local-link [path {:keys [kind target] :as ref}]
+(defn local-link [path {:keys [kind target] :as ref}]
   (if (not= kind :link) ref
       (when-not (re-find #"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)" target)
         (try
@@ -202,7 +204,7 @@
 (defn- unique-match [xs]
   (let [[one two] (take 2 xs)] (when-not two one)))
 
-(defn- page-for [db edge]
+(defn page-for [db edge]
   (let [target (:kg/target edge)]
     (cond
       (empty? target) (:kg/file edge)
@@ -232,9 +234,11 @@
                  row))]
     (into (replacement db (map key pages) rows)
           ;; Exact non-Markdown paths shadow extensionless wiki links too.
-          (for [p (keys documents)
-                :when (and (not (markdown? p)) (not (d/entity db [:kg/asset p])))]
-            {:kg/asset p}))))
+          (for [[p [text]] documents
+                :when (not (markdown? p))
+                :let [old (d/entity db [:kg/asset p])]
+                :when (not= (some? text) (some? old))]
+            (if old [:db.fn/retractEntity (:db/id old)] {:kg/asset p})))))
 
 (defn- bound-id [db edge]
   (or (:kg/destination edge)
@@ -305,9 +309,32 @@
                           (and (not (old name)) (nil? current)))))
              :conflict))))
 
+(defn check-move!
+  "As for a rename. A page that keeps its file name also keeps every link
+   that uses only this name, so just the full path can clash."
+  [db path destination]
+  (if (= (basename path) (basename destination))
+    (doseq [name [destination (str/replace destination #"\.md$" "")]
+            edge (by db :kg/target name)
+            :when (and (not (:kg/href edge)) (not (:kg/destination edge)))]
+      (check (#{path} (page-for db edge)) :conflict))
+    (check-rename! db path destination)))
+
+(defn relative-url [page destination]
+  (let [root (java.nio.file.Path/of "/" (into-array String []))
+        parent (.getParent (.resolve root ^String page))]
+    (str/join "/" (for [component (.relativize parent (.resolve root ^String destination))]
+                    (str/replace (java.net.URLEncoder/encode (str component) "UTF-8") "+" "%20")))))
+
 (defn inbound [db path ids]
   (let [edges (if ids (mapcat #(block-incoming db %) ids) (incoming db path))]
     (map #(select-keys % [:kg/file :kg/from :kg/to :kg/target :kg/kind :kg/href :kg/fragment]) edges)))
+
+(defn mentions
+  "Pages with a link that spells out this path. Documents such as PDFs have
+   no page of their own to resolve it."
+  [db path]
+  (into #{} (map :kg/file) (by db :kg/target path)))
 
 (defn backlinks [db path]
   (into [] (comp (map :kg/file) (distinct) (take 100)) (incoming db path)))

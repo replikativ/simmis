@@ -1,21 +1,19 @@
 (ns is.simm.desktop.books
-  "The business books of rooms. A room's owner may keep one book there, with
-   its own database. Everyone in the room can read it, and nobody else, so
-   private accounts belong in a private room. Only the owner posts. Posted
-   entries never change: a mistake is reversed by a second entry."
-  (:require [clojure.java.io :as io]
-            [clojure.string :as str]
+  "The business book of a Memory, in the database that holds its files. So
+   whoever may read, propose or decide there may do the same with its book,
+   and an entry and a file can be published together. Posted entries never
+   change: a mistake is reversed by a second entry. The caller authorizes."
+  (:require [clojure.string :as str]
             [datahike.api :as d]
-            [hasch.core :as hasch]
-            [is.simm.desktop.access :as access]
-            [is.simm.desktop.period :as period]
             [is.simm.model.book-report :as report]
             [kontor.book :as book]
             [kontor.book.build :as build]
             [kontor.core :as kontor]
             [kontor.gate :as gate]
             [kontor.governance :as governance])
-  (:import [java.util Currency Date]))
+  (:import [java.time LocalDate ZoneOffset]
+           [java.time.format DateTimeParseException]
+           [java.util Currency Date]))
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -26,6 +24,7 @@
    {:db/ident :simmis.book/currency :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
    ;; One row per accepted command, so that a retry does not post twice.
    {:db/ident :simmis.book-command/id :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one :db/unique :db.unique/identity}
+   {:db/ident :simmis.book-command/actor :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
    {:db/ident :simmis.book-command/request :db/valueType :db.type/string :db/cardinality :db.cardinality/one}])
 
 (def ^:private types
@@ -46,65 +45,38 @@
     {:kontor.commodity/symbol code :kontor.commodity/name (.getDisplayName ^Currency c java.util.Locale/ENGLISH)
      :kontor.commodity/precision (long (.getDefaultFractionDigits ^Currency c))}))
 
-(defn- about [conn] (d/entity @conn [:simmis.book/key :self]))
+(defn- about [conn]
+  ;; A Memory without a book does not know these attributes.
+  (when (d/entity @conn [:db/ident :simmis.book/title])
+    (d/entity @conn [:simmis.book/key :self])))
 
-(defn- config [root room]
-  (let [folder (io/file (.getCanonicalFile (io/file root)) (str "book-" (parse-uuid room)))]
-    {:schema-flexibility :write :keep-history? true
-     :store {:backend :file :path (.getPath folder) :id (hasch/uuid [::store room])}}))
+(defn title
+  "The title of the book this Memory keeps, or nil."
+  [conn]
+  (:simmis.book/title (about conn)))
 
-(defn- open! [config]
-  (when-not (d/database-exists? config) (d/create-database config))
-  (let [conn (d/connect config)]
-    (try
-      (when-not (d/entity @conn [:db/ident :simmis.book-command/request])
-        (kontor/install-schema! conn)
-        (d/transact conn schema))
-      (governance/govern! conn)
-      conn
-      (catch Throwable e (d/release conn) (throw e)))))
+(defn guard!
+  "Have Kontor check every write to a Memory that keeps a book. Call when its
+   store opens. Files are written to the same store and pass unchanged."
+  [conn]
+  (when (title conn) (governance/govern! conn))
+  conn)
 
-(defn with-books
-  "Call `serve` with a function that returns the open book of a room, or nil.
-   With `create?` it makes an empty one. Each opens on first use."
-  [root serve]
-  (let [stores (atom {})
-        lookup (fn lookup
-                 ([room] (lookup room false))
-                 ([room create?]
-                  (locking stores
-                    (check @stores :unavailable)
-                    (or (get @stores room)
-                        (let [config (config root room)]
-                          (when (or create? (.isDirectory (io/file (get-in config [:store :path]))))
-                            (let [conn (open! config)]
-                              (swap! stores assoc room conn)
-                              conn)))))))]
-    (try (serve lookup)
-         (finally
-           (doseq [conn (locking stores (vals (first (reset-vals! stores nil))))]
-             (governance/ungovern! conn)
-             (d/release conn))))))
+(defn unguard! [conn] (governance/ungovern! conn))
 
-(defn- book
-  "The book of this room if its creation finished."
-  [{:keys [books room-id]}]
-  (when-let [conn (when books (books room-id))]
-    (when (:simmis.book/title (about conn)) conn)))
+(defn- today [] (LocalDate/now ZoneOffset/UTC))
 
-(defn visible
-  "The title of the room's book for anyone who can read the room."
-  [desk actor]
-  (when (access/can? desk actor :read)
-    (some-> (book desk) about :simmis.book/title)))
+(defn- day ^Date [date]
+  (let [date (try (if date (LocalDate/parse date) (today)) (catch DateTimeParseException _ nil))]
+    (check (and date (<= 1 (.getYear ^LocalDate date) 9999)) :invalid)
+    (Date/from (.toInstant (.atStartOfDay ^LocalDate date ZoneOffset/UTC)))))
 
-(defn- day ^Date [date] (Date. (long (:from (period/coordinates {:date date})))))
-
-(defn read-report [desk actor {:keys [from through as-of-tx] :as request}]
-  (check (access/can? desk actor :read) :denied)
-  (let [conn (book desk)
-        names (access/people desk)]
-    (check conn :missing)
+(defn read-report
+  "The report of `report/report` with days as text. `names` maps who posted
+   an entry to what to call them."
+  [conn names {:keys [from through as-of-tx] :as request}]
+  (let [conn (atom @conn)]
+    (check (title conn) :missing)
     (cond-> (merge {:entries (or (d/q '[:find (count ?t) . :where [?t :kontor.transaction/effective-date]] @conn) 0)
                     :paths (:accounts (report/report @conn {:view "accounts"}))}
                    (report/report @conn (cond-> request
@@ -146,31 +118,39 @@
     (book/reverse-tx-data @conn {:transaction entry :reversal-date date :actor actor :external-id command
                                  :narration (str "Reversal: " narration)})))
 
-(defn recorded? [desk command]
-  (boolean (some-> (:books desk) (as-> books (books (:room-id desk))) deref
-                   (d/entity [:simmis.book-command/id (parse-uuid command)]))))
+(defn recorded? [conn actor command]
+  (boolean (and actor (title conn)
+                (= actor (:simmis.book-command/actor (d/entity @conn [:simmis.book-command/id (parse-uuid command)]))))))
+
+(defn- start!
+  "Everything but the title, which makes it a book. An interrupted start can
+   be repeated."
+  [conn {:keys [currency] :as cmd}]
+  (let [money (is.simm.desktop.books/currency currency)]
+    (check (nil? (title conn)) :conflict)
+    (kontor/install-schema! conn)
+    (d/transact conn schema)
+    (governance/govern! conn)
+    (into [{:simmis.book/key :self :simmis.book/title (str/trim (:title cmd)) :simmis.book/currency currency}
+           money
+           {:kontor.journal/code "GEN" :kontor.journal/name "General journal" :kontor.journal/type :general}]
+          (map account) starting-accounts)))
 
 (defn command!
   "Start the book, post an entry or reverse one, once per command."
-  [{:keys [books room-id] :as desk} actor {:keys [op command title] :as cmd}]
-  (check (and books (access/can? desk actor :admin)) :denied)
-  (let [conn (if (= op :create-book)
-               (do (currency (:currency cmd)) (books room-id true))
-               (or (book desk) (check nil :missing)))
-        request (pr-str (into (sorted-map) (assoc cmd :actor actor)))
+  [conn actor {:keys [op command] :as cmd}]
+  (check (or (= op :create-book) (title conn)) :missing)
+  (let [;; The path to the Memory may differ when a command is repeated.
+        request (pr-str (into (sorted-map) (dissoc cmd :room :memory :generation)))
         id (parse-uuid command)
-        prior (d/entity @conn [:simmis.book-command/id id])]
+        prior (when (title conn) (d/entity @conn [:simmis.book-command/id id]))]
     (if prior
-      (check (= request (:simmis.book-command/request prior)) :conflict)
-      (gate/transact-with-validation conn
-        (conj (vec (case op
-                     :create-book
-                     (do (check (nil? (:simmis.book/title (about conn))) :conflict)
-                         (into [{:simmis.book/key :self :simmis.book/title (str/trim title) :simmis.book/currency (:currency cmd)}
-                                (currency (:currency cmd))
-                                {:kontor.journal/code "GEN" :kontor.journal/name "General journal" :kontor.journal/type :general}]
-                               (map account) starting-accounts))
-                     :post-entry (entry! conn actor cmd)
-                     :reverse-entry (reversal! conn actor cmd)))
-              {:simmis.book-command/id id :simmis.book-command/request request})))
-    {:receipt (select-keys cmd [:op :command :room])}))
+      (check (= [actor request] ((juxt :simmis.book-command/actor :simmis.book-command/request) prior)) :conflict)
+      (let [tx (case op
+                 :create-book (start! conn cmd)
+                 :post-entry (entry! conn actor cmd)
+                 :reverse-entry (reversal! conn actor cmd))]
+        (gate/transact-with-validation conn
+          (conj (vec tx) {:simmis.book-command/id id :simmis.book-command/actor actor
+                          :simmis.book-command/request request}))))
+    {:receipt (select-keys cmd [:op :command :room :memory])}))

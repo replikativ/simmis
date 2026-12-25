@@ -13,7 +13,7 @@
            [org.apache.poi.xssf.usermodel XSSFWorkbook]))
 
 (def options {:readers [(reader/reader)]})
-(def max-bytes (* 1024 1024))
+(def max-bytes package/max-bytes)
 (defn format-of [path]
   (some->> path (re-find #"(?i)\.(xlsx|docx|pptx|odt|ods|odp)$") second str/lower-case keyword))
 (defn office? [path] (boolean (format-of path)))
@@ -36,7 +36,7 @@
                          (some-> (get (package/read-parts raw) "mimetype") (String. "UTF-8"))))) :invalid))
     ;; Cap the expanded semantic payload independently of compressed size.
     (check (and (not error) (<= (count forms) 5000)
-                (<= (reduce + (map #(+ (count (:name %)) (count (:text %))) forms)) max-bytes)) :limit)
+                (<= (reduce + (map #(+ (count (:name %)) (count (:text %))) forms)) (* 1024 1024))) :limit)
     forms))
 
 (defn validate! [path raw] (read! path raw) raw)

@@ -111,8 +111,8 @@
                                                          (:started row)))))
       :steer-model (-> s (assoc-in [:receipts command] row)
                        (update-in [:turns run :guidance] (fnil conj []) (select-keys row [:command :text])))
-      :guidance-taken (assoc-in s [:turns run :guidance (dec (count (get-in s [:turns run :guidance]))) :step]
-                                (:step row))
+      :guidance-taken (update-in s [:turns run :guidance]
+                                 (partial mapv #(if (:step %) % (assoc % :step (:step row)))))
       :stop-model (-> s (assoc-in [:receipts command] row)
                       (assoc-in [:turns run :status] :stopping))
       :model-result
@@ -413,13 +413,13 @@
   (allowance/refill! host)
   (locking state
     (let [turn (get-in @state [:turns run])
-          note (peek (:guidance turn))]
+          notes (seq (remove :step (:guidance turn)))]
       (when (and (= run (:run @(:active models))) (= :running (:status turn)))
         (swap! (:active models) assoc :preview "" :step step)
-        (when (and note (nil? (:step note)))
+        (when notes
           (journal/record! host fold {:op :guidance-taken :run run :step step})
           (notify!)
-          (:text note))))))
+          (str/join "\n\n" (map :text notes)))))))
 
 (defn- perform! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop?]
   (let [id (parse-uuid (:run turn))]
@@ -429,6 +429,7 @@
           w (workspace! endpoint (context/separate? turn))]
       (swap! proposals assoc id nil)
       (try
+        (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [plan (:revision-plan turn)]
                      (try (memory-fs/resume-review! w (:file-conn host) @(:state host) plan)
                           (catch Exception e
@@ -652,7 +653,6 @@
         (let [turn (get-in @state [:turns run])
               notes (:guidance turn)]
           (check (and (= run (:run active)) (= actor (:actor turn)) (= :running (:status turn))) :stale)
-          (check (or (empty? notes) (:step (peek notes))) :busy)
           (check (< (count notes) 16) :limit)
           (journal/record! host fold (assoc request :intent request)))
         :stop-model

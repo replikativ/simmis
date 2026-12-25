@@ -5,7 +5,6 @@
   (:require [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.agents :as agents]
-            [is.simm.desktop.books :as books]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.credit :as credit]
@@ -48,34 +47,32 @@
         runtime (atom nil)
         drive! (fn [desk id clock] (when-let [host @runtime] (ops/drive-wiki! host desk id clock)))]
     (credit/start! organization (select-keys options [:credit :allowance]))
-    (books/with-books path
-     (fn [books]
-      (files/with-stores path {:name-of (partial organization/person-name organization)}
-       (fn [file-conn]
-        (branches/with-service file-conn (map str (organization/git-memories @organization))
-         (fn [branches]
-          (let [base {:organization organization :fence (Object.) :file-conn file-conn :branches branches
-                      :routes (turn/offered luna? models)
-                      :template (bootstrap/prepare!) :history-pages (atom [])
-                      :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}
-                with-desk
-                (fn [control {:keys [id memory] :as room} ready!]
-                  ;; Bound on the thread that opens and owns this room.
-                  (binding [turn/*live?* luna? turn/*extra-models* (vec models)
-                            turn/*preferences* (or preferences {})]
-                    (ops/with-workspace control
-                      {:organization organization :books books :room room :drive-wiki! drive! :fence (:fence base)
-                       :notify! #(run! (comp wake! :actor) (access/members {:organization organization :room-id id}))}
-                      (fn [desk]
-                        (let [desk (assoc desk :source (bootstrap/ensure! (file-conn memory) id nil))]
-                          (add-assistant! base room desk)
-                          (start-model! base room desk)
-                          (ready! desk))))))]
-            (rooms/with-registry path with-desk
-              (fn [registry]
-                (let [host (merge base registry)]
-                  (doseq [room (organization/rooms @organization)] (ops/open-room! host (:id room)))
-                  (ops/with-memory-tools host
-                    (fn []
-                      (reset! runtime host)
-                      (try (serve host) (finally (reset! runtime nil)))))))))))))))))
+    (files/with-stores path {:name-of (partial organization/person-name organization)}
+     (fn [file-conn]
+      (branches/with-service file-conn (map str (organization/git-memories @organization))
+       (fn [branches]
+        (let [base {:organization organization :fence (Object.) :file-conn file-conn :branches branches
+                    :routes (turn/offered luna? models)
+                    :template (bootstrap/prepare!) :history-pages (atom [])
+                    :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}
+              with-desk
+              (fn [control {:keys [id memory] :as room} ready!]
+                ;; Bound on the thread that opens and owns this room.
+                (binding [turn/*live?* luna? turn/*extra-models* (vec models)
+                          turn/*preferences* (or preferences {})]
+                  (ops/with-workspace control
+                    {:organization organization :room room :drive-wiki! drive! :fence (:fence base)
+                     :notify! #(run! (comp wake! :actor) (access/members {:organization organization :room-id id}))}
+                    (fn [desk]
+                      (let [desk (assoc desk :source (bootstrap/ensure! (file-conn memory) id nil))]
+                        (add-assistant! base room desk)
+                        (start-model! base room desk)
+                        (ready! desk))))))]
+          (rooms/with-registry path with-desk
+            (fn [registry]
+              (let [host (merge base registry)]
+                (doseq [room (organization/rooms @organization)] (ops/open-room! host (:id room)))
+                (ops/with-memory-tools host
+                  (fn []
+                    (reset! runtime host)
+                    (try (serve host) (finally (reset! runtime nil)))))))))))))))

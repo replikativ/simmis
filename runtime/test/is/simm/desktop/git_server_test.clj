@@ -66,6 +66,12 @@
 (defn- decide [host actor {:keys [memory id tip]} decision]
   (ops/invoke! host actor :decide-proposal {:command (c/id) :memory memory :proposal id :tip tip :decision decision}))
 
+(defn- book! [host actor op args]
+  (ops/invoke! host actor op (merge {:room c/room :memory c/memory :generation 1}
+                                    (when-not (= :book-report op) {:command (c/id)}) args)))
+(defn- entry! [host actor lines]
+  (book! host actor :post-entry {:date "2026-12-01" :note "Fair" :lines lines}))
+
 (deftest two-people-with-git-alone
   (c/with-rooms {:owner-name "Ada" :peers ["Bob"]}
     (fn [{owner :owner [bob] :peers :keys [open root]}]
@@ -77,6 +83,8 @@
            (save! host owner memory "Budget.md" "# Budget\n\n100\n")
            (save! host owner memory "Plan.md" "# Plan\n\nSee [[Budget]].\n")
            (reset! tokens [(token! host owner) (token! host bob)])
+           (is (:receipt (book! host owner :create-book {:title "Fair" :currency "CAD"})))
+           (is (:receipt (entry! host owner "Assets:Bank 100\nEquity:Owner -100")))
            (with-http (git-server/handler host)
              (fn [port]
                (let [[ada-url bob-url] (map #(url port host %1 memory %2) [owner bob] @tokens)]
@@ -124,6 +132,10 @@
                        (is (= :decided (:error (decide host owner row "rejected")))))
                      (is (= "# Budget\n\n120\n" (source host memory "Budget.md")))
                      (is (= "Meanwhile\n" (source host memory "Notes.md")))
+                     (testing "and leaves the business book of the Memory alone"
+                       (is (= 1 (:entries (book! host owner :book-report {:view "journal"}))))
+                       (is (:receipt (entry! host owner "Expenses:Other 20\nAssets:Bank -20")))
+                       (is (= :unbalanced (:error (entry! host owner "Expenses:Other 20\nAssets:Bank -19")))))
                      (is (= [:accepted "Ada"] ((juxt :status :decided-name) (first (proposals host bob)))))))
                  (testing "accepting keeps the commits, so that Git knows them"
                    (git! b "Bob" "checkout" "-q" "main")

@@ -85,12 +85,6 @@
         result)
       result)))
 
-(defn- relative-url [page destination]
-  (let [root (java.nio.file.Path/of "/" (into-array String []))
-        parent (.getParent (.resolve root ^String page))]
-    (str/join "/" (for [component (.relativize parent (.resolve root ^String destination))]
-                    (str/replace (java.net.URLEncoder/encode (str component) "UTF-8") "+" "%20")))))
-
 (defn- rewrite [doc edges destination]
   ;; Reparse just the indexed sources. Never replace text in code, a label,
   ;; or an unsupported reference definition.
@@ -109,7 +103,7 @@
                       ;; Definitions and escaped/title-bearing URLs need a
                       ;; separate editing contract. Refuse partial repairs.
                       (check (and (#{:Link :Image} (:syntax ref)) (str/ends-with? raw tail)))
-                      {:from start :to (+ start (count url)) :text (relative-url file destination)})
+                      {:from start :to (+ start (count url)) :text (kg/relative-url file destination)})
                     (let [start (+ from (if (= :embed kind) 3 2))
                           end (+ start (count (:target ref)))]
                       (check (and (= target (str/trim (:target ref)))
