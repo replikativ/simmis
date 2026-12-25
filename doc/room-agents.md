@@ -199,6 +199,11 @@ require a propose grant and remain private until submitted for
 [review](proposals.md). Ask the agent to submit its work and check
 **Proposals**. A reply describing a file doesn't publish it.
 
+From its REPL an agent can hire Runs of its own, for example the attempts of an
+experiment. They read and write Memories with the rights of the Run that hired
+them, for as long as that one is live. The name and sender that they are given
+change nothing about that.
+
 ## Query snapshots from the agent REPL
 
 In `clojure_eval` open each authorized Memory by its catalog ID. The

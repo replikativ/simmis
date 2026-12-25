@@ -1385,6 +1385,38 @@
       (join! host 60000)
       run)))
 
+(deftest a-hired-run-works-with-the-rights-of-its-assignment
+  (let [asked (atom []) scope @#'ops/agent-scope
+        code (fn [id from]
+               (str "(do (require '[dvergr.agent :as agent])
+                        (let [me (:run/actor (agent/observe (agent/current-run-id)))
+                              team (agent/make-agent (agent/roster)
+                                     {:id " id " :tools #{} :sandbox #{}
+                                      :program {:kind :sci :entrypoint 'child/main :timeout-ms 30000
+                                                :source \"(ns child) (defn main [path & _] (slurp path))\"}})]
+                          (:run/value @(agent/result (agent/hire! team " id " {:task \"/memories/" c/memory "/Rules.md\" :from " from " :settlement :discard})))))"))]
+    (with-composite
+      (fn [open agent]
+        (open
+          (fn [{:keys [owner] :as host} call]
+            (let [conn ((:file-conn host) c/memory) results (atom [])]
+              (is (:receipt (files/save! conn "owner" {:command (uuid) :path "Rules.md" :text "Count twice." :basis (files/head conn)})))
+              (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+              (with-redefs [ops/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
+                (with-model (fn [{:keys [step] seen :results}]
+                              (reset! results seen)
+                              (case step
+                                0 (tool-call "clojure_eval" {:code (code ":reader" ":reader")} 0)
+                                1 (tool-call "clojure_eval" {:code (code "me" ":mallory")} 0)
+                                "Done"))
+                  (is (:receipt (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Try it"})))
+                  (join! host 60000)))
+              (is (re-find #"Count twice" (str (first @results))))
+              (testing "whatever name and sender it was given"
+                (is (= 2 (count @results)))
+                (is (re-find #"Count twice" (str (second @results))))
+                (is (= #{owner} (set @asked)))))))))))
+
 (deftest interrupted-composite-checkpoint
   (with-composite
     (fn [open agent]
