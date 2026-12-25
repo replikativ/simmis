@@ -93,7 +93,7 @@
                                     (fail! (if (= :stale error)
                                              "Memory changed. Download your draft before reopening."
                                              "Save unconfirmed. Check history before retrying.")))))))
-                     #(fail! "Cannot save this file. Download the draft instead (1 MiB limit)."))))))]
+                     #(fail! "Cannot save this file. Download the draft instead (4 MiB limit)."))))))]
       (when (authorized? @state)
         (set! (.-className dialog) "word-edit")
         (.setAttribute dialog "aria-label" (str "Edit " path))

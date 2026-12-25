@@ -78,7 +78,7 @@ the proposal says why:
   type, or that both sides changed
 * removing a page that a record still refers to
 * a history without a common commit with `main`, unless the Memory is empty
-* files larger than 10 MiB, or more than 5,000 changed files
+* files larger than 16 MiB, or more than 5,000 changed files
 
 One push can bring up to 64 MiB. Tags are refused, and there is no SSH or Git
 LFS. A repository with symbolic links, records or files over the limit cannot

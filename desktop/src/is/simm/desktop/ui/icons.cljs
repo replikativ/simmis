@@ -1,6 +1,7 @@
 (ns is.simm.desktop.ui.icons
   "Shared navigation icons and labelled, keyboard-accessible actions."
-  (:require [org.replikativ.spindel.dom.elements :as el]))
+  (:require [clojure.string :as str]
+            [org.replikativ.spindel.dom.elements :as el]))
 
 (defn icon [kind]
   (el/svg {:width "16" :height "16" :viewBox "0 0 24 24" :aria-hidden "true"
@@ -8,6 +9,16 @@
            :stroke-linecap "round" :stroke-linejoin "round"}
     (el/element :path
       {:d (case kind
+            :file "M14 3H5v18h14V8zM14 3v5h5"
+            :note "M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h5"
+            :pdf "M14 3H5v18h14V8zM14 3v5h5M8 12h8v5H8z"
+            :word "M14 3H5v18h14V8zM14 3v5h5M8 12l1.7 5.5L12 13l2.3 4.5L16 12"
+            :sheet "M4 4h16v16H4zM4 9.5h16M4 15h16M10 4v16"
+            :image "M4 4h16v16H4zM4 17l5-5 4 4 3-3 4 4M15 8h.01"
+            :archive "M3 4h18v4H3zM5 8v12h14V8M10 12h4"
+            :data "M9 4c-5 0-2 7-6 8 4 1 1 8 6 8M15 4c5 0 2 7 6 8-4 1-1 8-6 8"
+            :rename "M4 20h4L20 8l-4-4L4 16zM13 7l4 4"
+            :delete "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"
             :upload "M4 16v5h16v-5M12 16V3m-5 5 5-5 5 5"
             :download "M4 16v5h16v-5M12 3v13m-5-5 5 5 5-5"
             :attach "M20 11 10 21a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L8 19a2 2 0 0 1-3-3L15 6"
@@ -42,6 +53,20 @@
             :default "M12 3l3 6 6 1-4.5 4.5 1 6-5.5-3-5.5 3 1-6L3 10l6-1z"
             :settings "M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 4h4v4H9zM14 10h4v4h-4zM6 16h4v4H6z"
             :theme "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18")})))
+
+(defn file
+  "The kind of a file, told by its name."
+  [path]
+  (icon (case (some-> (re-find #"\.([^./]+)$" path) second str/lower-case)
+          ("md" "markdown" "txt" "log") :note
+          "pdf" :pdf
+          ("doc" "docx" "odt") :word
+          ("xls" "xlsx" "ods" "csv" "tsv") :sheet
+          ("png" "jpg" "jpeg" "gif" "webp") :image
+          "zip" :archive
+          ("edn" "json" "yaml" "yml") :data
+          ("clj" "cljc" "cljs" "bb" "js" "ts" "py" "sup") :inspect
+          :file)))
 
 (defn tool
   ([icon-key label action] (tool icon-key label action false))

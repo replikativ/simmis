@@ -11,7 +11,7 @@
     const data = event.data;
     if (consumed || event.source !== parent || event.origin !== parentOrigin ||
         !data || data.type !== 'simmis:docx-load' || data.id !== id ||
-        !(data.bytes instanceof ArrayBuffer) || data.bytes.byteLength > 1024 * 1024) return;
+        !(data.bytes instanceof ArrayBuffer) || data.bytes.byteLength > 4 * 1024 * 1024) return;
     consumed = true;
     const status = document.getElementById('status');
     try {

@@ -4,7 +4,7 @@
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn read-file! [file save! fail!]
-  (if (> (.-size file) 1048576)
+  (if (> (.-size file) 16777216)
     (fail! :file-limit)
     (let [reader (js/FileReader.)]
       (set! (.-onerror reader) #(fail! :invalid-file))
@@ -14,19 +14,31 @@
       (.readAsDataURL reader file))))
 
 (defn batch!
-  "One file in flight. Advance only from its acknowledged revision.
-   Stop on any refusal or unknown outcome. File objects stay outside app state."
+  "One file in flight. Advance only from its acknowledged revision. Files are
+   pairs of a name, which may include folders, and a File object, which stays
+   outside app state. Stop on an unknown outcome. A refused file is the end of
+   a single upload. Among several it is skipped and named at the end."
   [{:keys [files basis folder paths target]} read-head! save! active? progress! finish!]
-  (letfn [(step [i revision]
-            (let [file (get files i)]
+  (letfn [(done [skipped issue]
+            (when (seq skipped)
+              (js/alert (str "Not uploaded, because of their type, name or size, or because they already exist:\n\n"
+                             (str/join "\n" (take 20 skipped))
+                             (when (> (count skipped) 20) (str "\n… and " (- (count skipped) 20) " more")))))
+            (finish! issue))
+          (step [i revision skipped]
+            (let [[name file] (get files i)]
               (cond
-                (or (not file) (not (active?))) (finish! nil)
-                (nil? revision) (finish! :unavailable)
+                (or (not file) (not (active?))) (done skipped nil)
+                (nil? revision) (done skipped :unavailable)
                 :else
-                (let [path (str (when (and folder (not= folder "/")) (str folder "/")) (.-name file))
-                      replace? (contains? paths path)]
+                (let [path (str (when (and folder (not= folder "/")) (str folder "/")) name)
+                      replace? (contains? paths path)
+                      skip! (fn [issue]
+                              (if (next files)
+                                (step (inc i) revision (conj skipped path))
+                                (finish! issue)))]
                   (if (and replace? (not (js/confirm (str "Replace " path " with a new revision?"))))
-                    (finish! nil)
+                    (done skipped nil)
                     (do
                       (progress! (str (inc i) " of " (count files) " · " path))
                       (read-file! file
@@ -35,48 +47,116 @@
                             (save! (cond-> (merge cmd target {:basis revision :path path})
                                      replace? (dissoc :create-only))
                                    (fn [{:keys [error receipt]}]
-                                     (if error (finish! nil) (step (inc i) (:revision receipt)))))
-                            (finish! nil)))
-                        finish!)))))))]
-    (if basis (step 0 basis)
+                                     (cond
+                                       (nil? error) (step (inc i) (:revision receipt) skipped)
+                                       (#{:invalid :limit :conflict} error) (skip! nil)
+                                       :else (done skipped nil))))
+                            (done skipped nil)))
+                        skip!)))))))]
+    (if basis (step 0 basis [])
         (read-head! (assoc target :op :files :folder "/")
-                    (fn [{:keys [revision error]}] (if error (finish! error) (step 0 revision)))))))
+                    (fn [{:keys [revision error]}] (if error (finish! error) (step 0 revision [])))))))
+
+(defn- named [files] (mapv (juxt #(.-name %) identity) files))
+
+(defn- entries!
+  "Everything below dropped entries as [path file], without hidden files."
+  [entries prefix]
+  (-> (js/Promise.all
+        (into-array
+          (for [^js entry entries :when (not (str/starts-with? (.-name entry) "."))
+                :let [path (str prefix (.-name entry))]]
+            (if (.-isFile entry)
+              (js/Promise. (fn [ok fail] (.file entry #(ok [[path %]]) fail)))
+              (let [reader (.createReader entry)]
+                ;; A reader hands out a folder in parts and ends with an empty one.
+                (letfn [(more [seen]
+                          (-> (js/Promise. (fn [ok fail] (.readEntries reader ok fail)))
+                              (.then (fn [part]
+                                       (if (zero? (.-length part))
+                                         (entries! seen (str path "/"))
+                                         (more (into seen (array-seq part))))))))]
+                  (more [])))))))
+      (.then #(into [] cat (array-seq %)))))
+
+(def ^:private max-files 500)
+
+(defn- dropped!
+  "Hand the dropped files to receive!, with those inside dropped folders."
+  [^js data receive!]
+  ;; Entries can only be taken while the drop is being handled.
+  (let [entries (into [] (keep #(when (= "file" (.-kind %)) (.webkitGetAsEntry %))) (array-seq (.-items data)))
+        folders (filter #(.-isDirectory %) entries)]
+    (if (empty? folders)
+      (receive! (named (array-seq (.-files data))))
+      (-> (entries! entries "")
+          (.then (fn [files]
+                   (let [files (vec (sort-by first files)) n (count files)
+                         names (str/join ", " (map #(.-name %) folders))]
+                     (cond
+                       (zero? n) (js/alert (str "No files in " names "."))
+                       (> n max-files) (js/alert (str names " has " n " files. Drop at most " max-files " at once."))
+                       (js/confirm (str "Upload " n (if (= 1 n) " file" " files") " from " names "?")) (receive! files)))))
+          (.catch #(js/alert "This folder could not be read."))))))
 
 (def ^:private reference-type "application/x-simmis-memory")
 (defonce ^:private dragging (atom nil))
 
 (defn end! [_] (reset! dragging nil))
 
-(defn drag-start [ref]
-  (fn [e]
-                   (reset! dragging ref)
-                   (.setData (.-dataTransfer e) reference-type "reference")
-                   (set! (.. e -dataTransfer -effectAllowed) "copy")))
+(defn- source "The request for one file, without what else is dragged." [ref]
+  (dissoc ref :paths :copies :folder?))
 
-(defn drop-target [upload! cite!]
-  (let [accept (fn [e]
+(defn drag-start
+  "Drag a file or folder inside Simmis. With `ticket!`, Chromium browsers also save
+   the file where it is dropped outside. Others ignore that,
+   and so do file managers on Linux. Offering them the address as well only
+   makes them save a note with the address in it."
+  [ref ticket!]
+  (fn [e]
+    (let [data (.-dataTransfer e) ticket (str (random-uuid))
+          ref (merge {:paths [(:path ref)] :copies [[(last (str/split (:path ref) #"/")) (:path ref)]]} ref)
+          single? (and (not (:folder? ref)) (= 1 (count (:paths ref))))]
+      (reset! dragging ref)
+      (.setData data reference-type "reference")
+      (set! (.-effectAllowed data) "copyMove")
+      (.stopPropagation e)
+      (when single?
+        (.setData data "DownloadURL" (str "application/octet-stream:" (last (str/split (:path ref) #"/")) ":"
+                                          (.-origin js/location) "/file/" ticket))
+        (ticket! ticket (source ref))))))
+
+(defn drop-target
+  "Take files from outside with `upload!` and what is dragged within Simmis
+   with `cite!`. `effect` tells if that is a \"copy\", a \"move\" or neither."
+  [upload! cite! & [effect]]
+  (let [effect (or effect #(when-not (or (:folder? %) (next (:paths %))) "copy"))
+        accept (fn [e]
                  (let [types (set (array-seq (.. e -dataTransfer -types)))]
                    (when (or (types "Files") (types reference-type))
                      (.preventDefault e)
                      (.stopPropagation e)
-                     (if (types "Files") upload! (when @dragging cite!)))))]
+                     (if (types reference-type)
+                       (when (and @dragging (effect @dragging)) cite!)
+                       upload!))))]
     {:on-dragover (fn [e]
-                    (when (accept e)
-                      (.setAttribute (.-currentTarget e) "data-dropping" "true")
-                      (set! (.. e -dataTransfer -dropEffect) "copy")))
+                    (let [ok? (accept e)]
+                      (when ok? (.setAttribute (.-currentTarget e) "data-dropping" "true"))
+                      (when (.-defaultPrevented e)
+                        (set! (.. e -dataTransfer -dropEffect) (cond (not ok?) "none" (= ok? cite!) (effect @dragging) :else "copy")))))
      :on-dragleave #(.removeAttribute (.-currentTarget %) "data-dropping")
      :on-drop (fn [e]
                 (.removeAttribute (.-currentTarget e) "data-dropping")
                 (when-let [receive! (accept e)]
-                  (let [files (vec (array-seq (.. e -dataTransfer -files)))]
-                    (if (seq files) (receive! files)
+                  (let [data (.-dataTransfer e)]
+                    (if (and (= receive! upload!) (pos? (.. data -files -length))) (dropped! data receive!)
                         (when (and @dragging (= receive! cite!)) (cite! @dragging)))))
                 (reset! dragging nil))}))
 
 (defn upload [label disabled? save!]
   (el/span {:class "file-upload"}
     (el/button {:class "thread-action" :disabled (boolean disabled?)
-                :title "Up to 1 MiB per file"
+                :title "Up to 16 MiB per file · Word and Excel 4 MiB"
                 :on-click #(.click (.querySelector (.. % -currentTarget -parentElement) "input"))}
       (icons/icon :upload) label)
     (el/element :input {:type "file" :hidden true :multiple true :aria-label label
@@ -84,10 +164,23 @@
                           (let [input (.-target e)
                                 files (vec (array-seq (.-files input)))]
                             (set! (.-value input) "")
-                            (when (seq files) (save! files))))})))
+                            (when (seq files) (save! (named files)))))})))
 
 (defn buffer [{:keys [base64]}]
   (.-buffer (js/Uint8Array.from (js/atob base64) #(.charCodeAt % 0))))
+
+(defn copies!
+  "Read files of one Memory as [name file] pairs, ready to upload to another."
+  [{:keys [copies] :as ref} read! done!]
+  (if (> (count copies) 200)
+    (js/alert (str "These are " (count copies) " files. Copy at most 200 at once."))
+    (let [source (source ref)]
+      ((fn step [i files]
+         (if-let [[label path] (get copies i)]
+           (read! (assoc source :path path)
+                  #(when % (step (inc i) (conj files [label (js/File. #js [(buffer %)] label)]))))
+           (done! files)))
+       0 []))))
 
 (defn download! [{:keys [path base64]}]
   (let [a (.createElement js/document "a")]

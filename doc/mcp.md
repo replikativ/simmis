@@ -9,7 +9,7 @@ identity. A program with local access to such a file can use that account.
 
 Discover tools with `tools/list` and accessible rooms with `simmis_rooms`.
 The directory lists authorized paths and their generations. For a linked
-read, pass `room`, `memory` and `generation` to `simmis_document`.
+read, pass `room`, `memory` and `generation` to `simmis_files`.
 Anyone can call `simmis_create-room` with a UUID command and a title. The UUID
 also identifies the new room. An optional `parent` names a room they can
 read. The new room is private to them and receives its own conversation
@@ -20,18 +20,11 @@ Use `simmis_link-memory` with a new command, destination room, source Memory and
 mode (`attach`, `default` or `detach`). Supply `permission` (`read`, `propose`
 or `write`) to change access, which attaches it again. A new attachment
 defaults to `read`. Changes to people, rooms and Memories belong to no single
-room, so look up their receipts by `command` alone. A room's native checklist remains the
-explicit target of workspace, propose and resolve even when a different
-read-only path is the navigation default.
+room, so look up their receipts by `command` alone.
 
-## Submit a checklist change
-
-Read `simmis_workspace` with the `room` id from `simmis_rooms`. Pass the returned checklist
-basis, a fresh UUID string in `command`, the same room and replacement
-`text` to `simmis_propose`. Look up the command with `simmis_receipt`.
-If an acknowledgement is lost, reuse the exact request including the room
-and UUID. Use a new UUID for a new intent. Checklist changes and
-[agent file proposals](proposals.md) have separate review operations.
+To suggest a change to a note, use `simmis_propose-file`. If an acknowledgement
+is lost, reuse the exact request including the room and the `command` UUID. Use a
+new UUID for a new intent. See [file proposals](proposals.md).
 
 ## Collaboration operations
 

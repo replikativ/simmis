@@ -28,7 +28,7 @@
   ([ok reason] (check ok reason nil))
   ([ok reason data] (when-not ok (throw (ex-info (name reason) (assoc data :reason reason))))))
 
-(def ^:private max-pack (* 16 1024 1024))
+(def ^:private max-pack (* 64 1024 1024))
 
 (def max-changed-files "One exchange or proposal changes at most as many." 5000)
 
@@ -51,7 +51,7 @@
              :schema-flexibility :write :keep-history? true :commit-graph? true}
         op (budget/create {:timeout-ms 60000
                            :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
-                                    :object-bytes files/max-file-bytes :inflated-bytes (* 4 max-pack)
+                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
                                     :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})]
     (d/create-database cfg)
     (try

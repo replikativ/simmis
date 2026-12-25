@@ -36,9 +36,7 @@
                        :set-monitor "changed a room activity"
                        :set-call-default "changed the call transcription preference"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
-                       :resolve (name decision)
                        :propose-file "submitted a note for review"
-                       :propose "proposed a revision"
                        "updated the room"))))
             (reverse recent)))))
 
@@ -55,8 +53,7 @@
           (el/p {} "Direct replies include up to eight prior exchanges. Agents can query all room records, including earlier messages and internal Run traces.")))))
 
 (defn view [{:keys [workspace pane context? directory] :as state} dispatch!]
-  (let [{:keys [basis pending]} workspace
-        memory? (= :memory (layout/kind pane))
+  (let [memory? (= :memory (layout/kind pane))
         id (layout/room pane)
         source (or (:memory workspace) (:native (navigation/room-info directory id)))]
     (el/aside {:class "pane-context" :style {:--context-height (str (:height state) "cqh")}}
@@ -78,7 +75,6 @@
               (when (and (ui/allowed? state :repl) (not= id "owned") (not (layout/document pane)))
                 (notebook/controls state dispatch!))
               (library/references state dispatch!)
-              (when basis (el/span {} (str "Revision " basis (when pending (str " · " (count pending) " proposals")))))
               (when-not (= id "owned") (ui/open-tab dispatch! "Open conversation" (layout/pane :room id)))
               (el/strong {} "Linked rooms")
               (mapv (fn [path]
