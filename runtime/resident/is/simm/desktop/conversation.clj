@@ -10,6 +10,7 @@
             [dvergr.room.store :as store]
             [hasch.core :as hasch]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.issues :as issues]
             [is.simm.room-query :as room-query]
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.speaker :as speaker]
@@ -92,6 +93,14 @@
 (defn import-transcript! [host actor {:keys [command title text format]}]
   (evidence! host actor command (hasch/uuid [title text format]) (transcript/post-text title text format) nil))
 
+(defn issue!
+  "The card of an issue in its room. Its thread is where people discuss it."
+  [{:keys [control]} {:keys [id by said message posted?]}]
+  (when posted?
+    (speaker/ensure-post! control
+      (assoc (d/message (keyword by) :team said nil {:role :user :object {:kind ::issue :id (parse-uuid id)}})
+             :id (parse-uuid message) :thread-root-id (parse-uuid message)))))
+
 (defn start-call! [{:keys [control]} call]
   (speaker/ensure-post! control
     (assoc (d/message ::meeting :team "Room call" nil
@@ -155,6 +164,12 @@
 (defn- public-message [db chat id]
   (when-let [row (and id (dh/entity db [:message/id id]))]
     (when (timeline-row? chat row) row)))
+
+(defn root?
+  "A message people can read that starts a thread or could."
+  [{:keys [control conn]} id]
+  (let [db @conn row (public-message db (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))])) (parse-uuid id))]
+    (boolean (and row (= (:message/id row) (or (:message/thread-root-id row) (:message/id row)))))))
 
 (defn- author [people from]
   (cond
@@ -407,6 +422,8 @@
                                                      {:id command :text text :read? (some? step)})
                                                    notes)}))
                        summary (assoc :discussion summary)
+                       (get-in snapshot [:issue-posts (str id)])
+                       (assoc :issue (issues/view host snapshot actor (get-in snapshot [:issues (get-in snapshot [:issue-posts (str id)])])))
                        (= ::call (get-in msg [:metadata :object :kind]))
                        (assoc :call (get-in snapshot [:calls (str (get-in msg [:metadata :object :id]))]))
                        (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))

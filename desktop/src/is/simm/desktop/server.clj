@@ -189,6 +189,7 @@
       (assoc :accounting {:request (:accounting data) :data (ops/invoke! host actor :book-report (:accounting data))})
       (map? (:briefing data))
       (assoc :briefing {:request (:briefing data) :data (ops/invoke! host actor :briefing (:briefing data))})
+      (map? (:issues data)) (assoc :issues (ops/invoke! host actor :issues {}))
       (map? (:search data))
       (assoc :search {:request (:search data) :data (ops/invoke! host actor :search (:search data))})
       (and (map? (:activity data))

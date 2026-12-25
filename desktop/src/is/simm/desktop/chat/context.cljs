@@ -37,6 +37,9 @@
                        :set-call-default "changed the call transcription preference"
                        :set-guide (if enabled "enabled Guide" "paused Guide")
                        :propose-file "submitted a note for review"
+                       :raise-issue "raised an issue"
+                       :change-issue "changed an issue"
+                       :settle-issue "moved an issue forward"
                        "updated the room"))))
             (reverse recent)))))
 

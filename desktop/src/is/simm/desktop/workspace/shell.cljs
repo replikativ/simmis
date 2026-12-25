@@ -38,6 +38,7 @@
       :accounting "Review journals, account balances and reporting periods."
       :feed "Browse updates across your rooms."
       :inbox "See what needs your attention."
+      :issues "What has to be solved in your rooms, by whom and until when."
       "Open this perspective.")))
 
 (defn- destination [layout {:keys [names pending] :as enquiries} dispatch! tab caption peer]

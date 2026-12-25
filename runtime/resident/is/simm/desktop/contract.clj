@@ -3,7 +3,8 @@
    desktop and MCP. Authorization still runs on every invocation."
   (:require [clojure.string :as str]
             [is.simm.desktop.agents :as agents]
-            [is.simm.desktop.directory :as directory]))
+            [is.simm.desktop.directory :as directory]
+            [is.simm.desktop.issues :as issues]))
 
 (def wiki-batch-chars 12000)
 (def text-field {:type "string" :minLength 1 :maxLength 4000})
@@ -31,6 +32,11 @@
                    :activation id-field :messages text-field
                    :agent id-field :route text-field :direct id-field
                    :text text-field :message id-field :handoff id-field :continue-from id-field :citation text-field})
+
+(def ^:private issue-fields
+  {:title (assoc text-field :maxLength 200) :owner (assoc text-field :minLength 0 :maxLength 64)
+   :helpers {:type "array" :maxItems 20 :items (assoc text-field :maxLength 64)}
+   :due (assoc text-field :minLength 0 :maxLength 10)})
 
 (def book-fields
   "What to read of a business book."
@@ -199,6 +205,15 @@
               {:memory text-field :generation {:type "integer" :minimum 1}} [:room :memory :generation]]
    :briefing ["Recent public conversation highlights and direct replies from accessible rooms, five per room. Pass next as offset." :signed-in
               {:offset {:type "integer" :minimum 0 :maximum 1000000}} []]
+   :issues ["The issues of every room you can read: what has to be solved, who is responsible, who helps, until when and how far it is. Lists who can be asked in each room, and the last closed ones." :signed-in {} []]
+   :raise-issue ["Raise an issue in a room: a title, and optionally who is responsible (a person or agent id from issues), who helps and a due date (YYYY-MM-DD). It appears as a card in the room and is discussed in its thread. Supply message, the id of a post that starts a thread, to make that post the issue. You are asked to agree once it is solved." :contribute
+                 (assoc issue-fields :command id-field :message id-field) [:command :title]]
+   :change-issue ["Change an open issue: title, responsible, helpers, due date or stage. An empty owner or due removes it. Use the issue’s version as basis." :contribute
+                  (assoc issue-fields :command id-field :issue id-field :basis {:type "integer" :minimum 1}
+                         :stage {:type "string" :enum issues/stages}) [:command :issue :basis]]
+   :settle-issue ["Say that an issue is solved, as whoever is responsible. The person who raised it then agrees or reopens it. If that is you, it is done at once. Use the issue’s version as basis." :contribute
+                  {:command id-field :issue id-field :basis {:type "integer" :minimum 1} :note (assoc text-field :maxLength 1000)
+                   :answer {:type "string" :enum ["solved" "agreed" "reopened"]}} [:command :issue :basis :answer]]
    :calendar ["UTC year, month or day containing date (YYYY-MM-DD, defaults to today). Page public messages with after. Supply native memory and generation for published journal summaries." :read
               {:date text-field :level {:type "string" :enum ["year" "month" "day"]}
                :after id-field :memory text-field :generation {:type "integer" :minimum 1}} []]
@@ -269,7 +284,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,
