@@ -19,10 +19,11 @@
 (defn- entries [snapshot revision]
   (if (= revision "empty") {} (repo/tree-at snapshot (parse-uuid revision))))
 
-(defn- content [snapshot revision path]
-  (if (files/binary? path)
-    (repo/read-at snapshot (parse-uuid revision) path)
-    (files/source snapshot path revision)))
+(defn- content
+  "The text of a file, or its bytes when they are none, whatever its name."
+  [snapshot revision path]
+  (or (files/source snapshot path revision)
+      (repo/read-at snapshot (parse-uuid revision) path)))
 
 (defn- below
   "A file itself, or every file in a folder."
@@ -42,7 +43,7 @@
   "`changes` maps paths to their new content, or to nil when they go."
   [snapshot basis changes graph]
   (let [read-at #(files/source snapshot %1 %2)
-        typed (into {} (for [[path text] changes :when (and text (kg/markdown? path))
+        typed (into {} (for [[path text] changes :when (and (string? text) (kg/markdown? path))
                              :let [form (forms/project path text basis read-at)]
                              :when (:record form)]
                          [path form]))]
@@ -122,8 +123,8 @@
           touched (into linking (filter kg/markdown?) (keys moves))
           texts (into {} (for [path touched
                                :let [text (files/source snapshot path basis)
-                                     repaired (repair db tree moves path text)]
-                               :when (or (moves path) (not= text repaired))]
+                                     repaired (when text (repair db tree moves path text))]
+                               :when (and text (or (moves path) (not= text repaired)))]
                            (do (check (not (coll/managed? path)) :managed) [path repaired])))]
       (publish! snapshot basis
                 (merge (zipmap (keys moves) (repeat nil))

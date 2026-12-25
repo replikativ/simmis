@@ -221,24 +221,39 @@
 (defn- utf8? [^String s]
   (and (string? s) (.canEncode (.newEncoder StandardCharsets/UTF_8) s)))
 
-(defn binary? [path]
-  (or (office/office? path)
-      (boolean (re-find #"(?i)\.(pdf|png|jpe?g|gif|webp|zip|doc|xls)$" path))))
+(def max-text-bytes
+  "What is shown, edited, compared and searched as text."
+  (* 256 1024))
 
-(defn- path! [path]
+(def max-bytes "Of any file. Larger text is kept like other bytes." contract/max-bytes)
+
+(defn binary?
+  "Whether files called so never hold text. Others may still have contents
+   that are not: see `decode`."
+  [path]
+  (or (office/office? path)
+      (boolean (re-find #"(?i)\.(pdf|png|jpe?g|gif|webp|avif|ico|zip|gz|tgz|bz2|xz|zst|7z|tar|jar|doc|xls|ppt|mp3|mp4|m4a|ogg|wav|webm|mov|woff2?|ttf|otf|class|so|dylib|dll|exe|wasm|sqlite|db)$" path))))
+
+(defn decode
+  "The text that a file's bytes are, or nil: they are no UTF-8, have a NUL
+   like most binary formats, or are too long to handle as text."
+  [^bytes raw]
+  (when (and raw (<= (alength raw) (long max-text-bytes)))
+    (try (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (java.nio.ByteBuffer/wrap raw)))]
+           (when (neg? (.indexOf text 0)) text))
+         (catch java.nio.charset.CharacterCodingException _ nil))))
+
+(defn check-path! [path]
   ;; Require exact paths. Geschichte normalizes several aliases on input.
   (check (and (utf8? path) (<= (count path) 512)
-              (or (binary? path) (#{"LICENSE" ".gitignore" ".gitattributes"} path) (re-find #"(?i)\.(md|markdown|clj|cljc|cljs|edn|bb|js|ts|json|py|txt|sup|csv|tsv|yaml|yml|log)$" path))
               (not (re-find #"[\\:\p{Cntrl}]" path))
               (every? #(and (not (str/blank? %)) (not (#{"." ".." ".git"} (str/lower-case %))))
                       (str/split path #"/" -1)))
          :invalid))
 
 (defn binary-path! [path]
-  (path! path)
+  (check-path! path)
   (check (not (re-find #"^(Entities|Collections|Schema|Types)/" path)) :invalid))
-
-(def max-bytes "Of a file kept as it is, such as a PDF." contract/max-bytes)
 
 (defn binary-bytes [path value]
   (check (bytes? value) :invalid)
@@ -248,16 +263,17 @@
 (defn write-bytes
   "The same path, encoding and size limits for a template and a user edit."
   [path text]
-  (path! path)
+  (check-path! path)
   (check (and (not (binary? path)) (utf8? text)) :invalid)
   (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
-    (check (<= (alength bytes) 32768) :limit)
+    (check (<= (alength bytes) (long max-text-bytes)) :limit)
     bytes))
 
-(defn source [snapshot path revision]
+(defn source
+  "The text of a file, or nil if there is none: no such file, or other bytes."
+  [snapshot path revision]
   (when (and (not (binary? path)) (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
-    (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
-      (String. ^bytes raw StandardCharsets/UTF_8))))
+    (decode (repo/read-at snapshot (parse-uuid revision) path))))
 
 (defn review-value [snapshot path revision]
   (if (office/office? path)
@@ -347,7 +363,7 @@
     (do
       (check (and (or (nil? alias) (and (string? alias) (not (str/blank? alias)) (<= (count alias) 256)))
                   (or (nil? identity) (uuid-text? identity))) :invalid)
-      (when path (path! path))
+      (when path (check-path! path))
       (let [snapshot (atom @conn)
             {:keys [revision] :as publication} (publication snapshot cmd)
             db (kg/at @snapshot revision)]
@@ -369,13 +385,14 @@
     raw))
 
 (defn download [snapshot {:keys [path revision]}]
-  (path! path)
+  (check-path! path)
   (let [r (revision! snapshot revision)
         raw (file-bytes snapshot path r)]
-    (check (<= (alength ^bytes raw) max-bytes) :limit)
     {:path path :revision r :base64 (.encodeToString (java.util.Base64/getEncoder) raw)}))
 
-(defn- binary-document [snapshot path revision]
+(defn- binary-document
+  "A file that is not shown as text."
+  [snapshot path revision]
   (let [raw (file-bytes snapshot path revision)]
     (cond-> {:path path :revision revision :binary true :size (alength ^bytes raw)}
       (office/office? path) (assoc :office (office/preview path raw)))))
@@ -383,13 +400,12 @@
 (defn compact-document
   "One published file, without directory, backlinks, history or form expansion."
   [snapshot {:keys [path revision]}]
-  (path! path)
+  (check-path! path)
   (let [r (revision! snapshot revision)
         text (source snapshot path r)]
-    (if (binary? path)
+    (if (nil? text)
       (binary-document snapshot path r)
       (do
-        (check text :missing)
         (cond-> {:path path :revision r :text text}
           (kg/markdown? path)
           (merge (let [parsed (outline/parse text)]
@@ -397,14 +413,13 @@
                     :fragments (when-let [db (projection snapshot r)] (kg/fragments db path))})))))))
 
 (defn document [conn {:keys [path revision]}]
-  (path! path)
+  (check-path! path)
   (let [snapshot (atom @conn)
         r (revision! snapshot revision)
         text (source snapshot path r)]
-    (if (binary? path)
+    (if (nil? text)
       (binary-document snapshot path r)
       (do
-        (check text :missing)
         (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
           {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
           (merge {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
@@ -500,10 +515,10 @@
                                      (for [[p value] sources]
                                        [p (cond
                                             (and (nil? value) (or cut (= :arrange-files (:op cmd))))
-                                            (do (path! p) nil)
+                                            (do (check-path! p) nil)
                                             (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path))
-                                            (do (path! p) (check (nil? value) :invalid) nil)
-                                            (binary? p)
+                                            (do (check-path! p) (check (nil? value) :invalid) nil)
+                                            (or (binary? p) (bytes? value))
                                             (do (binary-path! p) (binary-bytes p value))
                                             :else (write-bytes p value))]))
                         message (if cut (str "Adopt Memory revision " (:revision cut))
@@ -522,9 +537,14 @@
                         docs (into {} (for [[p text] sources
                                            :let [content (get-in index [p :content])]]
                                        (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
-                        text-only #(into {} (remove (comp binary? key)) %)
-                        facts (into (into (vec (additions docs)) (kg/changes @snapshot (text-only docs)))
-                                    (finder/changes @snapshot (text-only sources)))]
+                        ;; Links and search know the text of a file. One that no
+                        ;; longer has any leaves them.
+                        text #(when-not (bytes? %) %)
+                        named (remove (comp binary? key))
+                        facts (into (into (vec (additions docs))
+                                          (kg/changes @snapshot
+                                                      (into {} (comp named (map (fn [[p [t content]]] [p [(text t) content]]))) docs)))
+                                    (finder/changes @snapshot (update-vals (into {} named sources) text)))]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
                     (d/transact conn [[:db.fn/call publish plan row
                                        (cond-> (into facts semantic)
@@ -597,7 +617,7 @@
        (catch IllegalArgumentException _ (check false :invalid))))
 
 (defn save! [conn actor {:keys [path basis] :as cmd}]
-  (path! path)
+  (check-path! path)
   (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
   (if-let [correction (:correction cmd)]
     (do (check (and (#{:docx :odt :odp :pptx} (office/format-of path))
@@ -612,11 +632,10 @@
                       (or upload? (not (:create-only cmd)))
                       (not (and upload? (:inline cmd)))) :invalid)
         raw (when upload? (decode-upload (:base64 cmd)))]
-    (if (binary? path)
+    (if (or (binary? path) (and raw (nil? (decode raw))))
       (do (check upload? :invalid)
           (publish-files! conn actor cmd (fn [_] [{path raw} (constantly [])])))
-      (let [text (if raw (String. ^bytes raw StandardCharsets/UTF_8) (:text cmd))]
-        (when raw (check (java.util.Arrays/equals ^bytes raw ^bytes (write-bytes path text)) :invalid))
+      (let [text (if raw (decode raw) (:text cmd))]
         (commit-source!
          conn actor (assoc cmd :text text)
          (fn [snapshot]
@@ -624,5 +643,5 @@
              (check (kg/markdown? path) :invalid)
              (outline/check-inline! (source snapshot path basis) text))
            (let [form (when (kg/markdown? path)
-                        (forms/admit! path text basis (fn [p r] (path! p) (source snapshot p r))))]
+                        (forms/admit! path text basis (fn [p r] (check-path! p) (source snapshot p r))))]
              (fn [content] (properties/facts content form))))))))))

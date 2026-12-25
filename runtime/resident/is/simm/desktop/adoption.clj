@@ -59,9 +59,8 @@
         {:keys [basis revision changes]} cut
         paths (set (keys changes))
         sources (into {} (for [path paths]
-                           [path (if (files/binary? path)
-                                   (repo/read-at child (parse-uuid revision) path)
-                                   (files/source child path revision))]))
+                           [path (or (files/source child path revision)
+                                     (repo/read-at child (parse-uuid revision) path))]))
         ;; Historical pins must already resolve in the parent. A private
         ;; schema revision would disappear when the fork is released.
         read-at (fn [path r]
@@ -69,7 +68,7 @@
                     (files/source child path r)
                     (or (files/source snapshot path r)
                         (throw (ex-info "Child-only form schema" {:reason :private-schema})))))
-        forms (into {} (for [[path text] sources :when (and text (kg/markdown? path))
+        forms (into {} (for [[path text] sources :when (and (string? text) (kg/markdown? path))
                              :let [form (forms/project path text revision read-at)]
                              :when (:record form)]
                          [path form]))

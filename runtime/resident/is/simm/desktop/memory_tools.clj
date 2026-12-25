@@ -100,7 +100,7 @@
                                    {:path {:type "string"} :as_type {:type "string"} :property {:type "string"}
                                     :equals {:type "string"} :after_path {:type "string"}
                                     :kind {:type "string" :enum ["create" "patch" "batch"]}
-                                    :text {:type "string" :maxLength 32768}})
+                                    :text {:type "string" :maxLength 262144}})
                 :required ["memory"]}
    :authorize authorize
    :execute (execute :wiki)})

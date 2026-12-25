@@ -96,6 +96,31 @@
             (is (= reason (do! "move" {:files [{:path from :destination to}]})) (str from " to " to)))
           (is (= head (files/head conn))))))))
 
+(deftest files-that-hold-no-text-keep-their-bytes
+  (with-files
+    (fn [{:keys [conn write! do! paths]}]
+      (let [contents {"src/data.txt" (byte-array [0 1 -1 2])
+                      "src/notes.md" (byte-array [-1 -2 0])
+                      "src/long.csv" (byte-array (inc files/max-text-bytes) (byte 97))
+                      "src/tool" (byte-array [127 69 76 70 0])}
+            at (fn [prefix] (every? (fn [[path raw]]
+                                      (java.util.Arrays/equals ^bytes raw
+                                        ^bytes (.decode (java.util.Base64/getDecoder)
+                                                        ^String (:base64 (files/download conn {:path (str prefix path)})))))
+                                    contents))]
+        (doseq [[path raw] contents] (write! path raw))
+        (let [saved (files/head conn)
+              moved (do! "move" {:files [{:path "src" :destination "old/src"}]})]
+          (is (string? moved))
+          (is (= (set (map #(str "old/" %) (keys contents))) (paths)))
+          (is (at "old/"))
+          (is (string? (do! "undo" {:revision moved})))
+          (is (= (set (keys contents)) (paths)))
+          (is (at ""))
+          (is (string? (do! "delete" {:files [{:path "src"}]})))
+          (doseq [path (keys contents)] (is (string? (do! "restore" {:path path :revision saved}))))
+          (is (at "")))))))
+
 (deftest typed-pages-keep-their-type-and-relations
   (with-files
     (fn [{:keys [conn write! do! text]}]

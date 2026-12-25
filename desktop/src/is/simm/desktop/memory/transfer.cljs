@@ -21,7 +21,7 @@
   [{:keys [files basis folder paths target]} read-head! save! active? progress! finish!]
   (letfn [(done [skipped issue]
             (when (seq skipped)
-              (js/alert (str "Not uploaded, because of their type, name or size, or because they already exist:\n\n"
+              (js/alert (str "Not uploaded, because of their content, name or size, or because they already exist:\n\n"
                              (str/join "\n" (take 20 skipped))
                              (when (> (count skipped) 20) (str "\n… and " (- (count skipped) 20) " more")))))
             (finish! issue))
@@ -156,7 +156,7 @@
 (defn upload [label disabled? save!]
   (el/span {:class "file-upload"}
     (el/button {:class "thread-action" :disabled (boolean disabled?)
-                :title "Up to 16 MiB per file · Word and Excel 4 MiB · text 32 KiB"
+                :title "Up to 16 MiB per file · Word and Excel 4 MiB"
                 :on-click #(.click (.querySelector (.. % -currentTarget -parentElement) "input"))}
       (icons/icon :upload) label)
     (el/element :input {:type "file" :hidden true :multiple true :aria-label label

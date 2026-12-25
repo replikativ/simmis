@@ -1,6 +1,6 @@
 (ns is.simm.desktop.files-test
   (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [geschichte.repo :as repo]
             [datahike.api :as d]
             [is.simm.memory-query :as wiki]
@@ -112,15 +112,48 @@
      (files/with-store root c/other-memory
        (fn [c]
          (doseq [path ["/a.md" "." "../a.md" "a//b.md" "a/./b.md" ".git/info/a.md"
-                       "a\\b.md" "C:/a.md" "a.exe" "a\nb.md" (str (apply str (repeat 510 "a")) ".md")]]
+                       "a\\b.md" "C:/a.md" "a\nb.md" (str (apply str (repeat 510 "a")) ".md")]]
            (is (= :invalid (result #(files/save! c "owner" (edit "empty" path "")))))
            (is (= :invalid (result #(files/document c {:path path})))))
-         (is (= :limit (result #(files/save! c "owner" (edit "empty" "large.md" (apply str (repeat 11000 "日")))))))
+         (is (= :limit (result #(files/save! c "owner" (edit "empty" "large.md" (apply str (repeat 88000 "日")))))))
          (is (= :invalid (result #(files/save! c "owner" (edit "empty" "odd.md" (str (char 55296)))))))
          (files/save! c "owner" (edit "empty" "A.md/B.md" "content"))
          (doseq [path ["A.md" "A.md/B.md/C.md"]]
            (is (= :conflict (result #(files/save! c "owner" (edit (:revision (files/tree c)) path ""))))))
          (is (= ["A.md/B.md"] (mapv :path (:files (files/tree c))))))))))
+
+(deftest any-file-is-kept-and-text-is-what-its-bytes-say
+  (rehearsal
+   (fn [root]
+     (files/with-store root c/memory
+       (fn [c]
+         (let [save! (fn [path value]
+                       (files/save! c "owner"
+                                    (merge {:command (id) :basis (files/head c) :path path}
+                                           (if (bytes? value)
+                                             {:base64 (.encodeToString (java.util.Base64/getEncoder) value)}
+                                             {:text value}))))
+               found #(mapv :path (:files (files/search c [%] nil)))
+               bytes-of #(vec (.decode (java.util.Base64/getDecoder) ^String (:base64 (files/download c {:path %}))))]
+           (save! "src/main.rs" "fn quokka() {}\n")
+           (save! "Makefile" (.getBytes "wombat:\n\techo hi\n" "UTF-8"))
+           (is (= "fn quokka() {}\n" (:text (files/document c {:path "src/main.rs"}))))
+           (is (= "wombat:\n\techo hi\n" (:text (files/document c {:path "Makefile"}))))
+           (is (= [["src/main.rs"] ["Makefile"]] [(found "quokka") (found "wombat")]))
+           (doseq [[path raw] {"tool" (byte-array [127 69 76 70 0 1]) "latin1.txt" (byte-array [104 -23])
+                               "lock.json" (byte-array (inc files/max-text-bytes) (byte 32))
+                               "logo.png" (byte-array [1 2 3])}]
+             (save! path raw)
+             (is (= {:binary true :size (alength raw)}
+                    (select-keys (files/document c {:path path}) [:binary :size :text])))
+             (is (= (vec raw) (bytes-of path)))
+             (is (nil? (files/source c path (files/head c)))))
+           (testing "contents may change their kind, and leave search with it"
+             (save! "src/main.rs" (byte-array [0 1]))
+             (is (= [] (found "quokka")))
+             (is (:binary (files/document c {:path "src/main.rs"})))
+             (save! "src/main.rs" "fn numbat() {}\n")
+             (is (= ["src/main.rs"] (found "numbat"))))))))))
 
 (deftest competing-saves-have-one-winner
   (rehearsal

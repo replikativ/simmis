@@ -103,7 +103,7 @@
                        :kind {:type "string" :enum ["role" "text" "integer" "ref"]} :target text-field)
                 [:memory :generation :path :command :basis :as-type :property :kind]]
    :save-entity ["Save Entities/<uuid>.md. Text is JSON containing roles (names), values (field UUID to string or string array, references use entity UUIDs), and body (Markdown). Get fields from Schema/managed.edn." :admin
-                 (assoc collection-command :text (assoc text-field :maxLength 32768))
+                 (assoc collection-command :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
                      (assoc collection-command :as-type text-field :property text-field :equals text-field)
@@ -116,12 +116,12 @@
                  {:command id-field} [:room :command]]
    :execution ["Read your own execution receipt without starting work. With adoption=true, check only for a published draft." :admin {:command id-field :adoption {:type "boolean"}} [:command]]
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
-                      {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 32768 :minLength 0)}
+                      {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 262144 :minLength 0)}
                       [:path :text]]
    :edit-block ["Promote a section by UTF-16 position, move identity to destination (optional before UUID), rename an ordinary Markdown file to destination, or set properties using the managed record JSON with empty body. Supply the observed Memory basis." :admin
                 (assoc collection-command :kind {:type "string" :enum ["promote" "move" "rename" "properties"]}
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
-                       :destination text-field :text (assoc text-field :maxLength 32768))
+                       :destination text-field :text (assoc text-field :maxLength 262144))
                 [:memory :generation :path :kind :command :basis]]
    :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back." :admin
                    (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo"]}
@@ -129,8 +129,8 @@
                                   :items (object {:path text-field :destination text-field} [:path])}
                           :path text-field :revision text-field :command id-field :basis text-field)
                    [:memory :generation :kind :command :basis]]
-   :save-file ["Supply text or base64 at the observed revision. Text up to 32 KiB, Office documents up to 4 MiB, PDFs, images and archives up to 16 MiB. Use create-only to prevent replacement." :admin
-               (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 32768 :minLength 0)
+   :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement." :admin
+               (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 262144 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
                                            :text (assoc text-field :maxLength 8192)
                                            :replacement (assoc text-field :minLength 0 :maxLength 8192)}
@@ -224,7 +224,7 @@
                {:command id-field :activation id-field :message id-field}
                [:command :activation :message]]
    :propose-file ["Submit ordinary Markdown for review. For Entities/<uuid>.md use kind create or patch and JSON text with optional roles (additive), set (qualified fields to strings or lists), clear (field names), append or body, card (ordered field names for chat, [] resets)." :contribute
-                  (assoc collection-command :kind {:type "string" :enum ["create" "patch"]} :text (assoc text-field :maxLength 32768))
+                  (assoc collection-command :kind {:type "string" :enum ["create" "patch"]} :text (assoc text-field :maxLength 262144))
                   [:room :memory :generation :path :command :basis :text]]
    :create-book ["Start the business book of a Memory you own. Whoever can read the Memory can read its book. Currency is an ISO code such as USD." :admin
                  (assoc file-fields :command id-field :title (assoc text-field :maxLength 80) :currency {:type "string" :minLength 3 :maxLength 3})

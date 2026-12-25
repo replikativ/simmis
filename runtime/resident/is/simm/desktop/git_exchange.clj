@@ -47,8 +47,8 @@
              :schema-flexibility :write :keep-history? true :commit-graph? true}
         op (budget/create {:timeout-ms 60000
                            :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
-                                    :object-bytes files/max-bytes :inflated-bytes (* 2 max-pack)
-                                    :reconstructed-bytes (* 2 max-pack) :delta-depth 64}})]
+                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
+                                    :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})]
     (d/create-database cfg)
     (try
       (let [conn (d/connect cfg)]
@@ -84,17 +84,24 @@
         after (repo/tree-at child)
         paths (into (sorted-set) (concat (keys before) (keys after)))
         changed (filterv #(not= (before %) (after %)) paths)
-        size #(or (:size %) 0)]
+        size #(or (:size %) 0)
+        ;; Only what can be compared as text counts, and is loaded.
+        text? (fn [path] (and (not (files/binary? path))
+                              (every? #(<= (size %) files/max-text-bytes) [(before path) (after path)])))]
     (check (<= (count changed) 500) :limit)
-    (check (<= (reduce + (for [p changed :when (not (files/binary? p))]
+    (check (<= (reduce + (for [p changed :when (text? p)]
                            (+ (size (before p)) (size (after p))))) (* 2 1024 1024)) :limit)
     (mapv (fn [path]
             (cond-> {:path path :change (cond (nil? (after path)) :removed
                                               (nil? (before path)) :added :else :modified)
                      :size (:size (after path))}
-              (not (files/binary? path))
-              (assoc :before (when base (files/source child path (str base)))
-                     :after (files/source child path (files/head child)))))
+              (text? path)
+              (merge (let [rows {:before (when base (files/source child path (str base)))
+                                 :after (files/source child path (files/head child))}]
+                       ;; Bytes on either side leave nothing to compare.
+                       (when (and (= (some? (:before rows)) (some? (before path)))
+                                  (= (some? (:after rows)) (some? (after path))))
+                         rows)))))
           changed)))
 
 (defn- incoming-docs [child revision rows]
@@ -107,14 +114,10 @@
                       raw (when-not (= change :removed)
                             (check (#{33188 33261} mode) :invalid)
                             (repo/read-at child revision path))]
-                  (if (files/binary? path)
-                    (do (files/binary-path! path)
-                        (when raw (files/binary-bytes path raw))
-                        nil)
-                    [path (when raw
-                            (let [text (String. ^bytes raw "UTF-8")]
-                              (check (java.util.Arrays/equals ^bytes raw ^bytes (files/write-bytes path text)) :invalid)
-                              [text content]))]))))
+                  (files/check-path! path)
+                  (when raw (files/binary-bytes path raw))
+                  (when-not (files/binary? path)
+                    [path [(files/decode raw) content]]))))
         rows))
 
 (defn prepare-incoming! [child incoming]

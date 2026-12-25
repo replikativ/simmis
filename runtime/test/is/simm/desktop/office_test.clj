@@ -133,9 +133,10 @@
             (is (= result (save cmd)))
             (is (= "# Heading" (:text (files/document conn {:path "Note.md"}))))
             (is (= :conflict (reason (assoc cmd :basis revision :command (str (random-uuid))))))
-            (is (= :invalid (reason (upload conn "Bad.md" (byte-array [-1])))))
+            (is (= :invalid (reason (upload conn "Bad:name.md" (byte-array [-1])))))
             (is (= :invalid (reason (assoc (upload conn "Bad.txt" (byte-array 1)) :text "also text"))))
-            (is (= :limit (reason (upload conn "Big.txt" (byte-array 32769)))))
+            (is (= :limit (reason {:command (str (random-uuid)) :basis revision :path "Big.txt"
+                                   :text (apply str (repeat (inc files/max-text-bytes) "a"))})))
             (is (= :limit (reason (upload conn "Big.pdf" (byte-array (inc files/max-bytes))))))
             (is (= :limit (reason (upload conn "Big.docx" (byte-array (inc office/max-bytes))))))
             (is (= revision (files/head conn)))
