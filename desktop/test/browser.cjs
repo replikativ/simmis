@@ -2055,7 +2055,7 @@ async function team(context, page, button, restored) {
     await peer.close();
     console.log('Colleague chat, Memory proposal, approval and pinned withdrawal passed');
   } else {
-    await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
+    await page.locator('[data-message]').getByText('Can we confirm callback times?', {exact:true}).waitFor();
     await nav(page, 'Team room · Memory');
     await page.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
     await page.locator('.notebook-page').getByText(checklist).first().waitFor();
