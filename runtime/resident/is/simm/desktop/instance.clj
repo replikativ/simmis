@@ -2,7 +2,8 @@
   "One running organization: its people, every room of theirs, and their
    Memories. Rooms open the same way whether they existed at the start or are
    created while running."
-  (:require [hasch.core :as hasch]
+  (:require [dvergr.room.capacity :as capacity]
+            [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.branches :as branches]
@@ -33,6 +34,17 @@
     (ops/invoke! (assoc host :fence (Object.) :lookup {id desk} :desks (constantly {id desk}))
                  owner :set-room-model
                  {:room id :command (str (hasch/uuid [::start-model id])) :basis 0 :route start-model})))
+
+(defn- show-memory-levels!
+  "Show the people of a room when its code runs low on memory, and when it has
+   enough again. Returns what ends that."
+  [desks]
+  (let [key (Object.)]
+    (capacity/on-level! key
+      (fn [{:keys [room]}]
+        (doseq [{:keys [control notify!]} (vals (desks)) :when (= (:id room) (:id control))]
+          (notify!))))
+    #(capacity/on-level! key nil)))
 
 (defn with-instance
   "Open everything under `path` and call `serve` with the host that
@@ -75,4 +87,5 @@
                 (ops/with-memory-tools host
                   (fn []
                     (reset! runtime host)
-                    (try (serve host) (finally (reset! runtime nil)))))))))))))))
+                    (let [end! (show-memory-levels! (:desks host))]
+                      (try (serve host) (finally (end!) (reset! runtime nil))))))))))))))))

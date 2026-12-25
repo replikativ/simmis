@@ -55,6 +55,15 @@
           (el/p {} "Each request reserves its largest possible cost before it is sent and returns what it did not use. Subscription models are charged at their list price. Local rehearsal is free.")
           (el/p {} "Direct replies include up to eight prior exchanges. Agents can query all room records, including earlier messages and internal Run traces.")))))
 
+(defn- memory-use [{{:keys [held limit level]} :memory-use}]
+  (when limit
+    (el/p {:class "room-memory"}
+      (str "Code of agents uses " held " of " limit " MB of memory here."
+           (case level
+             :low " It is running low."
+             :full " It is full. Code that needs more is stopped until something is let go."
+             "")))))
+
 (defn view [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [memory? (= :memory (layout/kind pane))
         id (layout/room pane)
@@ -116,6 +125,7 @@
                       (:agents workspace)))
               (call/tools state dispatch!)
               (budget workspace)
+              (memory-use workspace)
               (when (:automations workspace)
                 (activity-panel/view state dispatch! room-settings/guide-controls))
               (when (and (:models workspace) (ui/allowed? state :repl)) (notebook/controls state dispatch!))

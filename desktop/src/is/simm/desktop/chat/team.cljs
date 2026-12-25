@@ -288,10 +288,18 @@
             (when-let [row (session/thread-proposal state id (:id root))] (reviews/card dispatch! row))
             (library/citation state info (:id root) (:text root) dispatch!))))]))
 
+(defn- memory-notice
+  "Said to everyone in the room, because their agents stop."
+  [{{:keys [limit]} :memory-use}]
+  (el/p {:class "room-notice" :role "status"}
+    (str "Agents here have used up the " limit " MB of memory this room may use. Code that needs more is stopped. "
+         "Ask an agent to let go of data it no longer needs, or an admin to raise the limit.")))
+
 (defn view [{:keys [workspace pane composer] :as state} dispatch!]
   (el/component
     (el/div {:class "conversation"}
       (room-content state dispatch!)
+      (when (= :full (get-in workspace [:memory-use :level])) (memory-notice workspace))
       (if (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
         (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
         (let [drafts (iv/get-new (sp/track composer))]
