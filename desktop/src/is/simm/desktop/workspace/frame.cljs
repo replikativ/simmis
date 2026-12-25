@@ -21,7 +21,7 @@
         (icons/tool :settings "Memory settings" #(dispatch! [:layout :open (layout/settings-tab (:pane state))]))))
     (library/view state dispatch!)))
 
-(defn- briefing [{:keys [briefing names proposals pane offset]} dispatch!]
+(defn briefing [{:keys [briefing names proposals pane offset]} dispatch!]
   (let [feed? (= pane :feed)
         rows (if feed? (:rows briefing) (filter :direct? (:rows briefing)))
         decided (when feed? (remove #(= :open (:status %)) proposals))

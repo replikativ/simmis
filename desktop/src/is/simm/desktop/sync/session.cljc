@@ -362,7 +362,7 @@
         window (window-for q pane)
         page (get-in q [:pages (panes/route pane)])
         result (get-in q [:browsers (panes/route pane)])]
-    (case (if (panes/memory-settings? pane) :memory-settings kind)
+    (cond-> (case (if (panes/memory-settings? pane) :memory-settings kind)
       :memory-settings
       (let [requested (file-interest q pane)
             previous (:request result)
@@ -381,6 +381,7 @@
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
+      (:goals :relations) {}
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
       :proposal (let [{:keys [request data files effects]} (get-in q [:opened pane])]
                   (assoc (select-keys q [:proposals :directory :owned :waiting :working? :issue :recovered])
@@ -431,7 +432,9 @@
                                                        (seq window) (when (= (:request page) (assoc window :room room))
                                                                       (:data page))
                                                        :else
-                                                       (get-in q [:loaded room])))))))
+                                                       (get-in q [:loaded room])))))
+      (#{:feed :inbox :goals :relations :accounting :history} kind)
+      (assoc :environment (get-in q [:editors :environment]) :admin? (some? (get-in q [:settings :organization]))))))
 
 (defn composer-slots
   "Keep the same signal while a room moves between columns. Reassign only
@@ -486,7 +489,7 @@
                       (cond-> [(reuse {:key (panes/route k) :index i :layout layout
                                        :names (:names enquiries)
                                        :data (assoc (pane-data enquiries k)
-                                                    :theme (:theme layout)
+                                                    :theme (:theme layout) :draft? (boolean (:draft? layout))
                                                     :height (get-in layout [:columns i :height])
                                                     :bottom? (contains? (:bottom layout) k)
                                                     :context? (contains? (:contexts layout) k))})]

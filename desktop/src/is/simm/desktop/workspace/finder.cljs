@@ -27,12 +27,13 @@
       (when unavailable? (el/p {:class "team-note"} "Search index unavailable for this source."))
       (when limited? (el/p {:class "team-note"} "Showing the first 12 matches. Add another word to narrow the results.")))))
 
-(defn view [{:keys [request result]} dispatch!]
-  (let [{:keys [query offset] :or {offset 0}} request
+(defn view [{:keys [request result] :as state} dispatch!]
+  (let [titles (layout/names state)
+        {:keys [query offset] :or {offset 0}} request
         page! #(dispatch! [:editor :search {:query query :offset %}])
         pages (when (and query (zero? offset))
-                (filterv #(str/includes? (str/lower-case (layout/titles %)) (str/lower-case query))
-                         layout/perspectives))
+                (filterv #(str/includes? (str/lower-case (titles %)) (str/lower-case query))
+                         (layout/shown state)))
         matches (filter (fn [group] (or (:matched? group) (:unavailable? group) (:limited? group)
                                         (some #(seq (get group %)) [:files :messages :runs :proposals])))
                         (:groups result))]
@@ -44,7 +45,7 @@
         (el/p {:class "team-note"} "Narrow with in:launch, type:file or from:@mira.")
         (when (seq pages)
           (el/div {:class "activity-links"}
-            (mapv #(el/span {:key %} (jump dispatch! % (layout/titles %))) pages)))
+            (mapv #(el/span {:key %} (jump dispatch! % (titles %))) pages)))
         (cond
           (nil? query) (el/p {} "Enter a search in the sidebar.")
           (:error result) (el/p {} "Search unavailable. Enter a word in the sidebar and try again.")

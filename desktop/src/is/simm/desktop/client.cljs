@@ -350,7 +350,11 @@
                           (dispatch! [:layout :open x])))))
                 :follow (dispatch! [:layout :visit (layout/address x y)])
                 :window (swap! state assoc-in [:enquiries :windows x] y)
-                :editor (swap! state assoc-in [:enquiries :editors x] y)
+                :editor (swap! state update-in [:enquiries :editors]
+                               (fn [editors]
+                                 (cond-> (assoc editors x y)
+                                   ;; In the draft a link into the history of a room lands on what happened.
+                                   (= x :history) (assoc-in [:environment :timeline] :past))))
                 :preview-markdown
                 (let [k [:enquiries :editors x :draft]
                       request (assoc (select-keys y [:path :text]) :op :preview-markdown)]

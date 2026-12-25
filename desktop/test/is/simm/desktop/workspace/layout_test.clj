@@ -208,3 +208,14 @@
     (is (= [room a] (layout/showing (layout/step switched [:close b]))))
     (is (= opened (layout/step opened [:discuss b studio])))
     (is (= [room a] (layout/showing (run [:open a] [:open room] [:discuss a room]))))))
+
+(deftest draft-screens
+  (let [on (layout/step (layout/initial) [:draft]) open (layout/step on [:open :goals])]
+    (is (= ["Inbox" "Issues"] (map #((layout/names %) :inbox) [(layout/initial) on])))
+    (is (= [:feed :inbox :goals :relations :accounting :history :proposals] (layout/shown on)))
+    (testing "stay on when the page is loaded again"
+      (is (= open (layout/restore open) (layout/reconcile open []))))
+    (testing "leave nothing open once they are off"
+      (is (= (layout/initial) (layout/step open [:draft]))))
+    (testing "are not reached by a link before that"
+      (is (= (layout/initial) (layout/reconcile (layout/from-url (layout/initial) "goals") []))))))

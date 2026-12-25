@@ -237,6 +237,14 @@ they were known on an earlier day, also through `simmis_book-report`.
 
 This book is separate from the credit that pays for agents.
 
+## Try the draft screens
+
+**Try the draft** in your personal settings replaces the Inbox, Accounting and
+Timelines with drafts of Issues, Goals, Relations, Resources and a graph of
+possible futures. They show a made-up company and forget your changes when the
+page reloads. Your rooms, books and history stay as they are and open inside
+the drafts. The choice holds for this browser. Nobody else sees it.
+
 ## Settings for the server
 
 | Variable | Meaning |
