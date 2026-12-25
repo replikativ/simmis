@@ -21,21 +21,23 @@
 (def prefix "/git")
 
 (defn address
-  "Where a Memory is, without the host. The title makes it readable. Only the
-   start of the id counts, so an address survives a new title."
-  [{:keys [id title]}]
+  "Where a Memory is, without the host, or with `:review` its repository for
+   reviewers. The title makes it readable. Only the start of the id counts, so an
+   address survives a new title."
+  [{:keys [id title]} & [space]]
   (let [slug (-> (java.text.Normalizer/normalize (or title "") java.text.Normalizer$Form/NFD)
                  (str/replace #"\p{M}" "") str/lower-case
                  (str/replace #"[^a-z0-9]+" "-") (str/replace #"^-+|-+$" ""))
         slug (subs slug 0 (min 40 (count slug)))]
-    (str prefix "/" (when (seq slug) (str slug "-")) (subs (str id) 0 8) ".git")))
+    (str prefix "/" (when (seq slug) (str slug "-")) (subs (str id) 0 8) (when (= :review space) "-review") ".git")))
 
 (defn- memory-at
-  "The Memory with this address among those that `actor` can read."
+  "The Memory with this address among those that `actor` can read, and which of
+   its repositories."
   [db actor name]
-  (when-let [start (second (re-find #"(?:^|-)([0-9a-f]{8})$" name))]
+  (when-let [[_ start review] (re-find #"(?:^|-)([0-9a-f]{8})(-review)?$" name)]
     (let [found (filter #(str/starts-with? (str (:id %)) start) (:memories (organization/directory db actor)))]
-      (when (= 1 (count found)) (str (:id (first found)))))))
+      (when (= 1 (count found)) [(str (:id (first found))) (if review :review :shared)]))))
 
 ;; What people read, in the terminal and in the desktop.
 
@@ -85,17 +87,22 @@
 
 (defn thread
   "The thread in which people discuss a proposal."
-  [id]
-  (hasch/uuid [::thread id]))
+  [{:keys [id thread]}]
+  (or (some-> thread parse-uuid) (hasch/uuid [::thread id])))
+
+(defn- desk-of
+  "The open room in which people discuss a proposal: where it was made, or the
+   one that the Memory came with."
+  [{:keys [lookup] :as host} memory {:keys [room]}]
+  (if room (lookup room) (room-of host memory)))
 
 (defn- person [host actor] (or (some-> actor (->> (organization/person-name (:organization host)))) "Someone"))
 
 (defn- tell-room!
-  "Say in the Memory's room what happened to a proposal. Everyone there can read
-   the Memory. Call under the fence."
-  [host memory {:keys [id title branch]} step text]
-  (when-let [{:keys [control]} (room-of host memory)]
-    (let [root (thread id)
+  "Say in the room of a proposal what happened to it. Call under the fence."
+  [host memory {:keys [id title branch] :as proposal} step text]
+  (when-let [{:keys [control]} (desk-of host memory proposal)]
+    (let [root (thread proposal)
           post (fn [text] (assoc (discourse/message :automation :team text nil {:role :assistant}) :thread-root-id root))]
       (when-not (speaker/lookup-message control root)
         (speaker/ensure-post! control (assoc (post (str "Proposal · " title "\n\nBranch `" branch "`")) :id root)))
@@ -157,12 +164,13 @@
     (let [actor (some->> (server/credentials request) :secret organization/digest
                          (organization/token-person @organization) str)
           name (second (re-find #"^/git/([^/]+?)(?:\.git)?/" (or uri "")))
-          memory (when (and actor name) (memory-at @organization (access/id actor) name))
-          may? (fn [op] (and (some? memory) (access/memory-can? host actor (case op :read :read :write :propose) memory)))
+          [memory space] (when (and actor name) (memory-at @organization (access/id actor) name))
+          may? (fn [op] (and (some? memory)
+                             (access/memory-can? host actor (cond (= :review space) :decide (= :write op) :propose :else :read) memory)))
           serve (fn [request options]
                   ((server/handler (merge {:prefix prefix :realm "Simmis" :max-pack-bytes branches/max-pack
                                            :principal (constantly actor) :may? (comp may? :op)
-                                           :open (fn [_] (branches/serve branches memory))}
+                                           :open (fn [_] (branches/serve branches memory space))}
                                           options))
                    request))]
       (when (may? :read) (organization/serve-git! organization (access/id memory)))
@@ -173,7 +181,7 @@
             ;; Nobody else may change this repository until the push is answered.
             ;; It is served from another thread, which must not ask for it again.
             (with-open [body (io/input-stream file)]
-              (branches/call branches memory {:create? true}
+              (branches/call branches memory {:create? true :space space}
                 (fn [repository]
                   (update (serve (assoc request :body body)
                                  {:open (constantly (:objects repository))
@@ -202,6 +210,13 @@
           (with-open [out (.getResponseBody exchange)] (io/copy in out)))
         (.sendResponseHeaders exchange status -1)))))
 
+(defn propose!
+  "Make the changes of an agent or of an edit in Simmis a proposal, see
+   `branches/propose!`. The caller authorizes and lets people know."
+  [{:keys [organization branches]} actor memory given]
+  (organization/serve-git! organization (access/id memory))
+  (some-> (branches/propose! branches memory actor given) (assoc :memory memory)))
+
 ;; Commands. They take a while, so never call them inside the fence.
 
 (defn- named [host row]
@@ -209,21 +224,33 @@
     (:author row) (assoc :author-name (person host (:author row)))
     (:decided-by row) (assoc :decided-name (person host (:decided-by row)))))
 
+(defn- may-read?
+  "Whether `actor` can read this proposal: whoever reads the Memory if it was
+   pushed there, otherwise its reviewers and who made it."
+  [host actor memory {:keys [space author]}]
+  (and (access/memory-can? host actor :read memory)
+       (or (= :shared space) (= actor author) (access/memory-can? host actor :decide memory))))
+
+(defn- placed
+  "Leave out the room if `actor` cannot enter it."
+  [{:keys [lookup] :as host} actor {:keys [room] :as row}]
+  (cond-> row
+    (and room (not (some-> (lookup room) (access/can? actor :read)))) (dissoc :room :thread :runs)))
+
 (defn listing
-  "The proposals in the Memories that `actor` can read, for the directory. Never
-   waits."
+  "The proposals that `actor` can read, for the directory. Never waits."
   [{:keys [organization branches] :as host} actor]
   (let [db @organization]
     (vec (for [{:keys [id title]} (:memories (organization/directory db (access/id actor)))
-               :let [memory (str id)]
-               row (branches/listing branches memory)]
-           (assoc (named host row) :memory memory :memory-title title
-                  :decide? (access/memory-can? host actor :decide memory))))))
+               :let [memory (str id) decide? (access/memory-can? host actor :decide memory)]
+               row (branches/listing branches memory) :when (may-read? host actor memory row)]
+           (assoc (placed host actor (named host row)) :memory memory :memory-title title :decide? decide?)))))
 
 (defn read!
   "One proposal in full."
   [{:keys [fence branches] :as host} actor {:keys [memory proposal] :as request}]
-  (let [may! #(require! (access/memory-can? host actor :read memory) :denied)
+  (let [row (branches/row branches memory proposal)
+        may! #(require! (may-read? host actor memory row) :denied)
         _ (may!)
         found (some-> (branches/detail branches memory proposal request)
                       (update :changes (partial mapv #(cond-> % (contains? % :before)
@@ -238,15 +265,20 @@
            (update :versions (partial mapv #(assoc % :by-name (person host (:by %)))))
            (update :commits (partial mapv #(assoc % :author-name (or (organization/person-name (:organization host) (:author %))
                                                                      (:author %)))))
-           (cond-> (explain (:merge found)) (assoc-in [:merge :explanation] (explain (:merge found)))
-                   (some-> (room-of host memory) :control (speaker/lookup-message (thread proposal)))
-                   (assoc :room (:room-id (room-of host memory)) :thread (str (thread proposal)))))})))
+           (cond-> (explain (:merge found)) (assoc-in [:merge :explanation] (explain (:merge found))))
+           (dissoc :thread)
+           (as-> found
+             (let [{:keys [room-id control] :as desk} (desk-of host memory found)
+                   root (thread row)]
+               (cond-> (placed host actor found)
+                 (and desk (access/can? desk actor :read) (speaker/lookup-message control root))
+                 (assoc :room room-id :thread (str root))))))})))
 
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen."
   [{:keys [fence branches notify!] :as host} actor {:keys [command memory proposal tip decision]}]
   (require! (access/memory-can? host actor :read memory) :denied)
-  (let [{:keys [title branch author] :as found} (some #(when (= proposal (:id %)) %) (branches/listing branches memory))
+  (let [{:keys [title branch author agent] :as found} (branches/row branches memory proposal)
         _ (require! found :missing)
         may! (fn []
                (require! (or (access/memory-can? host actor :decide memory)
@@ -257,7 +289,7 @@
         result (if (= "accepted" decision)
                  (branches/accept! branches memory actor proposal tip
                                    (str title "\n\nMerges the branch " branch
-                                        (when author (str " by " (person host author))) ".")
+                                        (when author (str " by " (when agent (str agent " for ")) (person host author))) ".")
                                    fence!)
                  (branches/close! branches memory actor proposal tip (keyword decision) fence!))]
     (locking fence
