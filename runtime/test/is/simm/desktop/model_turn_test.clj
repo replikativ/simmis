@@ -26,6 +26,7 @@
             [dvergr.room.store :as store]
             [dvergr.room.operation :as operation]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.conversation :as conversation]
@@ -888,6 +889,56 @@
               (is (:receipt (call :decide-workspace @decision)))
               (is (= head (files/head conn)))))))))))
 
+(deftest a-proposal-holds-a-whole-set-of-files
+  (doseq [[n submitted?] [[15 true] [(inc contract/review-files) false]]]
+    (fixture
+     (fn [open request]
+       (open
+        (fn [host _]
+          (let [call (c/as host (:owner host))
+                code (str "(doseq [i (range " n ")] (spit (str \"Case/\" i \".md\") (str \"# Record \" i)))")]
+            (with-model
+              (fn [{:keys [step]}] (if (zero? step) (tool-call "clojure_eval" {:code code} 7) "Ready"))
+              (let [run (get-in (call :ask-model request) [:receipt :run])]
+                (join! host 60000)
+                (is (= (when-not submitted? :limit) (get-in @(:state host) [:turns run :review-unavailable])))
+                (is (= (if submitted? n 0) (count (:notes (call :workspace-review {:run run})))))
+                (is (= (when-not submitted? :limit)
+                       (some #(get-in % [:model-run :review-unavailable]) (:chat (call :workspace {}))))))))))))))
+
+(deftest an-agent-sees-what-people-changed-since-its-last-run
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host _]
+        (let [call (c/as host (:owner host))
+              conn ((:file-conn host) c/memory)
+              save! (fn [path text]
+                      (files/save! conn "person" {:command (str (random-uuid)) :basis (files/head conn)
+                                                  :path path :text text}))
+              run! (fn [code]
+                     (with-model
+                       (fn [{:keys [step]}]
+                         (if (zero? step) (tool-call "clojure_eval" {:code code} 7) "Ready"))
+                       (let [run (get-in (call :ask-model (assoc request :command (uuid))) [:receipt :run])]
+                         (join! host 60000)
+                         (is (= :completed (get-in @(:state host) [:turns run :status])))
+                         (mapv (juxt :path :before :after) (:notes (call :workspace-review {:run run}))))))]
+          (save! "Shared.md" "one")
+          (save! "Old.md" "old")
+          (is (= [["Mine.md" nil "mine"]] (run! "(spit \"Mine.md\" \"mine\")")))
+          (save! "Shared.md" "two")
+          (save! "New.md" "new")
+          (testing "an uploaded and an edited file are there, and are not the agent's changes"
+            (is (= [["Mine.md" nil "mine"] ["Second.md" nil "two new"]]
+                   (run! "(spit \"Second.md\" (str (slurp \"Shared.md\") \" \" (slurp \"New.md\")))"))))
+          (testing "a file both changed keeps the workspace as it was"
+            (save! "Mine.md" "theirs")
+            (save! "Later.md" "later")
+            (is (= [["Mine.md" nil "mine"] ["Second.md" nil "two new"] ["Third.md" nil "mine false"]]
+                   (run! "(do (require '[babashka.fs :as fs]) (spit \"Third.md\" (str (slurp \"Mine.md\") \" \" (fs/exists? \"Later.md\"))))")))
+            (is (= "theirs" (files/source conn "Mine.md" (files/head conn)))))))))))
+
 (deftest workspace-review-survives-restart
   (doseq [decision [:approved :rejected]]
     (fixture
@@ -1168,13 +1219,41 @@
                 (is (= "early draft" (:preview (turn/receipt host run))))
                 (is (:receipt (call :steer-model cmd)))
                 (is (:receipt (call :steer-model cmd)))
-                (is (= :busy (:error (call :steer-model (assoc cmd :command (uuid))))))
+                (is (:receipt (call :steer-model {:command (uuid) :run run :text "And one sentence"}))
+                    "more can be added before the agent reads the first")
                 (finally (deliver release true) (join! host 60000)))
               (is (= [:completed :merged true] ((juxt :status :settlement-status :published?) (turn/receipt host run))))
-              (is (= "Use metric units" (last @seen)))
-              (is (= 1 (get-in (turn/receipt host run) [:guidance 0 :step])))
+              (is (= "Use metric units\n\nAnd one sentence" (last @seen)))
+              (is (= [1 1] (mapv :step (:guidance (turn/receipt host run)))))
               (is (nil? (:preview (turn/receipt host run))))
               (is (= :stale (:error (call :steer-model (assoc cmd :command (uuid))))))))))))))
+
+(deftest what-is-added-during-the-answer-is-part-of-the-answer
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host call]
+        (let [ready (promise) release (promise) seen (atom nil)
+              ;; Together more than one message may hold.
+              texts [(str "and 3+3? " (apply str (repeat 3900 "x"))) (str "and 4+4? " (apply str (repeat 3900 "y")))]]
+          (with-model
+            (fn [{:keys [users step]}]
+              (if (zero? step)
+                (do (deliver ready true) (deref release 15000 nil) "4")
+                (do (reset! seen users) "4, 6 and 8")))
+            (let [run (get-in (call :ask-model request) [:receipt :run])]
+              (try
+                (is (= true (deref ready 10000 nil)))
+                (doseq [text texts]
+                  (is (:receipt (call :steer-model {:command (uuid) :run run :text text}))))
+                (finally (deliver release true) (join! host 60000)))
+              (let [{:keys [status published? guidance message]} (turn/receipt host run)
+                    posts (:chat (call :workspace {}))]
+                (is (= [:completed true [1 1]] [status published? (mapv :step guidance)]))
+                (is (str/starts-with? (last @seen) (str/join "\n\n" texts)))
+                (is (= ["4, 6 and 8"] (keep #(when (= message (:id %)) (:text %)) posts))
+                    "one answer is posted")
+                (is (not-any? #(= "4" (:text %)) posts)))))))))))
 
 (deftest handoff-quotes-only-a-published-answer
   (fixture
@@ -1270,7 +1349,10 @@
             (is (:receipt (call :decide-workspace {:run run :review (:id review)
                                                    :command (:id review) :decision :approved})))
             (is (= code (files/source conn "src/shared.clj" (files/head conn))))
-            (is (not (str/includes? (:answer (ask bob [(tool-call "read_file" {:path path} 0)])) code)))
+            (let [seen (:answer (ask bob [(tool-call "read_file" {:path path} 0)
+                                          (evaluate "(if (resolve 'shared-score) :leaked :unloaded)")]))]
+              (is (str/includes? seen "shared-score [x] (+ x 37)") "an open workspace takes in what was adopted")
+              (is (str/includes? seen ":unloaded") seen))
             (let [{:keys [workspaces position]} (turn/view host (:owner host))]
               (is (:receipt (call :refresh-workspace {:agent bob :workspace (workspaces bob)
                                                       :basis position :command (uuid)}))))
@@ -1302,6 +1384,51 @@
       (is (string? run))
       (join! host 60000)
       run)))
+
+(deftest a-hired-run-gets-the-memories-it-is-handed
+  (let [asked (atom []) scope @#'ops/agent-scope
+        rules (str "/memories/" c/memory "/Rules.md")
+        code (fn [id opts body]
+               (str "(do (require '[dvergr.agent :as agent])
+                        (let [me (:run/actor (agent/observe (agent/current-run-id)))
+                              team (agent/make-agent (agent/roster)
+                                     {:id " id " :tools #{} :sandbox #{}
+                                      :program {:kind :sci :entrypoint 'child/main :timeout-ms 30000
+                                                :source " (pr-str (str "(ns child) (defn main [path & _] " body ")")) "}})]
+                          [(:run/value @(agent/result (agent/hire! team " id " (merge {:task " (pr-str rules) "} " opts "))))
+                           (slurp " (pr-str rules) ")]))"))
+        handed #(str "{:access {" (pr-str (str "/memories/" c/memory)) " " % "}" %2 "}")
+        write "(do (spit path \"Count thrice.\") (slurp path))"
+        steps [["none" (code "me" "{:from :mallory :settlement :discard}" "(slurp path)")]
+               ["read" (code ":a" (handed ":read" "") "(slurp path)")]
+               ["read, then write" (code ":b" (handed ":read" "") write)]
+               ["a fork, dropped" (code ":c" (handed ":fork" " :settlement :discard") write)]
+               ["a fork" (code ":d" (handed ":fork" "") write)]]]
+    (with-composite
+      (fn [open agent]
+        (open
+          (fn [{:keys [owner] :as host} call]
+            (let [conn ((:file-conn host) c/memory) results (atom [])]
+              (is (:receipt (files/save! conn "owner" {:command (uuid) :path "Rules.md" :text "Count twice." :basis (files/head conn)})))
+              (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+              (with-redefs [ops/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
+                (with-model (fn [{:keys [step] seen :results}]
+                              (reset! results seen)
+                              (if-let [[_ code] (get steps step)]
+                                (tool-call "clojure_eval" {:code code} 0)
+                                "Done"))
+                  (is (:receipt (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Try it"})))
+                  (join! host 120000)))
+              (let [[none read written dropped copy] (map str @results)
+                    count-of (fn [re s] (count (re-seq re s)))]
+                (is (= 5 (count @results)))
+                (is (= [1 0] [(count-of #"Count twice" none) (count-of #"thrice" none)]) "only the hirer reads it")
+                (is (= 2 (count-of #"Count twice" read)))
+                (is (= [1 0] [(count-of #"Count twice" written) (count-of #"thrice" written)]) "read only")
+                (is (= [1 1] [(count-of #"Count twice" dropped) (count-of #"Count thrice" dropped)]) "its fork is its own")
+                (is (= 2 (count-of #"Count thrice" copy)) "and reaches the hirer's when it is merged"))
+              (is (= "Count twice." (:text (files/document conn {:path "Rules.md"}))) "never the Memory itself")
+              (is (= #{owner} (set @asked)) "whatever sender was given"))))))))
 
 (deftest interrupted-composite-checkpoint
   (with-composite

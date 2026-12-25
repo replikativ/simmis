@@ -165,6 +165,20 @@
     (is (= (layout/initial) (layout/from-url (layout/initial) (name tab))))
     (is (= (layout/initial) (layout/restore {:columns [{:tabs [tab]}]})))))
 
+(deftest chat-links-name-files-as-agents-do
+  (let [info {:id "case" :memories [{:id "own" :generation 1 :native? true} {:id "shared" :generation 4}]}
+        file (fn [memory generation path] {:room "case" :memory memory :generation generation :path path})
+        reviews [{:run "r" :review "p" :memory "own" :paths ["Case/Overview.md"]}]
+        to (partial layout/file-link info reviews)]
+    (is (= (file "own" 1 "Documents/Refusal letter.pdf") (to "Documents/Refusal letter.pdf")))
+    (is (= (file "own" 1 "Case/J. Lindqvist.md") (to "Case/J. Lindqvist")))
+    (is (= (file "shared" 4 "Team/Rates.md") (to "/memories/shared/Team/Rates#2026")))
+    (is (= {:room "case" :review "p"} (to "Case/Overview") (to "/memories/own/Case/Overview.md"))
+        "a proposed file opens in its proposal")
+    (is (= (file "own" 1 "Case/Overview.md")
+           (layout/file-link info (map #(assoc % :decision :approved) reviews) "Case/Overview")))
+    (is (every? nil? (map to ["/memories/other/Secret.md" "/etc/passwd" "" "#Heading"])))))
+
 (deftest discussions-reuse-a-side-stack
   (let [a (layout/address room {:thread (str (random-uuid))})
         b (layout/address room {:thread (str (random-uuid))})

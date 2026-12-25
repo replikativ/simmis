@@ -17,6 +17,10 @@ submitting anything. Discussion alone never advances the branch.
   threads on first discussion. A generic root avoids disclosing file
   contents or private evaluation results. Following a link to a cut
   still requires current review rights. Feedback is visible to the room.
+* A proposal changes up to 40 files with 256 Ki characters of text, before
+  and after together. Above that nothing is submitted. The files stay in
+  the agent's workspace until Simmis restarts, and the chat says so under
+  the answer.
 * A request for changes explicitly targets one immutable submission and
   assignment. It uses the normal model admission, command identity, ledger
   and Run. A fresh workspace starts with the submitted files. The selected

@@ -8,6 +8,8 @@
             [datahike.experimental.diff :as delta]
             [geschichte.repo :as repo]
             [geschichte.code :as code]
+            [is.simm.desktop.books :as books]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.package :as package]
             [hasch.core :as hasch]
@@ -80,7 +82,7 @@
                 :store {:backend :file :path path :id (hasch/uuid [::store (str id)])}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
-      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (install! conn)) conn
+      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (do (install! conn) (books/guard! conn))) conn
            (catch Throwable e (d/release conn) (throw e))))))
 
 (def ^:private names
@@ -124,7 +126,7 @@
           (finally
             (let [all (locking stores (vals (first (reset-vals! stores nil))))
                   _ (swap! names #(apply dissoc % (map store-id all)))
-                  failures (doall (keep #(try (d/release %) nil (catch Throwable e e)) all))]
+                  failures (doall (keep #(try (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
               (when (seq failures) (throw (first failures)))))))))
 
 (defn archive-store [lookup]
@@ -136,7 +138,7 @@
 (defn head [conn]
   (or (some-> (repo/head-commit conn) :geschichte.commit/id str) "empty"))
 
-(defn- revision! [conn revision]
+(defn revision! [conn revision]
   (let [r (or revision (head conn))]
     (check (or (= r "empty")
                (and (uuid-text? r) (repo/commit-by-id conn (parse-uuid r))))
@@ -243,9 +245,7 @@
   "What is shown, edited, compared and searched as text."
   (* 256 1024))
 
-(def max-file-bytes
-  "What a Memory accepts as one file. Larger text is kept like other bytes."
-  (* 10 1024 1024))
+(def max-bytes "Of any file. Larger text is kept like other bytes." contract/max-bytes)
 
 (defn binary?
   "Whether files called so never hold text. Others may still have contents
@@ -277,7 +277,7 @@
 
 (defn binary-bytes [path value]
   (check (bytes? value) :invalid)
-  (check (<= (alength ^bytes value) (long max-file-bytes)) :limit)
+  (check (<= (alength ^bytes value) max-bytes) :limit)
   (if (office/office? path) (office/validate! path value) value))
 
 (defn write-bytes
@@ -512,12 +512,12 @@
 (defn- publish-batch!
   "Under the caller’s policy fence, plan from one admitted cut. Prepare all
    paths together. Never recompute a successful command against a later head."
-  [conn actor {:keys [command basis path] :as cmd} cut plan! onto]
+  [conn actor {:keys [command basis path] :as cmd} cut plan! onto & [message]]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (:correction cmd) (= :edit-block (:op cmd)))
+        digest (hasch/uuid (if (or cut (:correction cmd) (#{:edit-block :arrange-files} (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
@@ -534,13 +534,15 @@
                         writes (into {}
                                      (for [[p value] sources]
                                        [p (cond
-                                            (or (and cut (nil? value))
-                                                (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path)))
+                                            (and (nil? value) (or cut (= :arrange-files (:op cmd))))
+                                            (do (check-path! p) nil)
+                                            (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path))
                                             (do (check-path! p) (check (nil? value) :invalid) nil)
                                             (or (binary? p) (bytes? value))
                                             (do (binary-path! p) (binary-bytes p value))
                                             :else (write-bytes p value))]))
-                        message (if cut (str "Adopt Memory revision " (:revision cut)) (str "Save " path))
+                        message (if cut (str "Adopt Memory revision " (:revision cut))
+                                    (or message (str "Save " path)))
                         plan (prepare! conn actor message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row (cond-> {:file-save/id id :file-save/actor actor
@@ -579,6 +581,11 @@
                   (fn [snapshot]
                     (let [[sources additions] (plan! snapshot)]
                       [sources (fn [docs] (additions (second (docs path))))])) nil))
+
+(defn publish-changes!
+  "Publish content by path. The caller names the change for the history."
+  [conn actor cmd message plan! & [onto]]
+  (publish-batch! conn actor cmd nil plan! onto message))
 
 (defn- adoption-command [command cut]
   {:command command :basis (:basis cut) :adoption cut})
@@ -625,11 +632,9 @@
 
 (defn- decode-upload [encoded]
   (check (string? encoded) :invalid)
-  (check (<= (count encoded) 1398104) :limit)
-  (let [raw (try (.decode (java.util.Base64/getDecoder) ^String encoded)
-                 (catch IllegalArgumentException _ (check false :invalid)))]
-    (check (<= (alength ^bytes raw) office/max-bytes) :limit)
-    raw))
+  (check (<= (count encoded) contract/max-base64) :limit)
+  (try (.decode (java.util.Base64/getDecoder) ^String encoded)
+       (catch IllegalArgumentException _ (check false :invalid))))
 
 (defn save! [conn actor {:keys [path basis] :as cmd}]
   (check-path! path)
