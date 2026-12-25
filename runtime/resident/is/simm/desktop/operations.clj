@@ -719,33 +719,23 @@
     :knowledge (do (require! (nil? (or folder search after_path)) :invalid)
                    (files/knowledge conn (select-keys input [:path :identity :alias :revision :query])))))
 
-(defn- assignment-run
-  "The Run that `run-id` works for: itself, or for one that a Run hired, such as an
-   attempt of an experiment, the Run at the top. Nil unless all of them are live. What
-   a hired Run says about itself, its actor and sender, was chosen by the one that hired
-   it and gives no right."
-  [control run-id]
-  (loop [id run-id seen #{}]
-    (when-let [{:run/keys [status parent] :as row} (when (and (uuid? id) (not (seen id))) (run/run control id))]
-      (when (= :running status)
-        (if parent (recur parent (conj seen id)) row)))))
-
 (defn- run-principals
-  "Who a live Run of host's rooms acts for: the room, the `:run` of the assignment that it
-   belongs to (`assignment-run`), the assignment (its actor is that Run's actor) and the
-   initiator (its trigger's sender). Nil when the Run is not live or not an assignment's.
-   Call under the host lock."
+  "Who a live Run of host's rooms acts for: the room, the assignment (its
+   actor is the Run's actor) and the initiator (its trigger's sender). Nil
+   when the Run is not live or not an assignment's. A Run that another Run
+   hired is none: its hirer chose its actor and sender, which so give no
+   right. Call under the host lock."
   [host control-id run-id]
   (when-let [room (room-of host control-id)]
     (let [desk (room-host host room)
           control (:control desk)
-          row (assignment-run control run-id)
+          row (when (uuid? run-id) (run/run control run-id))
           trigger (some->> (:run/trigger row) (speaker/lookup-message control))
           initiator (some-> (:from trigger) name)
           actor (:run/actor row)
           agent (some (fn [[id a]] (when (= actor (:actor a)) id)) (:roster @(:state desk)))]
-      (when (and agent initiator)
-        {:room room :run (:run/id row) :agent agent :initiator initiator :actor actor}))))
+      (when (and agent initiator (= :running (:run/status row)) (nil? (:run/parent row)))
+        {:room room :agent agent :initiator initiator :actor actor}))))
 
 (defn- run-scope
   "The catalog and scope a live Run reads Memories under, or :denied."
@@ -754,7 +744,7 @@
     (require! p :denied)
     (let [desk (room-host host room)
           state @(:state desk)
-          turn (get-in state [:turns (str (:run p))])
+          turn (get-in state [:turns (str run-id)])
           scope (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn)]
       (if-let [id (get-in turn [:maintenance :memory])]
         (do

@@ -1385,7 +1385,7 @@
       (join! host 60000)
       run)))
 
-(deftest a-hired-run-works-with-the-rights-of-its-assignment
+(deftest a-hired-run-has-no-rights-of-its-own
   (let [asked (atom []) scope @#'ops/agent-scope
         code (fn [id from]
                (str "(do (require '[dvergr.agent :as agent])
@@ -1411,11 +1411,10 @@
                                 "Done"))
                   (is (:receipt (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Try it"})))
                   (join! host 60000)))
-              (is (re-find #"Count twice" (str (first @results))))
               (testing "whatever name and sender it was given"
                 (is (= 2 (count @results)))
-                (is (re-find #"Count twice" (str (second @results))))
-                (is (= #{owner} (set @asked)))))))))))
+                (is (not-any? #(re-find #"Count twice" (str %)) @results))
+                (is (not-any? #{"mallory" ":mallory"} @asked)))))))))))
 
 (deftest interrupted-composite-checkpoint
   (with-composite
