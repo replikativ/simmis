@@ -927,6 +927,9 @@
           (save! "Shared.md" "one")
           (save! "Old.md" "old")
           (is (= [["Mine.md" nil "mine"]] (run! "(spit \"Mine.md\" \"mine\")")))
+          (testing "a file that people changed and changed back"
+            (doseq [text ["a" "b" "c" "d" "e" "one"]] (save! "Shared.md" text))
+            (is (= [] (run! "(slurp \"Shared.md\")"))))
           (save! "Shared.md" "two")
           (save! "New.md" "new")
           (testing "an uploaded and an edited file are there, and are not the agent's changes"
