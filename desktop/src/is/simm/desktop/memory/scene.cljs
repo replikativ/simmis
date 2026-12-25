@@ -62,7 +62,9 @@
         viewer (str (random-uuid))
         file (assoc (dissoc target :revision) :path (rules-of path))
         bar (.querySelector (.-parentElement frame) ".scene-bar")
-        link (atom nil) ended (atom false) now (atom nil) beat (atom nil) answered (atom (js/performance.now))
+        link (atom nil) ended (atom false)
+        ;; Each try to connect has a number, so that nothing late from an earlier one counts.
+        tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil) answered (atom (js/performance.now))
         ;; The slider follows the pointer, not the answers to it.
         looking (atom nil)
         title (tag "strong" nil) people (tag "span" nil "scene-people")
@@ -107,6 +109,7 @@
              (set! (.-textContent (.-lastChild button))
                    (str/join " · " (for [k (when (.-metrics b) (js-keys (.-metrics b)))] (str k " " (aget (.-metrics b) k))))))))
        (receive! [text]
+         (reset! heard @tries)
          (let [^js f (js/JSON.parse text)]
            (cond
              (nil? (.-tick f)) (problem! (.-failure f))
@@ -116,26 +119,36 @@
                        (.postMessage port #js {:type "frame" :frame f})))))
        (again! []
          (when-not @ended
+           (swap! tries inc)
            (problem! "Disconnected. Trying again …")
            (js/setTimeout open! 2000)))
        (open! []
          (when-not @ended
-           (-> (js/fetch "/world" #js {:method "POST" :body (pr-str {:file file :viewer viewer})
-                                       :headers #js {"Content-Type" "application/edn" "Authorization" (str "Bearer " token)}})
-               (.then (fn [^js r]
-                        (if (.-ok r)
-                          (.then (.text r)
-                                 (fn [text]
-                                   (let [{:keys [ticket address]} (edn/read-string text) ^js before @now]
-                                     (when-not @ended
-                                       (reset! link (connect! address ticket receive!
-                                                              #(do (problem! @fault)
+           (let [this (swap! tries inc) current? #(and (not @ended) (= this @tries))]
+             (js/setTimeout #(when (and (current?) (not= this @heard))
+                               (problem! "The world does not answer. Trying again …")
+                               (when-let [{:keys [close!]} @link] (reset! link nil) (close!))
+                               (open!))
+                            15000)
+             (-> (js/fetch "/world" #js {:method "POST" :body (pr-str {:file file :viewer viewer})
+                                         :headers #js {"Content-Type" "application/edn" "Authorization" (str "Bearer " token)}})
+                 (.then (fn [^js r]
+                          (if (.-ok r)
+                            (.then (.text r)
+                                   (fn [text]
+                                     (let [{:keys [ticket address]} (edn/read-string text) ^js before @now]
+                                       (when (current?)
+                                         (reset! link (connect! address ticket #(when (current?) (receive! %))
+                                                                #(when (current?)
+                                                                   (problem! @fault)
                                                                    (when before (act! "show" (.-branch before))))
-                                                              #(do (reset! link nil) (again!))))))))
-                          (problem! (if (= 404 (.-status r))
-                                      (str "No rules at " (:path file) ". The scene runs without a world.")
-                                      "This world is unavailable.")))))
-               (.catch (fn [_] (again!))))))
+                                                                #(when (current?) (reset! link nil) (again!))))))))
+                            (when (current?)
+                              (reset! heard this)
+                              (problem! (if (= 404 (.-status r))
+                                          (str "No rules at " (:path file) ". The scene runs without a world.")
+                                          "This world is unavailable."))))))
+                 (.catch (fn [_] (when (current?) (again!))))))))
        (dispose! []
          (reset! ended true)
          (js/clearInterval @beat)
