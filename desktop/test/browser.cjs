@@ -1907,20 +1907,20 @@ async function team(context, page, button, restored) {
     await page.locator('.review-versions').getByText(checklist).first().waitFor();
     // The colleague can see the commit even when the reviewer loses its reply.
     await page.route('**/command', async route => {
-      assert.match(route.request().postData(), /:decide-workspace/);
+      assert.match(route.request().postData(), /:decide-proposal/);
       const committed = await route.fetch();
       assert.equal(committed.status(), 200);
       await route.abort();
     }, {times:1});
-    await button('Adopt changes').click();
+    await button('Accept').click();
     await peer.locator('.notebook-page').getByText(checklist).first().waitFor();
     const beforeRetry = agreed();
     assert.ok(beforeRetry.text.includes(checklist));
-    const retryApproval = button('Retry decide-workspace');
+    const retryApproval = button('Retry decide-proposal');
     await retryApproval.click();
     await retryApproval.waitFor({state:'detached'});
     assert.equal(agreed().revision, beforeRetry.revision);
-    assert.equal(await peer.getByRole('button',{name:'Adopt changes',exact:true}).count(), 0);
+    assert.equal(await peer.getByRole('button',{name:'Accept',exact:true}).count(), 0);
     await nav(peer, 'Team room · Memory');
     await peer.getByRole('button',{name:'Pin Team room · Memory',exact:true}).click();
     await nav(page, 'Team room');
