@@ -1037,6 +1037,13 @@
 [data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }
 .word-layout { width: 100%; height: min(70vh, 900px); border: 1px solid var(--mono-border); }
 .pdf-view { display: block; width: 100%; height: calc(100vh - 190px); min-height: 24rem; border: 1px solid var(--mono-border); border-radius: 6px; }
+.media-view > img { display: block; max-width: 100%; max-height: calc(100vh - 190px); border-radius: 6px; background: #fff; cursor: zoom-in; }
+.media-view > img[data-original] { max-width: none; max-height: none; cursor: zoom-out; }
+.media-view { overflow: auto; } .media-view > video { display: block; max-width: 100%; max-height: calc(100vh - 190px); border-radius: 6px; background: #000; } .media-view > audio { display: block; width: 100%; max-width: 560px; }
+.media-failed, .media-view[data-failed] > :not(.media-failed) { display: none; } .media-view[data-failed] > .media-failed { display: block; }
+.media-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; } .media-comparison strong { display: block; margin-bottom: 6px; }
+.file-attachment:has(.note-picture) { flex-wrap: wrap; } .file-attachment > .note-picture { flex-basis: 100%; width: auto; object-fit: contain; object-position: left; } :is(.message-body, .file-attachment) .note-picture { max-height: 320px; } .note-picture[title] { cursor: pointer; }
+.note-picture { display: block; max-width: 100%; border-radius: 6px; background: #fff; }
 .word-actions { display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px; }
 .word-actions span { opacity:.7; }
 .word-document summary,.office-corrections summary { cursor:pointer;font-size:13px; }

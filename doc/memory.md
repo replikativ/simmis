@@ -71,7 +71,10 @@ Open a file and choose **Download file** to get that exact revision.
 A Memory accepts any kind of file, including source code. A file can be up to
 16 MiB, Office documents up to 4 MiB. Text of up to 256 KiB in UTF-8 can be
 shown, edited, compared and searched. Everything else is kept as it is, to
-download. PDFs open in the viewer of your browser. File names cannot contain
+download. PDFs, pictures, video and sound open in the browser, as
+far as it knows their format. A note shows a picture of its Memory with
+`![caption](picture.png)` or `![[picture.png]]`. Pictures from the web are not
+loaded. File names cannot contain
 `\` or `:`.
 
 Drop files or whole folders onto **All files** or a folder in the listing.
@@ -100,6 +103,11 @@ or a folder.
 Drop local files on the composer to save them in the default or selected
 Memory after confirmation. Drag an existing file from the sidebar or
 another pane to reference its revision in a room that shares that Memory.
+
+Paste a screenshot into a message to save it under `Pictures/` in the Memory of
+the room and attach it. It is saved at once, before you send. Attached pictures
+show in the chat, also with `![[path]]`. An assistant can look at them if its
+model can: it asks the same model, which is charged to the room.
 
 In chat, use the paperclip to select an existing file or **Upload and attach**
 to save a new one. Uploads are immediately visible to readers of the selected

@@ -602,7 +602,7 @@ async function transcript(p) {
   const [chooser] = await Promise.all([p.waitForEvent('filechooser'),
     composer.getByRole('button',{name:'Upload and attach'}).click()]);
   await chooser.setFiles({name:'Plan.txt',mimeType:'text/plain',buffer:Buffer.from('One small step')});
-  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt\n'));
   assert.match(await composer.locator('textarea').inputValue(),/Calculation.md\nsimmis:memory\/[0-9a-f-]{36}\//);
   assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].chat.at(-1).text,label+' live');
   const dropped=await p.evaluateHandle(()=>{
@@ -613,13 +613,13 @@ async function transcript(p) {
   p.once('dialog',d=>d.accept());
   await composer.dispatchEvent('dragover',{dataTransfer:dropped});
   await composer.dispatchEvent('drop',{dataTransfer:dropped});
-  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Second.txt'));
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Second.txt\n'));
   assert.match(await composer.locator('textarea').inputValue(),/First.txt\nsimmis:memory\/[0-9a-f-]{36}\//);
   assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].chat.at(-1).text,label+' live');
   const browse=p.getByLabel('Browse Research studio',{exact:true});
   if ((await browse.getAttribute('aria-expanded'))!=='true') await browse.click();
   await p.locator('.directory [data-file="Plan.txt"]').dragTo(composer.locator('textarea'));
-  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt'));
+  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt\n'));
   console.log('Pinned history, arrival during reading, Markdown and draft-only attachments passed');
 }
 
@@ -967,6 +967,84 @@ async function arrangeFiles(page, call, ref) {
   console.log('Delete, undo, rename, move and restore of files passed');
 }
 
+// A pasted screenshot is saved to the room's Memory, attached to the draft, and shown in the chat.
+async function pastedPicture(page) {
+  const before = page.url();
+  await page.goto(origin+'/?workspace=room.'+STUDIO);
+  const input = page.getByLabel('Team message');
+  await input.waitFor();
+  const paste = kinds => input.evaluate(async (box, kinds) => {
+    const canvas = Object.assign(document.createElement('canvas'), {width:900, height:500});
+    const ink = canvas.getContext('2d'); ink.fillStyle = '#dde6ff'; ink.fillRect(0,0,900,500); ink.fillStyle = '#1b2a4a'; ink.font = '64px sans-serif'; ink.fillText('Total due: 418.20', 120, 260);
+    const blob = await new Promise(done => canvas.toBlob(done));
+    const data = new DataTransfer();
+    if (kinds.includes('text')) data.setData('text/plain','Just text');
+    data.items.add(new File([blob],'image.png',{type:'image/png'}));
+    const event = new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data});
+    box.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, kinds);
+  assert.equal(await paste(['text','image']),false,'text from an office program is pasted as text');
+  assert.equal(await paste(['image']),true);
+  await page.waitForFunction(() => /simmis:memory\/\S*Pictures%2F\S+\.png/.test(document.querySelector('[aria-label="Team message"]').value));
+  await input.press('Control+End');
+  await page.keyboard.type('What is due?');
+  await input.press('Enter');
+  await page.locator('.message-body').getByText('What is due?',{exact:true}).waitFor();
+  const shown = page.locator('.file-attachment .note-picture').last();
+  await page.waitForFunction(() => [...document.querySelectorAll('.file-attachment .note-picture')].at(-1)?.naturalWidth === 900);
+  assert.ok((await shown.boundingBox()).height <= 320);
+  const path = await shown.getAttribute('alt');
+  assert.match(path,/^Pictures\/\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.png$/);
+  await input.fill('Here it is: ![[/memories/'+STUDIO_FILES+'/'+path+']]');
+  await input.press('Enter');
+  await page.waitForFunction(() => [...document.querySelectorAll('.message-body .note-picture')].at(-1)?.naturalWidth === 900);
+  if (process.env.SHOT) await page.screenshot({path:process.env.SHOT});
+  await shown.click();
+  await page.waitForFunction(() => document.querySelector('.media-view > img')?.naturalWidth === 900);
+  await page.goto(before);
+  console.log('Pasted pictures are saved, attached and shown');
+}
+
+// Pictures, video and sound open in the browser; a note shows pictures of its own Memory.
+async function media(page, call, ref) {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const wav = Buffer.alloc(44 + 800, 128);
+  wav.write('RIFF',0); wav.writeUInt32LE(836,4); wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28); wav.writeUInt16LE(1,32); wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(800,40);
+  const webm = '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';
+  const files = {'Media/Dot.png':png, 'Media/Tone.wav':wav.toString('base64'), 'Media/Clip.webm':webm, 'Media/Broken.png':Buffer.from([0,1,2]).toString('base64')};
+  const act = (name,cmd) => {
+    const {receipt,error} = call(name,{...ref,basis:call('files',ref).head,command:require('node:crypto').randomUUID(),...cmd});
+    assert.ok(receipt,`${name} ${cmd.path||""}: ${error}`);
+  };
+  const save = cmd => act('save-file',{'create-only':true,...cmd});
+  for (const [path,base64] of Object.entries(files)) save({path,base64});
+  save({path:'Media/Pictures.md',base64:Buffer.from('# Pictures\n\n![A dot](Dot.png)\n\n![[Media/Dot.png]]\n\n![Elsewhere](https://example.com/x.png)\n').toString('base64')});
+  const open = async path => {
+    await page.locator(`[data-file="${path}"]`).first().click();
+  };
+  const back = () => page.getByRole('button',{name:'All files',exact:true}).first().click();
+  await open('Media/Dot.png');
+  await page.waitForFunction(() => document.querySelector('.media-view > img')?.naturalWidth === 1);
+  await back();
+  for (const [path,tag] of [['Media/Tone.wav','audio'],['Media/Clip.webm','video']]) {
+    await open(path);
+    await page.waitForFunction(tag => document.querySelector(`.media-view > ${tag}`)?.duration > 0, tag);
+    await back();
+  }
+  await open('Media/Broken.png');
+  await page.getByText('Your browser cannot open this file').waitFor();
+  await back();
+  await open('Media/Pictures.md');
+  await page.waitForFunction(() => { const all = [...document.querySelectorAll('.note-picture')]; return all.length === 2 && all.every(x => x.naturalWidth === 1); });
+  await page.getByText('![Elsewhere](https://example.com/x.png)').waitFor();
+  await back();
+  act('arrange-files',{kind:'delete',files:[...Object.keys(files),'Media/Pictures.md'].map(path => ({path}))});
+  // The next step drops files on this listing.
+  await page.locator('[data-file="Media/Dot.png"]').first().waitFor({state:'detached'});
+}
+
 async function workbook(page, call, ref) {
   const name = 'Workbook.xlsx';
   const cell = text => page.locator('simmis-sheet .sheet-cell').getByText(text,{exact:true});
@@ -1064,6 +1142,7 @@ sys.stdout.buffer.write(out.getvalue())`]);
   assert.deepEqual(await page.locator('.pdf-view').evaluate(async frame => {
     const blob = await (await fetch(frame.src)).blob(); return [blob.type, await blob.text()]; }), ['application/pdf', pdf.toString()]);
   await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  await media(page, call, ref);
   const batch = await page.evaluateHandle(() => {
     const data = new DataTransfer();
     for (const name of ['First.txt','Broken.docx','Second.txt']) data.items.add(new File(['Demo'],name));
@@ -2237,6 +2316,7 @@ async function creditAndBooks(page) {
       await composerTest(page);
       await listeningTest(page);
       await wikiActivity(page);
+      await pastedPicture(page);
       await roomCall(page);
       assert.deepEqual(errors, []);
       return;

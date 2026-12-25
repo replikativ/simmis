@@ -322,10 +322,15 @@
     @snapshot
     (kg/at @snapshot revision)))
 
-(defn navigation [snapshot revision path]
-  (let [db (projection snapshot revision)]
+(defn navigation
+  "Where the links and pictures of a note lead."
+  [snapshot revision path]
+  (let [db (projection snapshot revision)
+        entries (delay (repo/tree-at snapshot (parse-uuid revision)))
+        ;; The graph knows pages only.
+        file #(when (and (not (kg/markdown? %)) (contains? @entries %)) %)]
     (check db :unavailable)
-    {:destinations (kg/destinations db path) :fragments (kg/fragments db path)}))
+    {:destinations (kg/destinations db path file) :fragments (kg/fragments db path)}))
 
 (defn links [snapshot revision path]
   (let [db (projection snapshot revision)]

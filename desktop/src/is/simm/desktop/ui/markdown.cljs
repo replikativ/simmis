@@ -7,19 +7,19 @@
             [org.replikativ.spindel.dom.elements :as el]))
 
 (def wiki-pattern #"\[\[([^\[\]|\r\n]+)(?:\|([^\[\]\r\n]+))?\]\]")
-(def ^:private wiki-start (js/RegExp. (str "^" (.-source wiki-pattern))))
+(def ^:private wiki-start (js/RegExp. (str "^!?" (.-source wiki-pattern))))
 
 (def ^:private wiki-markdown
   ;; Let Marked select inline prose. Backticks, fences and escaped examples
   ;; must not acquire navigation controls.
   (Marked. #js {:extensions
                 #js [#js {:name "wikilink" :level "inline"
-                          :start (fn [s] (.indexOf s "[["))
+                          :start (fn [s] (.search s #"!?\[\["))
                           :tokenizer
                           (fn [s]
                             (when-let [[raw target label]
                                        (re-find wiki-start s)]
-                              #js {:type "wikilink" :raw raw :target (str/trim target)
+                              #js {:type "wikilink" :raw raw :embed (str/starts-with? raw "!") :target (str/trim target)
                                    :text (str/trim (or label target))}))}]}))
 
 (defn wiki-path [paths target]
@@ -45,6 +45,10 @@
       {:room room :message message})
     (when (and dest (not (:review dest))) (if (string? dest) {:path dest} dest))))
 
+(defn- picture [{:keys [picture] :as wiki} target url? label k]
+  (when-let [dest (and picture (destination wiki target url?))]
+    (picture dest label k)))
+
 (defn- wiki-link [{:keys [open!] :as wiki} token]
   (let [target (.-target token)]
     (if-let [path (destination wiki target)]
@@ -55,17 +59,20 @@
 
 (defn view [source & [wiki]]
   (letfn [(nodes [tokens depth]
-            (mapv (fn [token]
+            (vec (map-indexed (fn [i token]
                     (let [text (or (.-text token) (.-raw token) "")
                           children #(if (and (< depth 24) (.-tokens token))
                                       (nodes (.-tokens token) (inc depth)) text)]
                       (case (.-type token)
-                        "wikilink" (wiki-link wiki token)
+                        "wikilink" (or (when (.-embed token) (picture wiki (.-target token) false (when (not= text (.-target token)) text) i))
+                                       (wiki-link wiki token))
                         "link" (if-let [dest (and wiki (destination wiki (.-href token) true))]
                                  (el/button {:class "wiki-link" :type "button" :data-peek (some-> dest preview-address pr-str)
                                              :on-click (fn [e] (.stopPropagation e) ((:open! wiki) dest))}
                                    (children))
                                  (.-raw token))
+                        ;; Only pictures of the same Memory, never from an address on the web.
+                        "image" (or (picture wiki (.-href token) true text i) (.-raw token))
                         "space" nil
                         "heading" (el/element (case (.-depth token) 1 :h1 2 :h2 3 :h3 :h4) {} (children))
                         "paragraph" (el/p {} (children))
@@ -95,7 +102,7 @@
                                       (children))
                         "text" (if (.-tokens token) (el/span {} (children)) text)
                         (.-raw token))))
-                  tokens))]
+                  tokens)))]
     (try
       (el/div {:class "reading-view"} (nodes (if wiki (.lexer wiki-markdown source) (.lexer marked source)) 0))
       (catch :default _ (el/pre {} source)))))
