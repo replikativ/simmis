@@ -1032,12 +1032,12 @@ sys.stdout.buffer.write(out.getvalue())`]);
   await page.getByRole('button',{name:'All files',exact:true}).first().click();
   const batch = await page.evaluateHandle(() => {
     const data = new DataTransfer();
-    for (const name of ['First.txt','Program.exe','Second.txt']) data.items.add(new File(['Demo'],name));
+    for (const name of ['First.txt','Broken.docx','Second.txt']) data.items.add(new File(['Demo'],name));
     return data;
   });
   const skipped = page.waitForEvent('dialog').then(async d => { const text = d.message(); await d.accept(); return text; });
   await page.locator('.file-listing').dispatchEvent('drop',{dataTransfer:batch});
-  assert.match(await skipped,/Not uploaded.*\n\nProgram\.exe$/s);
+  assert.match(await skipped,/Not uploaded.*\n\nBroken\.docx$/s);
   const listed = page.locator('.file-listing [data-file="Second.txt"]');
   await listed.waitFor();
   const ticketed = page.waitForResponse(r => r.url().endsWith('/ticket') && r.ok());

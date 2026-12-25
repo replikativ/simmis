@@ -21,7 +21,7 @@
   [{:keys [files basis folder paths target]} read-head! save! active? progress! finish!]
   (letfn [(done [skipped issue]
             (when (seq skipped)
-              (js/alert (str "Not uploaded, because of their type, name or size, or because they already exist:\n\n"
+              (js/alert (str "Not uploaded, because of their content, name or size, or because they already exist:\n\n"
                              (str/join "\n" (take 20 skipped))
                              (when (> (count skipped) 20) (str "\n… and " (- (count skipped) 20) " more")))))
             (finish! issue))
