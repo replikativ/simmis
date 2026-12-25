@@ -968,6 +968,36 @@ async function arrangeFiles(page, call, ref) {
 }
 
 // A pasted screenshot is saved to the room's Memory, attached to the draft, and shown in the chat.
+async function issues(page) {
+  const before = page.url();
+  const button = name => page.getByRole('button',{name,exact:true});
+  await page.getByLabel('Team message').fill('The printer jams');
+  await page.getByLabel('Team message').press('Enter');
+  const row = page.locator('.message-row').filter({hasText:'The printer jams'}).last();
+  await row.hover();
+  await row.getByRole('button',{name:'Make it an issue',exact:true}).click();
+  await row.locator('.env-room-card').waitFor();
+  await page.getByRole('link',{name:'Issues',exact:true}).click();
+  const card = title => page.locator('.env-card').filter({hasText:title});
+  await button('Add an issue').click();
+  await page.getByLabel('Issue',{exact:true}).fill('Renew the contract');
+  await button('Add').click();
+  await card('Renew the contract').waitFor();
+  await card('The printer jams').click();
+  await page.getByLabel('Responsible').selectOption({index:1});
+  await page.getByText('Working on it',{exact:true}).waitFor();
+  await button('Discuss it in the room').click();
+  await page.locator('.thread-root').getByText('The printer jams').waitFor();
+  await button('It is solved').first().click();
+  await page.locator('.env-issue .env-state.good').waitFor();
+  await button('All issues').click();
+  await page.locator('.env-column[aria-label="Done"]').getByText('The printer jams').waitFor();
+  await page.getByRole('button',{name:/^Close Thread/}).click();
+  await page.goto(before);
+  await page.getByLabel('Team message').waitFor();
+  console.log('Issues from a post and from the board, with their discussion, passed');
+}
+
 async function pastedPicture(page) {
   const before = page.url();
   await page.goto(origin+'/?workspace=room.'+STUDIO);
@@ -2317,6 +2347,7 @@ async function creditAndBooks(page) {
       await listeningTest(page);
       await wikiActivity(page);
       await pastedPicture(page);
+      await issues(page);
       await roomCall(page);
       assert.deepEqual(errors, []);
       return;

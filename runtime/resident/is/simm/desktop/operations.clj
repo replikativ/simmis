@@ -50,6 +50,7 @@
             [is.simm.desktop.search :as search]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
+            [is.simm.desktop.issues :as issues]
             [is.simm.memory :as memory]
             [is.simm.rooms.journal :as journal]))
 
@@ -62,6 +63,7 @@
   (let [s (cond-> (assoc state :position position) command (assoc-in [:receipts command] row))]
     (case op
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
+      (:raise-issue :change-issue :settle-issue) (issues/project s row)
       :refresh-workspace (assoc-in s [:roster (:agent row) :session] command)
       :set-room-model (cond-> (assoc (room-model s row) :model-version position)
                         (:program row) (automation/project (assoc row :action "wiki")))
@@ -106,13 +108,13 @@
       ;; Outside the fence, `suggest!` makes the proposal and then comes back.
       (and suggestion (not prior) (not (::submission host))) {:plan (suggestion)}
       prior
-      (do (require! (= request (dissoc prior :position :evidence :program :identity :submission :after-run)) :conflict)
+      (do (require! (= request (dissoc prior :position :evidence :program :identity :submission :after-run :outcome)) :conflict)
           (own/transact! (:conn host) (:ticket host) [])
           {:receipt prior})
       :else
       (do
         (case op
-          :set-monitor nil
+          (:set-monitor :raise-issue :change-issue :settle-issue) nil
           :add-agent (require! (not (organization/handle? @(:organization host) (str/lower-case (:handle cmd)))) :conflict)
           :refresh-workspace
           (let [a (get-in s [:roster (:agent cmd)])
@@ -156,6 +158,10 @@
                                (automation/configure (assoc host :state (atom (room-model s request)))
                                                      (assoc request :basis (:monitor-basis request) :action "wiki"))))
                       request)
+                    (:raise-issue :change-issue :settle-issue)
+                    (do (when-let [m (:message request)] (require! (conversation/root? host m) :invalid)
+                          (require! (nil? (get-in s [:issue-posts m])) :conflict))
+                        (issues/prepare host request))
                     :set-monitor (assoc request :program (automation/configure host request))
                     (:add-agent :set-agent)
                     (let [prepared (agents/prepare s request)
@@ -361,6 +367,15 @@
                         (sort-by :time >) vec)}
       (> (count rooms) 12) (assoc :next (+ offset 12)))))
 
+(defn- all-issues
+  "The issues of every room this person can read."
+  [host actor]
+  {:rooms (vec (for [room (sort (:visible (directory-view host actor)))]
+                 (let [desk (room-host host room)]
+                   (locking (:state desk)
+                     (require! (can? desk actor :read) :denied)
+                     (assoc (issues/listing desk actor) :room room)))))})
+
 (defn- calendar-journal [host actor room {:keys [memory generation]} interval]
   (let [{:keys [catalog scope]} (directory-view host actor)]
     (require! (= memory (native catalog room)) :denied)
@@ -553,7 +568,7 @@
 (def ^:private host-ops
   "Commands about no single room. Files and documents are authorized by the
    exact Memory path they name."
-  (into contract/file-ops #{:document :rooms :briefing :search :preview-markdown}))
+  (into contract/file-ops #{:document :rooms :briefing :issues :search :preview-markdown}))
 
 (defn- execute! [{:keys [state fence] :as host} actor op args]
   (locking (or state fence)
@@ -571,6 +586,7 @@
             (case op
               :rooms (describe host actor)
               :briefing (briefing host actor cmd)
+              :issues (all-issues host actor)
               :calendar (let [interval (period/coordinates cmd)]
                           (require! (= (some? (:memory cmd)) (some? (:generation cmd))) :invalid)
                           (cond-> (conversation/calendar host interval (:after cmd))
@@ -644,7 +660,8 @@
                             (require! (not (or (:reply cmd) (:share cmd))) :invalid)
                             (conversation/comment! host actor (:command cmd) ((:proposal host) review) (:text cmd)))
                           (conversation/post! host actor cmd)))
-              (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file)
+              (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file
+                                  :raise-issue :change-issue :settle-issue)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
@@ -652,6 +669,7 @@
                     (when (or (= op :set-monitor) (and (= op :set-room-model) (:agent cmd)))
                       (automation/supervise! host fold))
                     (when (= op :set-agent) (turn/retire! host (:agent cmd)))
+                    (when (= op :raise-issue) (conversation/issue! host (get-in @state [:issues (:command cmd)])))
                     (if (and (#{:wiki-note :propose-file} op) (:receipt result))
                       {:receipt {:command (:command cmd) :proposal (archive/proposal-of (get-in result [:receipt :submission]))
                                  :memory (get-in result [:receipt :submission :memory])}}
@@ -1212,6 +1230,7 @@
               (call-event! host live :finished {}))
             (turn/recover! host)
             (automation/recover-posts! host)
+            (run! (partial conversation/issue! host) (vals (:issues @state)))
             (automation/supervise! host fold)
             (serve host)
             (finally

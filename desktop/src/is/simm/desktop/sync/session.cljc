@@ -315,6 +315,7 @@
                 activity (assoc :activity activity)
                 (some #{:feed :inbox} (panes/showing layout))
                 (assoc :briefing (select-keys (get-in enquiries [:editors :feed]) [:offset]))
+                (some #{:issues} (panes/showing layout)) (assoc :issues {})
                 (and (some #{:search} (panes/showing layout)) (get-in enquiries [:editors :search :query]))
                 (assoc :search (get-in enquiries [:editors :search])))]
     (assoc basic
@@ -382,6 +383,7 @@
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       (:goals :relations) {}
+      :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
       :proposal (let [{:keys [request data files effects]} (get-in q [:opened pane])]
                   (assoc (select-keys q [:proposals :directory :owned :waiting :working? :issue :recovered])
