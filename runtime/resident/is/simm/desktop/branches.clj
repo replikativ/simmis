@@ -62,7 +62,13 @@
          [:simmis.version/run :db.type/string :db/index true]
          [:simmis.version/base :db.type/uuid] ; the last commit it then had in common with main
          [:simmis.version/source :db.type/uuid :db/unique :db.unique/identity] ; what `archive` made it from
-         [:simmis.version/paths :db.type/string :db/cardinality :db.cardinality/many]]))
+         [:simmis.version/paths :db.type/string :db/cardinality :db.cardinality/many]
+         ;; The programs that ran on exactly these files.
+         [:simmis.version/checks :db.type/ref :db/cardinality :db.cardinality/many :db/isComponent true]
+         [:simmis.check/position :db.type/long]
+         [:simmis.check/command :db.type/string]
+         [:simmis.check/exit :db.type/long]
+         [:simmis.check/ms :db.type/long]]))
 
 ;; Repositories. Open one per Memory and space, when it is first needed.
 
@@ -174,11 +180,29 @@
 
 (defn- present [m] (into {} (remove (comp nil? val)) m))
 
-(defn- version-tx [conn oid actor number {:keys [run agent paths at source]}]
+(defn- checks
+  "Those of the programs `ran`, each with the `:tree` it left, that ran on exactly
+   the files of the commit `oid`. Of one command only the last."
+  [conn oid ran]
+  (when (seq ran)
+    (let [files (into {} (for [[path {:keys [content mode]}] (repo/tree conn (:geschichte.commit/id (commit-of conn oid)))
+                               :when (#{33188 33261} mode)]
+                           [(str "/" path) content]))]
+      (->> ran
+           (filter #(= files (:tree %)))
+           (reduce (fn [rows {:keys [command] :as row}] (conj (filterv #(not= command (:command %)) rows) row)) [])
+           (take-last 12)
+           (map-indexed (fn [i {:keys [command exit ms]}]
+                          {:simmis.check/position i :simmis.check/command (shorten command 300)
+                           :simmis.check/exit (long exit) :simmis.check/ms (long ms)}))
+           vec))))
+
+(defn- version-tx [conn oid actor number {:keys [run agent paths at source ran]}]
   (present {:simmis.version/number number :simmis.version/oid oid :simmis.version/at (or at (java.util.Date.))
             :simmis.version/base (when-let [head (main conn)]
                                    (merge/merge-base conn (:geschichte.commit/id head) (:geschichte.commit/id (commit-of conn oid))))
             :simmis.version/by actor :simmis.version/run run :simmis.version/agent agent :simmis.version/source source
+            :simmis.version/checks (not-empty (checks conn oid ran))
             :simmis.version/paths (not-empty (vec (take 24 paths)))}))
 
 (defn- merged? [{:keys [objects] :as repository} oid]
@@ -404,6 +428,8 @@
                        :text (:simmis.proposal/text proposal)
                        :base (some-> base str)
                        :shown {:number (:simmis.version/number shown) :oid oid}
+                       :checks (mapv (fn [{:simmis.check/keys [command exit ms]}] {:command command :exit exit :ms ms})
+                                     (sort-by :simmis.check/position (:simmis.version/checks shown)))
                        :versions (mapv (fn [v] (present {:number (:simmis.version/number v) :oid (:simmis.version/oid v)
                                                          :by (:simmis.version/by v) :at (inst-ms (:simmis.version/at v))
                                                          :agent (:simmis.version/agent v) :run (:simmis.version/run v)})) all)
@@ -464,7 +490,8 @@
    long as `from` is still its last one. If it was decided or somebody pushed to
    it meanwhile, they become a proposal of their own, so that nothing is lost.
    `:branch` names a new branch. `actor` proposes it, by the `:agent` with this
-   handle if there is one. `settle!` takes more. Repeating a call with the same
+   handle if there is one. `:ran` are programs that ran for it, see `checks`.
+   `settle!` takes more. Repeating a call with the same
    `:id` finds the proposal it made. Returns a summary with the `:event`, or nil
    if the files change nothing."
   [service memory actor {:keys [id from proposal branch files message author] :as given}]

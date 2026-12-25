@@ -227,6 +227,21 @@
                 (str "Version " number)))
             versions))))
 
+(defn- checks
+  "What the agent ran on exactly these files."
+  [{:keys [checks]}]
+  (when (seq checks)
+    (el/div {:class "review-checks"}
+      (el/strong {} "Ran on this version")
+      (el/ul {}
+        (map-indexed (fn [i {:keys [command exit ms]}]
+                       (el/li {:key (str i)}
+                         (el/span {:class (if (zero? exit) "check-passed" "check-failed")}
+                           (if (zero? exit) "✓ succeeded" (str "✗ failed (" exit ")")))
+                         (el/element :code {} command)
+                         (el/span {} (if (< ms 1000) (str ms " ms") (str (.toFixed (/ ms 1000) 1) " s")))))
+                     checks)))))
+
 (defn- file-index [changes]
   (when (next changes)
     (el/details {:class "review-index"}
@@ -369,6 +384,7 @@
             (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
             (merge-state (:merge p) builds-on)
             (versions p state dispatch!)
+            (checks p)
             (commits p)
             (checkout p)
             (uses-elsewhere (:effects state) mount dispatch!)

@@ -34,7 +34,7 @@
 
 (def organization-writes
   #{:create-room :create-memory :rename-room :rename-memory :link-memory :add-member :remove-member
-    :transfer :create-token :revoke-token :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model})
+    :transfer :create-token :revoke-token :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs})
 
 (def book-writes #{:create-book :post-entry :reverse-entry})
 
@@ -376,6 +376,7 @@
       :settings (assoc (select-keys q [:password-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
                            :credit (get-in q [:settings :organization :credit])
+                           :programs (get-in q [:settings :programs])
                            :routes (get-in q [:settings :organization :routes])
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
@@ -400,7 +401,7 @@
                                    (get-in q [:activity :data]))}))
       (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload :undo]) :actions (actions q pane))
         (and (= :room kind) (:settings (panes/resource pane)))
-        (assoc :people (get-in q [:settings :people]) :me (get-in q [:settings :personal :id]))
+        (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window

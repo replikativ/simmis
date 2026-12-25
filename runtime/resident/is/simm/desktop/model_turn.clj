@@ -15,6 +15,7 @@
             [dvergr.discourse.enrichment :as enrichment]
             [dvergr.tools :as tools]
             [is.simm.desktop.model-context :as context]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.archive :as archive]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
@@ -351,9 +352,11 @@
        {:edits :dropped}))))
 
 (defn subject
-  "What a proposal and its commits are called: how the request begins."
+  "What a proposal and its commits are called: how the request begins, after the
+   names of those it is for."
   [{:keys [text maintenance]}]
-  (let [line (some->> (str/split-lines (or text "")) (map str/trim) (remove str/blank?) first)]
+  (let [text (str/replace (or text "") #"^\s*(@[\w-]+[,:]?\s+)+" "")
+        line (some->> (str/split-lines text) (map str/trim) (remove str/blank?) first)]
     (cond maintenance "Update the wiki"
           (nil? line) "Changes of a Run"
           (<= (count line) 100) line
@@ -382,7 +385,8 @@
                         (check (some #(and (= memory (:id %)) (contains? (:rights %) :propose))
                                      (get-in turn [:memory-authority :memories])) :denied)
                         (merge change
-                               {:files (memory-fs/written change (:revision (or seed prior) basis))}
+                               {:ran (programs/ran (parse-uuid run) memory)
+                                :files (memory-fs/written change (:revision (or seed prior) basis))}
                                (cond seed {:from {:oid (:tip revision-plan)}
                                            (if (:stack revision-plan) :builds-on :proposal) (:review revision-plan)}
                                      prior {:from {:oid (:oid prior) :onto basis} :proposal (:proposal prior)}
@@ -398,9 +402,9 @@
             title (subject turn)
             name (str/replace handle #"^@" "")
             submitted (into []
-                        (keep (fn [{:keys [memory files from proposal builds-on revision]}]
+                        (keep (fn [{:keys [memory files from proposal builds-on revision ran]}]
                                 (when-let [made (propose! actor memory
-                                                  {:from from :files files :proposal proposal :parent (some-> builds-on parse-uuid)
+                                                  {:from from :files files :ran ran :proposal proposal :parent (some-> builds-on parse-uuid)
                                                    :title title :message (str title "\n\nRun " run)
                                                    :branch (str name "/" (or (not-empty (files/slug title)) "changes"))
                                                    :agent name :author (str name " <" agent "@agents.simmis.invalid>")
@@ -507,6 +511,7 @@
             (throw e)))
         (finally
           (swap! proposals dissoc id)
+          (programs/forget! id)
           (when (context/separate? turn)
             (try (ws/discard! w)
                  (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :error (ex-message e)}))))

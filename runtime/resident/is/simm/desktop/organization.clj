@@ -31,6 +31,10 @@
          ;; A later default never changes a room that exists.
          [:simmis.organization/room-model :db.type/string]
          [:simmis.room/start-model :db.type/string]
+         ;; Whether rooms may run programs on this server, and which ones this
+         ;; room chose, as names with spaces between.
+         [:simmis.organization/programs? :db.type/boolean]
+         [:simmis.room/programs :db.type/string]
          [:simmis.room/monthly-limit :db.type/long] ; microdollars its agents may spend
          ;; Attachments made in a room so far. It outlives them, so a detached
          ;; and reattached Memory never gets an earlier generation back.
@@ -363,6 +367,30 @@
          (not= "off" route) [{:simmis.organization/key :self :simmis.organization/room-model (text route 120)}]
          (room-model db) [[:db/retract self :simmis.organization/room-model (room-model db)]]
          :else [])})
+
+(defn programs?
+  "Whether rooms may run programs on this server."
+  [db]
+  (boolean (:simmis.organization/programs? (d/entity db self))))
+
+(defn programs
+  "The names of the programs that agents may run in a room now."
+  [db id]
+  (if (programs? db)
+    (into #{} (remove str/blank?) (str/split (:simmis.room/programs (room db id) "") #" "))
+    #{}))
+
+(defmethod change :allow-programs [db actor {:keys [enabled]}]
+  (check (can? db actor :manage-people :organization) :denied)
+  (check (boolean? enabled) :invalid)
+  {:result (:simmis.organization/id (d/entity db self))
+   :tx [{:simmis.organization/key :self :simmis.organization/programs? enabled}]})
+
+(defmethod change :set-programs [db actor {:keys [programs] id :room}]
+  (check (can? db actor :manage [:room id]) :denied)
+  (check (and (<= (count programs) 8) (every? #(re-matches #"[a-z]{1,20}" %) programs)) :invalid)
+  (check (or (empty? programs) (programs? db)) :denied)
+  {:result id :tx [{:room/id id :simmis.room/programs (str/join " " (sort (distinct programs)))}]})
 
 (defmethod change :set-room-limit [db actor {:keys [microdollars] id :room}]
   (check (can? db actor :manage [:room id]) :denied)

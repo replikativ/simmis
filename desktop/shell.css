@@ -792,6 +792,13 @@
 .review-file:focus { outline:1px solid var(--accent); outline-offset:4px; }
 .patch-controls, .patch-blocks > p, .patch-warning, .file-effects { font-size:12px; color:var(--mono-text-secondary); }
 .patch-controls { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:6px 0 12px; }
+.review-checks { font-size:13px; margin:0 0 12px; }
+.review-checks ul { list-style:none; margin:4px 0 0; padding:0; }
+.review-checks li { display:flex; flex-wrap:wrap; gap:4px 12px; padding:2px 0; }
+.review-checks code { overflow-wrap:anywhere; }
+.review-checks li > :last-child { color:var(--mono-text-secondary); }
+.check-failed { color:var(--danger, #b3261e); }
+.settings-check { display:flex; align-items:center; gap:8px; padding:4px 0; }
 .patch-controls strong { margin-right:auto; font-weight:500; }
 .room-desktop .patch-controls button[aria-pressed=true] { color:var(--accent); background:var(--mono-bg-overlay); }
 .patch-sources { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:14px; }

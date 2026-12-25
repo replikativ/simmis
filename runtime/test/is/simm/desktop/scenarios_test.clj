@@ -89,7 +89,7 @@
                                          :agent agent :message message :person kim :destination (:room target)}
                                     sample (fn [{:keys [type format enum minimum]}]
                                              (cond enum (first enum) (= format "uuid") (c/id)
-                                                   (= type "string") "x" (= type "integer") (or minimum 0) :else true))]]
+                                                   (= type "string") "x" (= type "integer") (or minimum 0) (= type "array") [] :else true))]]
                           [op (into (cond-> (select-keys (merge ids target) (keys props))
                                       (= op :transfer) (dissoc :memory))
                                     (for [k required :when (not (or (ids k) (target k)))] [k (sample (props k))]))])]

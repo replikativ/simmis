@@ -218,6 +218,40 @@ without the review that the agent's own changes go through. A helper never gets
 more than the agent has, and only while the agent's Run lives. The name and
 sender that it is given change nothing about that.
 
+## Let agents run Python or Node.js
+
+An agent can fix a project in a Memory and run its tests before it proposes the
+change. This is off until two people agree. An admin chooses **Allow programs**
+under **People**. Then the owner of a room selects Python, Node.js or both in
+**Room settings**.
+
+The agent uses its shell for this, inside the Memory:
+
+```bash
+cd /memories/<id>
+pip install -r requirements.txt   # or npm install
+pytest -q                         # or npm test
+```
+
+* A program runs once and is over after ten minutes at most. No service keeps
+  running.
+* It sees the files of the Memory that it starts in, with what the agent has
+  changed. What it writes there belongs to the changes of the Run. Files that a
+  `.gitignore` names, and directories such as `node_modules` and `target`, are
+  kept for the next program of this workspace but never proposed.
+* It has no network and none of the server's keys. Only the two commands that
+  install packages reach PyPI and npm. They install what the project's
+  `requirements.txt`, `pyproject.toml` or `package.json` asks for, without running
+  code of the packages. Python packages that have to be compiled do not work.
+* The proposal lists under **Ran on this version** what ran on exactly the files
+  that it contains, and how it ended. What ran before the last edit is not there.
+  The agent chose these commands, so read them like any other part of its work.
+
+Programs run apart from the server's files, but on the same operating system.
+Allow them where you trust everyone who has an account. The server needs Linux with
+`bubblewrap` and `python3` or `node` in `/usr/bin`, and limits memory and
+processors if systemd lets it. Files over 10 MB that a program writes are not kept.
+
 ## Query snapshots from the agent REPL
 
 In `clojure_eval` open each authorized Memory by its catalog ID. The

@@ -85,6 +85,48 @@
         (el/button {:class "thread-action" :disabled (boolean waiting)
                     :on-click #(dispatch! [:act {:op :set-room-limit :room id}])} "No limit")))))
 
+(def ^:private program-names {"python" "Python" "node" "Node.js"})
+
+(defn- room-programs
+  "What agents may run here. Only its owner sees it."
+  [{:keys [waiting] {:keys [offered allowed?]} :programs} {:keys [id programs]} dispatch!]
+  (when (seq offered)
+    (el/div {:class "room-programs"}
+      (el/h3 {} "Programs")
+      (if allowed?
+        (el/div {}
+          (el/p {} (str "Agents can run these on the files of a Memory, for example its tests. Programs have no network. "
+                        "Packages that a project asks for are installed from PyPI and npm."))
+          (mapv (fn [kit]
+                  (let [on? (boolean (some #{kit} programs))]
+                    (el/label {:key (str kit on?) :class "settings-check"}
+                      (el/input {:type "checkbox" :checked on? :disabled (boolean waiting)
+                                 :on-change #(dispatch! [:act {:op :set-programs :room id
+                                                               :programs (vec (if on? (remove #{kit} programs) (conj (vec programs) kit)))}])})
+                      (program-names kit kit))))
+                offered))
+        (el/p {} "Agents cannot run Python or Node.js. An admin can allow it under People.")))))
+
+(defn- company-programs [{:keys [waiting] {:keys [offered allowed?]} :programs} dispatch!]
+  (let [names (str/join " and " (map program-names offered))]
+    (el/div {}
+      (el/h3 {} "Programs")
+      (cond
+        (empty? offered)
+        (el/p {} "This server cannot run Python or Node.js for agents. It needs bubblewrap and one of them.")
+        allowed?
+        (el/div {:key "allowed"}
+          (el/p {} (str "Owners can let the agents of a room run " names "."))
+          (act dispatch! waiting "Stop programs" "all rooms" "No agent can run a program from then on. The choice of each room is kept."
+               {:op :allow-programs :enabled false}))
+        :else
+        (el/div {:key "off"}
+          (el/p {} (str "Agents cannot run programs. If you allow it, each owner can choose " names " for their rooms."))
+          (act dispatch! waiting "Allow programs" "all rooms"
+               (str "Programs run on this server, apart from its files, keys and network, but on the same operating system. "
+                    "Allow this only if you trust everyone who has an account.")
+               {:op :allow-programs :enabled true}))))))
+
 (defn room [{:keys [waiting] :as state} {:keys [title manage-room? personal?] :as info} dispatch!]
   (el/div {:key "room"}
     (when (and manage-room? (not personal?))
@@ -92,6 +134,7 @@
         (el/h3 {} "Room name")
         (rename dispatch! waiting :rename-room "Room name" info)))
     (when manage-room? (room-limit state info dispatch!))
+    (when manage-room? (room-programs state info dispatch!))
     (members state info dispatch!)))
 
 (defn- invitation-link [people {:keys [person token]} dispatch!]
@@ -206,6 +249,7 @@
       (el/button {:type "submit" :disabled (boolean waiting)} "Create account"))
     (el/p {} "Everyone gets a private room with an assistant that nobody else can open, admins included.")
     (default-model state dispatch!)
+    (company-programs state dispatch!)
     (company-credit credit waiting dispatch!)))
 
 (defn- my-credit [{:keys [allowance used own available held rooms]}]

@@ -35,6 +35,7 @@
             [is.simm.desktop.steps :as steps]
             [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.office-test :as office]
             [is.simm.rooms.journal :as journal]
@@ -1439,6 +1440,60 @@
                 (is (= 2 (count-of #"Count thrice" copy)) "and reaches the hirer's when it is merged"))
               (is (= "Count twice." (:text (files/document conn {:path "Rules.md"}))) "never the Memory itself")
               (is (= #{owner} (set @asked)) "whatever sender was given"))))))))
+
+(deftest an-agent-fixes-a-python-project-and-shows-that-its-tests-pass
+  (if-not (some #{"python"} @programs/offered)
+    (println "Skipped: this machine has no bubblewrap or no Python")
+    (with-composite
+      (fn [open agent]
+        (open
+          (fn [{:keys [organization owner] :as host} call]
+            (let [project ((:file-conn host) c/memory)
+                  test-it "cd /memories/%s && python -m unittest -q"
+                  shell #(tool-call "shell" {:command (format % c/memory)} 0)
+                  prompts (atom []) results (atom [])
+                  ask (fn [text & steps]
+                        (with-model (fn [{:keys [system step] seen :results}]
+                                      (swap! prompts conj system)
+                                      (swap! results into seen)
+                                      (nth steps step "Done"))
+                          (let [run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text text}) [:receipt :run])]
+                            (join! host 90000)
+                            (get-in @(:state host) [:turns run]))))]
+              (doseq [[path text] {"shop.py" "def total(prices):\n    return sum(prices) + 1\n"
+                                   "test_shop.py" "import unittest\nfrom shop import total\n\nclass Totals(unittest.TestCase):\n    def test_total(self):\n        self.assertEqual(3, total([1, 2]))\n"}]
+                (is (:receipt (files/save! project "owner" {:command (uuid) :path path :text text :basis (files/head project)}))))
+              (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+              (testing "nothing runs before an admin and the owner allow it"
+                (is (= :denied (:error (call :set-programs {:command (uuid) :room c/room :programs ["python"]}))))
+                (ask "Run the tests" (shell test-it))
+                (is (not (re-find #"Ran 1 test" (pr-str @results))))
+                (is (not (str/includes? (last @prompts) "pytest"))))
+              (is (:receipt (call :allow-programs {:command (uuid) :enabled true})))
+              (is (= :invalid (:error (call :set-programs {:command (uuid) :room c/room :programs ["perl"]}))))
+              (is (:receipt (call :set-programs {:command (uuid) :room c/room :programs ["python"]})))
+              (reset! results [])
+              (let [turn (ask "@ada Fix the total" (shell test-it)
+                              (tool-call "write_file" {:path (str "/memories/" c/memory "/shop.py") :content "def total(prices):\n    return sum(prices)\n"} 0)
+                              (shell test-it)
+                              (shell "cd /memories/%s && python -c 'raise SystemExit(3)'"))
+                    {:keys [checks changes title branch]} (proposed host (:run turn))]
+                (is (= ["Fix the total" "ada/fix-the-total"] [title branch]))
+                (is (str/includes? (last @prompts) "pytest"))
+                (is (re-find #"FAILED" (pr-str @results)) (pr-str @results))
+                (is (= ["shop.py"] (mapv :path changes)) "and nothing that Python left behind")
+                (testing "the proposal has what ran on its files, not what failed before"
+                  (is (= [["python -m unittest -q" 0] ["python -c raise SystemExit(3)" 3]] (mapv (juxt :command :exit) checks)))
+                  (is (every? (comp nat-int? :ms) checks))))
+              (testing "a program that ran before the last edit says nothing about the proposal"
+                (let [turn (ask "Rename it" (shell test-it)
+                                (tool-call "write_file" {:path (str "/memories/" c/memory "/README.md") :content "Shop"} 0))]
+                  (is (= [] (:checks (proposed host (:run turn)))))))
+              (testing "and it ends when the admin stops it"
+                (is (:receipt (call :allow-programs {:command (uuid) :enabled false})))
+                (reset! results [])
+                (ask "Run the tests again" (shell test-it))
+                (is (not (re-find #"Ran 1 test" (pr-str @results))))))))))))
 
 (deftest interrupted-composite-checkpoint
   (with-composite

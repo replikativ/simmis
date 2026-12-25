@@ -17,6 +17,7 @@
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.period :as period]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.coverage :as coverage]
             [is.simm.desktop.rollup :as rollup]
             [is.simm.desktop.access :as access]
@@ -317,6 +318,7 @@
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
+             :programs {:offered @programs/offered :allowed? (organization/programs? db)}
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/room-model db) (assoc :room-model (organization/room-model db))
@@ -340,7 +342,8 @@
                         (assoc room
                                :offer-captions? (:offer-captions? s) :call-version (:call-version s 0)
                                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
-                               :run-history? owner? :manage-room? owner?)))]
+                               :run-history? owner? :manage-room? owner?
+                               :programs (when owner? (programs/available desk)))))]
     (cond-> (-> (directory/describe view)
                 (update :directory #(mapv (fn [room] (update (permissions room) :memories (comp addressed with-books))) %))
                 (update :owned (comp addressed with-books))
@@ -843,14 +846,23 @@
               true)
             (catch clojure.lang.ExceptionInfo _ false))))))})
 
+(defn- programs-of
+  "What a live Run of host's rooms may start (`programs/serve`)."
+  [host]
+  (fn [{:keys [run-id room-id]}]
+    (when-let [room (room-of host room-id)]
+      (locking (:fence host)
+        (if (run-principals host room-id run-id) (programs/available (room-host host room)) [])))))
+
 (defn with-memory-tools
   "Serve f while the agents of host's rooms can read Memories: through the
-   Memory read tools, and as files under /memories in their Runs."
+   Memory read tools, and as files under /memories in their Runs, where they can
+   also start programs."
   [host f]
   (memory-tools/register!)
   (sandbox/register-ns-injector! memory-query/inject!)
   (let [token (memory-tools/bind! (memory-reader host))]
-    (try (memory-fs/serve (memory-access host) f)
+    (try (memory-fs/serve (memory-access host) #(programs/serve (programs-of host) f))
          (finally (memory-tools/unbind! token)))))
 
 (defn- agent-workspace
@@ -980,6 +992,7 @@
             (require! (can? host actor action) :denied)
             (require! (contract/valid? (contract/object props required) args) :invalid)
             (require! (or (not= op :set-default-model) (some #{(:route args)} (cons "off" (:routes host)))) :invalid)
+            (require! (or (not= op :set-programs) (every? (set @programs/offered) (:programs args))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
             (let [cmd (assoc args :op op)
                   known? (organization/receipt? @organization (access/id (:command args)))
