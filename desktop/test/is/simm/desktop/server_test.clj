@@ -52,13 +52,48 @@
             {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
             (fn [host]
               (server/serve! (assoc host :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter))
-                             0 (fn [port] (f (with-meta (partial request! port) {:port port}))))))
+                             0 (fn [port] (f (partial request! port) port)))))
           (finally (d/release conn) (d/delete-database config))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
+(deftest large-files-and-tickets
+  (with-server
+    (fn [post port]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            home (some #(when (:personal? %) %) (:directory (post "/observe" token {})))
+            {:keys [id generation]} (first (:memories home))
+            scope {:room (:id home) :memory id :generation generation}
+            raw (byte-array (* 5 1024 1024) (byte 7))
+            save! (fn [token path raw]
+                    (post "/command" token
+                          (merge scope {:op :save-file :command (str (random-uuid)) :path path
+                                        :basis (:revision (post "/command" token (merge scope {:op :files :folder "/"})))
+                                        :base64 (.encodeToString (java.util.Base64/getEncoder) raw)})))
+            fetch (fn [ticket]
+                    (let [reply (.send ^HttpClient @client
+                                       (.build (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port "/file/" ticket))))
+                                       (HttpResponse$BodyHandlers/ofByteArray))]
+                      [(.statusCode reply) (.body reply)]))
+            file (assoc scope :path "Scan.pdf")
+            ticket! (fn [token file] (let [t (str (random-uuid))] [t (:status (post "/ticket" token {:ticket t :file file}))]))]
+        (is (= 400 (:status (save! nil "Scan.pdf" raw))) "a stranger cannot send much")
+        (is (:receipt (save! token "Scan.pdf" raw)))
+        (is (= :limit (:error (save! token "Scan.docx" raw))) "Office files are unpacked, so they stay smaller")
+        (testing "a ticket fetches one file once"
+          (let [[t status] (ticket! token file) [code body] (fetch t)]
+            (is (= [200 200] [status code]))
+            (is (java.util.Arrays/equals ^bytes raw ^bytes body))
+            (is (= 404 (first (fetch t))))))
+        (is (= 404 (first (fetch (str (random-uuid))))))
+        (is (= 401 (second (ticket! nil file))))
+        (is (= 404 (first (fetch (first (ticket! token (assoc file :memory (str (random-uuid)))))))) "it grants nothing the person lacks")
+        (let [[t] (ticket! token file)]
+          (post "/logout" token {})
+          (is (= 404 (first (fetch t))) "it ends with the session"))))))
+
 (deftest people-over-http
   (with-server
-    (fn [post]
+    (fn [post _]
       (let [login #(post "/login" nil {:email %1 :password %2})
             command (fn [token op args] (post "/command" token (merge {:op op :command (str (random-uuid))} args)))
             ada (login "ada@example.invalid " "correct horse")
@@ -116,9 +151,8 @@
 
 (deftest git-over-http
   (with-server
-    (fn [post]
-      (let [port (:port (meta post))
-            {session :token} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+    (fn [post port]
+      (let [{session :token} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
             command (fn [op args] (post "/command" session (merge {:op op :command (str (random-uuid))} args)))
             {:keys [token receipt]} (command :create-token {:name "Laptop"})
             {:keys [id git]} (first (:memories (first (:directory (post "/observe" session {})))))]
@@ -144,7 +178,7 @@
 
 (deftest a-password-changed-during-sign-in
   (with-server
-    (fn [post]
+    (fn [post _]
       (let [login #(post "/login" nil {:email "ada@example.invalid" :password %})
             token (:token (login "correct horse")) checked (promise) resume (promise)
             matches? accounts/matches?

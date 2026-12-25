@@ -175,7 +175,10 @@
                              (open-actions! e)))
              :class (str "tab" (when (= k selected) " active") (when pinned? " pinned"))}
       (el/button {:class "tab-title" :aria-pressed (str (= k selected))
-                  :aria-description "Drag to move. Right-click or press Shift+F10 for tab actions."
+                  :aria-description "Drag to move. Double-click to close. Right-click or press Shift+F10 for tab actions."
+                  ;; Counting clicks keeps a longer burst from closing the
+                  ;; tab that moves under the pointer.
+                  :on-dblclick (fn [e] (when (and close? (= 2 (.-detail e))) (dispatch! [:layout :close k])))
                   :on-click (fn [_] (dispatch! [:layout :open k]))}
         label)
       (el/button {:class "shell-tool shell-link" :aria-label (str "Copy link to " label)

@@ -10,6 +10,7 @@
             [dvergr.room.resident :as resident]
             [dvergr.tools :as tools]
             [is.simm.desktop.allowance :as allowance]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.memory-tools :as memory-tools]))
@@ -48,6 +49,24 @@
     (if (= :success (:type result))
       (edn/read-string (:content result))
       (or (:reason (:authorization result)) (:error result)))))
+
+(deftest an-agent-reads-the-book-of-a-memory-and-cannot-post
+  (fixture
+   (fn [{:keys [endpoint actor call host] :as f}]
+     (let [id (start-run! f endpoint actor)
+           book (fn [input] (read! f endpoint id "simmis_book" (assoc input :memory c/memory)))
+           path {:room c/room :memory c/memory :generation 1}]
+       (is (re-find #"missing" (book {})) "no book yet")
+       (is (:receipt (call :create-book (assoc path :command (uuid) :title "Northwind" :currency "CAD"))))
+       (is (:receipt (call :post-entry (assoc path :command (uuid) :date "2026-12-01" :note "Opening capital"
+                                              :lines "Assets:Bank 100\nEquity:Owner -100"))))
+       (is (= ["Opening capital"] (map :narration (:rows (book {:view "journal" :through "2026-12-31"})))))
+       (is (= "100.00" (get-in (book {:view "ledger" :account "Assets:Bank" :through "2026-12-31"}) [:rows 0 :running])))
+       (is (re-find #"invalid" (book {:view "everything"})))
+       (is (re-find #"denied" (read! f endpoint id "simmis_book" {:memory c/other-memory})))
+       (is (re-find #"denied" (read! f :someone-else id "simmis_book" {:memory c/memory})))
+       (is (:book? (discovery/summary ((:file-conn host) c/memory))))
+       (run/finish! id :completed)))))
 
 (deftest every-call-is-checked-against-the-live-run-and-its-principals
   (fixture

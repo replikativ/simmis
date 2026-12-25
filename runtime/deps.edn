@@ -8,7 +8,7 @@
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
-        org.replikativ/dvergr {:mvn/version "0.2.435" :exclusions [org.replikativ/geschichte]}
+        org.replikativ/dvergr {:mvn/version "0.2.442" :exclusions [org.replikativ/geschichte]}
         org.replikativ/datahike {:mvn/version "0.8.2050"}
         org.replikativ/geschichte {:mvn/version "0.1.90" :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.6"}

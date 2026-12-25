@@ -127,10 +127,17 @@
         info (navigation/room-info (:directory state) id)
         proposals (session/room-proposals state id)
         wiki (activity-panel/wiki-plan workspace)
-        ;; Resolve explicit room links. An unqualified wiki name has no
-        ;; unique Memory scope in a room with several attachments.
         chat-links {:rooms (set (map :id (:directory state)))
-                    :open! #(dispatch! [:follow (layout/pane :room (:room %)) (:resource %)])}
+                    :open! (fn [{:keys [room resource review memory generation path]}]
+                             (cond
+                               review (dispatch! [:layout :open (layout/address (layout/pane :room room) {:review review})])
+                               path (dispatch! [:follow (layout/attachment room (some #(when (= [memory generation] [(:id %) (:generation %)]) %)
+                                                                                      (:memories info)))
+                                                {:path path}])
+                               :else (dispatch! [:follow (layout/pane :room room) resource])))}
+        links (fn [run]
+                (assoc chat-links :locate
+                       (partial layout/file-link info (when run (filter #(= run (:run %)) proposals)))))
         raw-chat chat
         by-id (into {} (map (juxt :id identity)) proposals)
         by-run (into {} (for [row (rseq proposals) run (:runs row)] [run row]))
@@ -160,7 +167,7 @@
           (el/h2 {} (if root "Thread" (:title info)))
           (el/span {} (cond root (:title info)
                             :else "Private room"))
-          (models/active-run state dispatch!))
+          (models/active-run state))
         (if root
           (el/div {:class "conversation-tools"}
             (preview/control :back "Open room" (str "Return to the conversation in " (:title info) ".")
@@ -213,7 +220,9 @@
                               (if parent (str "↳ " (:author parent) (when (:assignment parent) (str " " (:handle parent))) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
                                   "↳ Show parent"))))
                         (timeline/activity work)
-                        (when (and model-run (not= id (:trigger model-run))) (steps/view state dispatch! model-run))
+                        (when (and model-run (not= id (:trigger model-run)))
+                          (el/div {} (steps/view state dispatch! model-run) (models/additions state dispatch! model-run)
+                            (models/unsubmitted model-run)))
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
                         (cond
                           call (call-card pane dispatch! id call)
@@ -222,7 +231,7 @@
                           ;; The card says what this post says.
                           (and proposal (seq cards)) nil
                           (= :automation author-kind) (el/p {:class "schedule-post"} text)
-                          :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) chat-links)))
+                          :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) (links (:run model-run)))))
                         (mapv #(reviews/card dispatch! %) cards)
                         (when (and discussion (not root))
                           (discussion-link pane dispatch! id discussion))
@@ -230,7 +239,8 @@
                         (when-not transcript? (library/citation state info id text dispatch!))
                         (when-not transcript? (reviews/references proposals text dispatch!))
                         (when (and model-run (= id (:trigger model-run)))
-                          (el/div {} (steps/view state dispatch! model-run) (steps/failure state model-run)))
+                          (el/div {} (steps/view state dispatch! model-run) (steps/failure state model-run)
+                            (models/additions state dispatch! model-run)))
                         (models/stream state dispatch! id)
                         (when (= id (:id unanswered)) (models/silence state dispatch! unanswered))
                         (when evidence (guide-activity state dispatch! evidence))
@@ -271,4 +281,4 @@
       (if (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
         (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
         (let [drafts (iv/get-new (sp/track composer))]
-          (composer/view (assoc state :drafts drafts) dispatch! :post))))))
+          (composer/view (assoc state :drafts drafts) dispatch!))))))

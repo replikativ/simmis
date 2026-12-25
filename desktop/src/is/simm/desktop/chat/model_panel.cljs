@@ -1,10 +1,19 @@
 (ns is.simm.desktop.chat.model-panel
-  "Active room work, steering and recorded Run evidence."
+  "Active room work, messages to a working agent and recorded Run evidence."
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.memory.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
+
+(defn unsubmitted
+  "The Run changed files that did not become a proposal."
+  [{:keys [review-unavailable]}]
+  (when review-unavailable
+    (el/p {:class "run-unsubmitted" :role "alert"}
+      (if (= :limit review-unavailable)
+        "These changes are too large for one proposal, so nothing was submitted. The agent keeps them until Simmis restarts. Ask it to split them."
+        "No proposal was prepared. The agent keeps the changes until Simmis restarts."))))
 
 (defn running? [run] (#{:running :stopping} (:status run)))
 
@@ -77,39 +86,54 @@
       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/settings-tab pane)])}
         "Choose a model"))))
 
-(defn active-run [{:keys [workspace pane waiting]} dispatch!]
-  (let [{:keys [status run handle mine?] :as current} (first (get-in workspace [:models :runs]))]
-    (when (running? current)
-      (el/div {:class "active-speaker" :role "status"}
-        (el/span {} (str handle (if (= :stopping status) " stopping…" " working…")))
-        (when (or mine? (:manage-agents? workspace))
-          (el/button {:class "thread-action" :title "Stop Run" :aria-label "Stop Run"
-                      :disabled (boolean (or waiting (= :stopping status)))
-                      :on-click #(dispatch! [:act {:op :stop-model :room (layout/room pane) :run run}])}
-            "■"))))))
+(defn- current [{:keys [workspace]}]
+  (first (filter running? (take 1 (get-in workspace [:models :runs])))))
 
-(defn controls [{:keys [workspace pane waiting] :as state} dispatch!]
-  (let [{:keys [runs blocked?]} (:models workspace)
-        latest (first runs)
-        active? (running? latest)]
-    (when (or active? blocked?)
+(defn active-run [state]
+  (when-let [{:keys [status handle]} (current state)]
+    (el/span {:class "active-speaker" :role "status"}
+      (str handle (if (= :stopping status) " stopping…" " working…")))))
+
+(defn stop [{:keys [workspace pane waiting] :as state} dispatch!]
+  (when-let [{:keys [status run handle mine?]} (current state)]
+    (when (or mine? (:manage-agents? workspace))
+      (el/button {:class "thread-action" :disabled (boolean (or waiting (= :stopping status)))
+                  :on-click #(dispatch! [:act {:op :stop-model :room (layout/room pane) :run run}])}
+        (str "Stop " handle)))))
+
+(defn additions
+  "What the person told an agent while it worked, and whether it read that."
+  [{:keys [workspace pane waiting] :as state} dispatch! {:keys [run additions]}]
+  (when (seq additions)
+    (let [{:keys [agent mine?] :as latest} (first (get-in workspace [:models :runs]))
+          latest? (= run (:run latest))
+          working? (and latest? (running? latest))
+          recipient (some #(when (= agent (:id %)) %) (:agents workspace))]
+      (el/div {:class "run-additions"}
+        (mapv (fn [{:keys [id text read?]}]
+                (el/div {:key id :class (str "run-addition" (when-not read? " unread"))}
+                  (el/p {} text)
+                  (el/element :small {}
+                    (cond read? "Added while it worked"
+                          working? "Added · not read yet"
+                          :else "Finished before reading this"))
+                  (when (and latest? mine? (not read?) (not working?) (:route recipient))
+                    (el/button {:class "thread-action" :disabled (boolean waiting)
+                                :on-click #(dispatch! [:act (cond-> {:op :ask-model :room (layout/room pane) :agent agent
+                                                                     :route (:route recipient) :text text}
+                                                              (:session recipient) (assoc :direct (:session recipient)))
+                                                       pane])}
+                      "Send now"))))
+              additions)))))
+
+(defn controls [{:keys [workspace] :as state} dispatch!]
+  (let [blocked? (get-in workspace [:models :blocked?])
+        {:keys [trigger] :as active} (current state)
+        elsewhere? (and active (not-any? #(= trigger (:id %)) (:chat workspace)))]
+    (when (or blocked? elsewhere?)
       (el/div {:class "memory-links"}
         (when blocked? (el/p {:role "alert"} "Run interrupted. Restart Studio to reconcile before another request."))
-        (when (and (:mine? latest) (= :running (:status latest)))
-          (if (and (seq (:guidance latest)) (nil? (:step (peek (:guidance latest)))))
-            (el/element :small {} "Instruction queued for the next step, if needed.")
-            (el/details {:key (:run latest)}
-              (el/summary {} "Steer Run")
-              (el/form {:class "file-toolbar"
-                        :on-submit (fn [e]
-                                     (.preventDefault e)
-                                     (let [text (.get (js/FormData. (.-currentTarget e)) "guidance")]
-                                       (dispatch! [:act {:op :steer-model :room (layout/room pane)
-                                                         :run (:run latest) :text text}])))}
-                (el/input {:name "guidance" :required true :maxlength 1000 :aria-label "Instruction for next step"})
-                (el/button {:type "submit" :disabled (boolean waiting)} "Send at next step")))))
-        (when (and active? (not-any? #(= (:trigger latest) (:id %)) (:chat workspace)))
-          (stream state dispatch! (:trigger latest)))))))
+        (when elsewhere? (stream state dispatch! trigger))))))
 
 (defn- owned-runs [rows]
   (mapv (fn [{:keys [run actor status settlement children]}]
@@ -171,8 +195,7 @@
                         (when-let [row (some #(when (= id (:id %)) %) proposals)]
                           (reviews/card dispatch! row)))
                       (:reviews entry))
-                (when (:review-unavailable entry)
-                  (el/p {} "Changes remain private in the workspace. No review was prepared."))
+                (unsubmitted entry)
                 (when-let [n (get-in entry [:harness :model-steps])]
                   (el/p {} (str n (if (= 1 n) " model step" " model steps"))))
                 (when (seq (:recent-tools entry))

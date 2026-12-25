@@ -12,6 +12,12 @@ action produces Markdown such as
 `[Message](simmis:message/team/00000000-0000-0000-0000-000000000001)`.
 Use the actual message ID from the room. Copying a link grants no access.
 For a live page reference use `[[Research/Method|method]]` in a note.
+
+The same works in chat, for any file. `[[Documents/Refusal letter.pdf|letter]]`
+is a file of the room's own Memory and `[[/memories/<id>/Team/Rates]]` one of
+another attached Memory, the paths agents use. Link a note without its `.md`.
+In an agent's answer, a file it has just proposed opens the proposal until
+that is decided. Afterwards the link opens the file.
 See [editing](memory.md) to mark a group before moving it.
 
 ## Find backlinks
