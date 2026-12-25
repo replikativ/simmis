@@ -3,6 +3,7 @@
             [is.simm.desktop.chat.activity :as activity-panel]
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.model-panel :as models]
+            [is.simm.desktop.chat.share :as share]
             [is.simm.desktop.chat.steps :as steps]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.issues.board :as issues]
@@ -55,7 +56,7 @@
     (when author (el/span {} (str " · " author)))
     (timestamp time)))
 
-(defn- room-tools [{:keys [workspace pane context?]} info proposals target dispatch!]
+(defn- room-tools [{:keys [workspace pane context?] :as state} info proposals target dispatch!]
   (let [members (filter :active (:members workspace))
         agents (filter :active (:agents workspace))
         roster (concat (map :name members) (map :handle agents))]
@@ -64,6 +65,9 @@
       (when (:meeting? info)
         (preview/control :video "Join room call" "Open Jitsi. You can minimize the call while working in other tabs."
                          #(dispatch! [:meeting (:id info)])))
+      (when (and (share/supported?) (ui/allowed? state :post))
+        (preview/control :screen "Share screen" "Show this room what is on your screen. Its assistants can look at pictures of it."
+                         #(dispatch! [:ask-share info])))
       (preview/control :calendar "Browse by date" "Find messages and activity on a particular day in this room."
                        #(do (dispatch! [:editor :history {:room (layout/room pane) :source :calendar}])
                             (dispatch! [:layout :open :history])))
@@ -205,7 +209,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue] evidence :guide-activity}]
                     (let [cards (by-message id)]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :tabindex 0 :aria-label author
@@ -235,6 +239,7 @@
                           ;; A card says what its post says. A post somebody made an issue stays.
                           (and issue (= text (:title issue))) nil
                           call (call-card pane dispatch! id call)
+                          shared (share/card dispatch! (layout/room pane) shared #(reviews/open-thread! dispatch! pane id))
                           transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
                           ;; The card says what this post says.

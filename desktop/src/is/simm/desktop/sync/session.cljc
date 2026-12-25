@@ -537,7 +537,7 @@
    off. Reason is :no-model, :off or :unavailable."
   [{:keys [models chat] :as workspace}]
   (when models
-    (let [person? #(not (or (:assignment %) (= :automation (:author-kind %)) (:call %) (:transcript? %)))
+    (let [person? #(not (or (:assignment %) (= :automation (:author-kind %)) (:call %) (:shared %) (:transcript? %)))
           asked (fn [{:keys [text reply] :as message}]
                   (when (person? message)
                     (when-let [agent (direct-assistant workspace {:text text} reply)]

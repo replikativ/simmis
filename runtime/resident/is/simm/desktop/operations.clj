@@ -51,7 +51,9 @@
             [is.simm.desktop.search :as search]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
+            [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.issues :as issues]
+            [is.simm.desktop.screens :as screens]
             [is.simm.memory :as memory]
             [is.simm.rooms.journal :as journal]))
 
@@ -83,6 +85,12 @@
                       :captions (assoc-in s [:calls call :captioned?] true)
                       :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
                       :transcript (assoc-in s [:calls call :transcript] transcript)))
+      :share-event (let [{:keys [share event at by who sound pictures transcript]} row]
+                     (case event
+                       :started (assoc-in s [:shares share] {:by by :who who :start at :sound? sound})
+                       :finished (update-in s [:shares share] assoc :end at :pictures pictures)
+                       :transcript (assoc-in s [:shares share :transcript] transcript)
+                       :cleared (assoc-in s [:shares share :cleared?] true)))
       :set-call-default (assoc s :offer-captions? enabled :call-version position)
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
       :wiki-note (-> s (archive/index (:submission row))
@@ -580,6 +588,45 @@
       {:root id :limited? (= 32 (count visible))
        :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))
 
+(defn- share-event! [desk share event data]
+  (journal/record! desk fold (merge {:op :share-event :share share :event event :at (System/currentTimeMillis)} data))
+  ((:notify! desk)))
+
+(defn- finish-share!
+  "`end` is when it ended, if that is not now."
+  [desk root share end]
+  (let [room (:room-id desk) {:keys [start who] :as found} (get-in @(:state desk) [:shares share])
+        taken (when start (screens/pictures root room share))
+        end (or end (System/currentTimeMillis))]
+    (when (and start (not (:end found)))
+      (share-event! desk share :finished {:pictures (count taken) :at end})
+      (when-let [parts (seq (transcript/spoken start end who
+                                               (screens/speech root room share)))]
+        (let [posts (conversation/meeting! desk (hasch/uuid [::spoken share]) (vec parts) share)]
+          (share-event! desk share :transcript {:transcript (get-in posts [0 :receipt :message])}))))))
+
+(defn share-screen!
+  "The desktop owns the lease of a running share, as for calls. The room records
+   that somebody shared, not the pictures. Returns the id of a started share."
+  [{:keys [screens] :as host} room actor event {:keys [share sound]}]
+  (locking (:fence host)
+    (when-let [desk (room-host host room)]
+      (locking (:state desk)
+        (case event
+          :started (when (can? desk actor :contribute)
+                     (let [id (str (random-uuid))]
+                       (conversation/start-share! desk id)
+                       (share-event! desk id :started {:by actor :who (get (:people desk) actor "Someone") :sound (boolean sound)})
+                       id))
+          ;; also when the person has just lost the room
+          :finished (when (= actor (get-in @(:state desk) [:shares share :by]))
+                      (finish-share! desk screens share nil)))))))
+
+(defn- own-share [{:keys [state] :as host} actor share]
+  (let [found (get-in @state [:shares share])]
+    (require! (and (= actor (:by found)) (can? host actor :read)) :denied)
+    found))
+
 (def ^:private host-ops
   "Commands about no single room. Files and documents are authorized by the
    exact Memory path they name."
@@ -602,6 +649,17 @@
               :rooms (describe host actor)
               :briefing (briefing host actor cmd)
               :issues (all-issues host actor)
+              :screen-pictures (let [{:keys [share at]} cmd root (:screens host) room (:room-id host)]
+                                 (own-share host actor share)
+                                 (if at
+                                   {:base64 (some->> (screens/picture root room share at) (.encodeToString (java.util.Base64/getEncoder)))}
+                                   {:times (screens/pictures root room share)}))
+              :clear-screen (let [{:keys [share]} cmd {:keys [end cleared?]} (own-share host actor share)]
+                              (require! end :busy)
+                              (when-not cleared?
+                                (screens/clear! (:screens host) (:room-id host) share)
+                                (share-event! host share :cleared {}))
+                              {:ok true})
               :calendar (let [interval (period/coordinates cmd)]
                           (require! (= (some? (:memory cmd)) (some? (:generation cmd))) :invalid)
                           (cond-> (conversation/calendar host interval (:after cmd))
@@ -888,6 +946,18 @@
       (locking (:fence host)
         (if (run-principals host room-id run-id) (programs/available (room-host host room)) [])))))
 
+(defn- visible-screens
+  "What a Run sees under /screens: its room's, when it works for a person of the
+   room with all of the assignment's rights."
+  [host]
+  (fn [{:keys [run-id room-id]}]
+    (locking (:fence host)
+      (when-let [{:keys [room initiator access run]} (run-principals host room-id run-id)]
+        (let [desk (room-host host room)]
+          (when (and (= :all access) (can? desk initiator :read)
+                     (not (get-in @(:state desk) [:turns (str run) :maintenance])))
+            (screens/kept @(:state desk) (:room-id desk))))))))
+
 (defn with-memory-tools
   "Serve f while the agents of host's rooms can read Memories: through the
    Memory read tools, and as files under /memories in their Runs, where they can
@@ -896,7 +966,9 @@
   (memory-tools/register!)
   (sandbox/register-ns-injector! memory-query/inject!)
   (let [token (memory-tools/bind! (memory-reader host))]
-    (try (memory-fs/serve (memory-access host) #(programs/serve (programs-of host) f))
+    (try (memory-fs/serve (memory-access host)
+                          #(programs/serve (programs-of host)
+                             (if-let [root (:screens host)] (fn [] (screens/serve root (visible-screens host) f)) f)))
          (finally (memory-tools/unbind! token)))))
 
 (defn- agent-workspace
@@ -1229,7 +1301,7 @@
           state (atom initial)
           delivery (delivery/owner state)
           desk (access/describe
-                {:fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
                  :projection agents/projection :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
@@ -1247,6 +1319,10 @@
             (limit-memory! host)
             (when-let [live (:live-call @state)]
               (call-event! host live :finished {}))
+            ;; A share does not outlive the server. It ended about when its last picture was taken.
+            (doseq [[share {:keys [start end]}] (:shares @state) :when (not end)]
+              (finish-share! host (:screens config) share
+                             (or (peek (screens/pictures (:screens config) room-id share)) start)))
             (turn/recover! host)
             (automation/recover-posts! host)
             (run! (partial conversation/issue! host) (vals (:issues @state)))

@@ -1,0 +1,57 @@
+(ns is.simm.desktop.sharing-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.chat.sampling :as sampling]
+            [is.simm.desktop.sharing :as sharing])
+  (:import [java.io ByteArrayInputStream]))
+
+(deftest a-share-belongs-to-its-session
+  (let [calls (atom []) access (atom 1) heard (atom "hello")
+        host {:fence (Object.) :shares (atom {})
+              :share-screen! (fn [room actor event data] (swap! calls conj [event room actor data]) "s1")
+              :narrate (fn [_] {:text @heard})
+              :save-picture! (fn [& args] (swap! calls conj [:picture (first args) (second args)]))
+              :add-speech! (fn [& args] (swap! calls conj [:speech (last args)]))}
+        membership (fn [_ _] @access)
+        control! (fn [session data] (sharing/control! host session "kim" membership data))
+        send! (fn [session kind & [authorize]]
+                (sharing/receive! host session (or authorize (constantly "kim")) membership "s1" kind
+                                  (ByteArrayInputStream. (byte-array 3))))]
+    (is (= {:share "s1"} (control! "mine" {:event "start" :room "r" :sound true})))
+    (is (= {:ok true} (control! "mine" {:event "heartbeat" :share "s1"})))
+    (is (= [{:ok true} {:ok true}] [(send! "mine" :picture) (send! "mine" :sound)]))
+    (is (= [[:started "r" "kim" {:sound true}] [:picture "r" "s1"] [:speech "hello"]] @calls))
+    (testing "nobody else can use it, and it needs access and a session"
+      (is (= :denied (:error (control! "other" {:event "stop" :share "s1"}))))
+      (is (= :denied (:error (send! "other" :picture))))
+      (is (= :denied (:error (send! "mine" :picture (constantly nil)))))
+      (reset! access 2)
+      (is (= :denied (:error (send! "mine" :sound))))
+      (reset! access 1)
+      (is (= 3 (count @calls))))
+    (testing "a page that starts again ends what it shared before"
+      (is (= {:share "s1"} (control! "mine" {:event "start" :room "r"})))
+      (is (= [:finished :started] (map first (drop 3 @calls))))
+      (reset! calls [1 2 3]))
+    (sharing/expire! host (constantly true))
+    (is (= 3 (count @calls)) "a live one goes on")
+    (sharing/expire! host (constantly false))
+    (is (= [:finished "r" "kim" {:share "s1"}] (last @calls)))
+    (is (= :denied (:error (send! "mine" :picture))))
+    (reset! access nil)
+    (is (= :denied (:error (control! "mine" {:event "start" :room "r"}))))))
+
+(deftest when-a-picture-is-taken
+  (let [frame (fn [different] (int-array (concat (repeat different 200) (repeat (- 5000 different) 0))))
+        blank (frame 0) edited (frame 60)
+        first-one (sampling/request {} 0 blank)
+        arrived (sampling/answer first-one true)
+        taken? #(identical? %3 (:pending (sampling/request %1 %2 %3)))]
+    (is (identical? blank (:pending first-one)))
+    (is (not (sampling/due? first-one 60000)) "one is on its way")
+    (is (not (taken? arrived 60000 (frame 0))) "nothing changed")
+    (is (not (taken? arrived 60000 (frame 40))) "a blinking cursor")
+    (is (not (taken? arrived 5000 edited)) "too soon")
+    (is (taken? arrived 20000 edited) "one digit changed")
+    (is (taken? arrived 20000 (int-array 10)) "the window has another size")
+    (testing "a picture that got lost is still due"
+      (is (taken? (sampling/answer first-one false) 20000 blank)))))

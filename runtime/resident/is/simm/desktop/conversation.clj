@@ -107,6 +107,12 @@
                       {:role :user :object {:kind ::call :id (parse-uuid call)}})
            :id (post-id call) :thread-root-id (post-id call))))
 
+(defn start-share! [{:keys [control]} share]
+  (speaker/ensure-post! control
+    (assoc (d/message ::share :team "Shared screen" nil
+                      {:role :user :object {:kind ::share :id (parse-uuid share)}})
+           :id (post-id share) :thread-root-id (post-id share))))
+
 (defn meeting! [desk id parts call]
   ;; One visible thread, independently citable and replayable sections.
   (let [command #(str (hasch/uuid [id %]))
@@ -174,6 +180,7 @@
 (defn- author [people from]
   (cond
     (= ::meeting from) {:author "Room meeting"}
+    (= ::share from) {:author "Screen sharing"}
     (= :automation from) {:author "Room automation" :author-kind :automation}
     (= :guide from) {:author speaker/label :author-kind :agent :handle "@guide"}
     (contains? people from) (get people from)
@@ -426,6 +433,10 @@
                        (assoc :issue (issues/view host snapshot actor (get-in snapshot [:issues (get-in snapshot [:issue-posts (str id)])])))
                        (= ::call (get-in msg [:metadata :object :kind]))
                        (assoc :call (get-in snapshot [:calls (str (get-in msg [:metadata :object :id]))]))
+                       (= ::share (get-in msg [:metadata :object :kind]))
+                       (assoc :shared (let [id (str (get-in msg [:metadata :object :id]))
+                                           share (get-in snapshot [:shares id])]
+                                       (assoc (dissoc share :by) :id id :mine? (= actor (:by share)))))
                        (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))
                        (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))

@@ -208,6 +208,10 @@
    :briefing ["Recent public conversation highlights and direct replies from accessible rooms, five per room. Pass next as offset." :signed-in
               {:offset {:type "integer" :minimum 0 :maximum 1000000}} []]
    :issues ["The issues of every room you can read: what has to be solved, who is responsible, who helps, until when and how far it is. Lists who can be asked in each room, and the last closed ones." :signed-in {} []]
+   :screen-pictures ["When the pictures of a screen you shared were taken, in epoch milliseconds. Supply at for one of them." :read
+                     {:share id-field :at {:type "integer" :minimum 0}} [:share]]
+   :clear-screen ["Delete the pictures and the recorded speech of a screen you shared. What was posted in the room stays." :read
+                  {:share id-field} [:share]]
    :raise-issue ["Raise an issue in a room: a title, and optionally who is responsible (a person or agent id from issues), who helps and a due date (YYYY-MM-DD). It appears as a card in the room and is discussed in its thread. Supply message, the id of a post that starts a thread, to make that post the issue. You are asked to agree once it is solved." :contribute
                  (assoc issue-fields :command id-field :message id-field) [:command :title]]
    :change-issue ["Change an open issue: title, responsible, helpers, due date or stage. An empty owner or due removes it. Use the issue’s version as basis." :contribute
@@ -286,7 +290,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:screen-pictures :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

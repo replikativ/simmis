@@ -59,6 +59,19 @@
                 (conj (pop parts) joined))))
           [] lines))
 
+(defn spoken
+  "What was said while `who` shared their screen, from lines that each start with
+   their time."
+  [start end who lines]
+  (when (seq lines)
+    (let [parts (sections lines)
+          instant #(str (java.time.Instant/ofEpochMilli %))]
+      (mapv (fn [n body]
+              (str "Meeting · " (instant start) " – " (instant end)
+                   (when (< 1 (count parts)) (str " · " (inc n) "/" (count parts)))
+                   "\nParticipants · " (label who) " and others who could be heard\n" body))
+            (range) parts))))
+
 (defn jigasi
   "Only accept a final LocalJsonTranscriptHandler document. A conference
    is reused across calls. The start instant identifies the occurrence."
