@@ -1442,7 +1442,7 @@
               (is (= #{owner} (set @asked)) "whatever sender was given"))))))))
 
 (deftest an-agent-fixes-a-python-project-and-shows-that-its-tests-pass
-  (if-not (some #{"python"} @programs/offered)
+  (if-not (some #{"python"} (programs/offered))
     (println "Skipped: this machine has no bubblewrap or no Python")
     (with-composite
       (fn [open agent]

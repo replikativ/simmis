@@ -339,7 +339,7 @@
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
-             :programs {:offered @programs/offered :allowed? (organization/programs? db)}
+             :programs {:offered (programs/offered) :allowed? (organization/programs? db)}
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/room-model db) (assoc :room-model (organization/room-model db))
@@ -881,12 +881,15 @@
             (catch clojure.lang.ExceptionInfo _ false))))))})
 
 (defn- programs-of
-  "What a live Run of host's rooms may start (`programs/serve`)."
+  "What a live Run of host's rooms may start, and the assignment's Run that it belongs
+   to (`programs/serve`)."
   [host]
   (fn [{:keys [run-id room-id]}]
     (when-let [room (room-of host room-id)]
       (locking (:fence host)
-        (if (run-principals host room-id run-id) (programs/available (room-host host room)) [])))))
+        (if-let [{:keys [run]} (run-principals host room-id run-id)]
+          {:run run :names (programs/available (room-host host room))}
+          {:names []})))))
 
 (defn with-memory-tools
   "Serve f while the agents of host's rooms can read Memories: through the
@@ -1026,7 +1029,7 @@
             (require! (can? host actor action) :denied)
             (require! (contract/valid? (contract/object props required) args) :invalid)
             (require! (or (not= op :set-default-model) (some #{(:route args)} (cons "off" (:routes host)))) :invalid)
-            (require! (or (not= op :set-programs) (every? (set @programs/offered) (:programs args))) :invalid)
+            (require! (or (not= op :set-programs) (every? (set (programs/offered)) (:programs args))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
             (let [cmd (assoc args :op op)
                   known? (organization/receipt? @organization (access/id (:command args)))
