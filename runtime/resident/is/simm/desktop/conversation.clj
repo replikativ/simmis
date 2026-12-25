@@ -233,7 +233,7 @@
       (or (:thread turn) (:review turn)) (assoc :discussion-only? true)
       (seq invitations) (assoc :invitations invitations)
       (and turn (or (= (str id) (:trigger turn)) (= (str id) (:response turn))))
-      (assoc :model-run (select-keys turn [:run :handle :trigger :status :route :model :settled?]))
+      (assoc :model-run (select-keys turn [:run :handle :trigger :status :route :model :settled? :review-unavailable]))
       (and (:suggestion turn) (:published? turn) (= (str id) (:response turn)))
       (assoc :schedule-ref (select-keys turn [:run :schedule-state]))
       (and (= :automation from) (get-in state [:schedule-posts id]))
@@ -400,7 +400,12 @@
                        ;; Under the question while the agent works, then with its answer.
                        (and turn (= (str id) (if (:published? turn) (:response turn) (:trigger turn))))
                        (update :model-run merge (steps/summary host actor turn)
-                               (when-let [reason (steps/failure turn)] {:failure reason}))
+                               (when-let [reason (steps/failure turn)] {:failure reason})
+                               ;; What the person added while the agent worked.
+                               (when-let [notes (seq (:guidance turn))]
+                                 {:additions (mapv (fn [{:keys [command text step]}]
+                                                     {:id command :text text :read? (some? step)})
+                                                   notes)}))
                        summary (assoc :discussion summary)
                        (= ::call (get-in msg [:metadata :object :kind]))
                        (assoc :call (get-in snapshot [:calls (str (get-in msg [:metadata :object :id]))]))

@@ -104,19 +104,17 @@
           (dispatch! [:append-file pane (session/reference directory (layout/attachment room m) path revision)])
           (js/alert "Attach this Memory to the room before sharing its files."))))))
 
-(defn view [{:keys [workspace drafts waiting pane] :as state} dispatch! op]
-  (let [memory? (= op :propose)
-        {:keys [basis page agents chat root]} workspace
-        drop (when-not memory? (attachments state dispatch!))
-        draft (or (get drafts pane) (when memory? {:basis basis :text page}))
+(defn view [{:keys [workspace drafts waiting pane] :as state} dispatch!]
+  (let [{:keys [agents chat root]} workspace
+        drop (attachments state dispatch!)
+        draft (get drafts pane)
         text (or (:text draft) "")
         replying (session/reply-to pane draft)
         ;; In the thread of an agent's open proposal, a request is for its next version.
         revising (when-let [{:keys [status space id]} (session/thread-proposal state (layout/room pane) (:thread workspace))]
                    (when (= [:open :review] [status space]) id))
         parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
-        stale? (and memory? (not= basis (:basis draft)))
-        {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (when-not memory? (chat-mode workspace draft replying))
+        {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (chat-mode workspace draft replying)
         routes (get-in workspace [:models :routes])
         {:keys [blocked? runs unfunded]} (:models workspace)
         run-busy? (boolean (or blocked? unfunded (models/running? (first runs))))
@@ -125,14 +123,20 @@
         aside? (:unaddressed? addressed)
         direct? (and may-ask? (:session addressed) (:route addressed) (some #{(:route addressed)} routes)
                      (not (and aside? run-busy?)))
-        sharing (when-not (or memory? direct? (and addressed (not aside?))) (:share mode))
-        disabled? (or (and direct? run-busy?)
-                      waiting paused? (if memory? (or (str/blank? text) (= page text)) blank?))
-        post [(if memory? :act :send-chat)
-              (cond-> {:op op :room (layout/room pane)}
-                memory? (merge (select-keys draft [:text :basis]))
-                replying (assoc :reply replying)) pane]
-        send (if direct?
+        ;; A message to an agent that is working reaches it there.
+        working (when-not (or replying (:thread workspace))
+                  (let [{:keys [agent status mine?] :as run} (first runs)]
+                    (when (and mine? (= :running status))
+                      (assoc run :name (or (some #(when (= agent (:id %)) (:name %)) agents) (:handle run))))))
+        adding (when (and direct? (not aside?) (= (:agent working) (:id addressed))) working)
+        sharing (when-not (or direct? (and addressed (not aside?))) (:share mode))
+        disabled? (or (and direct? run-busy? (not adding))
+                      waiting paused? blank?)
+        post [:send-chat (cond-> {:op :post :room (layout/room pane)}
+                           replying (assoc :reply replying)) pane]
+        send (cond
+               adding [:send-chat {:op :steer-model :room (layout/room pane) :run (:run adding)} pane]
+               direct?
                [:send-chat (merge {:op :ask-model :agent (:id addressed) :route (:route addressed)
                                    :room (layout/room pane)}
                                   (when aside? {:unaddressed true})
@@ -140,7 +144,7 @@
                                     {:review revising}
                                     (if-let [thread (:thread workspace)]
                                       {:thread thread} {:direct (:session addressed)}))) pane]
-               (cond-> post sharing (assoc-in [1 :share] (:scope sharing))))
+               :else (cond-> post sharing (assoc-in [1 :share] (:scope sharing))))
         changed #(assoc (dissoc draft :dismissed?) :text %)
         edit! #(dispatch! [:draft pane (changed %)])
         suggestions (when token
@@ -151,8 +155,8 @@
                      (complete-handle! (:handle (first suggestions)))
                      (edit! (:value (first shortcuts))))]
     (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
-             :class (if memory? "team-stack" "team-stack message-composer")}
-      (when (and (not memory?) (:models workspace) (not replying))
+             :class "team-stack message-composer"}
+      (when (and (:models workspace) (not replying))
         (models/controls state dispatch!))
       (when (:reply draft)
         (el/button {:class "thread-action" :on-click #(dispatch! [:reply pane nil])}
@@ -170,8 +174,12 @@
                     (el/span {} (str name (when (= policy "manual") " · use /ask to wake")))))
                 suggestions)))
       (el/element :textarea
-        {:aria-label (if memory? "Working notes revision" "Team message")
-         :placeholder (cond memory? "Write a revision…" replying "Reply in this thread…" (some #(and (:active %) (= "always" (:policy %))) agents)
+        {:aria-label "Team message"
+         :placeholder (cond replying "Reply in this thread…"
+                            working (if (get-in workspace [:models :personal?])
+                                      (str (:name working) " is working · add something")
+                                      (str "Message the room · " (:handle working) " to add to its work"))
+                            (some #(and (:active %) (= "always" (:policy %))) agents)
                             (str "Message " (str/join ", " (map :name (filter #(and (:active %) (= "always" (:policy %))) agents))) "…")
                             :else "Message the room · @ to mention")
          ;; Chat is native between semantic changes. A controlled :value
@@ -179,16 +187,13 @@
          :on-commit (fn [^js box]
                       (when (not= text (.-value box)) (set! (.-value box) text))
                       nil)
-         :rows (if memory? 4 2) :maxlength 4000
-         ;; The command retains its submitted draft. A newer reply selection
-         ;; or body must stay editable while the acknowledgement is in flight.
-         :disabled (boolean (and waiting memory?))
+         :rows 2 :maxlength 4000
          :on-input (fn [event]
                      (let [next (changed (.. event -target -value))
-                           native? (and (not memory?) (= mode (chat-mode workspace next replying)))]
+                           native? (= mode (chat-mode workspace next replying))]
                        (dispatch! [(if native? :typing :draft) pane next])))
          :on-keydown (fn [e]
-                       (when-not (or memory? (.-isComposing e) (= 229 (.-keyCode e)))
+                       (when-not (or (.-isComposing e) (= 229 (.-keyCode e)))
                          (cond
                            (and (or (seq suggestions) (seq shortcuts)) (= "Escape" (.-key e)))
                            (do (.stopPropagation e)
@@ -199,30 +204,29 @@
                                  (cond
                                    (or (seq suggestions) (seq shortcuts)) (complete!)
                                    (not disabled?) (dispatch! send)))))))})
-      (if stale?
-        (ui/action dispatch! "Working notes changed · reload latest" [:draft pane nil] waiting)
-        (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
-          (when-not memory? (picker state dispatch!))
-          (when-not memory?
-            (el/element :small {:style {:color "var(--mono-text-secondary)"}}
-              (cond
-                paused? "Guide is paused. Remove @guide to post to the room."
-                (and direct? unfunded) (models/unfunded unfunded)
-                (and direct? run-busy?) "An agent is still working here. One request at a time."
-                (and direct? aside?) (str (:name addressed) (if (= "decides" (:answers addressed)) " reads this and decides whether to answer" " answers this question"))
-                sharing (str "Include in the next prompt for " (str/join ", " (:handles sharing)))
-                (or direct? aside?) "Enter to send · Shift+Enter for a new line"
-                (and addressed (not may-ask?)) (str "Only the owner of this room can ask " (:handle addressed) ". This goes to the people here.")
-                (and addressed (:route addressed)) "Assigned model unavailable · Room post only"
-                (and addressed (not (:models workspace))) "No model is enabled in this room."
-                (and addressed (= "off" (:override addressed))) "Direct replies off · Room post only"
-                addressed "Choose a model in Room settings"
-                :else "Enter to send · Shift+Enter for a new line")))
-          (when (or direct? sharing)
-            (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))
-                        :title "Skip direct dispatch. Later thread requests may quote this post. Room agents and wiki maintenance can still read it."
-                        :on-click #(dispatch! post)} "Post only"))
-          (el/button {:class "btn desk-action" :disabled (boolean disabled?)
-                      :on-click #(dispatch! send)}
-            (cond memory? "Propose revision" (and direct? revising) "Request changes" (and direct? (not aside?)) (str "Send to " (:name addressed))
-                  sharing "Share in room" :else "Post message")))))))
+      (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
+        (picker state dispatch!)
+        (el/element :small {:style {:color "var(--mono-text-secondary)"}}
+            (cond
+              paused? "Guide is paused. Remove @guide to post to the room."
+              adding (str (:name adding) " is working and takes this into account")
+              (and direct? unfunded) (models/unfunded unfunded)
+              (and direct? run-busy?) (str (:handle (first runs)) " is still working here. One request at a time.")
+              (and direct? aside?) (str (:name addressed) (if (= "decides" (:answers addressed)) " reads this and decides whether to answer" " answers this question"))
+              sharing (str "Include in the next prompt for " (str/join ", " (:handles sharing)))
+              (or direct? aside?) "Enter to send · Shift+Enter for a new line"
+              (and addressed (not may-ask?)) (str "Only the owner of this room can ask " (:handle addressed) ". This goes to the people here.")
+              (and addressed (:route addressed)) "Assigned model unavailable · Room post only"
+              (and addressed (not (:models workspace))) "No model is enabled in this room."
+              (and addressed (= "off" (:override addressed))) "Direct replies off · Room post only"
+              addressed "Choose a model in Room settings"
+              :else "Enter to send · Shift+Enter for a new line"))
+        (models/stop state dispatch!)
+        (when (or direct? sharing)
+          (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))
+                      :title "Skip direct dispatch. Later thread requests may quote this post. Room agents and wiki maintenance can still read it."
+                      :on-click #(dispatch! post)} "Post only"))
+        (el/button {:class "btn desk-action" :disabled (boolean disabled?)
+                    :on-click #(dispatch! send)}
+          (cond (and direct? revising) "Request changes" (and direct? (not aside?)) (str "Send to " (:name addressed))
+                sharing "Share in room" :else "Post message"))))))

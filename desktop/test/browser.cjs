@@ -474,8 +474,7 @@ async function navigationTyping(page) {
   const explorer=page.locator('.memory-explorer');
   const file=explorer.getByRole('button',{name:'Overview.md',exact:true});
   await file.waitFor();
-  await page.locator('summary[aria-label="Document actions"]').first().click();
-  await hit('Edit file');
+  await hit('Markdown');
   const source=page.locator('.cm-content[aria-label="Markdown source"]');
   await source.press('Control+End');
   await page.evaluate(()=>{
@@ -624,6 +623,8 @@ async function transcript(p) {
   console.log('Pinned history, arrival during reading, Markdown and draft-only attachments passed');
 }
 
+const saved = p => p.locator('.code-bar').getByText('Saved',{exact:true}).first().waitFor();
+
 async function notebook(p,restored,open) {
   const path='Experiments/Calculation.md';
   const ref={room:STUDIO,memory:STUDIO_FILES,generation:GENERATION};
@@ -654,9 +655,11 @@ async function notebook(p,restored,open) {
   await src.press('Shift+Tab');
   assert.ok(await src.evaluate(el=>el===document.activeElement));
   await p.keyboard.insertText('More text');
-  await p.getByRole('checkbox',{name:'Autosave'}).check();
-  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
-  await p.getByRole('button',{name:'Done',exact:true}).click();
+  await p.getByText('Not saved',{exact:true}).waitFor();
+  await src.evaluate(el=>window.originalProse=el);
+  await src.press('Control+s');
+  await saved(p);
+  assert.ok(await src.evaluate(el=>el===window.originalProse && el===document.activeElement));
   assert.equal(await p.getByRole('button',{name:'Edit cell',exact:true}).count(),0);
   await p.locator('.saved-cell .cm-content').click();
   const code=p.locator('.cm-content[aria-label="Edit Clojure cell"]');
@@ -690,15 +693,14 @@ async function notebook(p,restored,open) {
   assert.match(await p.locator('.cell-receipt pre').innerText(),/\(\+ x 3\)/);
   assert.ok(mcp([['files',{...ref,path}]],true)[0].document.text.includes('def x 39'));
   await code.press('Control+End'); await code.press('Shift+Home'); await code.press('Backspace'); await code.press('Backspace');
-  await p.getByRole('button',{name:'Save file',exact:true}).click();
-  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Save',exact:true}).click();
+  await saved(p);
   const [result,graph,stale]=mcp([['files',{...ref,path}],['knowledge',{...ref,path}],['knowledge',{...ref,path,generation:ref.generation+1}]],true);
   assert.equal(result.document.text,text.replace('**bold**','**bold**\nMore text'));
   assert.equal(graph.revision,result.head);
   assert.ok(graph.outline.some(n=>n.kind==='FencedCodeBlock'));
   assert.equal(stale.error,'stale');
   assert.equal(mcp([['knowledge',{...ref,path}]])[0].error,'denied');
-  await p.getByRole('button',{name:'Done',exact:true}).click();
   const context=p.getByRole("button",{name:"Document context"}); if(await context.getAttribute("aria-expanded")!=="true") await context.click();
   await p.getByText('Personal REPL',{exact:true}).click();
   await p.evaluate(()=>{
@@ -730,7 +732,7 @@ async function notebook(p,restored,open) {
   await p.getByText('⇒ 41',{exact:true}).first().waitFor();
   assert.deepEqual(await p.evaluate(()=>{watchPage.disconnect();return removed}),[]);
   assert.ok(await p.locator('.notebook details').first().evaluate(el=>el.open));
-  console.log("Inline editing, autosave, stable cell and REPL DOM passed");
+  console.log("Inline editing, saving in place, stable cell and REPL DOM passed");
 
   const listPath='Experiments/Outline.md';
   const outline='# Outline\n\n- First\n- Next\n  - Child';
@@ -747,8 +749,8 @@ async function notebook(p,restored,open) {
   assert.deepEqual(await lines(),['- First','- Next','  - Child']);
   await list.press('Control+End');await list.press('Enter');await p.keyboard.insertText('Another');
   assert.equal((await lines()).at(-1),'  - Another');
-  await p.getByRole('button',{name:'Save file',exact:true}).click();
-  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Save',exact:true}).click();
+  await saved(p);
   assert.equal(mcp([['files',{...ref,path:listPath}]],true)[0].document.text,outline+'\n  - Another');
   console.log('Outline subtree indent, outdent, continuation and source preservation passed');
   // Keep one draft while crossing a cell in both directions and following a link.
@@ -774,8 +776,8 @@ async function notebook(p,restored,open) {
   await p.locator('.document-title h1').filter({hasText:'Test'}).waitFor();
   await p.goBack();
   await src.waitFor();
-  await p.getByRole('button',{name:'Save file',exact:true}).click();
-  await p.getByRole('button',{name:'Saved',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Save',exact:true}).click();
+  await saved(p);
   const expected=original.replace('See ','Before. See ').replace('(+ 1 2)','(+ 1 2) ;; draft').replace('After the cell.','After the cell. More.');
   assert.equal(mcp([['files',{...ref,path:multi}]],true)[0].document.text,expected);
   console.log('Direct code and prose editing, wiki navigation and draft restoration passed');
@@ -789,14 +791,12 @@ async function backToNote(p,ref) {
   assert.ok(call('save-file',{basis:call('files',{}).head,command:require('crypto').randomUUID(),path,text}).receipt);
   await p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(path));
   const hit=name=>p.getByRole('button',{name,exact:true}).first().click();
-  const menu=()=>p.locator('summary[aria-label="Document actions"]').first().click();
   const note=p.locator('.notebook-page');
-  await menu();await hit('View source');
-  await hit('Back to note'); await note.waitFor();
-  await menu();await hit('View source');await menu();await hit('Edit file');await hit('Done');await note.waitFor();
-  await note.locator('p').click();await hit('Markdown');await hit('Back to note');await note.waitFor();
-  await menu();await hit('Edit file');
   const source=p.locator('.cm-content[aria-label="Markdown source"]');
+  await hit('Markdown');await source.waitFor();
+  await hit('Back to note');await note.waitFor();
+  await note.locator('p').click();await hit('Markdown');await hit('Back to note');await note.waitFor();
+  await hit('Markdown');
   await source.press('Control+End');await source.press('Enter');await p.keyboard.insertText('New **thought**.');
   await hit('Back to note');
   await note.locator('strong').filter({hasText:'thought'}).waitFor();
@@ -807,9 +807,22 @@ async function backToNote(p,ref) {
   const raw=await p.locator('.source-editor[data-language=markdown]').getAttribute('data-source');
   assert.equal(raw,text.replace('Visible.','Visible. Edited.')+'\nNew **thought**.');
   assert.equal(call('files',{path}).document.text,text);
-  await hit('Back to note'); await note.waitFor();await hit('Discard draft');
+  await hit('Back to note'); await note.waitFor();await hit('Discard changes');
   await p.getByText('Visible.',{exact:true}).waitFor();
-  console.log('Source preview, Done and unsaved Markdown round trips passed');
+  // Text that is not saved survives a change from elsewhere. The person picks.
+  const elsewhere=body=>assert.ok(call('save-file',{basis:call('files',{}).head,
+    command:require('crypto').randomUUID(),path,text:text.replace('Visible.',body)}).receipt);
+  const edit=async body=>{await note.locator('p').click();await source.press('Control+End');await p.keyboard.insertText(body);};
+  await edit(' Mine.');elsewhere('Theirs.');
+  await p.getByText('Changed elsewhere',{exact:true}).waitFor();
+  assert.ok(await p.getByRole('button',{name:'Save',exact:true}).isDisabled());
+  assert.match(await source.innerText(),/Visible\. Mine\./);
+  await hit('Load the new version');
+  await p.getByText('Theirs.',{exact:true}).waitFor();
+  await edit(' Mine.');elsewhere('Again.');
+  await hit('Keep mine');await hit('Save');await saved(p);
+  assert.equal(call('files',{path}).document.text,text.replace('Visible.','Theirs. Mine.'));
+  console.log('Markdown round trips and changes from elsewhere passed');
 }
 
 async function blocks(p,ref) {
@@ -842,7 +855,7 @@ async function blocks(p,ref) {
   const inline=note.locator('.cm-content');
   await inline.press('Control+End');await p.keyboard.insertText(' Yes.');
   assert.doesNotMatch(await inline.innerText(),/simmis:|Other text/);
-  await hit('Save file');await hit('Done');
+  await hit('Save');await saved(p);
   const source=read(path).document.text;
   assert.ok(source.startsWith(prefix));assert.ok(source.includes(id));assert.ok(source.includes('carefully. Yes.'));
   await hit('Block details');
@@ -884,6 +897,74 @@ async function blocks(p,ref) {
   await hit('Block details');await hit('Edit block properties');
   assert.equal(await p.getByRole('textbox',{name:'Party · Name',exact:true}).inputValue(),'Demo customer');
   console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
+}
+
+async function arrangeFiles(page, call, ref) {
+  const row = path => page.locator('.file-listing [data-file="'+path+'"]');
+  const folder = path => page.locator('.file-listing summary[title="'+path+'"]');
+  const undo = page.locator('.undo-change');
+  const act = async (target, name) => { await target.hover(); await page.getByRole('button',{name,exact:true}).click(); };
+  const answer = value => page.once('dialog',d => d.accept(value));
+  const paths = () => call('files',ref).files.map(f => f.path).filter(p => p.endsWith('.txt')).sort();
+  await act(row('First.txt'),'Delete First.txt');
+  await row('First.txt').waitFor({state:'detached'});
+  assert.deepEqual(paths(),['Second.txt']);
+  await undo.getByText('Deleted First.txt',{exact:true}).waitFor();
+  await undo.getByRole('button',{name:'Undo',exact:true}).click();
+  await row('First.txt').waitFor();
+  await undo.waitFor({state:'detached'});
+  answer('Papers/Second.txt');
+  await act(row('Second.txt'),'Rename or move Second.txt');
+  await folder('Papers').waitFor();
+  await row('First.txt').dragTo(folder('Papers'));
+  await row('Papers/First.txt').waitFor();
+  assert.deepEqual(paths(),['Papers/First.txt','Papers/Second.txt']);
+  answer('Filed/Papers');
+  await act(folder('Papers'),'Rename or move Papers');
+  await row('Filed/Papers/First.txt').waitFor();
+  await folder('Filed/Papers').dragTo(page.locator('.file-toolbar').first());
+  await row('Papers/First.txt').waitFor();
+  assert.deepEqual(paths(),['Papers/First.txt','Papers/Second.txt']);
+  // Several at once: together into a folder, back again, and copied to another Memory.
+  await row('Papers/First.txt').click({modifiers:['Control']});
+  await row('Papers/Second.txt').click({modifiers:['Shift']});
+  const marked = page.getByRole('group',{name:'Selected files',exact:true});
+  await marked.getByText('2 selected',{exact:true}).waitFor();
+  answer('Both');
+  await marked.getByRole('button',{name:'Move',exact:true}).click();
+  await row('Both/Second.txt').waitFor();
+  assert.deepEqual(paths(),['Both/First.txt','Both/Second.txt']);
+  await marked.waitFor({state:'detached'});
+  await undo.getByRole('button',{name:'Undo',exact:true}).click();
+  await folder('Papers').click({modifiers:['Control']});
+  await marked.getByText('1 selected',{exact:true}).waitFor();
+  await page.keyboard.press('Delete');
+  await row('Papers/First.txt').waitFor({state:'detached'});
+  assert.deepEqual(paths(),[]);
+  await undo.getByRole('button',{name:'Undo',exact:true}).click();
+  await folder('Papers').waitFor();
+  await page.getByRole('link',{name:'Research studio · Memory',exact:true}).click({modifiers:['Shift']});
+  await page.locator('.file-listing').nth(1).waitFor();
+  const other = page.locator('.file-browser').filter({hasNot:page.locator('[data-file="Forecast.docx"]')});
+  await folder('Papers').first().dragTo(other.locator('.file-toolbar').first());
+  await other.locator('[data-file="Papers/Second.txt"]').waitFor();
+  const studio = {room:STUDIO, memory:STUDIO_FILES, generation:GENERATION};
+  assert.equal(call('files',{...studio,path:'Papers/First.txt'}).document.text,'Demo');
+  assert.deepEqual(paths(),['Papers/First.txt','Papers/Second.txt']);
+  await tabAction(page,'Research studio · Memory','Close');
+  await page.locator('.file-listing').nth(1).waitFor({state:'detached'});
+  const earlier = call('files',ref);
+  assert.ok(call('save-file',{...ref,path:'Papers/First.txt',basis:earlier.head||earlier.revision,text:'Changed',
+                              command:require('node:crypto').randomUUID()}).receipt);
+  await row('Papers/First.txt').click();
+  await page.getByText('Revision history',{exact:true}).click();
+  await page.locator('.document-history .file-tree button').nth(1).click();
+  await page.getByRole('button',{name:'Restore this version',exact:true}).click();
+  await undo.getByText('Restored Papers/First.txt',{exact:true}).waitFor();
+  assert.equal(call('files',{...ref,path:'Papers/First.txt'}).document.text,'Demo');
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  await row('Papers/First.txt').waitFor();
+  console.log('Delete, undo, rename, move and restore of files passed');
 }
 
 async function officeImport(page, call, ref) {
@@ -941,6 +1022,52 @@ sys.stdout.buffer.write(out.getvalue())`]);
   await dialog.waitFor({state:'detached'});
   await layout.getByText('Juniper shop forecast updated').waitFor();
   await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>');
+  const [pdfs] = await Promise.all([page.waitForEvent('filechooser'),
+    page.getByRole('button',{name:'Upload file',exact:true}).click()]);
+  await pdfs.setFiles({name:'Letter.pdf', mimeType:'application/pdf', buffer:pdf});
+  await page.locator('iframe.pdf-view[src^="blob:"]').waitFor();
+  assert.deepEqual(await page.locator('.pdf-view').evaluate(async frame => {
+    const blob = await (await fetch(frame.src)).blob(); return [blob.type, await blob.text()]; }), ['application/pdf', pdf.toString()]);
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+  const batch = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    for (const name of ['First.txt','Program.exe','Second.txt']) data.items.add(new File(['Demo'],name));
+    return data;
+  });
+  const skipped = page.waitForEvent('dialog').then(async d => { const text = d.message(); await d.accept(); return text; });
+  await page.locator('.file-listing').dispatchEvent('drop',{dataTransfer:batch});
+  assert.match(await skipped,/Not uploaded.*\n\nProgram\.exe$/s);
+  const listed = page.locator('.file-listing [data-file="Second.txt"]');
+  await listed.waitFor();
+  const ticketed = page.waitForResponse(r => r.url().endsWith('/ticket') && r.ok());
+  const [type, saved, address] = await listed.evaluate(button => {
+    const data = new DataTransfer();
+    button.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:data}));
+    return data.getData('DownloadURL').match(/^([^:]+):([^:]+):(.+)$/).slice(1);
+  });
+  assert.deepEqual([type,saved],['application/octet-stream','Second.txt']);
+  await ticketed;
+  assert.equal(await page.evaluate(async url => (await fetch(url)).text(), address),'Demo');
+  assert.equal(await page.evaluate(async url => (await fetch(url)).status, address),404);
+  // Side by side, a file dragged to another Memory is copied there.
+  await page.getByRole('link',{name:'Research studio · Memory',exact:true}).click({modifiers:['Shift']});
+  const listings = page.locator('.file-listing');
+  await listings.nth(1).waitFor();
+  const own = page.locator('.file-browser').filter({has:page.locator('[data-file="Forecast.docx"]')});
+  const other = page.locator('.file-browser').filter({hasNot:page.locator('[data-file="Forecast.docx"]')});
+  const studio = {room:STUDIO, memory:STUDIO_FILES, generation:GENERATION};
+  const letter = own.locator('[data-file="Letter.pdf"]');
+  await letter.dragTo(other.locator('.file-toolbar').first());
+  await other.locator('[data-file="Letter.pdf"]').waitFor();
+  assert.equal(call('files',{...studio,path:'Letter.pdf'}).document.size,pdf.length);
+  const before = call('files',ref);
+  assert.ok(before.files.some(f => f.path === 'Letter.pdf'));
+  await letter.dragTo(own.locator('.file-toolbar').first());
+  assert.equal(call('files',ref).head,before.head,'a drop within one Memory changes nothing');
+  await tabAction(page,'Research studio · Memory','Close');
+  await listings.nth(1).waitFor({state:'detached'});
+  await arrangeFiles(page, call, ref);
   console.log('Office import, preview, access and exact download passed');
 }
 
@@ -1008,7 +1135,7 @@ async function collaboration(page, restored) {
   await page.getByRole('button',{name:new RegExp(put.receipt.revision.slice(0,7))}).click();
   await page.getByText('Historical revision',{exact:true}).waitFor();
   await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Markdown',exact:true}).count(),0);
   await click('Return to latest');
   await click('All files');
   await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
@@ -1104,7 +1231,7 @@ async function collaboration(page, restored) {
   assert.equal(await page.getByRole('button',{name:'New file',exact:true}).count(),0);
   await page.locator('.file-tree').getByRole('button',{name:'Notes.md',exact:true}).click();
   await page.getByText('Call back tomorrow.',{exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Edit file'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Markdown',exact:true}).count(),0);
   await page.getByLabel('Document actions').click();
   await click('Discuss revision');
   assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
@@ -1127,7 +1254,7 @@ async function collaboration(page, restored) {
   await link(title+' · Research studio').waitFor({state:'detached'});
   assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
   const remaining = call('files',ref).files;
-  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,9);
+  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,12);
   assert.equal(remaining.filter(f => f.path === 'Forecast.docx').length,1);
   console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
   await link('Research studio').click();
@@ -1248,9 +1375,10 @@ async function sharedMemory(page, restored) {
     const shared = roster.directory.find(r=>r.id===STUDIO).memories.find(m=>m.id===child.native);
     assert.equal(shared['read-only?'],true);
     const [document] = mcp([['document',{room:STUDIO,memory:shared.id,generation:shared.generation}]],true);
-    assert.match(document.page,/working notes/);
+    assert.equal(document.memory,shared.id);
     await link('Team room · Case review').click();
-    await page.getByText('Working notes are read only in this room').waitFor();
+    await page.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'New file',exact:true}).count(),0);
     return;
   }
   const [again,receipt] = mcp([['create-room',{command:room,title:'Case review',parent:TEAM}],
@@ -1264,7 +1392,7 @@ async function sharedMemory(page, restored) {
     ['document',{room,memory:child.native,generation:child.memories[0].generation}]],true);
   assert.equal(wrong.error,'conflict');
   assert.equal(missing.error,'denied');
-  assert.match(own.page,/working notes/);
+  assert.equal(own.memory,child.native);
   await link('Case review').hover();
   await page.locator('.related-resource').getByRole('link',{name:'Case review · Memory',exact:true}).waitFor();
   await page.mouse.move(0,0);
@@ -1322,13 +1450,13 @@ async function sharedMemory(page, restored) {
   await page.locator('.path-row').filter({hasText:'Team room'}).getByText('Default',{exact:true}).waitFor();
   await click('Back to conversation');
   await click('Open Team room');
-  await page.getByText('Working notes are read only in this room').waitFor();
-  assert.equal(await page.getByLabel('Working notes revision').count(),0);
+  await page.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'New file',exact:true}).count(),0);
   const [current] = mcp([['rooms',{}]],true);
   const path = current.directory.find(r=>r.id===room).memories.find(m=>m.id===TEAM_FILES);
   const args = {room,memory:TEAM_FILES,generation:path.generation};
   const [read] = mcp([['document',args]],true);
-  assert.equal(read.page,'Confirm the callback time before assessment.');
+  assert.equal(read.memory,TEAM_FILES);
   assert.equal(mcp([['document',args]])[0].error,'denied');
   await click('Pin Team room · Case review');
   await click('Memory settings');
@@ -1348,7 +1476,7 @@ async function sharedMemory(page, restored) {
   await link('Team room · Case review').waitFor();
   assert.equal(mcp([['document',args]],true)[0].error,'stale');
   await link('Team room · Memory').click();
-  await page.getByLabel('Working notes revision').waitFor();
+  await page.getByRole('button',{name:'New file',exact:true}).waitFor();
   await tabAction(page, 'Team room · Memory', 'Duplicate');
   await tabAction(page, 'Team room · Memory · 2', 'Duplicate');
   assert.equal(await page.locator('section.column').count(),3);
@@ -1650,9 +1778,12 @@ async function team(context, page, button, restored) {
     await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
     await button('Open Research studio').click();
     await tabAction(page, 'Research studio · Memory', 'Duplicate');
-    const drafts = page.getByLabel('Working notes revision');
+    const drafts = page.getByLabel('File path');
     await page.locator('section.column[aria-label="Research studio · Memory · 2"]').waitFor();
-    await drafts.nth(1).waitFor();
+    const start = page.getByRole('button',{name:'New file',exact:true});
+    await start.nth(1).waitFor();
+    await start.first().click();await drafts.first().waitFor();
+    await start.last().click();await drafts.nth(1).waitFor();
     await drafts.first().fill('First draft');
     await drafts.last().fill('Second draft');
     assert.deepEqual(await drafts.evaluateAll(fields => fields.map(f => f.value)), ['First draft', 'Second draft']);
@@ -1692,6 +1823,8 @@ async function team(context, page, button, restored) {
     await page.getByRole('button',{name:'Document context',exact:true}).first().press('Escape');
     await page.locator('.context-body').nth(1).waitFor({state:'detached'});
     await page.setViewportSize({width:1420,height:980});
+    await button('Discard draft').click();await drafts.nth(1).waitFor({state:'detached'});
+    await button('Discard draft').click();await drafts.waitFor({state:'detached'});
     await button('Join columns').click();
   } else {
     await page.locator('[data-message]').getByText(privateNote,{exact:true}).waitFor();
@@ -1733,7 +1866,8 @@ async function team(context, page, button, restored) {
     await peer.getByRole('button',{name:'Leave · Team room',exact:true}).waitFor();
     assert.equal(await peer.locator('.room-settings').getByText(/^(Make owner|Remove|Add to room|Add an agent)$/).count(),0);
     await peer.getByRole('button',{name:'Back to conversation',exact:true}).click();
-    await peer.getByRole('button',{name:'Close Settings',exact:true}).click();
+    await peer.locator('.tab-title').filter({hasText:/^Settings$/}).dblclick();
+    await peer.getByRole('button',{name:'Close Settings',exact:true}).waitFor({state:'detached'});
     await peer.getByRole("button",{name:"Close Inbox",exact:true}).click();
     await peer.getByRole("button",{name:"Close Inbox",exact:true}).waitFor({state:"detached"});
     // Restore an unauthorized deep link over a saved team tab. Reconciliation
@@ -1756,25 +1890,38 @@ async function team(context, page, button, restored) {
     await peer.getByText('Check interrupted command', {exact:true}).click();
     await peer.getByText('The interrupted command was recorded.').waitFor();
     await nav(peer, 'Team room · Memory');
-    await peer.getByLabel('Working notes revision').fill(checklist);
-    await peer.getByText('Propose revision', {exact:true}).click();
-    await nav(page, 'Team room · Memory');
+    // A member proposes a change to a shared note. The owner of the room decides.
+    const agreed = () => mcp([['files',{room:TEAM,memory:TEAM_FILES,generation:GENERATION,path:'AGENTS.md'}]])[0].document;
+    assert.ok(!agreed().text.includes(checklist));
+    await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
+    await peer.getByLabel('Document actions').click();
+    await peer.getByRole('button',{name:'Propose edit'}).click();
+    const suggestion = peer.locator('.source-editor .cm-content');
+    await suggestion.click();
+    await suggestion.press('Control+End');
+    await peer.keyboard.insertText('\n\n'+checklist);
+    await peer.getByRole('button',{name:'Submit for review'}).click();
+    await peer.getByText(/Submitted for review/).waitFor();
+    await nav(page, 'Proposals');
+    await page.locator('.proposal-link').filter({hasText:'AGENTS.md'}).first().click();
+    await page.locator('.review-versions').getByText(checklist).first().waitFor();
     // The colleague can see the commit even when the reviewer loses its reply.
     await page.route('**/command', async route => {
-      assert.match(route.request().postData(), /:resolve/);
+      assert.match(route.request().postData(), /:decide-proposal/);
       const committed = await route.fetch();
       assert.equal(committed.status(), 200);
       await route.abort();
     }, {times:1});
-    await button('Approve proposal').click();
-    await peer.locator('.team-note').filter({hasText:checklist}).first().waitFor();
-    const beforeRetry = mcp([['workspace',{room:TEAM}]])[0];
-    assert.equal(beforeRetry.page, checklist);
-    const retryApproval = button('Retry resolve');
+    await button('Accept').click();
+    await peer.locator('.notebook-page').getByText(checklist).first().waitFor();
+    const beforeRetry = agreed();
+    assert.ok(beforeRetry.text.includes(checklist));
+    const retryApproval = button('Retry decide-proposal');
     await retryApproval.click();
     await retryApproval.waitFor({state:'detached'});
-    assert.equal(mcp([['workspace',{room:TEAM}]])[0].basis, beforeRetry.basis);
-    assert.equal(await peer.getByText('Approve proposal', {exact:true}).count(), 0);
+    assert.equal(agreed().revision, beforeRetry.revision);
+    assert.equal(await peer.getByRole('button',{name:'Accept',exact:true}).count(), 0);
+    await nav(peer, 'Team room · Memory');
     await peer.getByRole('button',{name:'Pin Team room · Memory',exact:true}).click();
     await nav(page, 'Team room');
     assert.equal(await button('Remove · Team colleague').count(),0);
@@ -1806,7 +1953,7 @@ async function team(context, page, button, restored) {
     await peer.getByRole('button',{name:'Submit for review'}).click();
     await peer.getByText(/Submitted for review/).waitFor();
     await nav(page,'Proposals');
-    await page.locator('.proposal-link').filter({hasText:'AGENTS.md'}).click();
+    await page.locator('.proposal-link.pending-review').filter({hasText:'AGENTS.md'}).click();
     await page.locator('.review-versions').getByText(/A peer suggestion/).waitFor();
     const reviewPane = page.locator('.workspace-comparison');
     assert.equal(await reviewPane.locator('.message-composer,.conversation,.pane-context').count(),0);
@@ -1871,6 +2018,7 @@ async function team(context, page, button, restored) {
       };
     }, checklist);
     await nav(peer, 'Team room · Memory');
+    await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
     await peer.waitForFunction(() => typeof window.releaseOldListing === 'function');
     await nav(peer, 'My assistants');
     await peer.getByLabel('Team message').waitFor();
@@ -1909,10 +2057,11 @@ async function team(context, page, button, restored) {
   } else {
     await page.getByText('Can we confirm callback times?', {exact:true}).waitFor();
     await nav(page, 'Team room · Memory');
-    await page.getByText(checklist, {exact:true}).first().waitFor();
+    await page.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
+    await page.locator('.notebook-page').getByText(checklist).first().waitFor();
   }
-  const [snapshot] = mcp([['workspace',{room:TEAM}]]);
-  assert.equal(snapshot.page, checklist);
+  const [snapshot] = mcp([['files',{room:TEAM,memory:TEAM_FILES,generation:GENERATION,path:'AGENTS.md'}]]);
+  assert.ok(snapshot.document.text.includes(checklist));
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.evaluate(() => ['IBM Plex Sans', 'Space Grotesk'].every(name =>
     Array.from(document.fonts).some(face => face.family.includes(name) && face.status === 'loaded'))), true);
@@ -1921,7 +2070,7 @@ async function team(context, page, button, restored) {
     await page.getByRole('heading',{name:'Proposals',exact:true}).waitFor();
     assert.equal(new URL(page.url()).searchParams.get('workspace'),'proposals');
   }
-  console.log('Working notes, fonts and MCP state agree');
+  console.log('Shared note, fonts and MCP state agree');
 }
 
 // Company books and the credit that pays for agents, as an admin uses them.
@@ -1931,9 +2080,9 @@ async function creditAndBooks(page) {
   const accept = () => page.once('dialog', d => d.accept());
   const view = page.locator('.accounting-view');
   await nav(page, 'Accounting');
-  await view.getByText('No book here yet. The owner of a room can start one.').waitFor();
+  await view.getByText('No book here yet. The owner of a Memory can start one.').waitFor();
   await view.getByText('Start a book',{exact:true}).click();
-  await view.getByLabel('Room for the book').selectOption({label:'Research studio'});
+  await view.getByLabel('Memory for the book').selectOption({label:'Research studio'});
   await view.getByLabel('Title of the book').fill('Northwind fictional');
   await view.getByLabel('Currency',{exact:true}).fill('cad');
   await button('Start book').click();

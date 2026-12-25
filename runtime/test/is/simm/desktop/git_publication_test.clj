@@ -71,7 +71,7 @@
           (repo/commit-files! remote {"Unrelated.md" (.getBytes "private" "UTF-8")}
                               {:message "Unreviewed"})
           (save! live "Local.md" "Local edit")
-          {:oid oid :excluded (tip objects) :bytes (exchange/pack-bytes objects oid base)})))))
+          {:oid oid :excluded (tip objects) :bytes (exchange/pack-bytes objects oid [base])})))))
 
 (defn- prepare! [child incoming receipt]
   (let [review (exchange/prepare-incoming! child incoming {:message "Merge" :author "owner"})]

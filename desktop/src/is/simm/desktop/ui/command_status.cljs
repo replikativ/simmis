@@ -6,7 +6,7 @@
   (case issue
     :file-exists "File already exists. Attach the saved revision or choose another name."
     :invalid-file "Check the file name and contents."
-    :file-limit "Uploads can be up to 1 MiB, and text you edit here up to 256 KiB."
+    :file-limit "Files can be up to 16 MiB, Word and Excel 4 MiB, and text you edit here 256 KiB."
     :attachment-limit "File saved. Shorten the message before attaching it."
     :last-admin "There has to be at least one admin."
     :joined "This person has already joined. Only they can change their password."
@@ -20,6 +20,12 @@
     :invalid-date "A reversal cannot be dated before its entry."
     :unbalanced "The amounts have to add up to zero."
     :reversed "This entry is already reversed."
+    :name-taken "That name is already taken, or it would change what a link in another note points to."
+    :managed "Business records, collections and types have fixed names. They can't be moved, and records can't be deleted here."
+    :referenced "Other pages depend on this one through their properties. Change those pages first."
+    :links "A link in one of these notes has a form that can't be updated. Change it to a plain link first."
+    :unchanged "The file already has this content."
+    :changed-since "Some of these files were changed since. Restore them one by one from their history."
     :private "Private rooms and their Memories cannot be shared."
     :owner "The owner cannot leave. Make someone else the owner first."
     :no-access "Only someone who can already read this can take it over."
@@ -28,10 +34,15 @@
     :busy "Someone's agent is still working here. Review or refresh it first."
     (str "Action refused · " (name issue))))
 
-(defn view [{:keys [waiting working? recovered issue upload]} dispatch!]
-  (when (or (and waiting (not working?)) recovered issue upload)
+(defn view [{:keys [waiting working? recovered issue upload undo]} dispatch!]
+  (when (or (and waiting (not working?)) recovered issue upload undo)
     (el/div {:class "command-status"}
       (when upload (el/span {:role "status"} (str "Uploading · " upload)))
+      (when (and undo (not waiting))
+        (el/span {:role "status" :class "undo-change"}
+          (el/span {} (:label undo))
+          (el/button {:class "btn desk-action" :on-click #(dispatch! [:arrange (:command undo)])} "Undo")
+          (el/button {:aria-label "Dismiss" :on-click #(dispatch! [:forget-undo])} "×")))
       (when (and waiting (not working?))
         (el/button {:class "btn desk-action" :on-click #(dispatch! [:act :retry])}
           (if (#{:recover :receipt :file-receipt} (:op waiting))
