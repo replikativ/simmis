@@ -2,6 +2,7 @@
   "Proposals: branches that people pushed and that agents made. One card and one
    page, wherever they appear."
   (:require [clojure.string :as str]
+            [is.simm.desktop.memory.media :as media]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.review.comparison :as comparison]
             [is.simm.desktop.sync.session :as session]
@@ -283,6 +284,8 @@
                                :mode (get-in editor [:modes path])
                                :choose! #(dispatch! [:editor pane (assoc-in editor [:modes path] %)])})
         (= :loading loaded) (el/p {} "Loading comparison…")
+        (and (contains? files path) (media/kind path))
+        (media/review {:memory memory :proposal id :version (:number shown)} note dispatch!)
         (contains? files path) (el/p {} (str (case change :added "Added" :removed "Deleted" "Modified") " · No text to compare"
                                              (when size (str " · " size " bytes")) "."))
         :else (el/button {:class "thread-action" :on-click #(dispatch! [:proposal-file pane path])} "Show changes")))))

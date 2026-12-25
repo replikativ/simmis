@@ -179,7 +179,7 @@
 (defn work
   "Hours promised against hours there are, by the day each is due."
   [w]
-  (rest (reductions (fn [[_ n] c] [c (+ n (:hours c)) (* (:hours w) (due w c))])
+  (rest (reductions (fn [[_ n] c] [c (+ n (:hours c)) (+ (* (:hours w) (due w c)) (if (:hired w) (* 5 (max 0 (- (due w c) 14))) 0))])
                     [nil 0] (sort-by #(due w %) (filter :hours (open w))))))
 
 (defn credit-lasts [w] (quot (:credit w) (:burn w)))
@@ -211,6 +211,14 @@
 
 (defn- note [w text] (update w :log conj text))
 
+(def conditions
+  "What a decision can wait for: by which day it is known, and in words."
+  {:signed {:day 38 :text "at least 60,000 of work is signed by 31 January"}
+   :paid {:day 14 :text "Juniper has paid invoice 014 by 7 January"}
+   :unpaid {:day 14 :text "Juniper has not paid invoice 014 by 7 January"}
+   :low {:day 45 :text "the bank balance falls below 5,000 in the next 45 days"}})
+
+(declare text)
 (defn apply-change [w [kind id n]]
   (let [c (get-in w [:commitments id])]
     (case kind
@@ -229,6 +237,9 @@
       :decline (note (dissoc w :offer) (str "Declined the work for " (label (:with offer))))
       :hours (note (update w :hours + n) (str "Noor works " n " more hours a day until the end of January"))
       :credit (note (-> (update w :credit + n) (update-in [:levels :lab] - n)) (str "Added " n " AI credit for Research"))
+      :hire (note (assoc w :hired true) "Hired a second developer")
+      ;; agreed now, done when the condition holds
+      :when (note (update w :plans (fnil conj []) {:if id :change n}) (str "Agreed: " (text [:when id n])))
       :rule (note (update w :rules (fnil conj #{}) id) (str "New way of working: " n))
       :ill (assoc w :ill {:from 7 :until 21 :hours 3})
       :rush (assoc w :rush [{:day 7 :price 30000 :hours 130} {:day 7 :price 26000 :hours 110}])
@@ -249,18 +260,25 @@
     :later "Pay hosting 14 days later"
     :hours "Noor works 2 more hours a day"
     :credit "Buy 200 AI credit for Research"
+    :hire "Hire a second developer"
+    :when (let [then (text n)] (str "If " (get-in conditions [id :text]) ": " (str/lower-case (subs then 0 1)) (subs then 1)))
     :rule n
     ""))
 
 (def events "What others may do. Not ours to decide." #{:ask :never :ill :rush})
-(def tries [[:remind :inv14] [:ask :inv14 5] [:never :inv14] [:ill] [:rush] [:accept] [:later :hosting 14] [:hours nil 2] [:credit nil 200]])
+(def tries [[:remind :inv14] [:ask :inv14 5] [:never :inv14] [:ill] [:rush] [:accept] [:later :hosting 14] [:hours nil 2] [:credit nil 200] [:hire]])
 
 (defn possible? [w [kind id]]
   (case kind
     (:ask :never :later) (not (contains? (:done w) id))
     :remind (not (or (contains? (:done w) id) (contains? (:reminded w) id) (contains? (:asked w) id)))
     :accept (some? (:offer w))
+    :hire (not (:hired w))
     true))
+
+(defn come-true "The condition of an agreed plan holds, or can no longer hold." [w {:keys [change] id :if :as plan} true?]
+  (let [w (update w :plans (fn [ps] (vec (remove #{plan} ps))))]
+    (if true? (apply-change w change) (note w (str "Did not come true: " (get-in conditions [id :text]))))))
 
 ;; Issues: where what is expected and what is wanted part ways
 

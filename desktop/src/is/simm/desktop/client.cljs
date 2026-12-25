@@ -1,6 +1,7 @@
 (ns is.simm.desktop.client
-  (:require [is.simm.desktop.memory.word :as word]
-            [is.simm.desktop.memory.pdf :as pdf]
+  (:require [clojure.string :as str]
+            [is.simm.desktop.memory.word :as word]
+            [is.simm.desktop.memory.media :as media]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -228,7 +229,7 @@
                 ((:send! transport) (:token @link) cmd
                  (fn [{:keys [document error]}]
                    (if (and (:base64 document) (= path (:path document))
-                            (= side (:side document)) (or proposal (= revision (:revision document))))
+                            (= side (:side document)) (or proposal (nil? revision) (= revision (:revision document))))
                      (done! document)
                      (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
                          (done! nil)))))))
@@ -322,7 +323,7 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
-                :show-pdf (read-file! x #(when % (pdf/show! y %)))
+                :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)
                  (fn [{:keys [document error]}]
@@ -341,7 +342,7 @@
                                           "*" #js [buf])))))))
                 (:cite :append-file)
                 (let [draft (get-in @state [:enquiries :drafts x])
-                      text (str (when (seq (:text draft)) (str (:text draft) "\n")) y)]
+                      text (str (when (seq (:text draft)) (str (str/trimr (:text draft)) "\n")) y (when (= :append-file op) "\n"))]
                   (if (> (count text) 4000)
                     (swap! state assoc-in [:enquiries :issue] (if (= :cite op) :limit :attachment-limit))
                     (do (dispatch! [:draft x (assoc draft :text text)])

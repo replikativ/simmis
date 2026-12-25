@@ -6,6 +6,7 @@
             [is.simm.desktop.chat.steps :as steps]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.memory.library :as library]
+            [is.simm.desktop.memory.media :as media]
             [is.simm.desktop.memory.notebook :as notebook]
             [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.sync.session :as session]
@@ -136,7 +137,12 @@
                                                 {:path path}])
                                :else (dispatch! [:follow (layout/pane :room room) resource])))}
         links (fn [run]
-                (assoc chat-links :locate
+                (assoc chat-links
+                       :picture (fn [{:keys [memory generation path] :as found} label k]
+                                  (when (and memory (= :image (media/kind (or path ""))))
+                                    (media/picture {:room id :memory memory :generation generation :path path} label k dispatch!
+                                                   #((:open! chat-links) (assoc found :room id)))))
+                       :locate
                        (partial layout/file-link info (when run (filter #(= run (:run %)) proposals)))))
         raw-chat chat
         by-id (into {} (map (juxt :id identity)) proposals)
@@ -217,7 +223,7 @@
                                         :data-peek (if (visible reply) (preview/tip (:author parent) (apply str (take 280 (:text parent))))
                                                        (pr-str {:room (layout/room pane) :message reply}))
                                         :on-click #(show! {:anchor reply})}
-                              (if parent (str "↳ " (:author parent) (when (:assignment parent) (str " " (:handle parent))) " · " (-> (js/Array.from (:text parent)) (.slice 0 96) (.join "")))
+                              (if parent (str "↳ " (:author parent) (when (:assignment parent) (str " " (:handle parent))) " · " (-> (js/Array.from (str/trim (library/message-body info (:text parent)))) (.slice 0 96) (.join "")))
                                   "↳ Show parent"))))
                         (timeline/activity work)
                         (when (and model-run (not= id (:trigger model-run)))
