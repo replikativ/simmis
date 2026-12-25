@@ -75,7 +75,7 @@
       (catch Exception e
         (let [reason (:reason (ex-data e))]
           {:status :failed
-           :reason (if (#{:denied :behind :conflict :managed :invalid :stale :limit
+           :reason (if (#{:denied :behind :conflict :managed :record :referenced :invalid :stale :limit
                           :missing :remote-changed} reason) reason :unavailable)})))))
 
 (defn submit!

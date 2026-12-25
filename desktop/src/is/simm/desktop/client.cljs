@@ -197,9 +197,9 @@
                          (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing
                                                           :invalid-value :invalid-record :required :orphaned-value :invalid-list
                                                           :migration-required :invalid-id :invalid-field :invalid-identity
-                                                          :decided :merged :managed :special :unrelated :last-admin :joined :not-joined :room-limit :no-credit :room-spent
+                                                          :decided :merged :managed :record :referenced :special :unrelated :last-admin :joined :not-joined :room-limit :no-credit :room-spent
                                                           :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access
-                                                          :referenced :links :unchanged :changed-since} error)))]
+                                                          :links :unchanged :changed-since} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)

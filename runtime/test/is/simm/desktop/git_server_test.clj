@@ -4,10 +4,14 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
-            [is.simm.desktop.operations :as ops])
+            [is.simm.desktop.operations :as ops]
+            [is.simm.schema.managed :as managed]
+            [geschichte.repo :as repo]
+            [datahike.api :as d])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
            [java.util.concurrent Executors]))
@@ -218,7 +222,7 @@
                  (git! root "Ada" "clone" "-q" remote "wc")
                  (testing "typed records"
                    (commit! wc "Ada" "Edit a type" {"Types/person.md" "managed"})
-                   (is (str/includes? (push "types") "Types/person.md belongs to typed records"))
+                   (is (str/includes? (push "types") "Types/person.md defines what records hold"))
                    (is (= [:managed :managed] (state "types")))
                    (again!))
                  (testing "links out of the Memory"
@@ -244,3 +248,83 @@
                      (doseq [p (proposals host owner)]
                        (is (= :denied (:error (ops/invoke! host eve :read-proposal {:memory memory :proposal (:id p)}))))
                        (is (= :denied (:error (decide host eve p "rejected"))))))))))))))))
+
+(defn- record [type pin values] (str "```json\n{\"schema\":\"" type "\",\"schema-revision\":\"" pin "\",\"values\":" values "}\n```\n"))
+
+(deftest records-in-a-clone
+  (c/with-rooms {:owner-name "Ada"}
+    (fn [{owner :owner :keys [open root]}]
+      (let [memory c/memory wc (io/file root "wc")
+            [task team person matter] (repeatedly random-uuid)
+            path #(str "Records/" % ".md")]
+        (open
+         (fn [host]
+           (let [conn ((:file-conn host) memory)
+                 _ (save! host owner memory "Goal.md" "# Goal\n")
+                 _ (save! host owner memory "Types/team.md" "```json\n{\"title\":\"Team\",\"fields\":[{\"id\":\"name\",\"type\":\"text\",\"label\":\"Name\"}]}\n```\n")
+                 _ (save! host owner memory "Types/task.md" (str "```json\n{\"title\":\"Task\",\"fields\":[{\"id\":\"title\",\"type\":\"text\",\"label\":\"Title\"},"
+                                                                 "{\"id\":\"team\",\"type\":\"ref\",\"label\":\"Team\",\"target\":\"Types/team.md\"},"
+                                                                 "{\"id\":\"goal\",\"type\":\"ref\",\"label\":\"Goal\"}]}\n```\n"))
+                 pin (files/head conn)
+                 _ (collections/write! conn owner {:command (c/id) :basis pin :memory memory :op :install-crm :path managed/path})
+                 {:keys [ids] :as definition} (managed/read-definition conn (files/head conn))
+                 entity (fn [id roles values body]
+                          (managed/record-text definition id {:roles (set (map ids roles)) :body body
+                                                              :values (update-keys values ids)}))
+                 facts (fn [conn type]
+                         (let [entries (repo/tree-at conn)]
+                           (into #{} (comp (filter #(= (:property/content %) (str (:content (get entries (:property/path %))))))
+                                           (mapcat (juxt :property/text :property/ref)) (remove nil?))
+                                 (d/q '[:find [(pull ?e [*]) ...] :in $ ?t :where [?e :property/type ?t]] @conn type))))]
+             (with-http (git-server/handler host)
+               (fn [port]
+                 (let [remote (url port host owner memory (token! host owner))
+                       push! (fn [branch message files]
+                               (git! wc "Ada" "fetch" "-q")
+                               (git! wc "Ada" "checkout" "-q" "-B" branch "origin/main")
+                               (commit! wc "Ada" message files)
+                               (git! wc "Ada" "push" "-q" "-f" "origin" branch))
+                       row (fn [branch] (some #(when (= [branch :open] ((juxt :branch :status) %)) %) (proposals host owner)))
+                       accept! #(let [p (row %) merge (:merge (proposal! host owner p))]
+                                   (is (= {:state :ready} merge))
+                                   (is (:receipt (decide host owner p "accepted"))))
+                       refused #(let [p (row %)] [(:reason (:merge (proposal! host owner p))) (:error (decide host owner p "accepted"))])]
+                   (git! root "Ada" "clone" "-q" remote "wc")
+                   (testing "new records that refer to each other"
+                     (push! "add" "Add a task"
+                            {(path task) (record "Types/task.md" pin (str "{\"title\":\"Paint\",\"team\":\"" (path team) "\",\"goal\":\"Goal.md\"}"))
+                             (path team) (record "Types/team.md" pin "{\"name\":\"Blue\"}")
+                             (managed/record-path matter) (entity matter [:matter] {:matter/title "Lease" :matter/client person} "")
+                             (managed/record-path person) (entity person [:person] {:party/name "Maya"} "Met at the fair.\n")})
+                     (is (empty? (facts conn "Types/task.md")))
+                     (accept! "add")
+                     (is (contains? (facts conn "Types/task.md") "Paint"))
+                     (is (= person (get-in (d/entity @conn [:simmis.row/id matter])
+                                           [(get-in (managed/compile-definition definition) [:bindings :matter/client]) :simmis.row/id]))))
+                   (testing "a change replaces what queries find"
+                     (push! "rename" "Rename" {(path task) (record "Types/task.md" pin "{\"title\":\"Paint twice\",\"goal\":\"Goal.md\"}")
+                                               (managed/record-path person) (entity person [:person] {:party/name "Maja"} "Met at the fair.\n")})
+                     (accept! "rename")
+                     (is (= #{"Paint twice" "Goal.md"} (facts conn "Types/task.md")))
+                     (is (= #{"Maja"} (set (d/q '[:find [?v ...] :in $ ?a :where [_ ?a ?v]] @conn
+                                                (get-in (managed/compile-definition definition) [:bindings :party/name]))))))
+                   (testing "what does not fit"
+                     (push! "wrong" "Wrong" {(path (random-uuid)) (record "Types/task.md" pin "{\"team\":\"Goal.md\"}")})
+                     (is (= [:record :record] (refused "wrong")))
+                     (push! "strange" "Strange" {(managed/record-path (random-uuid)) "Just text\n"})
+                     (is (= [:record :record] (refused "strange")))
+                     (git! wc "Ada" "checkout" "-q" "-B" "used" "origin/main")
+                     (io/delete-file (io/file wc "Goal.md"))
+                     (commit! wc "Ada" "Remove the goal" {})
+                     (is (str/includes? (git! wc "Ada" "push" "-q" "origin" "used") (str "Goal.md is still used by " (path task))))
+                     (is (= [:referenced :referenced] (refused "used")))
+                     (git! wc "Ada" "checkout" "-q" "-B" "gone" "origin/main")
+                     (io/delete-file (io/file wc (managed/record-path person)))
+                     (commit! wc "Ada" "Remove a person" {})
+                     (git! wc "Ada" "push" "-q" "origin" "gone")
+                     (is (= [:managed :managed] (refused "gone"))))
+                   (testing "both sides change one record, though not the same line"
+                     (push! "ours" "Longer note" {(managed/record-path person) (entity person [:person] {:party/name "Maja"} "Met at the fair.\n\n\n\nAnd again.\n")})
+                     (push! "theirs" "Other name" {(managed/record-path person) (entity person [:person] {:party/name "Maia"} "Met at the fair.\n")})
+                     (accept! "ours")
+                     (is (= [:conflict :conflict] (refused "theirs"))))))))))))))

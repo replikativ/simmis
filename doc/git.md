@@ -72,8 +72,11 @@ A Memory holds any kind of file, code included. These cannot be accepted, and
 the proposal says why:
 
 * symbolic links and submodules
-* changes to typed records or their schemas (`Entities/`, `Collections/`,
-  `Records/`, `Types/` and `Schema/`), which are edited in Simmis
+* changes to what records can hold (`Types/`, `Schema/` and `Collections/`) and
+  the removal of a record, which are done in Simmis
+* a record (`Records/`, `Entities/` or a page with a type) that does not fit its
+  type, or that both sides changed
+* removing a page that a record still refers to
 * a history without a common commit with `main`, unless the Memory is empty
 * files larger than 16 MiB, or more than 5,000 changed files
 

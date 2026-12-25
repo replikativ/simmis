@@ -45,13 +45,20 @@
 
 (defn explain
   "Why a proposal cannot be accepted now, or nil."
-  [{:keys [state reason paths]}]
+  [{:keys [state reason paths detail by]}]
   (case state
     :conflict (str "It conflicts with main in " (listed paths) ". Merge main into the branch, resolve that and push again.")
     :refused
     (str "It cannot be accepted: "
          (case reason
-           :managed (str (listed paths) " belongs to typed records or their schema. Change those in Simmis.")
+           :managed (str (listed paths) " defines what records hold, or is a record that it removes. Change those in Simmis.")
+           :record (str (listed paths)
+                        (case detail
+                          (:stale :no-schema) " needs a type that this Memory does not have in this form. Merge main into the branch and adapt it."
+                          :conflict " would become a record of another type."
+                          :invalid-value " holds a value or reference that its type does not allow."
+                          " is not a valid record of its type."))
+           :referenced (str (listed paths) " is still used by " (listed by) ".")
            :special (str (listed paths) " is a symbolic link or submodule. Only ordinary files are possible.")
            :unrelated "its history has no commit in common with main. Start from a clone of this Memory."
            :limit (if (seq paths) (str (listed paths) " is too large.") "it changes too many files at once.")
