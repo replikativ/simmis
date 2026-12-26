@@ -641,7 +641,6 @@
        host (merge request
                    (when direct
                      (cond-> (direct-context @state a request)
-                       (:listen a) (assoc :scope (:scope (agents/sharing @state)))
                        (:compact a) (assoc :compact true)))
                    (select-keys a (cond-> [:persona :handle] owner? (conj :proposals)))
                    (when-not (or owner? (steps/open-to? host actor)) {:apart? true})

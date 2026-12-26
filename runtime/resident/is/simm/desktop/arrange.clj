@@ -6,6 +6,8 @@
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.properties :as properties]
             [lesart.markdown.syntax :as md]))
@@ -17,13 +19,13 @@
   ok)
 
 (defn- entries [snapshot revision]
-  (if (= revision "empty") {} (repo/tree-at snapshot (parse-uuid revision))))
+  (if (= revision "empty") {} (hidden/tree-at snapshot (parse-uuid revision))))
 
 (defn- content
   "The text of a file, or its bytes when they are none, whatever its name."
   [snapshot revision path]
   (or (files/source snapshot path revision)
-      (repo/read-at snapshot (parse-uuid revision) path)))
+      (hidden/read-at snapshot (parse-uuid revision) path)))
 
 (defn- below
   "A file itself, or every file in a folder."
@@ -140,7 +142,7 @@
     (doseq [path paths] (check (not (coll/managed? path)) :managed))
     (publish! snapshot basis
               (into {} (for [path paths] [path (when (was path) (content snapshot revision path))]))
-              (when-not (= revision "empty") (kg/at @snapshot revision)))))
+              (when-not (= revision "empty") (hidden/graph @snapshot revision)))))
 
 (defn- restore [snapshot basis revision path]
   (check (get (entries snapshot (files/revision! snapshot revision)) path) :missing)
@@ -160,19 +162,53 @@
     (check (not-any? (differ after now) paths) :changed-since)
     (set-to snapshot basis parent paths)))
 
-(defn write! [conn actor {:keys [kind basis files revision path] :as cmd}]
+(defn- hide
+  "Delete `paths`, as far as they are still there, and hide all their versions."
+  [conn snapshot basis paths actor copies]
+  (let [now (set (keys (entries snapshot basis)))
+        within? (fn [path] (some #(or (= path %) (str/starts-with? path (str % "/"))) paths))
+        present (vec (sort (filter within? now)))
+        [changes additions] (if (seq present) (delete snapshot basis present) [{} (constantly [])])]
+    (check (<= 1 (count paths) max-files) :limit)
+    ;; A folder also had files that are gone by now.
+    (let [plan (hidden/plan conn paths actor)]
+      (check (<= (count (into #{} (comp (map :hidden/path) (filter within?)) (:facts plan))) max-files) :limit)
+      (check (not-any? #(and (within? %) (coll/managed? %)) (map :hidden/path (:facts plan))) :managed)
+      (reset! copies (:copies plan))
+      [changes (fn [docs] (into (vec (additions docs)) (:facts plan)))])))
+
+(defn- show [snapshot paths]
+  [{} (fn [_] (concat (hidden/show-facts @snapshot paths) (hidden/recall-tx @snapshot)))])
+
+(defn- publish-files! [conn actor {:keys [kind basis files revision path] :as cmd} copies]
   (files/publish-changes!
    conn actor cmd
    (case kind
      "delete" (str "Delete " (str/join ", " (take 5 (map :path files))))
      "move" (str "Move " (str/join ", " (take 5 (map #(str (:path %) " to " (:destination %)) files))))
      "restore" (str "Restore " path " from " (subs revision 0 (min 7 (count revision))))
+     "hide" "Delete and hide files"
+     "show" "Show hidden files"
      "undo" (str "Undo " (subs revision 0 (min 7 (count revision)))))
    (fn [snapshot]
      (case kind
        "delete" (delete snapshot basis (map :path files))
        "move" (move snapshot basis files)
        "restore" (restore snapshot basis revision path)
+       "hide" (hide conn snapshot basis (map :path files) actor copies)
+       "show" (show snapshot (map :path files))
        "undo" (undo snapshot (files/head snapshot) revision)))
    ;; Undo compares every file itself, so other changes need not matter.
    (when (= kind "undo") (files/head conn))))
+
+(defn write!
+  "`copies` in the receipt of \"hide\" are files with the same content that stay."
+  [conn actor {:keys [kind] :as cmd}]
+  (locking conn
+    (let [copies (atom nil)
+          result (publish-files! conn actor cmd copies)]
+      (case kind
+        "hide" (hidden/forget-text! conn)
+        "show" (meaning/index! conn)
+        nil)
+      (cond-> result (seq @copies) (assoc-in [:receipt :copies] @copies)))))

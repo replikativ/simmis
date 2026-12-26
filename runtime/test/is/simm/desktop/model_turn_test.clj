@@ -420,7 +420,7 @@
               (join! host)
               (is (= :conflict (:error (call :ask-model (assoc ask :command (uuid))))))
               (is (= 4 (count (:chat (call :workspace {})))))
-              (is (= "Can you review this draft?" (first @seen))))))
+              (is (str/ends-with? (first @seen) "Can you review this draft?")))))
          (open
           (fn [host call]
             (is (= :denied (:error (call :ask-model (assoc req :continue-from (uuid))))))
@@ -458,6 +458,9 @@
     (doseq [change [{:agent "other"} {:actor "peer"} {:status :cancelled} {:published? false}]]
       (is (thrown? Exception (context/prepare (update host :state #(atom (update-in @% [:turns "9"] merge change))) req))))
     (is (thrown? Exception (context/messages (assoc host :read-source (constantly nil)) row)))
+    (testing "someone who just goes on asking is not stopped by a file that was hidden since"
+      (let [fresh (context/prepare (assoc host :read-source (constantly nil)) (assoc req :direct "session"))]
+        (is (= [[] {} 0] [(:history fresh) (:evidence fresh) (get-in fresh [:context :prior-sources])]))))
     (is (thrown? Exception (context/messages host (assoc row :text "Changed"))))
     (is (thrown? Exception (context/prepare host (assoc req :text (apply str (repeat 40001 "x"))))))
     ;; Even with a recorded manifest and no original exchange left in the window.
@@ -591,9 +594,15 @@
                 (is (:receipt (call :ask-model (assoc send :route "another-provider-model"
                                                        :command (uuid) :direct switch))))
                 (join! host)
-                (is (= [["rehearsal" "@ada first"]
-                        ["rehearsal" "Earlier in this conversation:\n\nRequest: @ada first\n\nYou answered: answer\n\nNow the request:\n\n@ada next"]
-                        ["another-provider-model" "@ada first"]] @seen))
+                (let [[[_ first-task] [_ next-task] [_ switched]] @seen]
+                  (is (= ["rehearsal" "rehearsal" "another-provider-model"] (map first @seen)))
+                  (is (= "@ada first" first-task))
+                  (is (every? #(str/includes? next-task %) ["\"@ada first\"" "\"answer\"" "\"ambient\""]))
+                  (is (not (str/includes? next-task "Earlier in this conversation")) "the conversation has it already")
+                  (is (str/ends-with? next-task "\n@ada next"))
+                  (testing "another model starts a fresh exchange, but reads the same room"
+                    (is (str/includes? switched "\"@ada next\""))
+                    (is (str/ends-with? switched "\n@ada first"))))
                 (is (= budget (:microdollars (turn/view host (:owner host)))))))))))))))
 
 (deftest assignment-interpreters
@@ -1751,8 +1760,7 @@
       (let [session (uuid)
             seen (atom [])
             control (atom nil)
-            ask (assoc request :direct session :text "@ada deadline?")
-            scope (atom nil)]
+            ask (assoc request :direct session :text "@ada deadline?")]
         (with-model
           (fn [{:keys [system task step results]}]
             (swap! seen conj [task results])
@@ -1774,47 +1782,42 @@
                   (tool-call "clojure_eval"
                              {:code "(d/q '[:find [?text ...] :in $ % :where (post ?m) [?m :message/content ?text]]
                                           conversation chat/rules)"} 0))
-              2 (let [example (second (re-find #"For conversation use (\(d/q .*?\}\))\." system))]
+              2 (let [example (second (re-find #"In code use (\(d/q .*?\}\))\." system))]
                   (is (string? example))
                   (tool-call "clojure_eval" {:code example} 0))
               "done"))
           (open
             (fn [host call]
-              (is (nil? (:sharing (call :workspace {}))))
               (is (:receipt (call :set-agent {:agent agent :basis 1 :command session
                                               :route "rehearsal" :policy "contextual"
                                               :listen true :compact true})))
-              (reset! scope (get-in (call :workspace {}) [:sharing :scope]))
-              (is (string? @scope))
-              (let [post {:command (uuid) :share @scope :text "Friday deadline"}]
+              (let [post {:command (uuid) :text "Friday deadline"}]
                 (let [id (get-in (call :post post) [:receipt :message])]
                   (is id)
                   (publish-evidence! host id))
-                (is (:receipt (call :post post)))
-                (is (= :conflict (:error (call :post (dissoc post :share))))))
+                (is (:receipt (call :post post))))
               (doseq [n (range 7)]
-                (is (:receipt (call :post {:command (uuid) :text (str "Shared " n) :share @scope}))))
+                (is (:receipt (call :post {:command (uuid) :text (str "Shared " n)}))))
               (is (:receipt (call :post {:command (uuid) :text "Unprompted Friday"})))
               (is (empty? @seen))))
           (open
             (fn [host call]
               (reset! control (:control host))
               (let [preview (call :model-context (dissoc ask :command))]
-                (is (= 6 (count (get-in preview [:context :shared-ids]))))
+                (is (= 11 (count (get-in preview [:context :shared-ids]))) "every message, with the two of the proposal")
                 (is (true? (get-in preview [:context :compact?])))
                 (is (not-any? #{"room_history"} (get-in preview [:context :tools]))))
               (is (:receipt (call :ask-model ask)))
               (join! host 45000)
               (let [[task results] (last @seen)]
                 (is (str/includes? (str task) "Shared 6"))
-                (is (not (str/includes? (str task) "Friday")))
+                (is (str/includes? (str task) "Friday deadline"))
                 (is (str/includes? (str (first results)) "\"Friday deadline\" \"fixture-v1\"") results)
                 (is (str/includes? (str (second results)) "Unprompted Friday") results)
                 (is (not (str/includes? (str (second results)) "Later post")) results)
                 (is (str/includes? (str (nth results 2 nil)) "Later post") results))
               (is (:receipt (call :set-agent {:agent agent :basis (:agent-version (call :workspace {}))
                                               :command (uuid) :policy "contextual" :listen false})))
-              (is (= :stale (:error (call :post {:command (uuid) :share @scope :text "late"}))))
               (is (= :denied (:error (call :ask-model (assoc ask :command (uuid)))))))))))))
 
 (deftest long-direct-run-compacts-on-its-own-route-and-wallet
@@ -2388,7 +2391,7 @@
               activation (uuid)
               start {:command activation :basis 0 :action "wiki" :coverage "room" :agent agent :route route}
               drive #(ops/drive-wiki! root desk activation (:clock @(:monitor-service desk)))
-              share #(get-in (call :post {:command (uuid) :text % :share (get-in (call :workspace {}) [:sharing :scope])})
+              share #(get-in (call :post {:command (uuid) :text %})
                              [:receipt :message])]
           (is (= :denied (:error (call :set-monitor (assoc start :command (uuid))))))
           (is (:receipt (call :set-agent {:agent agent :basis 1 :command (uuid)
@@ -2642,13 +2645,13 @@
               context (:context (preview request))]
           (is (= :denied (:error (preview (assoc request :thread reply)))))
           (is (= :denied (:error (preview (assoc request :thread (uuid))))))
-          (is (= [root reply] (:excerpt-ids context)))
+          (is (= [root reply other] (:excerpt-ids context)) "the thread, and the room around it")
           (is (= 1 (get-in (call :workspace {}) [:chat 0 :discussion :replies])))
           (with-model
             (fn [{:keys [task]}]
               (is (str/includes? task "Check EUR prices"))
               (is (str/includes? task "Use October"))
-              (is (not (str/includes? task "Unrelated note")))
+              (is (str/includes? task (str "in the thread that starts with message " root)))
               "Checked")
             (is (:receipt (call :ask-model (assoc request :context-digest (:digest context)))))
             (join! host 60000)

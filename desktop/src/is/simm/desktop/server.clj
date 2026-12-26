@@ -20,6 +20,9 @@
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
+            [is.simm.desktop.sharing :as sharing]
+            [is.simm.desktop.writing-down :as writing-down]
+            [is.simm.desktop.screens :as screens]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.models :as models]
@@ -275,6 +278,7 @@
                 "/meeting" (attendance/presence! (:leases host) (:signal! host) token actor
                                                  (call-membership host actor (:room data))
                                                  (:meeting host) (get (access/people host) actor) data)
+                "/screen" (sharing/control! host token actor (partial call-membership host) data)
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/directory" (replica/read! host actor data)
                 "/ticket" (ticket! host token data)
@@ -317,6 +321,15 @@
             (when-let [{:keys [actor]} (active host token)]
               (vreset! cut (version))
               (snapshot host actor data cursor)))))
+      (= uri "/transcribe")
+      (respond
+        (writing-down/write! host
+                             (fn [op args]
+                               (locking fence
+                                 (if-let [{:keys [actor]} (active host token)]
+                                   (ops/invoke! host actor op args)
+                                   {:error :denied})))
+                             data))
       ;; These enter the fence by themselves, where they check and publish.
       (case uri "/command" (ops/slow? (:op data)) "/mcp" (mcp/slow? data) false)
       (respond
@@ -358,11 +371,13 @@
 (defn- local-narrator []
   ;; The Dvergr speech chain tries hosted services first. Do not offer
   ;; local-only narration if the host could route microphone audio there.
-  (when (and (not (System/getenv "GROQ_API_KEY")) (not (System/getenv "OPENAI_API_KEY"))
+  ;; A key of Fireworks in OPENAI_API_KEY is for models, and never used for speech.
+  (when (and (not (System/getenv "GROQ_API_KEY"))
+             (str/starts-with? (or (System/getenv "OPENAI_API_KEY") "fw_") "fw_")
              (some-> (System/getenv "DVERGR_WHISPER_SCRIPT") io/file .isFile))
     (let [slot (java.util.concurrent.Semaphore. 1)]
       (fn [stream]
-        (if-not (.tryAcquire slot)
+        (if-not (.tryAcquire slot 90 java.util.concurrent.TimeUnit/SECONDS)
           {:error :busy}
           (try
             (let [audio (.readNBytes ^java.io.InputStream stream 4194305)]
@@ -370,6 +385,16 @@
                 {:text (stt/transcribe {:mime "audio/webm" :bytes audio})}
                 {:error :limit}))
             (finally (.release slot))))))))
+
+(defn- file-transcriber
+  "One file at a time, in stretches of two minutes, so the page says when."
+  []
+  (let [slot (java.util.concurrent.Semaphore. 1)]
+    (fn [bytes]
+      (if-not (.tryAcquire slot)
+        {:error :busy}
+        (try (stt/transcribe {:bytes bytes :chunk {:max-bytes 4194304 :seconds 120}})
+             (finally (.release slot)))))))
 
 (defn- handle! [host ^HttpExchange exchange]
   (let [uri (.getPath (.getRequestURI exchange))
@@ -405,6 +430,13 @@
                 (respond! exchange 200 mime (Files/readAllBytes (.toPath file))))
               (reply! exchange 404 {})))
           (reply! exchange 404 {}))
+        (and (= method "POST") (= origin (.getFirst headers "Origin"))
+             (or (and (= uri "/screen/picture") (= "image/jpeg" (.getFirst headers "Content-Type")))
+                 (and (= uri "/screen/sound") (:narrate host) (= "audio/webm" (.getFirst headers "Content-Type")))))
+        (reply! exchange 200
+                (sharing/receive! host (.getFirst headers "Authorization") #(:actor (active host %))
+                                  (partial call-membership host) (.getFirst headers "X-Share")
+                                  (if (= uri "/screen/picture") :picture :sound) (.getRequestBody exchange)))
         (and (= method "POST") (= uri "/narration") (:narrate host)
              (= origin (.getFirst headers "Origin"))
              (= "audio/webm" (.getFirst headers "Content-Type")))
@@ -528,18 +560,23 @@
               (let [instance (assoc instance :git-sync git)
                     inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
                     leases (atom {})
+                    narrate (local-narrator)
                     sessions (atom {})
                     signal! (partial ops/call-presence! instance)
                     session-host (assoc instance :sessions sessions)
                     attending? (fn [{:keys [actor room session membership]}]
                                  (and (= actor (:actor (active session-host session)))
                                       (= membership (call-membership instance actor room))))
-                    expire! (when issue #(locking (:fence instance)
-                                           (attendance/expire! leases signal! attending?)))
+                    sharing {:shares (atom {}) :share-screen! (partial ops/share-screen! instance)
+                             :save-picture! (partial screens/save-picture! (:screens instance))
+                             :add-speech! (partial screens/add-speech! (:screens instance))}
+                    expire! #(locking (:fence instance)
+                               (sharing/expire! sharing attending?)
+                               (when issue (attendance/expire! leases signal! attending?)))
                     receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
                 (with-open [watcher (meeting/watch! inbox receive! expire!)]
-                  (serve! (merge instance address
-                                 {:meeting issue :narrate (local-narrator) :captions? (some? inbox)
+                  (serve! (merge instance address sharing
+                                 {:meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox)
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams})
                           (parse-long port)

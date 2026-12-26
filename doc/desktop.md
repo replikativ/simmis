@@ -48,6 +48,15 @@ already in them, with `simmis_transfer` over [MCP](mcp.md). Private assistants r
 4. Open **Proposals** to review an [agent's changes](proposals.md).
    Use **Timelines** for events.
 
+Point at your own message to **Edit** or **Delete** it. The owner of a room can
+delete anybody's message there, but not reword it. An edited message says so, and
+a deleted one leaves "Message deleted" in its place, so replies still make sense.
+Search, threads and assistants use the new text. An assistant is not asked again
+and doesn't change an answer it gave, and a message can't be changed while one is
+still answering it. The old text is also taken out of the working logs that
+assistants can query, unless it is shorter than 16 characters. It stays where
+someone quoted it and in the server's history and backups.
+
 Drag tabs between panes or Shift-click a destination to open it alongside.
 Double-click a tab to close it. You are asked first if a file in it has unsaved
 text. Pin a tab to keep it available. Open room context to inspect participants,
@@ -138,6 +147,47 @@ even if only some members attended. An enabled wiki workflow can send it
 to its configured model. Open the linked proposal to verify the proposed
 changes. Speaker labels and recognized words can be incorrect.
 
+### Share your screen
+
+**Share screen** in a room's header shows it to the room's assistants. The room
+gets a card that says who is sharing. The browser sends a picture when something
+on the screen changed, at most every 20 seconds, and keeps the video to itself.
+No model looks at the pictures by itself. An assistant does when a request is
+about your screen, and its model provider then receives that picture.
+
+Only you can see the pictures of your share, with **See pictures** on its card, and
+delete them. Other people of the room see the card, and what an assistant says about
+your screen. A share keeps its last 500 pictures, in `screens` in the instance's
+folder and in no Memory. It ends with **Stop sharing**, the browser's own button,
+signing out, losing the room, a restart of Simmis, or two and a half minutes
+without a sign of the page.
+
+When speech recognition is available you can have what is said written down, from
+your microphone and the sound of a shared tab. Get everyone's agreement first.
+The sound is turned into text on the Simmis host and not kept. The text is posted
+under the card when you stop, for the whole room.
+
+Assistants find the shares of their own room in the read-only folder `/screens`,
+while the person they work for can read that room. An assistant hired by
+another one cannot see it.
+
+### Write down a recording
+
+Open a sound or video file of a Memory and choose **Write down what is said**. The
+text becomes a page beside it, with the time every two minutes. It does not say
+who speaks. This needs `ffmpeg`.
+
+### Speech recognition
+
+`scripts/desktop.sh` uses [faster-whisper](../scripts/transcribe.py) when the host's
+Python has it (`pip install faster-whisper`). The first use downloads the model,
+about 145 MB. `DVERGR_WHISPER_PYTHON` names another Python, `DVERGR_WHISPER_MODEL`
+another model, and `DVERGR_WHISPER_SCRIPT` another trusted program. An empty script
+turns it off. Simmis does not offer any of this when `GROQ_API_KEY` or an OpenAI key
+is set, because speech would then go to that service.
+
+### Record a video for yourself
+
 In **Room context → Meetings and recordings**, choose **Record screen**
 to record independently of a call. Select a surface in the browser.
 Use **Stop recording**, then **Save video** to keep the WebM. Capture
@@ -173,9 +223,6 @@ and restart. Simmis checks for finished `transcript*.json` files up to
 8 MiB in the directory or one level below it. The conference name must
 match a room issued by this installation. An empty call produces no post.
 Repeated delivery uses the conference, start instant and section number.
-For private screen narration, configure Dvergr's local
-`DVERGR_WHISPER_SCRIPT` with a trusted offline speech implementation.
-This option stays hidden when a Groq or OpenAI key is configured.
 
 ### Import an existing transcript
 

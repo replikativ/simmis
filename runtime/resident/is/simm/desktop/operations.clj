@@ -4,6 +4,7 @@
    or writer."
   (:require [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.git-server :as git-server]
+            [is.simm.desktop.hidden :as hidden]
             [clojure.set :as set]
             [clojure.string :as str]
             [replikativ.logging :as log]
@@ -52,7 +53,9 @@
             [is.simm.desktop.search :as search]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
+            [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.issues :as issues]
+            [is.simm.desktop.screens :as screens]
             [is.simm.memory :as memory]
             [is.simm.rooms.journal :as journal]))
 
@@ -66,6 +69,7 @@
     (case op
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
       (:raise-issue :change-issue :settle-issue) (issues/project s row)
+      :change-message (conversation/change s row)
       :refresh-workspace (assoc-in s [:roster (:agent row) :session] command)
       :set-room-model (cond-> (assoc (room-model s row) :model-version position)
                         (:program row) (automation/project (assoc row :action "wiki")))
@@ -84,6 +88,12 @@
                       :captions (assoc-in s [:calls call :captioned?] true)
                       :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
                       :transcript (assoc-in s [:calls call :transcript] transcript)))
+      :share-event (let [{:keys [share event at by who sound pictures transcript]} row]
+                     (case event
+                       :started (assoc-in s [:shares share] {:by by :who who :start at :sound? sound})
+                       :finished (update-in s [:shares share] assoc :end at :pictures pictures)
+                       :transcript (assoc-in s [:shares share :transcript] transcript)
+                       :cleared (assoc-in s [:shares share :cleared?] true)))
       :set-call-default (assoc s :offer-captions? enabled :call-version position)
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
       :wiki-note (-> s (archive/index (:submission row))
@@ -116,7 +126,7 @@
       :else
       (do
         (case op
-          (:set-monitor :raise-issue :change-issue :settle-issue) nil
+          (:set-monitor :raise-issue :change-issue :settle-issue :change-message) nil
           :add-agent (require! (not (organization/handle? @(:organization host) (str/lower-case (:handle cmd)))) :conflict)
           :refresh-workspace
           (let [a (get-in s [:roster (:agent cmd)])
@@ -164,6 +174,9 @@
                     (do (when-let [m (:message request)] (require! (conversation/root? host m) :invalid)
                           (require! (nil? (get-in s [:issue-posts m])) :conflict))
                         (issues/prepare host request))
+                    :change-message
+                    (do (conversation/check-change! host actor (access/can? host actor :admin) request)
+                        (assoc request :at (System/currentTimeMillis)))
                     :set-monitor (assoc request :program (automation/configure host request))
                     (:add-agent :set-agent)
                     (let [prepared (agents/prepare s request)
@@ -214,7 +227,7 @@
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
     (cond-> (assoc (merge (conversation/window host args) (select-keys s [:checklist]))
-                   :sharing (agents/sharing s) :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
+                   :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
                    :people people
                    :members members
@@ -469,6 +482,7 @@
     (if (= :git-status (:op cmd))
       {:git (git-sync/view service memory (authorize!) path)}
       (do (require! service :unavailable)
+          (require! (not (hidden/some? ((:file-conn host) memory))) :hidden)
           (git-sync/submit! service (assoc cmd :actor actor)
                             {:lock (:fence host) :authorize! authorize!
                              :lookup (:file-conn host) :notify! (:notify! host)})))))
@@ -483,6 +497,8 @@
     (require! (= generation (:generation basis)) :stale)
     ;; It cannot be undone, so only the owner starts a book.
     (when (= op :create-book) (require! (access/memory-can? host actor :manage memory) :denied))
+    (when (and (= op :arrange-files) (#{"hide" "show"} (:kind cmd)))
+      (require! (access/memory-can? host actor :hide memory) :denied))
     (let [conn ((:file-conn host) memory)]
       (case op
         :evaluate
@@ -525,7 +541,11 @@
                    (:grid cmd) {:document (files/grid snapshot request)}
                    (collections/managed? path) (collections/browse snapshot request)
                    (:compact cmd) {:document (files/compact-document snapshot request)}
-                   :else (block-editor/browse snapshot request)))
+                   :else
+                   (let [found (block-editor/browse snapshot request) people (access/people host)]
+                     (cond-> found
+                       (and (not (:unchanged? found)) (access/memory-can? host actor :hide memory))
+                       (assoc :hidden (mapv #(update % :by people) (hidden/listing conn)))))))
         :file-receipt {:recorded (or (files/receipt conn actor command) (books/recorded? conn actor command))}
         :book-report (books/read-report conn (access/people host) cmd)
         (:create-book :post-entry :reverse-entry)
@@ -581,6 +601,45 @@
       {:root id :limited? (= 32 (count visible))
        :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))
 
+(defn- share-event! [desk share event data]
+  (journal/record! desk fold (merge {:op :share-event :share share :event event :at (System/currentTimeMillis)} data))
+  ((:notify! desk)))
+
+(defn- finish-share!
+  "`end` is when it ended, if that is not now."
+  [desk root share end]
+  (let [room (:room-id desk) {:keys [start who] :as found} (get-in @(:state desk) [:shares share])
+        taken (when start (screens/pictures root room share))
+        end (or end (System/currentTimeMillis))]
+    (when (and start (not (:end found)))
+      (share-event! desk share :finished {:pictures (count taken) :at end})
+      (when-let [parts (seq (transcript/spoken start end who
+                                               (screens/speech root room share)))]
+        (let [posts (conversation/meeting! desk (hasch/uuid [::spoken share]) (vec parts) share)]
+          (share-event! desk share :transcript {:transcript (get-in posts [0 :receipt :message])}))))))
+
+(defn share-screen!
+  "The desktop owns the lease of a running share, as for calls. The room records
+   that somebody shared, not the pictures. Returns the id of a started share."
+  [{:keys [screens] :as host} room actor event {:keys [share sound]}]
+  (locking (:fence host)
+    (when-let [desk (room-host host room)]
+      (locking (:state desk)
+        (case event
+          :started (when (can? desk actor :contribute)
+                     (let [id (str (random-uuid))]
+                       (conversation/start-share! desk id)
+                       (share-event! desk id :started {:by actor :who (get (:people desk) actor "Someone") :sound (boolean sound)})
+                       id))
+          ;; also when the person has just lost the room
+          :finished (when (= actor (get-in @(:state desk) [:shares share :by]))
+                      (finish-share! desk screens share nil)))))))
+
+(defn- own-share [{:keys [state] :as host} actor share]
+  (let [found (get-in @state [:shares share])]
+    (require! (and (= actor (:by found)) (can? host actor :read)) :denied)
+    found))
+
 (def ^:private host-ops
   "Commands about no single room. Files and documents are authorized by the
    exact Memory path they name."
@@ -603,6 +662,17 @@
               :rooms (describe host actor)
               :briefing (briefing host actor cmd)
               :issues (all-issues host actor)
+              :screen-pictures (let [{:keys [share at]} cmd root (:screens host) room (:room-id host)]
+                                 (own-share host actor share)
+                                 (if at
+                                   {:base64 (some->> (screens/picture root room share at) (.encodeToString (java.util.Base64/getEncoder)))}
+                                   {:times (screens/pictures root room share)}))
+              :clear-screen (let [{:keys [share]} cmd {:keys [end cleared?]} (own-share host actor share)]
+                              (require! end :busy)
+                              (when-not cleared?
+                                (screens/clear! (:screens host) (:room-id host) share)
+                                (share-event! host share :cleared {}))
+                              {:ok true})
               :calendar (let [interval (period/coordinates cmd)]
                           (require! (= (some? (:memory cmd)) (some? (:generation cmd))) :invalid)
                           (cond-> (conversation/calendar host interval (:after cmd))
@@ -673,11 +743,11 @@
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                         (if-let [review (:review cmd)]
                           (do
-                            (require! (not (or (:reply cmd) (:share cmd))) :invalid)
+                            (require! (not (:reply cmd)) :invalid)
                             (conversation/comment! host actor (:command cmd) ((:proposal host) review) (:text cmd)))
                           (conversation/post! host actor cmd)))
               (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file
-                                  :raise-issue :change-issue :settle-issue)
+                                  :raise-issue :change-issue :settle-issue :change-message)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
@@ -830,7 +900,12 @@
               ;; a hired Run was let in by its hirer, under a name of its own
               (require! (or hired? (= owner actor)) :denied)))
           (fn [op {:keys [memory] :as input}]
-            (if (= :room-db op)
+            (case op
+              ;; What everybody in the room can read. The live Run was checked above.
+              :chat (let [desk (room-host host room)]
+                      (require! (contract/valid? (contract/object contract/chat-fields []) input) :invalid)
+                      (conversation/look (access/describe desk) input))
+              :room-db
               ;; Only the SCI path above supplies a Run. It has already
               ;; checked the live assignment, initiator and execution policy.
               (let [desk (room-host host room)]
@@ -839,6 +914,7 @@
                   (let [{:keys [initiator access]} (run-principals host control-id run-id)]
                     (require! (and initiator (= :all access) (or (can? desk initiator :admin) (steps/open-to? desk initiator))) :denied)))
                 @(:conn desk))
+              ;; else
               (let [[grant basis]
                     (locking (:fence host)
                       (let [{:keys [catalog scope room turn]} (run-scope host control-id run-id)
@@ -868,7 +944,8 @@
          (when (run-principals host room-id run-id)
            (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
              (mapv (fn [{[id] :target}]
-                     {:id id :native? (= id (native catalog room))})
+                     ;; Git would show hidden files.
+                     {:id id :native? (= id (native catalog room)) :git? (not (hidden/some? ((:file-conn host) id)))})
                    (memory/paths catalog scope {:room room})))))))
    :allowed?
    (fn [{:keys [run-id room-id]} id action]
@@ -907,6 +984,18 @@
       (locking (:fence host)
         (if (run-principals host room-id run-id) (programs/available (room-host host room)) [])))))
 
+(defn- visible-screens
+  "What a Run sees under /screens: its room's, when it works for a person of the
+   room with all of the assignment's rights."
+  [host]
+  (fn [{:keys [run-id room-id]}]
+    (locking (:fence host)
+      (when-let [{:keys [room initiator access run]} (run-principals host room-id run-id)]
+        (let [desk (room-host host room)]
+          (when (and (= :all access) (can? desk initiator :read)
+                     (not (get-in @(:state desk) [:turns (str run) :maintenance])))
+            (screens/kept @(:state desk) (:room-id desk))))))))
+
 (defn with-memory-tools
   "Serve f while the agents of host's rooms can read Memories: through the
    Memory read tools, and as files under /memories in their Runs, where they can
@@ -917,7 +1006,9 @@
   (sandbox/register-ns-injector! memory-query/inject!)
   (let [token (memory-tools/bind! (memory-reader host))
         worlds (world-tools/bind! (simulations host))]
-    (try (memory-fs/serve (memory-access host) #(programs/serve (programs-of host) f))
+    (try (memory-fs/serve (memory-access host)
+                          #(programs/serve (programs-of host)
+                             (if-let [root (:screens host)] (fn [] (screens/serve root (visible-screens host) f)) f)))
          (finally (world-tools/unbind! worlds) (memory-tools/unbind! token)))))
 
 (defn- agent-workspace
@@ -1250,9 +1341,9 @@
           state (atom initial)
           delivery (delivery/owner state)
           desk (access/describe
-                {:fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
-                 :projection agents/projection :ticket ticket :workflow workflow :conn conn
+                 :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn s row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
         (reset! state (reduce fold initial (journal/events desk)))
@@ -1268,6 +1359,10 @@
             (limit-memory! host)
             (when-let [live (:live-call @state)]
               (call-event! host live :finished {}))
+            ;; A share does not outlive the server. It ended about when its last picture was taken.
+            (doseq [[share {:keys [start end]}] (:shares @state) :when (not end)]
+              (finish-share! host (:screens config) share
+                             (or (peek (screens/pictures (:screens config) room-id share)) start)))
             (turn/recover! host)
             (automation/recover-posts! host)
             (run! (partial conversation/issue! host) (vals (:issues @state)))
