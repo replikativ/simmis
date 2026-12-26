@@ -1,7 +1,8 @@
 {:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.5"}
         org.replikativ/spindel {:mvn/version "0.2.235"}
-        is.simm/sheet {:local/root "../sheet"}}
+        is.simm/sheet {:local/root "../sheet"}
+        is.simm/view {:local/root "../view"}}
  :aliases
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}
                         org.replikativ/kabel {:mvn/version "0.3.150"}}

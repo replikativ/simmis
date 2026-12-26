@@ -8,8 +8,8 @@ watch and change together. It consists of two files in a Memory:
 * `town.scene.js` beside it draws that in 3D with [three.js](https://threejs.org/)
   and passes on what people do.
 
-Open the `.scene.js` file to join. **Source** shows its text and **Scene** what comes
-of it, also before you save. Everybody who has it open sees the same
+Open the `.scene.js` file to join, or a [page](views.md) that shows it. **Source** has
+the text with a live preview, also before you save. Everybody who has it open sees the same
 world. It runs while somebody watches. For an example copy
 [town.world.clj](../examples/worlds/town.world.clj) and
 [town.scene.js](../examples/worlds/town.scene.js) into a folder of a Memory.

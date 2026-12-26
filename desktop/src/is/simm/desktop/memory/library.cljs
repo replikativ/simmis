@@ -6,7 +6,8 @@
             [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.memory.media :as media]
-            [is.simm.desktop.memory.scene :as scene]
+            [is.simm.desktop.view.host :as view]
+            [is.simm.view.page :as page]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.review.reviews :as reviews]
@@ -233,7 +234,7 @@
         readonly? (or selected (not (session/writable? directory pane))
                       (not (some #{"simmis_save-file"} actions)))
         executable? (and (not readonly?) (not (layout/document pane))
-                         (some #{"simmis_evaluate"} actions) (not (:form document)) (not (scene/part? path)))
+                         (some #{"simmis_evaluate"} actions) (not (:form document)) (not (page/kind path)))
         select! #(dispatch! [:editor pane %])
         addressed? (:path (layout/resource pane))
         visit! #(dispatch! [:follow pane %])
@@ -254,8 +255,11 @@
                                        (cond-> {:op :save-file} (:region data) (assoc :inline true))) pane]))
         write! #(dispatch! [:act (merge (session/file-request directory pane) %) pane])
         md? (= "markdown" (source/language path))
+        suggest-page? (and (page/kind path) (not selected) (= "propose" (session/permission directory pane))
+                           (some #{"simmis_propose-file"} actions)
+                           (not (some #(and (= (:id %) (layout/room pane)) (:personal? %)) directory)))
         ;; Other text files need no editing mode. Only unsaved text is a draft.
-        code (when (and addressed? path (not (or md? readonly?)))
+        code (when (and addressed? path (not (or md? (and readonly? (not suggest-page?)))))
                (if document
                  (when (and (:text document) (not (some document [:binary :office :domain :form :table])))
                    (session/code-draft editor document revision))
@@ -276,8 +280,18 @@
                       (some #{"simmis_propose-file"} actions)
                       (not (or (:form document) (:domain document)
                                (re-find #"^(Entities|Collections|Schema|Types|Records)/" path))))
-        ;; Unsaved text is shown as it would be, so that one can try it first.
-        scene? (and (scene/scene? path) (:text document) (not (:source? editor)))
+        ;; A page and what belongs to it. Unsaved text is shown as it would be.
+        kind (when addressed? (page/kind path))
+        page? (boolean (and kind (:text document)))
+        parts (:parts document)
+        front (or (page/front parts) path)
+        source? (or (= :rules kind) (boolean (:source? editor)))
+        plain? (and page? (not source?) (not selected))
+        turn! (fn [to source?]
+                (let [at (assoc (select-keys editor [:revision]) :path to)]
+                  (dispatch! [:page-source (if (= to path) pane (layout/address pane at)) source?])
+                  ;; Unsaved text keeps its tab.
+                  (when (not= to path) (if draft (visit! at) (dispatch! [:layout :turn pane (layout/address pane at)])))))
         displayed (or (:preview (or note draft)) document)
         heading (when addressed? (title-line displayed))
         body-start (+ (or (:body-from displayed) 0) (count heading))
@@ -362,7 +376,8 @@
                           (let [next (assoc note :text text :was (:text document))]
                             (edit! next)
                             (save! next))))
-          source? (and note (not (:inline? note)))
+          markdown? (and note (not (:inline? note)))
+          store-code! (if suggest-page? #(write! (assoc (select-keys % [:path :basis :text]) :op :propose-file)) save!)
           scope (session/file-request directory pane)
           arrangeable? (and (some #{"simmis_arrange-files"} actions) (not (:domain document))
                             ;; Unsaved text belongs to the file it was typed in.
@@ -390,18 +405,24 @@
           (el/div {:class "document-title" :title path}
             (if heading (markdown/view heading wiki)
                 (el/h1 {} (or (get-in document [:domain :record :title])
+                              (when page? (page/title front (when (= path front) (or (:text code) (:text document)))))
                               (collections/file-label path))))))
-        (when (and (scene/scene? path) (:text document))
-          (let [mode (fn [source? label] (el/button {:key label :aria-pressed (str (= source? (boolean (:source? editor))))
-                                                     :on-click #(select! (if source? (assoc editor :source? true) (dissoc editor :source?)))} label))]
-            (el/div {:class "page-mode" :role "group" :aria-label "Show"} (mode false "Scene") (mode true "Source"))))
-        (if addressed?
-          (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files")
-          (el/strong {} "Files"))
-        (when addressed?
+        (when page?
+          (let [mode (fn [on? label go!] (el/button {:key label :aria-pressed (str on?) :on-click go!} label))]
+            (el/div {:class "page-mode" :role "group" :aria-label "Show"}
+              (mode (not source?) "Page" #(turn! front false))
+              (mode source? "Source" #(turn! path true)))))
+        (when (and page? (not source?) (not selected) (not= "owned" (layout/room pane)))
+          (el/button {:title "Tell an agent of the room what should be different"
+                      :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane)) (str (session/reference directory pane path revision) "\nWhat should be different: ")])}
+            "Ask for a change"))
+        (cond
+          (not addressed?) (el/strong {} "Files")
+          (not plain?) (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files"))
+        (when (and addressed? (not plain?))
           (preview/control :settings "Memory settings" "See which rooms use this Memory and manage its attachments." #(dispatch! [:layout :open (layout/settings-tab pane)])))
-        (when addressed? (el/span {:class "branch-divider"} "/"))
-        (when revision
+        (when (and addressed? (not plain?)) (el/span {:class "branch-divider"} "/"))
+        (when (and revision (not plain?))
           (el/details {:class "proposal-menu"}
             (el/summary {:title revision} (if selected "Historical revision" "Branch · main"))
             (el/div {:class "proposal-popover"}
@@ -412,14 +433,15 @@
                 (el/button {:disabled locked? :on-click latest!}
                   "Open main"))
               (reviews/listing proposals dispatch! false))))
-        (when (and addressed? document (not draft))
+        (when (and addressed? document (not draft) (not plain?))
           (icons/tool :download "Download file"
                       #(dispatch! [:download (assoc (session/file-request directory pane)
                                                     :path path :revision revision)])))
-        (revision-history history locked? (if addressed?
-                                            #(visit! (assoc location :revision % :path path))
-                                            #(visit! {:revision %})))
-        (when (and (:source? editor) (not draft) (not (scene/scene? path)))
+        (when-not plain?
+          (revision-history history locked? (if addressed?
+                                              #(visit! (assoc location :revision % :path path))
+                                              #(visit! {:revision %}))))
+        (when (and (:source? editor) (not draft) (not kind))
           (el/button {:on-click #(select! (dissoc editor :source?))} "Back to note"))
         (when (and (:record-source document) (not (:source? editor)) (not (:entity editor)))
           (el/button {:on-click #(select! (assoc editor :source? true))} "View source"))
@@ -428,6 +450,8 @@
             (el/summary {:aria-label "Document actions" :title "Document actions"} "•••")
             (el/div {:class "file-tree"
                      :on-click #(set! (.-open (.closest (.-currentTarget %) "details")) false)}
+              (when plain?
+                (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files"))
               (when-not (or readonly? code note? (:binary document))
                 (el/button {:disabled locked? :on-click #(begin! false)} "Edit file"))
               (when suggest?
@@ -488,6 +512,11 @@
           (jump dispatch! (layout/proposal-tab memory proposal) "Open proposal")))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
+      (when (and page? source? (next parts))
+        (el/div {:class "page-parts" :role "group" :aria-label "Files of this page"}
+          (mapv (fn [{p :path k :kind}]
+                  (el/button {:key p :title p :aria-pressed (str (= p path)) :on-click #(turn! p true)}
+                    (case k :page "Page" :rules "Rules" "3D scene"))) parts)))
       (when (or ready? draft)
         (el/div {:class (cond addressed? "document-pane"
                               (or code note? draft document) "file-panes"
@@ -496,9 +525,21 @@
             (file-tree (:files files) open! path locked?
                        (assoc scope :revision revision) changes dispatch!))
           (cond
-            scene?
-            (let [shown (scene/view (cond-> document code (assoc :text (:text code))) (session/file-request directory pane) dispatch!)]
-              (if code (el/div {:class "file-editor scene-page"} (notebook/code-file state dispatch! code false save! shown)) shown))
+            page?
+            (let [page (fn [document preview?] (view/pane document preview? scope pane dispatch!))
+                  shown (page (cond-> document code (assoc :text (:text code))) (boolean draft))]
+              (el/div {:class (str "file-editor page-file" (when source? " page-source"))}
+                (cond
+                  (not source?) (if code (notebook/code-file (cond-> state suggest-page? (assoc :store "Propose")) dispatch! code false store-code! shown) shown)
+                  code (notebook/code-file (cond-> state suggest-page? (assoc :store "Propose")) dispatch! code false store-code!)
+                  :else (source/view {:id (layout/route pane) :path path :value (:text document) :label "Source preview" :read-only? true}))
+                (when source?
+                  (el/section {:key "beside" :class "page-beside" :aria-label "Preview"}
+                    (el/small {} (cond (= :rules kind) "The page as it is saved. New rules start the world anew once you save them."
+                                       draft "Preview of your text. It saves no records."
+                                       :else "Preview"))
+                    (cond (not= :rules kind) shown
+                          front (page {:path front} false))))))
             code
             (el/div {:class "file-editor"}
               (when (and document (= :image (media/kind path)))
@@ -508,21 +549,21 @@
             (el/div {:class "file-editor"}
               (notebook/edit-bar
                {:draft note :document document :waiting waiting :store! #(store-note! (:text note))
-                :discard! #(if source?
+                :discard! #(if markdown?
                              (edit! (assoc note :id (random-uuid) :text (:text document) :saved (:text document) :basis revision))
                              (select! (dissoc editor :draft)))
                 :keep! #(edit! (assoc note :saved (:text document) :basis revision))}
                (el/button {:disabled (boolean (and waiting (not note)))
                            :on-click #(cond
                                         (nil? note) (begin! false)
-                                        (not source?) (edit! (-> note (assoc :inline? false)
+                                        (not markdown?) (edit! (-> note (assoc :inline? false)
                                                                  (dissoc :region :preview :selection :preview-error)))
                                         draft (dispatch! [:preview-markdown pane note])
                                         :else (select! (dissoc editor :draft)))}
-                 (if source? "Back to note" "Markdown")))
+                 (if markdown? "Back to note" "Markdown")))
               (when (:preview-error note)
                 (el/p {:role "alert"} "Unable to render this text. Check the frontmatter and block markers. Your text is still here."))
-              (when-not source? (properties))
+              (when-not markdown? (properties))
               (if note
                 (edit-body note store-note!)
                 (when document

@@ -224,18 +224,18 @@
 
 (defn edit-bar
   "What can be done with the text of an open file. `actions` come before Save."
-  [{:keys [draft document waiting discard! store! keep!]} actions & [run]]
+  [{:keys [draft document waiting discard! store! keep! store]} actions & [run]]
   (let [dirty? (session/changed? draft)
         moved? (session/moved? draft document)]
     (el/div {:class "edit-state"}
       (el/div {:class "code-bar"}
         (el/element :small {:role "status"}
-          (cond (nil? draft) "" moved? "Changed elsewhere" dirty? "Not saved" :else "Saved"))
+          (cond (nil? draft) "" moved? "Changed elsewhere" dirty? "Not saved" store "" :else "Saved"))
         actions
         (when (and dirty? (not moved?))
           (el/button {:disabled (boolean waiting) :on-click discard!} "Discard changes"))
         (when draft
-          (el/button {:disabled (boolean (or waiting moved? (not dirty?))) :title "Ctrl/⌘ + S" :on-click store!} "Save"))
+          (el/button {:disabled (boolean (or waiting moved? (not dirty?))) :title "Ctrl/⌘ + S" :on-click store!} (or store "Save")))
         run)
       (when moved?
         (el/div {:class "file-toolbar" :role "alert"}
@@ -247,7 +247,7 @@
   "A source file as one editor. Ctrl+Enter runs what it shows, or the selected
    part, saved or not. Ctrl+S saves it. `shown` takes the place of the text:
    what comes out of it, for files that show something."
-  [{:keys [pane workspace directory waiting editor files cell-runs actions]} dispatch! draft executable? save! & [shown]]
+  [{:keys [pane workspace directory waiting editor files cell-runs actions] :as state} dispatch! draft executable? save! & [shown]]
   (let [{:keys [id path text saved basis selection]} draft
         document (:document files)
         dirty? (session/changed? draft)
@@ -275,7 +275,7 @@
                      (save! next))))]
     (el/div {:class "code-file"}
       (when (or dirty? (not shown))
-        (edit-bar {:draft draft :document document :waiting waiting :discard! discard! :store! #(store! text)
+        (edit-bar {:draft draft :document document :waiting waiting :discard! discard! :store! #(store! text) :store (:store state)
                    :keep! #(edit! (assoc draft :saved (:text document) :basis (:revision files)))}
                   nil
                   (when executable?
@@ -288,7 +288,7 @@
                         :label (str "Source of " path)
                         :on-change (fn [v selection] (edit! (assoc draft :text v :selection selection)))
                         :on-save store! :on-evaluate (when executable? run!) :evaluate-part? true}))
-      (when-let [{:keys [code] :as latest} (first mine)]
+      (when-let [{:keys [code] :as latest} (when executable? (first mine))]
         (el/div {:class "code-result" :aria-label "Result" :role "region"}
           (el/div {:class "code-result-body"}
             (output latest)

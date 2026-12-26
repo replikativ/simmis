@@ -21,7 +21,8 @@
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.outline :as outline]
-            [is.simm.desktop.properties :as properties])
+            [is.simm.desktop.properties :as properties]
+            [is.simm.view.page :as page])
   (:import [java.nio.charset StandardCharsets]))
 
 (defn- check [ok reason]
@@ -502,7 +503,8 @@
                      path (let [doc (enrich snapshot (document snapshot cmd) cmd)
                                 targets (into (link-targets (:links doc)) (keep :path (vals (:destinations doc))))]
                             (cond-> (assoc (merge (history snapshot) tree)
-                                           :document doc :backlinks (backlinks snapshot (:revision tree) path))
+                                           :document (cond-> doc (and (:text doc) (page/kind path)) (assoc :parts (page/files path (:text doc) (map :path (:files tree)))))
+                                           :backlinks (backlinks snapshot (:revision tree) path))
                               focused (assoc :completions (mapv :path (take 100 (:files tree))))
                               focused (update :files #(filterv (comp targets :path) %))))
                      :else (merge (history snapshot) tree))]

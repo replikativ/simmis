@@ -268,7 +268,7 @@
    :wiki-note ["Propose your selected team message as a linked Markdown note in the native Memory." :admin
                {:command id-field :activation id-field :message id-field}
                [:command :activation :message]]
-   :propose-file ["Submit ordinary Markdown for review. For Entities/<uuid>.md use kind create or patch and JSON text with optional roles (additive), set (qualified fields to strings or lists), clear (field names), append or body, card (ordered field names for chat, [] resets)." :contribute
+   :propose-file ["Submit ordinary Markdown for review, or the new text of an existing `.view.clj`, `.world.clj` or `.scene.js`. For Entities/<uuid>.md use kind create or patch and JSON text with optional roles (additive), set (qualified fields to strings or lists), clear (field names), append or body, card (ordered field names for chat, [] resets)." :contribute
                   (assoc collection-command :kind {:type "string" :enum ["create" "patch"]} :text (assoc text-field :maxLength 262144))
                   [:room :memory :generation :path :command :basis :text]]
    :create-book ["Start the business book of a Memory you own. Whoever can read the Memory can read its book. Currency is an ISO code such as USD." :admin

@@ -2,7 +2,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.media :as media]
-            [is.simm.desktop.memory.scene :as scene]
+            [is.simm.desktop.view.host :as view]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -328,7 +328,11 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
-                :show-scene (scene/show! y (:token @link) x z (:name @link))
+                :page-source (swap! state update-in [:enquiries :editors x] #(if y (assoc % :source? true) (dissoc % :source?)))
+                :show-view (view/present! y (:token @link) x (nth event 4) (:name @link)
+                                          {:ask! #((:send! transport) (:token @link) %1 %2)
+                                           :act! (fn [cmd done!] (if (some (get-in @state [:enquiries]) [:waiting :upload :working?]) (done! {:error :busy}) (act! cmd nil done!)))
+                                           :open! (fn [path] (dispatch! [:follow z {:path path}]))})
                 :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)

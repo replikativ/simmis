@@ -28,10 +28,14 @@
             [is.simm.desktop.sync.excerpt :as excerpt]
             [jsonista.core :as json])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+           [java.io ByteArrayOutputStream File]
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files]
-           [java.util.concurrent Executors]))
+           [java.security MessageDigest]
+           [java.util Base64]
+           [java.util.concurrent Executors]
+           [java.util.zip GZIPOutputStream]))
 
 (defn- asset [uri]
   (case uri
@@ -45,6 +49,9 @@
     "/vendor/docx/jszip.min.js" ["application/javascript" "node_modules/jszip/dist/jszip.min.js"]
     "/vendor/docx/docx-preview.min.js" ["application/javascript" "node_modules/docx-preview/dist/docx-preview.min.js"]
     "/scene.html" ["text/html" "scene.html"]
+    "/view.html" ["text/html" "view.html"]
+    "/view-frame.js" ["application/javascript" "view-frame.js"]
+    "/view/sandbox.js" ["application/javascript" "target/view/sandbox.js"]
     "/scene-frame.js" ["application/javascript" "scene-frame.js"]
     "/scene-kit.js" ["application/javascript" "scene-kit.js"]
     "/logo.png" ["image/png" "logo.png"]
@@ -68,6 +75,11 @@
        "worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; "
        "connect-src data: blob:; frame-src 'none'; base-uri 'none'; form-action 'none'"))
 
+(def ^:private view-policy
+  "Code of a view runs in a worker of a frame without an origin. The worker
+   inherits this policy, so it can load and send nothing."
+  "sandbox allow-scripts; default-src 'none'; script-src 'self' blob:; worker-src blob:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'")
+
 (defn- page-policy
   "A frame could otherwise carry what it knows to another site by going there."
   []
@@ -76,6 +88,7 @@
 (defn- policies [uri]
   (cond
     (= uri "/") {"Content-Security-Policy" (page-policy)}
+    (= uri "/view.html") {"Content-Security-Policy" view-policy}
     (= uri "/scene.html") {"Content-Security-Policy" scene-policy}
     ;; Modules are fetched with CORS, and a scene has no origin. Public code.
     (or (= uri "/scene-kit.js") (str/starts-with? uri "/vendor/three/")) {"Access-Control-Allow-Origin" "*"}))
@@ -96,6 +109,43 @@
     (.set headers "Cache-Control" "no-store")
     (.sendResponseHeaders exchange status (alength body))
     (.write (.getResponseBody exchange) body)))
+
+(def ^:private packed "What `pack` made of a file, by path." (atom {}))
+
+(defn- pack
+  "A public file as it is sent, with a name for this content."
+  [^File file mime]
+  (let [path (.getPath file) version [(.lastModified file) (.length file)] found (get @packed path)]
+    (if (= version (:version found))
+      found
+      (let [body (Files/readAllBytes (.toPath file))
+            digest (.digest (MessageDigest/getInstance "SHA-256") body)
+            small (when (and (re-find #"javascript|text/|json|svg" mime) (< 1000 (alength body)))
+                    (let [out (ByteArrayOutputStream.)]
+                      (with-open [zip (GZIPOutputStream. out)] (.write zip body))
+                      (.toByteArray out)))
+            made {:version version :body body :small small
+                  :tag (str "W/\"" (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) digest) "\"")}]
+        (swap! packed assoc path made)
+        made))))
+
+(defn- respond-file!
+  "Browsers may keep public code, and the compiled form of it, but ask each time
+   whether it is still the newest. Nothing here depends on who asks."
+  [^HttpExchange exchange mime file]
+  (let [{:keys [^bytes body ^bytes small tag]} (pack file mime)
+        asked (.getRequestHeaders exchange)
+        headers (.getResponseHeaders exchange)
+        zip? (and small (str/includes? (or (.getFirst asked "Accept-Encoding") "") "gzip"))]
+    (doseq [[k v] {"Content-Type" mime "X-Content-Type-Options" "nosniff" "Cache-Control" "no-cache"
+                   "ETag" tag "Vary" "Accept-Encoding"}]
+      (.set headers k v))
+    (if (= tag (.getFirst asked "If-None-Match"))
+      (.sendResponseHeaders exchange 304 -1)
+      (let [^bytes sent (if zip? small body)]
+        (when zip? (.set headers "Content-Encoding" "gzip"))
+        (.sendResponseHeaders exchange 200 (alength sent))
+        (.write (.getResponseBody exchange) sent)))))
 
 (def mapper (json/object-mapper {:decode-key-fn true}))
 
@@ -392,13 +442,15 @@
           (let [file (io/file path)]
             (doseq [[name value] (policies uri)] (.set (.getResponseHeaders exchange) name value))
             (if (.isFile file)
-              (if (and (= uri "/") (:dev-login host) (= origin (str "http://" local)))
+              (cond
+                (and (= uri "/") (:dev-login host) (= origin (str "http://" local)))
                 (respond! exchange 200 mime
                           (.getBytes (str/replace-first (slurp file :encoding "UTF-8") "<head>"
                                                         (str "<head><meta name=\"dev-login\" content=\""
                                                              (:token (:dev-login host)) "\">"))
                                      StandardCharsets/UTF_8))
-                (respond! exchange 200 mime (Files/readAllBytes (.toPath file))))
+                (= uri "/") (respond! exchange 200 mime (Files/readAllBytes (.toPath file)))
+                :else (respond-file! exchange mime file))
               (reply! exchange 404 {})))
           (reply! exchange 404 {}))
         (and (= method "POST") (= uri "/narration") (:narrate host)

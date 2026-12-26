@@ -199,6 +199,12 @@
                      available (some #(let [c (assoc k 2 %)] (when-not (index-of columns c) c))
                                      (range 10000))]
                  (step l [:open (or local available)])) l)
+      ;; The same tab goes on to show `target`, or gives way to one that does.
+      :turn (cond (or (nil? i) (not (known target))) l
+                  (index-of columns target) (let [l (step l [:open target])] (if (pins k) l (step l [:close k])))
+                  :else (-> (assoc-in l [:columns i :tabs] (mapv #(if (= k %) target %) (:tabs (get columns i))))
+                            (merge (update-vals (select-keys l [:pins :contexts :bottom]) #(cond-> % (contains? % k) (-> (disj k) (conj target)))))
+                            (select-tab i target)))
       :open (cond i (select-tab l i k)
                   (known k) (-> l (update-in [:columns focus :tabs] conj k) (select-tab focus k))
                   :else l)

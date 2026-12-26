@@ -1,39 +1,14 @@
 (ns is.simm.desktop.memory.scene
-  "Experiment. A `*.scene.js` file runs beside its `*.world.clj` in a frame
-   without an origin. This side owns the connection, so the scene never sees a
-   token, and speaks for the person who is signed in. The bar changes with
-   every tick and belongs to one frame, so it lives outside the page's state."
+  "Joins the worlds of a Memory and plays their 3D scenes. A scene runs in a
+   frame without an origin. This side owns the connection, so the scene never
+   sees a token, and speaks for the person who is signed in."
   (:require [cljs.reader :as edn]
             [clojure.core.async :refer [<! go]]
-            [clojure.string :as str]
             [kabel.middleware.cbor :refer [cbor]]
             [kabel.peer :as peer]
             [kabel.pubsub :as pubsub]
             [kabel.pubsub.protocol :as proto]
-            [org.replikativ.spindel.dom.elements :as el]
             [superv.async :refer [S]]))
-
-(defn scene? [path] (boolean (some-> path (str/ends-with? ".scene.js"))))
-(defn part? "A file of a world. Only the world runs it." [path] (or (scene? path) (boolean (some-> path (str/ends-with? ".world.clj")))))
-(defn- rules-of [path] (str/replace path #"\.scene\.js$" ".world.clj"))
-
-(defn view "The scene that `text` describes, saved or not." [{:keys [path text]} target dispatch!]
-  (el/div {:class "scene-view"}
-    (el/div {:class "scene-bar"})
-    (el/element :iframe
-      {:key (str path (hash text)) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
-       :title (str "Scene · " (last (str/split path #"/")))
-       :on-load (fn [event]
-                  (let [frame (.-currentTarget event)]
-                    (when-not (.hasAttribute frame "data-requested")
-                      (.setAttribute frame "data-requested" "true")
-                      (dispatch! [:show-scene (assoc target :path path) frame text]))))})))
-
-(defn- tag [name text & [class]]
-  (let [e (.createElement js/document name)]
-    (when text (set! (.-textContent e) text))
-    (when class (set! (.-className e) class))
-    e))
 
 (defn- connect!
   "Follow a world over one ordered topic. `receive!` gets the text of each
@@ -55,57 +30,21 @@
     {:send! #(pubsub/publish! client ticket %)
      :close! #(peer/disconnect! client)}))
 
-(defn show!
-  "Start the scene and keep it connected to its world until the frame goes."
-  [^js frame token {:keys [path] :as target} code me]
-  (let [channel (js/MessageChannel.)
-        port (.-port1 channel)
-        viewer (str (random-uuid))
-        file (assoc target :path (rules-of path))
-        bar (.querySelector (.-parentElement frame) ".scene-bar")
-        link (atom nil) ended (atom false)
+(defn link!
+  "Join the world whose rules are `file` and stay joined until `:close!`.
+   `receive!` gets each frame, `problem!` a sentence, or nil when it is over.
+   Gives `:act!`, which does nothing while there is no connection."
+  [token file viewer {:keys [receive! problem!]}]
+  (let [link (atom nil) ended (atom false) branch (atom nil)
         ;; Each try to connect has a number, so that nothing late from an earlier one counts.
-        tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil) answered (atom (js/performance.now))
-        ;; The slider follows the pointer, not the answers to it.
-        looking (atom nil)
-        people (tag "span" nil "scene-people")
-        run (tag "button" "Pause") slider (tag "input" nil)
-        time (tag "span" nil "scene-time") live (tag "button" "Live")
-        numbers (tag "p" nil "scene-numbers") issue (tag "p" nil "scene-issue")
-        ;; What is wrong with the scene stays until it is replaced. The rules report with every tick.
-        fault (atom nil)
-        problem! (fn [text] (set! (.-textContent issue) (or text "")) (set! (.-hidden issue) (not text)))
+        tries (atom 0) heard (atom 0)
         act! (fn [op & [value n]]
                (let [text (js/JSON.stringify #js {:op op :value value :n n})]
                  (if (> (count text) 4000)
-                   (problem! (reset! fault "The scene sent more than 4000 characters at once."))
-                   (when-let [{:keys [send!]} @link] (send! text)))))
-        clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
+                   (problem! "More than 4000 characters were sent at once.")
+                   (when-let [{:keys [send!]} @link] (send! text)))))]
     (letfn
-      [(draw! [^js f]
-         (problem! (or @fault (when (.-failure f) (str "The rules stopped: " (.-failure f)))))
-         (set! (.-textContent people)
-               (let [names (distinct (map #(.-name %) (.-viewers f)))]
-                 (str (count (.-viewers f)) " here · " (str/join ", " (take 4 names)))))
-         (set! (.-textContent run) (if (.-running f) "Pause" "Continue"))
-         (set! (.-min slider) (.-first f))
-         (set! (.-max slider) (.-last f))
-         (when-not @looking (set! (.-value slider) (.-tick f)))
-         (set! (.-textContent time) (clock (js/parseInt (.-value slider))))
-         (set! (.-hidden live) (.-live f))
-         (set! (.-textContent numbers)
-               (str/join " · " (for [^js b (.-branches f) :when (and (= (.-branch f) (.-id b)) (.-metrics b)) k (js-keys (.-metrics b))]
-                                 (str k " " (aget (.-metrics b) k))))))
-       (receive! [text]
-         (reset! heard @tries)
-         (let [^js f (js/JSON.parse text)]
-           (cond
-             (nil? (.-tick f)) (problem! (.-failure f))
-             (nil? (.-state f)) (draw! f)
-             :else (do (reset! now f)
-                       (draw! f)
-                       (.postMessage port #js {:type "frame" :frame f})))))
-       (again! []
+      [(again! []
          (when-not @ended
            (swap! tries inc)
            (problem! "Disconnected. Trying again …")
@@ -124,48 +63,58 @@
                           (if (.-ok r)
                             (.then (.text r)
                                    (fn [text]
-                                     (let [{:keys [ticket address]} (edn/read-string text) ^js before @now]
+                                     (let [{:keys [ticket address]} (edn/read-string text) before @branch]
                                        (when (current?)
-                                         (reset! link (connect! address ticket #(when (current?) (receive! %))
+                                         (reset! link (connect! address ticket
+                                                                (fn [text]
+                                                                  (when (current?)
+                                                                    (reset! heard this)
+                                                                    (let [^js f (js/JSON.parse text)]
+                                                                      (when (.-tick f) (reset! branch (.-branch f)))
+                                                                      (receive! f))))
                                                                 #(when (current?)
-                                                                   (problem! @fault)
-                                                                   (when before (act! "show" (.-branch before))))
+                                                                   (problem! nil)
+                                                                   (when before (act! "show" before)))
                                                                 #(when (current?) (reset! link nil) (again!))))))))
                             (when (current?)
                               (reset! heard this)
                               (problem! (if (= 404 (.-status r))
                                           (str "No rules at " (:path file) ". The scene runs without a world.")
                                           "This world is unavailable."))))))
-                 (.catch (fn [_] (when (current?) (again!))))))))
-       (dispose! []
-         (reset! ended true)
-         (js/clearInterval @beat)
-         (when-let [{:keys [close!]} @link] (close!))
-         (.close port))
-       (pulse! []
-         (cond
-           (not (.-isConnected frame)) (dispose!)
-           (> (- (js/performance.now) @answered) 6000) (problem! (reset! fault "The scene does not respond."))
-           :else (.postMessage port #js {:type "ping"})))]
-      (set! (.-type slider) "range")
-      (.setAttribute slider "aria-label" "Look back")
-      (set! (.-hidden issue) true)
-      (set! (.-onclick run) #(act! "run" (not (some-> @now .-running))))
-      (set! (.-oninput slider) #(do (reset! looking true) (act! "look" (js/parseInt (.-value slider)))))
-      (set! (.-onchange slider) #(reset! looking nil))
-      (set! (.-onclick live) #(do (reset! looking nil) (act! "look" nil)))
-      (set! (.-onmessage port)
-            (fn [e]
-              (let [^js m (.-data e)]
-                (case (.-type m)
-                  "pong" (do (reset! answered (js/performance.now))
-                             (when (= @fault "The scene does not respond.") (reset! fault nil)))
-                  "input" (act! "input" (.-value m) (.-n m))
-                  "presence" (act! "presence" (.-value m))
-                  "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
-                  nil))))
-      (.replaceChildren bar people run slider time live numbers issue)
-      (reset! beat (js/setInterval pulse! 2000))
-      ;; The frame announced itself before its load event, so start at once.
-      (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code code :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])
-      (open!))))
+                 (.catch (fn [_] (when (current?) (again!))))))))]
+      (open!)
+      {:act! act!
+       :close! (fn []
+                 (reset! ended true)
+                 (when-let [{:keys [close!]} @link] (close!)))})))
+
+(defn while-shown! "Calls `gone!` once `node` has left the page." [^js node gone!]
+  (let [watch (atom nil)]
+    (reset! watch (js/setInterval #(when-not (.-isConnected node) (js/clearInterval @watch) (gone!)) 1000))))
+
+(defn play!
+  "Start scene `code` in a loaded frame. Gives `:frame!` to show the scene a
+   frame of its world, and `:close!`. `fault!` gets what is wrong with the
+   scene, or nil when it answers again."
+  [^js frame code me {:keys [input! presence! fault!]}]
+  (let [channel (js/MessageChannel.) port (.-port1 channel)
+        answered (atom (js/performance.now)) silent? (atom false)
+        beat (js/setInterval
+              #(if (> (- (js/performance.now) @answered) 6000)
+                 (do (reset! silent? true) (fault! "The scene does not respond."))
+                 (.postMessage port #js {:type "ping"}))
+              2000)]
+    (set! (.-onmessage port)
+          (fn [e]
+            (let [^js m (.-data e)]
+              (case (.-type m)
+                "pong" (do (reset! answered (js/performance.now))
+                           (when @silent? (reset! silent? false) (fault! nil)))
+                "input" (input! (.-value m) (.-n m))
+                "presence" (presence! (.-value m))
+                "failed" (fault! (str "The scene failed: " (.-message m)))
+                nil))))
+    ;; The frame announced itself before its load event, so start at once.
+    (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code code :me (clj->js me)} "*" #js [(.-port2 channel)])
+    {:frame! (fn [f] (.postMessage port #js {:type "frame" :frame f}))
+     :close! (fn [] (js/clearInterval beat) (.close port))}))

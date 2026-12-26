@@ -41,6 +41,15 @@
       (is (= other (layout/from-url other bad))))
     (is (= l (layout/step other [:close :history])))))
 
+(deftest a-tab-turns-to-another-file
+  (let [file #(layout/address studio {:path %}) page (file "a.view.clj") rules (file "a.world.clj")
+        l (run [:visit page] [:pin page] [:open :history]) turned (layout/step l [:turn page rules])]
+    (is (= [:inbox rules :history] (layout/tabs turned)))
+    (is (= [rules #{rules}] [(layout/focused turned) (:pins turned)]))
+    (is (= l (layout/step l [:turn rules page])) "only an open tab turns")
+    (testing "one that shows it already is used"
+      (is (= [:inbox rules] (layout/tabs (layout/step (run [:visit page] [:visit rules]) [:turn page rules])))))))
+
 (deftest independent-stacks
   (let [l (run [:open room] [:split] [:open studio] [:split] [:open :feed])
         moved (layout/step l [:move studio {:column 2}])]

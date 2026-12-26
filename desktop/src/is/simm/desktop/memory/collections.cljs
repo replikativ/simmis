@@ -3,11 +3,15 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.forms :as forms]
             [is.simm.desktop.ui.markdown :as markdown]
+            [is.simm.view.page :as page]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (def schema-path "Schema/managed.edn")
 (defn file-label [path]
-  (if (= path schema-path) "Contacts & matters" (last (str/split path #"/"))))
+  (cond (= path schema-path) "Contacts & matters"
+        (= :rules (page/kind path)) (str (page/title path nil) " · Rules")
+        (page/kind path) (page/title path nil)
+        :else (last (str/split path #"/"))))
 
 (defn- entity-path [id] (str "Entities/" id ".md"))
 
