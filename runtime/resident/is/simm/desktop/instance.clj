@@ -63,7 +63,7 @@
      (fn [file-conn]
       (branches/with-service file-conn (map str (organization/git-memories @organization))
        (fn [branches]
-        (let [base {:organization organization :fence (Object.) :file-conn file-conn :branches branches
+        (let [base {:path path :organization organization :fence (Object.) :file-conn file-conn :branches branches
                     :routes (turn/offered luna? models)
                     :template (bootstrap/prepare!) :history-pages (atom [])
                     :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}

@@ -19,8 +19,9 @@
 (def ^:private mapper (json/object-mapper {:decode-key-fn keyword}))
 
 (defn open!
-  "Listen. `address` is for browsers, by default the port on the page's host."
-  [port address]
+  "Listen. `address` is for browsers, by default the port on the page's host.
+   Simulations are kept in `folder`."
+  [port address folder]
   (let [url (str "ws://127.0.0.1:" port "/")
         id (random-uuid)
         peer (peer/server-peer S (http-kit/create-http-kit-handler! S url id (atom {}) (atom {})
@@ -28,11 +29,11 @@
                                                                      :max-frame-bytes 5242880})
                                id (pubsub/make-pubsub-peer-middleware {}) cbor)]
     (<?? S (peer/start peer))
-    {:peer peer :address (or address port) :worlds (atom {}) :topics (atom {})}))
+    (assoc (worlds/service folder) :peer peer :address (or address port) :topics (atom {}))))
 
-(defn close! [{:keys [peer topics]}]
+(defn close! [{:keys [peer topics] :as live}]
   (reset! topics {})
-  (<?? S (peer/stop peer)))
+  (try (worlds/close! live) (finally (<?? S (peer/stop peer)))))
 
 (defn- done [result] (doto (async/chan 1) (async/put! result) async/close!))
 
@@ -55,8 +56,8 @@
 
 (defn- attend!
   "Follow a viewer until they go or lose access. Checks who they are, and picks
-   up changed rules, every two seconds."
-  [{:keys [peer worlds topics]} ticket key {:keys [viewer actor source]}]
+   up changed rules, every two seconds. Delivers `there` once they first came in."
+  [{:keys [peer topics] :as live} ticket there key {:keys [viewer actor source]}]
   (let [send! (fn [ids frame]
                 (let [text (json/write-value-as-string frame)]
                   (doseq [id ids :let [topic (get @topics [key id])] :when topic]
@@ -74,17 +75,19 @@
                    (send! [viewer] {:failure "This world is not available to you any more."})
                    (let [failure (if (= text tried)
                                    failure
-                                   (try (worlds/join! worlds key text viewer {:actor actor :name person} send!) nil
+                                   (try (worlds/join! live key text viewer {:actor actor :name person} send!) nil
                                         (catch Throwable e
-                                          (worlds/leave! worlds key viewer)
+                                          (worlds/leave! live key viewer)
                                           (or (ex-message e) "The rules failed"))))]
+                     (deliver there true)
                      (when failure (send! [viewer] {:failure failure}))
                      (Thread/sleep 250)
                      (recur (inc round) met? text failure)))))))
          (finally
+           (deliver there true)
            (when (= ticket (get @topics [key viewer]))
              (swap! topics dissoc [key viewer])
-             (worlds/leave! worlds key viewer))
+             (worlds/leave! live key viewer))
            ;; Let the last frame out.
            (Thread/sleep 1000)
            (pubsub/unregister-topic! peer ticket)))))))
@@ -96,11 +99,13 @@
    they may not read it now."
   [{:keys [peer worlds topics address] :as live} key {:keys [viewer actor] :as watching}]
   (when (= actor (get-in @worlds [key :viewers viewer :actor] actor))
-    (let [ticket (random-uuid)]
-      (pubsub/register-topic! peer ticket {:strategy (acts #(worlds/act! worlds key viewer %))
+    (let [ticket (random-uuid)
+          there (promise)]
+      ;; What a viewer does while the simulation still opens waits for it.
+      (pubsub/register-topic! peer ticket {:strategy (acts #(and (realized? there) (worlds/act! live key viewer %)))
                                            :live-overflow :latest
                                            :max-queued-publishes 1
                                            :live-window 2})
       (swap! topics assoc [key viewer] ticket)
-      (attend! live ticket key watching)
+      (attend! live ticket there key watching)
       {:ticket ticket :address address})))

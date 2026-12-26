@@ -1,6 +1,7 @@
 (ns is.simm.desktop.live-test
   "Viewers of a shared world over real connections."
   (:require [clojure.core.async :as async]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.worlds :as worlds]
@@ -18,11 +19,20 @@
    (defn view [state] state)")
 
 (def ^:dynamic *live* nil)
+(def ^:dynamic *folder* nil)
+
+(defn- with-live
+  "A server, which goes on with what an earlier one left."
+  [f]
+  (let [port (with-open [socket (java.net.ServerSocket. 0)] (.getLocalPort socket))
+        live (live/open! port nil (str *folder*))]
+    (try (binding [*live* live] (f)) (finally (live/close! live)))))
+
 (use-fixtures :each
   (fn [f]
-    (let [port (with-open [socket (java.net.ServerSocket. 0)] (.getLocalPort socket))
-          live (live/open! port nil)]
-      (try (binding [*live* live] (f)) (finally (live/close! live))))))
+    (let [folder (.toFile (java.nio.file.Files/createTempDirectory "simmis-live-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+      (try (binding [*folder* folder] (with-live f))
+           (finally (run! #(io/delete-file % true) (reverse (file-seq folder))))))))
 
 (defn- within [ms f]
   (loop [n (quot ms 20)] (or (f) (when (pos? n) (Thread/sleep 20) (recur (dec n))))))
@@ -75,7 +85,7 @@
       (is (within 3000 #(< (- (:tick (peek @(:frames a))) (:tick (peek @(:frames b)))) 12))))
     ((:close! a)) ((:close! b))))
 
-(deftest a-branch-starts-between-two-acts
+(deftest a-copy-starts-between-two-acts
   (let [a (watch! "Ada") b (watch! "Ben")]
     ((:act! a) :input {:i 1} 1)
     ((:act! a) :fork)
@@ -88,15 +98,55 @@
       (is (within 5000 #(= [1 false] ((juxt :tick :live) (peek @(:frames a))))))
       (is (= [] (inputs (peek @(:frames a)) "Ada")))
       (is (:live (peek @(:frames b)))))
-    (testing "and one can branch from there"
+    (testing "and one can copy from there"
       ((:act! a) :fork)
       (is (within 5000 #(= 2 (:branch (peek @(:frames a))))))
       (is (= {:branch 1 :tick 1} (:from (last (:branches (peek @(:frames a))))))))
-    (testing "branches are limited"
-      (dotimes [_ 20] ((:act! a) :fork))
-      (is (within 5000 #(:full (peek @(:frames b)))))
-      (is (= 8 (count (:branches (peek @(:frames b)))))))
+    (testing "a copy that nobody looks at stands still"
+      (let [ticks (fn [] (into {} (keep (fn [{:keys [id tick]}] (when tick [id tick]))) (:branches (peek @(:frames b)))))]
+        (is (within 5000 #(= #{0 2} (set (keys (ticks))))))
+        ((:act! a) :show 1)
+        (is (within 5000 #(= [1 [1 2]] ((juxt :branch (fn [f] (inputs f "Ada"))) (peek @(:frames a))))) "and is there again")
+        (is (within 5000 #(= #{0 1} (set (keys (ticks))))))))
+    (testing "their number is limited"
+      (dotimes [_ 60] ((:act! a) :fork))
+      (is (within 20000 #(:full (peek @(:frames b)))))
+      (is (= 51 (count (:branches (peek @(:frames b)))))))
     ((:close! a)) ((:close! b))))
+
+(deftest a-simulation-goes-on-with-another-server
+  (let [last-of #(within 5000 (fn [] (let [f (peek @(:frames %))] (when (:state f) f))))
+        before (atom nil)]
+    (let [a (watch! "Ada") {:keys [act! frames viewer]} a]
+      (dotimes [i 20] (act! :input {:i i} (inc i)))
+      (act! :fork)
+      (act! :input {:i :copy} 21)
+      (is (within 5000 #(= 21 (get-in (peek @frames) [:seen (keyword viewer)]))))
+      (reset! before (peek @frames)))
+    (live/close! *live*)
+    (with-live
+      (fn []
+        (let [{:keys [act! frames close!] :as a} (watch! "Ada") frame (last-of a)]
+          (is (= (range 20) (inputs frame "Ada")))
+          (is (= [["Original" nil] ["Copy 1" "Ada"]] (map (juxt :name :by) (:branches frame))))
+          (is (< (:tick frame) 100) "nobody watched")
+          (act! :show 1)
+          (is (within 5000 #(= 1 (:branch (peek @frames)))))
+          (is (within 5000 #(= (concat (range 20) ["copy"]) (inputs (peek @frames) "Ada"))))
+          (is (<= (:tick @before) (:tick (peek @frames))))
+          (close!))))))
+
+(deftest rooms-and-rules-have-simulations-of-their-own
+  (let [source (atom {:text rules})
+        {:keys [act! frames close!]} (watch! "Ada" :source source)
+        log #(inputs (peek @frames) "Ada")]
+    (act! :input {:i 1} 1)
+    (is (within 5000 #(= [1] (log))))
+    (reset! source {:text (str rules "\n")})
+    (is (within 5000 #(= [] (log))) "other rules begin another one")
+    (reset! source {:text rules})
+    (is (within 5000 #(= [1] (log))) "and the earlier ones find theirs again")
+    (close!)))
 
 (deftest a-paused-branch-never-blocks-its-viewer
   (let [{:keys [act! frames close! viewer]} (watch! "Ada")]
@@ -123,12 +173,8 @@
       (let [n (count @(:frames a))] (Thread/sleep 1500) (is (= n (count @(:frames a))))))
     (testing "and a world without viewers stands still"
       ((:close! b))
-      (is (within 5000 #(empty? (get-in @(:worlds *live*) [:town :viewers]))))
-      (Thread/sleep 300)
-      (let [tick #(get-in @(:worlds *live*) [:town :branches 0 :state :tick]) t (tick)]
-        (Thread/sleep 500)
-        (is (= t (tick)))
-        (is (empty? @(:topics *live*)))))))
+      (is (within 5000 #(empty? @(:worlds *live*))))
+      (is (within 5000 #(empty? @(:topics *live*)))))))
 
 (deftest rules-change-while-somebody-watches
   (let [source (atom {:text rules})
@@ -138,10 +184,18 @@
     (is (within 5000 #(and (:failure (peek @frames)) (nil? (:tick (peek @frames))))))
     (reset! source {:text "(defn init [_] 1) (defn step [s _ _] (if (> s 3) (step s nil nil) (inc s))) (defn view [s] {:n s})"})
     (is (within 5000 #(= [4 false] ((juxt (comp :n :state) :running) (peek @frames)))) "endless recursion stops only the world")
+    (is (= "The rules stopped: StackOverflowError" (:failure (peek @frames))))
     (reset! source {:text "(defn init [_] 1) (defn step [s _ _] (loop [] (recur))) (defn view [s] {:n s})"})
     (is (within 8000 #(and (= 1 (:n (:state (peek @frames)))) (false? (:running (peek @frames))))))
     (reset! source {:text rules})
     (is (within 6000 #(:log (:state (peek @frames)))))
     (act! :input {:i 1} 1)
     (is (within 5000 #(= [1] (inputs (peek @frames) "Ada"))))
+    (testing "what went wrong is told again, but a pause stays"
+      (act! :run false)
+      (is (within 5000 #(false? (:running (peek @frames)))))
+      (reset! source {:text "(defn init [_] 1) (defn step [s _ _] (if (> s 3) (step s nil nil) (inc s))) (defn view [s] {:n s})"})
+      (is (within 6000 #(some-> (:failure (peek @frames)) (.startsWith "The rules stopped"))))
+      (reset! source {:text rules})
+      (is (within 6000 #(= [[1] false nil] ((juxt (fn [f] (inputs f "Ada")) :running :failure) (peek @frames))))))
     (close!)))

@@ -1200,6 +1200,7 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .scene-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:13px; }
 .scene-bar [hidden] { display:none; }
 .scene-bar > input[type=range] { flex:1 1 120px; min-width:80px; }
+.scene-bar select { max-width:100%; padding:4px; border:1px solid var(--mono-border); border-radius:5px; color:inherit; background:var(--mono-bg-base); }
 .scene-people, .scene-time { opacity:.7; font-variant-numeric:tabular-nums; }
 .scene-numbers { flex-basis:100%; margin:0; font-variant-numeric:tabular-nums; } .scene-numbers:empty { display:none; }
 /* What a file shows, or its text */

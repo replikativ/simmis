@@ -42,6 +42,8 @@
     (is (= "StackOverflowError" (:message (failure (rules "(defn f [x] (inc (f x)))" "(defn step [s i c] (f 1))")))))
     (doseq [view ["{:f inc}" "{:x (/ 1.0 0.0)}" "{:x (atom 1)}"]]
       (is (= :view (:in (failure (rules "(defn step [s i c] s)" (str "(defn view [s] " view ")"))))) view))
+    (is (= [:save true] (let [{:keys [in message]} (failure (rules "(defn step [s i c] (assoc s :f inc))"))]
+                          [in (boolean (re-find #"Use only plain data" message))])))
     (is (false? (:repeatable? (worlds/trial (rules "(def n (atom 0))" "(defn step [s i c] (assoc s :n (swap! n inc)))") {:seconds 5}))))))
 
 (defn- png ^bytes [draw?]
