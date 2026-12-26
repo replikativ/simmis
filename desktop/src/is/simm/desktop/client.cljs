@@ -328,11 +328,7 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
-                :show-scene (read-file! x (fn [document]
-                                            (when (and document (.-isConnected y))
-                                              (scene/show! y (:token @link) x
-                                                           (.decode (js/TextDecoder.) (transfer/buffer document))
-                                                           (:name @link) z))))
+                :show-scene (scene/show! y (:token @link) x z (:name @link))
                 :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)

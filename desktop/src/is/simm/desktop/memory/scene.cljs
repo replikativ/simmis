@@ -14,19 +14,20 @@
             [superv.async :refer [S]]))
 
 (defn scene? [path] (boolean (some-> path (str/ends-with? ".scene.js"))))
+(defn part? "A file of a world. Only the world runs it." [path] (or (scene? path) (boolean (some-> path (str/ends-with? ".world.clj")))))
 (defn- rules-of [path] (str/replace path #"\.scene\.js$" ".world.clj"))
 
-(defn view [{:keys [path revision]} target dispatch! source!]
+(defn view "The scene that `text` describes, saved or not." [{:keys [path text]} target dispatch!]
   (el/div {:class "scene-view"}
     (el/div {:class "scene-bar"})
     (el/element :iframe
-      {:key (str revision path) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
+      {:key (str path (hash text)) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
        :title (str "Scene · " (last (str/split path #"/")))
        :on-load (fn [event]
                   (let [frame (.-currentTarget event)]
                     (when-not (.hasAttribute frame "data-requested")
                       (.setAttribute frame "data-requested" "true")
-                      (dispatch! [:show-scene (assoc target :path path :revision revision) frame source!]))))})))
+                      (dispatch! [:show-scene (assoc target :path path) frame text]))))})))
 
 (defn- tag [name text & [class]]
   (let [e (.createElement js/document name)]
@@ -56,21 +57,21 @@
 
 (defn show!
   "Start the scene and keep it connected to its world until the frame goes."
-  [^js frame token {:keys [path] :as target} code me source!]
+  [^js frame token {:keys [path] :as target} code me]
   (let [channel (js/MessageChannel.)
         port (.-port1 channel)
         viewer (str (random-uuid))
-        file (assoc (dissoc target :revision) :path (rules-of path))
+        file (assoc target :path (rules-of path))
         bar (.querySelector (.-parentElement frame) ".scene-bar")
         link (atom nil) ended (atom false)
         ;; Each try to connect has a number, so that nothing late from an earlier one counts.
         tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil) answered (atom (js/performance.now))
         ;; The slider follows the pointer, not the answers to it.
         looking (atom nil)
-        title (tag "strong" nil) people (tag "span" nil "scene-people")
-        run (tag "button" "Pause") fork (tag "button" "Branch here") slider (tag "input" nil)
+        people (tag "span" nil "scene-people")
+        run (tag "button" "Pause") slider (tag "input" nil)
         time (tag "span" nil "scene-time") live (tag "button" "Live")
-        branches (tag "div" nil "scene-branches") issue (tag "p" nil "scene-issue") source (tag "button" "Source")
+        numbers (tag "p" nil "scene-numbers") issue (tag "p" nil "scene-issue")
         ;; What is wrong with the scene stays until it is replaced. The rules report with every tick.
         fault (atom nil)
         problem! (fn [text] (set! (.-textContent issue) (or text "")) (set! (.-hidden issue) (not text)))
@@ -86,28 +87,15 @@
          (set! (.-textContent people)
                (let [names (distinct (map #(.-name %) (.-viewers f)))]
                  (str (count (.-viewers f)) " here · " (str/join ", " (take 4 names)))))
-         (set! (.-textContent run) (if (.-running f) "Pause" "Run"))
+         (set! (.-textContent run) (if (.-running f) "Pause" "Continue"))
          (set! (.-min slider) (.-first f))
          (set! (.-max slider) (.-last f))
          (when-not @looking (set! (.-value slider) (.-tick f)))
          (set! (.-textContent time) (clock (js/parseInt (.-value slider))))
          (set! (.-hidden live) (.-live f))
-         (set! (.-disabled fork) (.-full f))
-         (set! (.-title fork) (if (.-full f) "No more branches here." ""))
-         (set! (.-textContent fork) (if (.-live f) "Branch here" (str "Branch from " (clock (.-tick f)))))
-         (let [rows (array-seq (.-branches f))]
-           (when (not= (.-length (.-children branches)) (count rows))
-             (.replaceChildren branches)
-             (doseq [^js b rows]
-               (let [button (tag "button" nil) numbers (tag "span" nil)]
-                 (.append button (tag "strong" (.-name b)) numbers)
-                 (set! (.-onclick button) #(do (reset! looking nil) (act! "show" (.-id b))))
-                 (.append branches button))))
-           (doseq [[i ^js b] (map-indexed vector rows)
-                   :let [button (aget (.-children branches) i)]]
-             (.setAttribute button "aria-pressed" (= (.-branch f) (.-id b)))
-             (set! (.-textContent (.-lastChild button))
-                   (str/join " · " (for [k (when (.-metrics b) (js-keys (.-metrics b)))] (str k " " (aget (.-metrics b) k))))))))
+         (set! (.-textContent numbers)
+               (str/join " · " (for [^js b (.-branches f) :when (and (= (.-branch f) (.-id b)) (.-metrics b)) k (js-keys (.-metrics b))]
+                                 (str k " " (aget (.-metrics b) k))))))
        (receive! [text]
          (reset! heard @tries)
          (let [^js f (js/JSON.parse text)]
@@ -159,16 +147,13 @@
            (not (.-isConnected frame)) (dispose!)
            (> (- (js/performance.now) @answered) 6000) (problem! (reset! fault "The scene does not respond."))
            :else (.postMessage port #js {:type "ping"})))]
-      (set! (.-textContent title) (str/replace (last (str/split path #"/")) ".scene.js" ""))
       (set! (.-type slider) "range")
       (.setAttribute slider "aria-label" "Look back")
       (set! (.-hidden issue) true)
-      (set! (.-onclick source) source!)
       (set! (.-onclick run) #(act! "run" (not (some-> @now .-running))))
       (set! (.-oninput slider) #(do (reset! looking true) (act! "look" (js/parseInt (.-value slider)))))
       (set! (.-onchange slider) #(reset! looking nil))
       (set! (.-onclick live) #(do (reset! looking nil) (act! "look" nil)))
-      (set! (.-onclick fork) #(do (reset! looking nil) (act! "fork")))
       (set! (.-onmessage port)
             (fn [e]
               (let [^js m (.-data e)]
@@ -179,7 +164,7 @@
                   "presence" (act! "presence" (.-value m))
                   "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
                   nil))))
-      (.replaceChildren bar title people run slider time live fork source branches issue)
+      (.replaceChildren bar people run slider time live numbers issue)
       (reset! beat (js/setInterval pulse! 2000))
       ;; The frame announced itself before its load event, so start at once.
       (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code code :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])
