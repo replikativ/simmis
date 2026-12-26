@@ -245,8 +245,9 @@
 
 (defn code-file
   "A source file as one editor. Ctrl+Enter runs what it shows, or the selected
-   part, saved or not. Ctrl+S saves it."
-  [{:keys [pane workspace directory waiting editor files cell-runs actions]} dispatch! draft executable? save!]
+   part, saved or not. Ctrl+S saves it. `shown` takes the place of the text:
+   what comes out of it, for files that show something."
+  [{:keys [pane workspace directory waiting editor files cell-runs actions]} dispatch! draft executable? save! & [shown]]
   (let [{:keys [id path text saved basis selection]} draft
         document (:document files)
         dirty? (session/changed? draft)
@@ -273,18 +274,20 @@
                      (edit! next)
                      (save! next))))]
     (el/div {:class "code-file"}
-      (edit-bar {:draft draft :document document :waiting waiting :discard! discard! :store! #(store! text)
-                 :keep! #(edit! (assoc draft :saved (:text document) :basis (:revision files)))}
-                nil
-                (when executable?
-                  (el/button {:class "code-run" :disabled (boolean (or busy? (str/blank? text) (> (count text) code-limit)))
-                              :title "Ctrl/⌘ + Enter. Runs only the selection when there is one."
-                              :on-click #(run! text)}
-                    (if running? "Running…" "Run"))))
-      (source/view {:id [(layout/route pane) id] :path path :value text :selection selection
-                    :label (str "Source of " path)
-                    :on-change (fn [v selection] (edit! (assoc draft :text v :selection selection)))
-                    :on-save store! :on-evaluate (when executable? run!) :evaluate-part? true})
+      (when (or dirty? (not shown))
+        (edit-bar {:draft draft :document document :waiting waiting :discard! discard! :store! #(store! text)
+                   :keep! #(edit! (assoc draft :saved (:text document) :basis (:revision files)))}
+                  nil
+                  (when executable?
+                    (el/button {:class "code-run" :disabled (boolean (or busy? (str/blank? text) (> (count text) code-limit)))
+                                :title "Ctrl/⌘ + Enter. Runs only the selection when there is one."
+                                :on-click #(run! text)}
+                      (if running? "Running…" "Run")))))
+      (or shown
+          (source/view {:id [(layout/route pane) id] :path path :value text :selection selection
+                        :label (str "Source of " path)
+                        :on-change (fn [v selection] (edit! (assoc draft :text v :selection selection)))
+                        :on-save store! :on-evaluate (when executable? run!) :evaluate-part? true}))
       (when-let [{:keys [code] :as latest} (first mine)]
         (el/div {:class "code-result" :aria-label "Result" :role "region"}
           (el/div {:class "code-result-body"}

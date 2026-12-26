@@ -1,0 +1,87 @@
+# Writing a world
+
+A world is two files beside each other in a Memory, such as `Worlds/pond.world.clj` and `Worlds/pond.scene.js`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same world live, can pause it, look back and branch it to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures of each branch, so do not draw those again.
+
+Work in small steps: write rules, call this tool, fix, then add the scene, call it again with a `question`, and fix what the picture shows.
+
+## Rules: `NAME.world.clj`
+
+Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `clojure.set` and `clojure.math` exist. No Java, files or network.
+
+```clojure
+(ns pond
+  "Ducks look for bread. Click the water to throw some."
+  (:require [clojure.math :as math]))
+
+(def pace "Metres per second." 1.5)
+
+(defn init [{:keys [random]}]
+  {:bread []
+   :eaten 0
+   :ducks (vec (for [i (range 12)]
+                 {:id i :at [(- (* 40 (random [:x i])) 20) (- (* 40 (random [:z i])) 20)]}))})
+
+(defn distance [[ax az] [bx bz]] (math/hypot (- ax bx) (- az bz)))
+
+(defn swim [{:keys [at id] :as duck} bread {:keys [dt random]}]
+  (let [goal (if (seq bread) (apply min-key #(distance at %) bread)
+                 [(+ (at 0) (- (random [:dx id]) 0.5)) (+ (at 1) (- (random [:dz id]) 0.5))])
+        d (distance at goal) step (min d (* pace dt))]
+    (if (< d 0.01) duck
+        (assoc duck :at (mapv #(+ %1 (* (/ step d) (- %2 %1))) at goal)))))
+
+(defn step [{:keys [ducks bread] :as pond} inputs clock]
+  (let [bread (into bread (for [{:keys [type x z]} inputs
+                                :when (and (= type "bread") (number? x) (number? z))] [x z]))
+        ducks (mapv #(swim % bread clock) ducks)
+        eaten? (fn [b] (some #(< (distance (:at %) b) 0.5) ducks))]
+    (assoc pond :ducks ducks :bread (vec (remove eaten? bread))
+           :eaten (+ (:eaten pond) (count (filter eaten? bread))))))
+
+(defn view [{:keys [ducks bread eaten]}]
+  {:ducks (mapv :at ducks) :bread bread :metrics {"Eaten" eaten}})
+```
+
+- `(init {:keys [random]})` gives the first state.
+- `(step state inputs {:keys [dt tick random]})` gives the next one. It runs ten times per simulated second, `dt` is 0.1. `inputs` are the maps that scenes sent since the last step, each with `:by`, the name of the person. Their keys are keywords, their values are JSON. Check them, anybody can send anything.
+- `(view state)` gives what the scene gets, as plain data that JSON can carry. Send only what is drawn and round long numbers: it goes to everybody ten times per second. `:metrics`, a map from short names to values, is shown for each branch. Choose the few figures that answer the question the world is about.
+- `(random key)` gives a number from 0 to 1, always the same for the same key and tick. Use a different key for each decision, such as `[:turn id]`. `rand` and `shuffle` do not exist, so that a run can be repeated and branches meet the same luck.
+- A step should take less than 20 ms. Keep state in the map that you return, never in atoms.
+- Name each assumption as a `def` with a docstring that gives the unit and the source. Say so if you made a number up.
+
+## Scene: `NAME.scene.js`
+
+A JavaScript module whose default function gets `world`. It can import `three`, `three/addons/...` and `simmis/scene`. It cannot load anything from a network or another file, so build shapes and textures in code.
+
+```js
+import {stage, label, follow} from 'simmis/scene';
+
+export default function pond(world) {
+  const {THREE, scene, each, onClick} = stage({size: 25});
+  const water = new THREE.Mesh(new THREE.CircleGeometry(30, 64), new THREE.MeshStandardMaterial({color: '#5f93a6', roughness: 0.3}));
+  water.rotation.x = -Math.PI / 2; water.receiveShadow = true; scene.add(water);
+  const ducks = new THREE.InstancedMesh(new THREE.SphereGeometry(0.6, 16, 12), new THREE.MeshStandardMaterial({color: '#f2c641'}), 12);
+  ducks.castShadow = true; ducks.frustumCulled = false; scene.add(ducks);
+  const o = new THREE.Object3D(), between = follow(world);
+  each(() => {
+    const f = between(); if (!f) return;
+    f.now.state.ducks.forEach(([x, z], i) => {
+      const [px, pz] = f.before.state.ducks[i];
+      o.position.set(px + (x - px) * f.part, 0.4, pz + (z - pz) * f.part); o.updateMatrix(); ducks.setMatrixAt(i, o.matrix);
+    });
+    ducks.instanceMatrix.needsUpdate = true;
+  });
+  onClick(() => [water], hit => world.send({type: 'bread', x: hit.point.x, z: hit.point.z}));
+}
+```
+
+From `world`:
+- `world.onFrame(f)` calls `f` with each frame `{state, tick, hz, branch, viewers}`, where `state` is what `view` gave. A frame can be missed and time can jump back, so draw from the state and never count changes.
+- `world.send(map)` passes an input to the rules. `world.here([x, z])` tells the others where you point, which they get as `at` in `viewers`. `world.me` has your `id` and `name`.
+
+From `simmis/scene`:
+- `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
+- `label(text, {size, color, back})` is a sign that always faces the viewer. `sign.write(text)` changes it.
+- `follow(world)` returns a function that gives `{before, now, part}`: the last two frames and how far between them we are. Use it to move things smoothly.
+
+Use one `InstancedMesh` for many equal things. Give people something to do in the world and show what it changes.

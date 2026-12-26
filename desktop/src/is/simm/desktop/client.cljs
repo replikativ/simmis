@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.media :as media]
+            [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -17,7 +18,9 @@
             [org.replikativ.spindel.dom.browser :as browser]
             [org.replikativ.spindel.dom.render :as render]
             [org.replikativ.spindel.incremental.interval :as iv]
-            [org.replikativ.spindel.dom.elements :as el]))
+            [org.replikativ.spindel.dom.elements :as el]
+            [taoensso.trove :as trove]
+            [taoensso.trove.console :as console]))
 
 (defn- login [{:keys [busy? notice join]} dispatch!]
   (el/div {:class "landing-container"}
@@ -85,6 +88,8 @@
   (when-let [refresh @refresh-view] (refresh)))
 
 (defn init! []
+  ;; Kabel reports every frame otherwise.
+  (trove/set-log-fn! (console/get-log-fn {:min-level :warn}))
   (let [world (sp/world)
         state (atom {})
         projection (sp/signal world {})
@@ -323,6 +328,7 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
+                :show-scene (scene/show! y (:token @link) x z (:name @link))
                 :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)

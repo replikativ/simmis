@@ -1,0 +1,50 @@
+// Runs the scene of a Memory in a frame without an origin. It gets the code and
+// one port, never an address, token or handle of the desktop.
+(() => {
+  'use strict';
+  // The policy of the page covers every other way out, but not WebRTC.
+  for (const name of Object.getOwnPropertyNames(window)) if (/^(webkit)?RTC/.test(name)) delete window[name];
+  if (parent === window) return;
+  addEventListener('message', async event => {
+    if (event.source !== parent || event.data?.type !== 'simmis:scene' || !event.ports[0]) return;
+    const port = event.ports[0], listeners = new Set();
+    let last = null, failed = false, sent = 0;
+    const fail = (error, line) => {
+      if (failed) return;
+      failed = true;
+      // Where in the scene, which runs from a blob.
+      line = line || String(error?.stack || '').match(/blob:[^\s)]+?:(\d+):\d+/)?.[1];
+      port.postMessage({type: 'failed', message: String(error?.message || error).slice(0, 500) + (line ? ` (line ${line})` : '')});
+    };
+    // An import does not say where the syntax is wrong, a script does.
+    const misspelled = url => new Promise(resolve => {
+      const script = document.createElement('script');
+      addEventListener('error', e => { e.stopImmediatePropagation(); resolve(e.lineno); }, {capture: true, once: true});
+      setTimeout(resolve, 500);
+      script.type = 'module'; script.src = url; document.head.append(script);
+    });
+    addEventListener('error', e => fail(e.error || e.message, e.lineno));
+    addEventListener('unhandledrejection', e => fail(e.reason));
+    port.onmessage = ({data}) => {
+      if (data.type === 'ping') port.postMessage({type: 'pong'});
+      if (data.type === 'frame') { last = data.frame; listeners.forEach(f => f(last)); }
+      if (data.type === 'look') dispatchEvent(new CustomEvent('simmis:look', {detail: data}));
+    };
+    const world = {
+      me: event.data.me,
+      get frame() { return last; },
+      onFrame(f) { listeners.add(f); if (last) f(last); return () => listeners.delete(f); },
+      // Inputs arrive in order. `seen[me.id]` of a frame says up to which number they were taken.
+      send(input) { port.postMessage({type: 'input', value: input, n: ++sent}); return sent; },
+      here(at) { port.postMessage({type: 'presence', value: at}); }
+    };
+    const url = URL.createObjectURL(new Blob([event.data.code], {type: 'text/javascript'}));
+    try {
+      const scene = await import(url);
+      if (typeof scene.default !== 'function') throw Error('The scene has no default function');
+      await scene.default(world);
+      port.postMessage({type: 'started'});
+    } catch (error) { fail(error, error instanceof SyntaxError && await misspelled(url)); }
+  }, {once: true});
+  addEventListener('DOMContentLoaded', () => parent.postMessage('simmis:scene-ready', '*'));
+})();

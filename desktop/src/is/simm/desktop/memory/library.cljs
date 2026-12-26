@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.memory.media :as media]
+            [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.preview :as preview]
             [is.simm.desktop.review.reviews :as reviews]
@@ -232,7 +233,7 @@
         readonly? (or selected (not (session/writable? directory pane))
                       (not (some #{"simmis_save-file"} actions)))
         executable? (and (not readonly?) (not (layout/document pane))
-                         (some #{"simmis_evaluate"} actions) (not (:form document)))
+                         (some #{"simmis_evaluate"} actions) (not (:form document)) (not (scene/part? path)))
         select! #(dispatch! [:editor pane %])
         addressed? (:path (layout/resource pane))
         visit! #(dispatch! [:follow pane %])
@@ -275,6 +276,8 @@
                       (some #{"simmis_propose-file"} actions)
                       (not (or (:form document) (:domain document)
                                (re-find #"^(Entities|Collections|Schema|Types|Records)/" path))))
+        ;; Unsaved text is shown as it would be, so that one can try it first.
+        scene? (and (scene/scene? path) (:text document) (not (:source? editor)))
         displayed (or (:preview (or note draft)) document)
         heading (when addressed? (title-line displayed))
         body-start (+ (or (:body-from displayed) 0) (count heading))
@@ -388,6 +391,10 @@
             (if heading (markdown/view heading wiki)
                 (el/h1 {} (or (get-in document [:domain :record :title])
                               (collections/file-label path))))))
+        (when (and (scene/scene? path) (:text document))
+          (let [mode (fn [source? label] (el/button {:key label :aria-pressed (str (= source? (boolean (:source? editor))))
+                                                     :on-click #(select! (if source? (assoc editor :source? true) (dissoc editor :source?)))} label))]
+            (el/div {:class "page-mode" :role "group" :aria-label "Show"} (mode false "Scene") (mode true "Source"))))
         (if addressed?
           (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files")
           (el/strong {} "Files"))
@@ -412,7 +419,7 @@
         (revision-history history locked? (if addressed?
                                             #(visit! (assoc location :revision % :path path))
                                             #(visit! {:revision %})))
-        (when (and (:source? editor) (not draft))
+        (when (and (:source? editor) (not draft) (not (scene/scene? path)))
           (el/button {:on-click #(select! (dissoc editor :source?))} "Back to note"))
         (when (and (:record-source document) (not (:source? editor)) (not (:entity editor)))
           (el/button {:on-click #(select! (assoc editor :source? true))} "View source"))
@@ -489,6 +496,9 @@
             (file-tree (:files files) open! path locked?
                        (assoc scope :revision revision) changes dispatch!))
           (cond
+            scene?
+            (let [shown (scene/view (cond-> document code (assoc :text (:text code))) (session/file-request directory pane) dispatch!)]
+              (if code (el/div {:class "file-editor scene-page"} (notebook/code-file state dispatch! code false save! shown)) shown))
             code
             (el/div {:class "file-editor"}
               (when (and document (= :image (media/kind path)))
