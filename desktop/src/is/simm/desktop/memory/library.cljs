@@ -340,6 +340,8 @@
           properties
           (fn []
             (el/div {:class "document-properties"}
+              (collections/page-types document editor select! open! write! (boolean (or readonly? (not md?)))
+                                      (boolean (or waiting (session/changed? (:draft editor)))) (:refreshing? files))
               (when (and (not readonly?) (seq (:types document)))
                 (el/details {:class "property-designer"}
                   (el/summary {} "Assign properties")
@@ -442,7 +444,7 @@
                   "Discuss revision")))))
         (when (and (not addressed?) ready?)
           (if (paths collections/schema-path)
-            (el/button {:disabled locked? :on-click #(open! collections/schema-path)} "Contacts & matters")
+            (el/button {:disabled locked? :on-click #(open! collections/schema-path)} "Types")
             nil))
         (when (and ready? (not readonly?) (not addressed?) (not locked?))
           (el/details {:class "property-designer"}

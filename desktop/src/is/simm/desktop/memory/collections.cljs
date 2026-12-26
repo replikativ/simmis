@@ -7,11 +7,13 @@
 
 (def schema-path "Schema/managed.edn")
 (defn file-label [path]
-  (if (= path schema-path) "Contacts & matters" (last (str/split path #"/"))))
+  (if (= path schema-path) "Types" (last (str/split path #"/"))))
 
 (defn- entity-path [id] (str "Entities/" id ".md"))
 
-(defn- group-label [{:keys [role label]}] (str (str/capitalize role) " · " label))
+(defn- type-label [id] (str/capitalize (str/replace id "-" " ")))
+
+(defn- group-label [{:keys [role label]}] (str (type-label role) " · " label))
 
 (defn- applicable [roles selected]
   (set (mapcat :includes (filter #(contains? (set selected) (:id %)) roles))))
@@ -23,6 +25,12 @@
         visible (filterv #(effective (:role %)) fields)
         card (filterv (set (map :id visible)) (:card draft))
         set-value! (fn [k v] (update! (assoc-in draft [:values k] v)))
+        ;; A page or block has its own text. Only a record is edited as a whole.
+        part? (or (:block? draft) (:page? draft))
+        known (filterv (set (map :id roles)) (sort selected))
+        path-for #(or (some (fn [x] (when (= % (:id x)) (:path x)))
+                            (concat (vals (:references draft)) (mapcat val options)))
+                      (entity-path %))
         submit! (fn [e]
                   (.preventDefault e)
                   (let [clean (into {} (for [{:keys [id many]} visible
@@ -33,11 +41,12 @@
                     (when (or (empty? removed)
                               (js/confirm (str "Remove values for "
                                                (str/join ", " (map group-label (filter #(some #{(:id %)} removed) fields)))
-                                               " from this record?")))
-                      (save! {:op :save-entity :path (entity-path id) :basis basis
+                                               " from this " (cond (:block? draft) "block" (:page? draft) "page" :else "record") "?")))
+                      (save! {:op :save-entity :path (or (:path draft) (entity-path id)) :basis basis
                               :text (js/JSON.stringify
-                                     (clj->js (cond-> {:roles (vec (sort selected)) :values clean :body body}
-                                                (not (:block? draft)) (assoc :card card))))}))))]
+                                     (clj->js (cond-> {:roles known :values clean}
+                                                (not (:page? draft)) (assoc :body body)
+                                                (not part?) (assoc :card card))))}))))]
     (el/form {:class "property-form entity-form" :on-submit submit!}
       (el/strong {} (or (:title draft) "New record"))
       (el/div {:class "role-list"}
@@ -65,10 +74,10 @@
               (forms/property-input
                (cond-> (assoc f :type kind :label (group-label f))
                  target (assoc :targets (get options target [])))
-               values blocked? set-value! nil #(open! (entity-path %)))) visible)
+               values blocked? set-value! nil #(open! (path-for %)))) visible)
       (when (some #(> (count (get options (:target %))) 100) visible)
         (el/p {} "Showing the first 100 matching references."))
-      (when-not (:block? draft)
+      (when-not part?
         (el/details {:class "card-choices"}
           (el/summary {} "Chat preview")
           (el/p {} "Select up to 12 properties in display order. An empty selection shows all populated properties. Anyone with access can open the full record.")
@@ -80,17 +89,19 @@
                                  :on-change #(update! (assoc draft :card (if order (filterv (partial not= id) card)
                                                                              (conj card id))))})
                       (str (when order (str order ". ")) (group-label field))))) visible)))
-      (when-not (:block? draft)
+      (when-not part?
         (el/element :textarea {:aria-label "Record notes" :placeholder "Markdown notes and [[wiki links]]"
                             :value body :disabled blocked? :rows 5
                             :on-input #(update! (assoc draft :body (.. % -target -value)))}))
       (el/div {:class "file-toolbar"}
-        (el/button {:type "submit" :disabled (boolean (or blocked? (empty? selected)))} (if (:block? draft) "Save properties" "Save record"))
+        (el/button {:type "submit" :disabled (boolean (or blocked? (and (empty? known) (not (:page? draft)))))}
+          (if part? "Save properties" "Save record"))
         (el/button {:type "button" :on-click cancel!} "Discard changes")))))
 
 (defn- cells [xs open!]
   (mapv (fn [x] (if (map? x)
-                  (el/button {:key (:id x) :data-file (entity-path (:id x)) :on-click #(open! (entity-path (:id x)))} (:title x))
+                  (let [path (or (:path x) (entity-path (:id x)))]
+                    (el/button {:key (:id x) :data-file path :on-click #(open! path)} (:title x)))
                   (el/span {:key x} x))) xs))
 
 (defn- line [id label content]
@@ -109,7 +120,7 @@
         fields (if (seq (:card record)) (keep by-id (:card record)) fields)]
     (el/div {:class "collection-card"}
       (el/div {:class "role-list"}
-        (mapv #(el/span {:key %} (str/capitalize %)) (:roles record)))
+        (mapv #(el/span {:key %} (type-label %)) (:roles record)))
       (mapv (fn [{:keys [id label target many kind] :as field}]
               (let [raw (get (:values record) id)
                     xs (if many raw [raw])]
@@ -153,9 +164,9 @@
             (el/element :th {} "Record")
             (mapv #(el/element :th {:key (:id %)} (group-label %)) columns)))
           (el/element :tbody {}
-            (mapv (fn [{:keys [id title cells] :as row}]
+            (mapv (fn [{:keys [id title path cells]}]
                     (el/element :tr {:key id}
-                      (el/element :td {} (el/button {:data-file (entity-path id) :on-click #(open! (entity-path id))} title))
+                      (el/element :td {} (el/button {:data-file path :on-click #(open! path)} title))
                       (mapv (fn [f] (el/element :td {:key (:id f)}
                                       (is.simm.desktop.memory.collections/cells
                                        (mapv (partial forms/shown (:kind f)) (get cells (:id f))) open!))) columns))) rows))))
@@ -175,18 +186,34 @@
 
 (def additions
   [["text" "Text"] ["integer" "Whole number"] ["decimal" "Decimal number"] ["date" "Date"]
-   ["boolean" "Yes / no"] ["choice" "Choice"] ["ref" "Link to a record"] ["role" "New type"]])
+   ["boolean" "Yes / no"] ["choice" "Choice"] ["ref" "Link to a page"] ["type" "Type that builds on this one"]])
 
 (defn- choices [text]
   (vec (distinct (remove str/blank? (map str/trim (str/split (or text "") #","))))))
 
+(defn- slug
+  "The key for a name that somebody typed."
+  [text]
+  (-> (str/lower-case text) (str/replace #"[^a-z0-9]+" "-") (str/replace #"^[^a-z]+|-+$" "")))
+
+(defn- new-type [revision label create!]
+  (el/form {:key (str "new-type-" revision) :class "file-toolbar"
+            :on-submit (fn [e]
+                         (.preventDefault e)
+                         (let [key (slug (.get (js/FormData. (.-currentTarget e)) "type"))]
+                           (when (seq key)
+                             (create! key {:op :extend-crm :path schema-path :basis revision :kind "type" :property key}))))}
+    (el/input {:key "type" :name "type" :aria-label "Name of the new type" :placeholder "e.g. Tool"
+               :required true :maxlength 64})
+    (el/button {:key "create" :type "submit"} label)))
+
 (defn- customize [roles role revision chosen choose! save!]
   (let [kind (or chosen "text")]
     (el/details {:key "customize" :class "room-source" :open (some? chosen)}
-      (el/summary {} (str "Customize " (str/capitalize role)))
+      (el/summary {} (str "Customize " (type-label role)))
       (el/p {} (case kind
-                 "role" (str "The new type has all properties of " (str/capitalize role) " and can add its own.")
-                 "choice" "Separate the choices with commas. To add choices to a property, enter its key again."
+                 "type" (str "The new type has all properties of " (type-label role) " and can add its own.")
+                 "choice" "Separate the choices with commas. To add choices to a property, enter its name again."
                  "New properties are optional. Types that build on this one have them too."))
       (el/form {:key revision :class "file-toolbar"
                 :on-submit (fn [e]
@@ -195,22 +222,53 @@
                                ;; The section is still open when the next property comes.
                                (choose! kind)
                                (save! (cond-> {:op :extend-crm :path schema-path :basis revision
-                                               :as-type role :kind kind :property (.get data "key")}
+                                               :as-type role :kind kind :property (slug (.get data "key"))}
                                         (= kind "choice") (assoc :choices (choices (.get data "choices")))
                                         (= kind "ref") (assoc :target (.get data "target"))))))}
         (el/element :select {:key "kind" :aria-label "Kind of property" :name "kind" :on-input #(choose! (.. % -target -value))}
           (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= v kind)} label)) additions))
-        (el/input {:key "key" :name "key" :aria-label "Property or type key"
-                   :placeholder (if (= kind "role") "e.g. subscriber" "e.g. preferred-language")
-                   :required true :maxlength 64 :pattern "[a-z][a-z0-9\\-]{0,63}"})
+        (el/input {:key "key" :name "key" :aria-label "Name of the property or type"
+                   :placeholder (if (= kind "type") "e.g. Subscriber" "e.g. Preferred language")
+                   :required true :maxlength 64 :pattern ".*[A-Za-z].*"})
         (when (= kind "choice")
           (el/input {:key "choices" :name "choices" :aria-label "Choices" :placeholder "e.g. New, In review, Closed"
                      :required true :maxlength 2000}))
         (when (= kind "ref")
-          (el/element :select {:key "target" :name "target" :aria-label "Type of the linked record" :required true}
-            (el/element :option {:value ""} "Type of the linked record")
+          (el/element :select {:key "target" :name "target" :aria-label "Type of the linked page" :required true}
+            (el/element :option {:value ""} "Type of the linked page")
             (mapv (fn [{:keys [id label]}] (el/element :option {:key id :value id} label)) roles)))
-        (el/button {:key "add" :type "submit"} (if (= kind "role") "Add type" "Add property"))))))
+        (el/button {:key "add" :type "submit"} (if (= kind "type") "Add type" "Add property"))))))
+
+(defn page-types
+  "The types and properties of an ordinary page, above its text."
+  [{:keys [typed path revision]} editor select! open! save! readonly? waiting refreshing?]
+  (let [{:keys [record roles]} typed
+        draft (when (:page? (:entity editor)) (:entity editor))
+        stale? (and draft (not= (:basis draft) revision))
+        busy? (boolean (or stale? waiting refreshing? readonly?))
+        update! #(select! (assoc editor :entity %))]
+    (when (and typed (or record (not readonly?)))
+      (el/div {:class "collection page-types"}
+        (cond
+          draft
+          (el/div {:class "collection"}
+            (when stale? (el/p {:role "alert"} "Memory changed. Discard these changes to see the page as it is now."))
+            (edit-record typed draft update! save! #(select! (dissoc editor :entity :addition)) open! busy?)
+            (when-not busy?
+              (el/details {:key "new-type" :class "room-source" :open (empty? roles)}
+                (el/summary {} "New type")
+                (el/p {} "A type says what a page is about, and which properties it has.")
+                (new-type revision "Create type"
+                          (fn [key cmd] (update! (update draft :roles (comp vec distinct conj) key)) (save! cmd)))))
+            (when-let [role (when-not busy? (last (filter (set (map :id roles)) (:roles draft))))]
+              (customize roles role revision (:addition editor) #(select! (assoc editor :addition %)) save!)))
+          record (summary-card typed open!)
+          :else nil)
+        (when-not (or draft readonly?)
+          (el/button {:disabled busy?
+                      :on-click #(update! (assoc (or record {:id path :values {} :roles []})
+                                                 :path path :page? true :title "Types and properties" :basis revision))}
+            (if record "Edit properties" "Add a type")))))))
 
 (defn view [{:keys [domain revision path]} editor select! open! save! readonly? waiting wiki]
   (let [{:keys [record table]} domain
@@ -221,11 +279,13 @@
     (el/div {:class "collection"}
       (el/div {:class "file-toolbar"}
         (when-not (= path schema-path)
-            (el/button {:on-click #(open! schema-path)} "Contacts & matters"))
+            (el/button {:on-click #(open! schema-path)} "Types"))
         (when (and writable? (not draft))
           (el/button {:on-click #(update! (assoc (or record {:id (str (random-uuid)) :values {}
                                                              :roles [(:role table)] :body ""}) :basis revision))}
             (if record "Edit record" "New record"))))
+      (when (and writable? (= schema-path path) (not draft))
+        (new-type revision "New type" (fn [_ cmd] (save! cmd))))
       (when (and writable? (= schema-path path) table (not draft))
         (customize (:roles domain) (:role table) revision (:addition editor)
                    #(select! (assoc editor :addition %)) save!))

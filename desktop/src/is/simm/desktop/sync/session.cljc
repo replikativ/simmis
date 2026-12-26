@@ -104,6 +104,10 @@
       (and (nil? error) origin (= :propose-file (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})
+      ;; A page can get a type that was made while its form was open.
+      (and (nil? error) origin (= :extend-crm (:op cmd)) (:revision receipt) (:basis cmd)
+           (= (:basis cmd) (get-in q [:editors origin :entity :basis])))
+      (assoc-in [:editors origin :entity :basis] (:revision receipt))
       ;; Someone who adds a property to a type often adds the next one there too.
       (and (nil? error) origin (file-writes (:op cmd)) (not= :extend-crm (:op cmd))
            (not (get-in q [:submitted-editor :draft :id]))
@@ -423,7 +427,7 @@
                                              (= prior wanted) (:data result)
                                              ;; A property picker changes only its own options.
                                              ;; Retain the same admitted page while those arrive.
-                                             (and (or (:block-id prior) (:block-id wanted))
+                                             (and (or (:block-id prior) (:block-id wanted) (:entity editor))
                                                   (= (base prior) (base wanted)))
                                              (cond-> (assoc (:data result) :refreshing? true)
                                                (not= (:block-id prior) (:block-id wanted)) (dissoc :block-model))))})

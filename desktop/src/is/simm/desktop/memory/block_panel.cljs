@@ -10,7 +10,7 @@
   (when-let [{:keys [id from groups basis destination before] :as block} (:block editor)]
     (let [{:keys [path sections]} (:document files)
           model (:block-model files)
-          draft (:entity editor)
+          draft (when (:block? (:entity editor)) (:entity editor))
           select! #(dispatch! [:editor pane %])
           edit! #(select! (assoc editor :block %))
           busy? (boolean (or waiting (:refreshing? files) (session/changed? (:draft editor)) (:form-draft editor) (not= basis (:revision files))))
