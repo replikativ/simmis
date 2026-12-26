@@ -249,7 +249,8 @@ This has nothing to do with the Memories that hold files.
 
 **Room context** shows what a room uses. An agent is told from 80 % of the
 limit on. At the limit, its code is stopped when it needs more, and the room
-says so. The figures are estimates, a few percent off. Programs such as Python
+says so. The figures are estimates, a few percent off, and may still include
+data that was let go of a moment ago. Programs such as Python
 run outside the server's memory and are not counted.
 
 ## Keep a business book
