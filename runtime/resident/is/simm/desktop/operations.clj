@@ -348,7 +348,7 @@
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
-             :programs {:offered (programs/offered) :keeps (programs/keeps) :allowed? (organization/programs? db)}
+             :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/room-model db) (assoc :room-model (organization/room-model db))
@@ -357,7 +357,7 @@
                                                          (filter #{(organization/room-model db)}))))
       (organization/can? db id :manage-people :organization)
       (assoc :organization {:people people :credit (credit/overview db) :routes routes :room-memory (organization/each-room-memory db :heap)
-                            :program-memory (when (programs/keeps)
+                            :program-memory (when (programs/keeps?)
                                               (or (organization/each-room-memory db :programs) (quot (programs/default-memory) 1048576)))} :system {:template template}))))
 
 (defn- describe [host actor]
@@ -376,7 +376,7 @@
                                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))
-                               :keep-programs? (when owner? (organization/keep-programs? @(:organization desk) (access/id id))))))]
+                               :network (when owner? (organization/network @(:organization desk) (access/id id))))))]
     (cond-> (-> (directory/describe view)
                 (update :directory #(mapv (fn [room] (update (permissions room) :memories (comp addressed with-books))) %))
                 (update :owned (comp addressed with-books))
@@ -900,7 +900,7 @@
     (when-let [room (room-of host room-id)]
       (locking (:fence host)
         (if-let [{:keys [run]} (run-principals host room-id run-id)]
-          (let [desk (room-host host room)] {:run run :names (programs/available desk) :kept? (programs/kept? desk)})
+          (let [desk (room-host host room)] {:run run :names (programs/available desk) :kept? (programs/kept? desk) :network #(programs/network desk)})
           {:names []})))))
 
 (defn with-memory-tools
@@ -1041,8 +1041,9 @@
             (require! (can? host actor action) :denied)
             (require! (contract/valid? (contract/object props required) args) :invalid)
             (require! (or (not= op :set-default-model) (some #{(:route args)} (cons "off" (:routes host)))) :invalid)
-            (require! (or (not= op :set-programs)
-                          (and (every? (set (programs/offered)) (:programs args)) (or (not (:keep_running args)) (programs/keeps)))) :invalid)
+            (require! (or (not= op :set-programs) (every? (set (programs/offered)) (:programs args))) :invalid)
+            ;; whether owners may choose any site is for the organization to say
+            (require! (or (not= op :set-network) (= "any" (:reach args)) (some #{(:reach args)} (programs/networks @organization))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
             (let [cmd (assoc args :op op)
                   known? (organization/receipt? @organization (access/id (:command args)))

@@ -404,7 +404,7 @@
    :allowance (dollars "SIMMIS_START_ALLOWANCE")})
 
 (defn- keep-programs!
-  "Let rooms keep their programs running in gVisor, if SIMMIS_MACHINES has what
+  "Run the programs of rooms in gVisor, where they go on after a command, if SIMMIS_MACHINES has what
    `ableger.dvergr/open!` takes. Answers with what ends that."
   []
   (if-let [options (setting "SIMMIS_MACHINES" #(and (map? %) (every? string? (map % [:runsc :store :cgroup])))

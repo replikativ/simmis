@@ -2,11 +2,11 @@
   "Python and Node for the agents of a room, on the files of its Memories.
 
    They run in Dvergr's jail (`dvergr.intake.jail`): a program sees the Memory that it
-   is started in as the Run has it, and has no network and no keys. Packages come from
-   their registries in a step of its own. With bubblewrap each program runs once and is
-   over. A server can also have a keeper (`keep-in!`), with machines in which programs go
-   on: for the next command, for the next Run in the workspace, and with a copy of their
-   own in a fork. The owner of a room chooses that.
+   is started in as the Run has it, and no keys. A server with a keeper (`keep-in!`) runs them
+   in machines, in which they go on: for the next command, for the next Run in the workspace,
+   and with a copy of their own in a fork. They reach outside what the owner of the room
+   chose. On other servers bubblewrap runs each program once, without a network, and packages
+   come from their registries in a step of its own.
 
    They run on the server that everybody shares. So an admin allows them first, and
    then the owner of a room chooses some. What a Run started is remembered until its
@@ -33,9 +33,11 @@
 (defonce ^:private keeper (atom nil))
 
 (defn keep-in!
-  "Let rooms keep their programs running, nil to end that. `k` has
+  "Run the programs of all rooms in machines, nil to end that. `k` has
 
-     :run        (fn [world]), the `:run` of Dvergr's settings (`jail/register!`)
+     :settings   (fn [world options]), the `:run` and `:once` of Dvergr's settings (`jail/register!`).
+                 The option `:network` is a function that answers what its programs may reach now, a
+                 policy of `dvergr.intake.network`
      :session    (fn [world]), what its programs stand at now, a value
      :continue!  (fn [world session]), lets those of a world go on from there
      :save!      (fn [world name]), keeps what they stand at for after a restart
@@ -58,11 +60,10 @@
 (def ^:private in-bubblewrap
   (delay (if (works? "bwrap" "--unshare-all" "--ro-bind" "/" "/" "true") @installed [])))
 
-(defn keeps
-  "Whether rooms keep their programs running on this server: `:choice` of the owner, `:always`
-   where there is no other way to run any, or nil."
+(defn keeps?
+  "Whether programs go on after a command on this server."
   []
-  (when @keeper (if (seq @in-bubblewrap) :choice :always)))
+  (some? @keeper))
 
 (defn offered
   "What this server can run, by name."
@@ -77,16 +78,30 @@
 (defn available
   "The names of what agents can run in a room now."
   [{:keys [organization room-id]}]
-  (let [db @organization id (access/id room-id)
-        ;; never in bubblewrap what the owner wants in a machine
-        there (if (organization/keep-programs? db id) (when @keeper @installed) (offered))]
-    (filterv (organization/programs db id) there)))
+  (filterv (organization/programs @organization (access/id room-id)) (offered)))
+
+(defn networks
+  "What the owner of a room can choose for its programs on this server, see `organization/networks`."
+  [db]
+  (cond->> organization/networks
+    (not (organization/any-site? db)) (remove #{"any"})
+    ;; without a machine only packages are installed
+    (not (keeps?)) (filter #{"off" "packages"})
+    true vec))
+
+(defn network
+  "What the programs of a room may reach now, a policy of `dvergr.intake.network`."
+  [{:keys [organization room-id] :as host}]
+  (let [{:keys [reach sites]} (organization/network @organization (access/id room-id))]
+    (if (or (= "off" reach) (empty? (available host)))
+      {}
+      (cond-> {:packages? true}
+        (keeps?) (merge (case reach "sites" (when (seq sites) {:hosts (set sites)}) "any" {:hosts :any} nil))))))
 
 (defn kept?
   "Whether the programs of this room go on after a command."
-  [{:keys [organization room-id] :as host}]
-  (boolean (and (seq (available host))
-                (or (= :always (keeps)) (organization/keep-programs? @organization (access/id room-id))))))
+  [host]
+  (boolean (and (keeps?) (seq (available host)))))
 
 (defn default-memory
   "Bytes that the programs of a room may hold when nobody set a limit, or nil."
@@ -134,9 +149,17 @@
                 "machine <command> runs any other program there, such as machine ps, machine kill or machine cat for files outside of the project: your other shell commands do not see the machine. "
                 "All programs of the room share its memory. End what you no longer need. ")
            "Each program is over when its command ends. ")
-         "It has no network. Install packages with "
-         (str/join " or " (keep {"python" "pip install -r requirements.txt" "node" "npm install"} names))
-         ", which reads what the project declares. "
+         (let [{:keys [packages? hosts]} (network host)]
+           (str (cond (= :any hosts) "They reach any public site by https. "
+                      hosts (str "Outside they reach only these sites, by https: " (str/join ", " (sort hosts)) ". ")
+                      :else "They have no network. ")
+                (when hosts "What they send there is really sent, also when this Run fails. ")
+                (if packages?
+                  (str "Install packages with "
+                       (str/join " or " (keep {"python" "pip install -r requirements.txt" "node" "npm install"} names))
+                       ", which reads what the project declares. ")
+                  "Packages cannot be installed. ")
+                "The owner of the room can change this. "))
          "After your last edit run the tests again. Reviewers see what ran on exactly the files that you propose.\n")))
 
 (def ^:private remembered 40)
@@ -178,15 +201,15 @@
 (defn serve
   "Let the Runs of a host start programs while `f` runs. `allowed` gets a Run
    (`memory-fs/run-of`) and returns the `:names` of what it may start, whether they are
-   `:kept?`, and the assignment's `:run` that it belongs to, or nil when the Run is not
+   `:kept?`, a function `:network` that says what they reach now, and the assignment's `:run` that it belongs to, or nil when the Run is not
    the host's."
   [allowed f]
   (let [id (keyword "is.simm.desktop.programs" (str "host-" (random-uuid)))]
     (jail/register! id (fn [{:keys [world]}]
                          (let [{:keys [run-id] :as asking} (some-> world memory-fs/run-of) k @keeper]
-                           (when-let [{:keys [run names kept?]} (some-> asking allowed)]
-                             (merge {:packages {}}
-                                    (if kept? {:run ((:run k) world)} @limits)
+                           (when-let [{:keys [run names kept? network]} (some-> asking allowed)]
+                             (merge (when (:packages? (when network (network))) {:packages {}})
+                                    (if kept? ((:settings k) world {:network network}) @limits)
                                     {:commands (into (if (and kept? (seq names)) ["machine" "nohup"] []) (mapcat (comp :commands kits)) names)
                                      :on-exit (fn [result]
                                                 (when (and kept? (= run run-id)) (swap! sessions assoc run ((:session k) world)))

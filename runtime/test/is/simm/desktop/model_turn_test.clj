@@ -1503,9 +1503,10 @@
     (with-redefs [programs/installed (delay ["python"]) programs/in-bubblewrap (delay [])]
       (try
         (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
-        (programs/keep-in! {:run (fn [world] (fn [{:keys [^java.io.OutputStream out]} _]
-                                               (.write out (.getBytes (str "command " (set-state! world (inc (or (state world) 0))) "\n")))
-                                               0))
+        (programs/keep-in! {:settings (fn [world {:keys [network]}]
+                                        {:run (fn [{:keys [^java.io.OutputStream out]} _]
+                                                (.write out (.getBytes (str "command " (set-state! world (inc (or (state world) 0))) (when (= {:packages? true} (network)) " with packages") "\n")))
+                                                0)})
                             :session state :continue! set-state! :end! (fn [_]) :memory 1048576
                             :save! (fn [world name] (swap! saved assoc name (state world))) :forget! #(swap! saved dissoc %)
                             :load! (fn [world name] (some->> (@saved name) (set-state! world)))})
@@ -1524,8 +1525,9 @@
                                 [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"command \d+" (pr-str @results))))])))]
                   (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
                   (is (:receipt (call :allow-programs {:command (uuid) :enabled true})))
-                  (is (:receipt (call :set-programs {:command (uuid) :room c/room :programs ["python"] :keep_running true})))
+                  (is (:receipt (call :set-programs {:command (uuid) :room c/room :programs ["python"]})))
                   (is (= [:completed ["command 1" "command 2"]] (ask shell shell)) (pr-str @results))
+                  (is (str/includes? (pr-str @results) "command 2 with packages"))
                   (is (= [:completed ["command 3"]] (ask shell)))
                   (testing "but not what a failed Run did"
                     (is (= :failed (first (ask shell (fn [] (throw (ex-info "Provider stopped" {})))))))

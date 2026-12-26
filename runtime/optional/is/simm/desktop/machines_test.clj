@@ -1,5 +1,5 @@
 (ns is.simm.desktop.machines-test
-  "Rooms that keep their programs running, on real gVisor machines. Needs the Ableger
+  "The programs of rooms, on real gVisor machines. Needs the Ableger
    library, and SIMMIS_MACHINES as the server takes it. See doc/desktop.md."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
@@ -48,7 +48,7 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
                 (is (:receipt (files/save! project "owner" {:command (c/id) :path path :text text :basis (files/head project)}))))
               (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
               (is (:receipt (call :allow-programs {:command (c/id) :enabled true})))
-              (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running true})))
+              (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"]})))
               (testing "with the packages of the project, for the next commands"
                 (is (= [:completed ["visit 1 xn--4ca.de" "visit 2 xn--4ca.de"]]
                        (ask (shell "pip install -r requirements.txt") (shell "python server.py >/tmp/log 2>&1 & sleep 2") visit visit))
@@ -70,8 +70,21 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
                 (is (= :completed (first (ask (shell "python -c \"x = bytearray(b'1') * (500 << 20)\"")))))
                 (is (str/includes? (pr-str @results) "may not hold more memory"))
                 (is (= [:completed ["visit 5 xn--4ca.de"]] (ask visit)) "and the server goes on"))
-              (testing "it ends when the owner turns this off"
-                (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running false})))
+              (testing "programs reach what the owner chose, from the next connection on"
+                (let [connect (shell "python -c \"import http.client as h\nc=h.HTTPSConnection('127.0.0.1',8899,timeout=5); c.set_tunnel('localhost',443)\ntry: c.connect()\nexcept Exception as x: print(x)\"")
+                      reach! #(is (:receipt (call :set-network (merge {:command (c/id) :room c/room} %))))
+                      says #(do (ask connect) (re-find #"may not connect to localhost|not on the public internet|refused" (pr-str @results)))]
+                  (is (= "may not connect to localhost" (says)))
+                  (reach! {:reach "sites" :sites ["example.com"]})
+                  (is (= "may not connect to localhost" (says)))
+                  (is (:receipt (call :allow-programs {:command (c/id) :enabled true :any_site true})))
+                  (reach! {:reach "any"})
+                  (is (= "not on the public internet" (says)) "never the server itself")
+                  (reach! {:reach "off"})
+                  (is (= "may not connect to localhost" (says)))
+                  (reach! {:reach "packages"})))
+              (testing "it ends when the owner no longer wants any"
+                (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs []})))
                 (is (nil? (memory)))
                 (is (= [] (second (ask visit))))))))))
       (finally (programs/keep-in! nil) (close!)))))
@@ -97,14 +110,14 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
            (open (fn [host call]
                    (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
                    (is (:receipt (call :allow-programs {:command (c/id) :enabled true})))
-                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running true})))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"]})))
                    (is (= [:completed ["count 1"]] (ask host call (shell count-up) (shell "machine sh -c 'sleep 777 >/dev/null 2>&1 &'"))))))
            (stop!) (serve!)
            (open (fn [{:keys [owner] :as host} call]
                    (is (= [:completed ["count 2" "sleep 777"]] (ask host call (shell count-up) (shell "machine ps ax"))))
                    (is (< 0 (get-in (ops/invoke! host owner :workspace {:room c/room}) [:memory-use :program-files :held])))
-                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running false})))
-                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running true})))))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs []})))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"]})))))
            (stop!) (serve!)
            (open (fn [host call]
                    (is (= [:completed ["count 1"]] (ask host call (shell count-up))) "what the owner ended does not come back"))))))

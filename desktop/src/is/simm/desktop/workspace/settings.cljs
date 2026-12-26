@@ -102,7 +102,7 @@
         (part :heap "Server memory"
               #(str "Code of agents uses " %1 " of " %2 " MB here. At the limit it is stopped until it lets go of data."))
         (part :programs "Memory of programs"
-              #(str "Programs that keep running use " %1 " of " %2 " MB here. At the limit, those that need more are ended."))))))
+              #(str "Programs use " %1 " of " %2 " MB here. At the limit, those that need more are ended."))))))
 
 (defn- each-room-memory [{:keys [room-memory program-memory waiting]} dispatch!]
   (el/div {}
@@ -117,7 +117,7 @@
     (when program-memory
       (el/div {}
         (el/h3 {} "Memory of programs of a room")
-        (el/p {} (str "Where owners let programs keep running, those of a room may use " program-memory " MB together."))
+        (el/p {} (str "The programs of a room may use " program-memory " MB together."))
         (megabytes {:label "Memory of programs of each room" :value program-memory :waiting waiting}
                    #(dispatch! [:act {:op :set-room-memory :of "programs" :megabytes %}]))))))
 
@@ -138,16 +138,42 @@
 
 (def ^:private program-names {"python" "Python" "node" "Node.js"})
 
+(def ^:private reaches
+  {"off" "Nothing" "packages" "Packages from PyPI and npm" "sites" "Packages, and sites that you name" "any" "Any public site"})
+
+(defn- room-network
+  "What the programs of a room reach outside. It holds at once."
+  [{:keys [waiting] {:keys [networks]} :programs} {:keys [id] {:keys [reach sites]} :network} dispatch!]
+  (let [reach (if (some #{reach} networks) reach "packages")
+        choose! #(dispatch! [:act (merge {:op :set-network :room id} %)])]
+    (el/div {}
+      (el/h3 {} "What programs reach")
+      (mapv (fn [r]
+              (el/label {:key (str r (= r reach)) :class "settings-check"}
+                (el/input {:type "radio" :name "reach" :checked (= r reach) :disabled (boolean waiting) :on-change #(choose! {:reach r})})
+                (reaches r)))
+            networks)
+      (when (= "sites" reach)
+        (el/form {:class "file-toolbar" :key (str/join " " sites)
+                  :on-submit (fn [e]
+                               (.preventDefault e)
+                               (choose! {:reach "sites" :sites (into [] (comp (remove str/blank?) (distinct))
+                                                                     (str/split (str/lower-case (.get (js/FormData. (.-currentTarget e)) "sites")) #"[\s,]+"))}))}
+          (el/input {:name "sites" :aria-label "Sites that programs reach" :placeholder "api.example.com, *.example.org" :maxlength 4000
+                     :ref (fn [^js node] (when node (set! (.-defaultValue node) (str/join ", " sites))))})
+          (el/button {:type "submit" :disabled (boolean waiting)} "Set sites")))
+      (when (#{"sites" "any"} reach)
+        (el/p {} "Programs can send what they read here to these sites, and what they send stays sent, also when you reject a proposal.")))))
+
 (defn- room-programs
   "What agents may run here. Only its owner sees it."
-  [{:keys [waiting] {:keys [offered allowed? keeps]} :programs} {:keys [id programs keep-programs?]} dispatch!]
+  [{:keys [waiting] {:keys [offered allowed? networks]} :programs :as state} {:keys [id programs] :as info} dispatch!]
   (when (seq offered)
     (el/div {:class "room-programs"}
       (el/h3 {} "Programs")
       (if allowed?
         (el/div {}
-          (el/p {} (str "Agents can run these on the files of a Memory, for example its tests. Programs have no network. "
-                        "Packages that a project asks for are installed from PyPI and npm."))
+          (el/p {} "Agents can run these on the files of a Memory, for example its tests.")
           (mapv (fn [kit]
                   (let [on? (boolean (some #{kit} programs))]
                     (el/label {:key (str kit on?) :class "settings-check"}
@@ -156,34 +182,34 @@
                                                                :programs (vec (if on? (remove #{kit} programs) (conj (vec programs) kit)))}])})
                       (program-names kit kit))))
                 offered)
-          (when (and (or (= :choice keeps) keep-programs?) (or (seq programs) keep-programs?))
-            (el/label {:key (str "keep" keep-programs?) :class "settings-check"}
-              (el/input {:type "checkbox" :checked (boolean keep-programs?) :disabled (boolean waiting)
-                         :on-change #(dispatch! [:act {:op :set-programs :room id :programs (vec programs) :keep_running (not keep-programs?)}])})
-              "Keep programs running between commands"))
-          (when (or (= :always keeps) keep-programs?)
-            (el/p {} (if keeps
-                       "What an agent starts, such as a web server, is there for its next commands and answers until this server restarts."
-                       "This server cannot keep programs running now, so agents cannot run any here."))))
+          (when (and (seq programs) (seq networks)) (room-network state info dispatch!)))
         (el/p {} "Agents cannot run Python or Node.js. An admin can allow it under People.")))))
 
-(defn- company-programs [{:keys [waiting] {:keys [offered allowed?]} :programs} dispatch!]
-  (let [names (str/join " and " (map program-names offered))]
+(defn- company-programs [{:keys [waiting] {:keys [offered allowed? any-site? networks]} :programs} dispatch!]
+  (let [names (str/join " and " (map program-names offered))
+        ;; where they run in machines, with a kernel and a way out of their own
+        apart? (some #{"sites"} networks)]
     (el/div {}
       (el/h3 {} "Programs")
       (cond
         (empty? offered)
-        (el/p {} "This server cannot run Python or Node.js for agents. It needs bubblewrap and one of them.")
+        (el/p {} "This server cannot run Python or Node.js for agents. It needs one of them, and gVisor or bubblewrap.")
         allowed?
         (el/div {:key "allowed"}
           (el/p {} (str "Owners can let the agents of a room run " names "."))
+          (when apart?
+            (el/label {:key (str "any" any-site?) :class "settings-check"}
+              (el/input {:type "checkbox" :checked (boolean any-site?) :disabled (boolean waiting)
+                         :on-change #(dispatch! [:act {:op :allow-programs :enabled true :any_site (not any-site?)}])})
+              "Owners can let programs reach any public site"))
           (act dispatch! waiting "Stop programs" "all rooms" "No agent can run a program from then on. The choice of each room is kept."
                {:op :allow-programs :enabled false}))
         :else
         (el/div {:key "off"}
           (el/p {} (str "Agents cannot run programs. If you allow it, each owner can choose " names " for their rooms."))
           (act dispatch! waiting "Allow programs" "all rooms"
-               (str "Programs run on this server, apart from its files, keys and network, but on the same operating system. "
+               (str "Programs run on this server, apart from its files and keys"
+                    (if apart? ". Owners choose what they reach outside. " " and without a network, but on the same operating system. ")
                     "Allow this only if you trust everyone who has an account.")
                {:op :allow-programs :enabled true}))))))
 

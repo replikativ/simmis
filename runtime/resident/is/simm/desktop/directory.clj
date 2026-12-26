@@ -58,7 +58,7 @@
 (defn request
   "Translate a desktop command into the organization's. Creation uses the
    command id for what it creates."
-  [{:keys [op command title parent destination memory mode permission room person email name role status microdollars route token enabled programs keep_running megabytes of] :as cmd}]
+  [{:keys [op command title parent destination memory mode permission room person email name role status microdollars route token enabled programs reach sites any_site megabytes of] :as cmd}]
   (let [command (access/id command) room-id (access/id (or destination room)) memory-id (access/id memory)
         person (access/id person)]
     (assoc
@@ -84,7 +84,8 @@
        :change-credit {:op op :microdollars microdollars}
        :set-allowance {:op op :person person :microdollars microdollars}
        :set-default-model {:op op :route route}
-       :allow-programs {:op op :enabled enabled}
+       :allow-programs (cond-> {:op op :enabled enabled} (some? any_site) (assoc :any-site? any_site))
        :set-room-memory (cond-> {:op op :megabytes megabytes :of (if (= "programs" of) :programs :heap)} room (assoc :room room-id))
-       :set-programs (cond-> {:op op :room room-id :programs programs} (some? keep_running) (assoc :keep? keep_running)))
+       :set-network (cond-> {:op op :room room-id :reach reach} sites (assoc :sites sites))
+       :set-programs {:op op :room room-id :programs programs})
      :command command)))

@@ -250,11 +250,11 @@ This has nothing to do with the Memories that hold files.
 **Room context** shows what a room uses. An agent is told from 80 % of the
 limit on. At the limit, its code is stopped when it needs more, and the room
 says so. The figures are estimates, a few percent off, and may still include
-data that was let go of a moment ago. Programs such as Python run outside of
-it and are not counted.
+data that was let go of a moment ago.
 
-Where a room [keeps its programs running](room-agents.md#keep-programs-running),
-those have a limit of their own, set in the same places. It is 1 GB unless the
+Programs such as Python run outside of it. Where the server has
+[machines for them](#run-programs-in-machines), those of a room have a limit of their
+own, set in the same places. It is 1 GB unless the
 server says otherwise. The operating system counts and enforces it, so these
 figures are exact. **Room context** also shows what copies of these programs take on
 disk.
@@ -295,9 +295,14 @@ the drafts. The choice holds for this browser. Nobody else sees it.
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
-| `SIMMIS_MACHINES` | Lets rooms [keep programs running](#keep-programs-running-on-a-server). |
+| `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
 
-### Keep programs running on a server
+### Run programs in machines
+
+With gVisor, programs of a room keep running between commands, have a kernel of their own,
+and reach only [what its owner chose](room-agents.md#choose-what-programs-reach). Without it
+they run in bubblewrap, once each and without a network. Prefer machines, and use bubblewrap
+only where you trust everyone who has an account.
 
 This needs Linux, [gVisor](https://gvisor.dev/docs/user_guide/install/), and a
 directory of control groups (version 2) that the user of the server may write,
@@ -324,6 +329,11 @@ name a [konserve](https://github.com/replikativ/konserve) store, for example a d
 elsewhere or, with `konserve-s3` on the classpath, S3. They go on only with the same
 gVisor and the same system: after an update of the server's programs they may start
 again, and the agent is told.
+
+Machines have no network card. What programs reach goes through a proxy of the server, which
+never leads to the server itself, to private networks or to the metadata service of a cloud.
+Packages that it fetched are kept once for all rooms, in `downloads` of the profile, 10 GB at
+most.
 
 ### Back up and restore an instance
 
