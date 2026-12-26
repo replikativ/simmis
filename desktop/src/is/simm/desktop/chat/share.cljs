@@ -71,8 +71,8 @@
   [stream segment!]
   (let [current (volatile! nil)
         begin! (fn []
-                 (let [rec (js/MediaRecorder. stream #js {:mimeType "audio/webm" :audioBitsPerSecond 48000})]
-                   (set! (.-ondataavailable rec) #(when (pos? (.. % -data -size)) (segment! (.-data %))))
+                 (let [rec (js/MediaRecorder. stream #js {:mimeType "audio/webm" :audioBitsPerSecond 48000}) began (js/Date.now)]
+                   (set! (.-ondataavailable rec) #(when (pos? (.. % -data -size)) (segment! (.-data %) began)))
                    (.start rec)
                    (vreset! current rec)))]
     (begin!)
@@ -101,7 +101,8 @@
                    (set! (.-ondataavailable rec)
                          (fn [event]
                            (when (and (pos? (.. event -data -size)) (not (@spoiled part)) (not= :failed @over?))
-                             (vswap! queue conj {:part part :piece (vswap! pieces inc) :began began :blob (.-data event)}))))
+                             (vswap! queue conj {:part part :piece (vswap! pieces inc) :began began :blob (.-data event)
+                                                 :length (- (js/Date.now) began)}))))
                    (.start rec piece-ms)
                    (vreset! current {:rec rec :part part :began began})))
         end! (fn [{:keys [rec]}]
@@ -117,13 +118,13 @@
         give-up! (fn [] (vreset! over? :failed) (vreset! queue []) (end! @current))]
     (letfn [(send! []
               (or @sending
-                  (when-let [{:keys [part piece began blob]} (first @queue)]
+                  (when-let [{:keys [part piece began blob length]} (first @queue)]
                     (vreset! sending
-                             (-> (post-piece! {"X-Part" (str part) "X-Piece" (str piece) "X-Age" (str (- (js/Date.now) began))} blob)
+                             (-> (post-piece! {"X-Part" (str part) "X-Piece" (str piece) "X-Age" (str (- (js/Date.now) began)) "X-Length" (str length)} blob)
                                  (.then (fn [{:keys [ok error]}]
                                           (vreset! sending nil)
                                           (cond
-                                            ok (do (vswap! queue #(if (= [part piece] ((juxt :part :piece) (first %))) (subvec % 1) %)) (send!))
+                                            ok (do (vswap! queue #(if (= [part piece] ((juxt :part :piece) (first %))) (vec (rest %)) %)) (send!))
                                             (= :denied error) (do (give-up!) (refused!) nil)
                                             (= :space error) (do (give-up!) (full!) nil)
                                             (= :unavailable error) nil
@@ -135,12 +136,12 @@
                   (when (< max-waiting (transduce (map #(.-size (:blob %))) + 0 @queue))
                     (spoil! (:part (first @queue)))))
                 (send!))
-       :stop! (fn []
-                (if (= :failed @over?) (js/Promise.resolve)
-                    (do (vreset! over? true)
-                        ;; What is left is tried once more, and does not hold up the end.
-                        (-> (end! @current) (.then (fn [] @sending)) (.then (fn [] (send!)))
-                            (.then (fn [] (when (seq @queue) (lost!))))))))})))
+       :end! (fn []
+               (when-not (= :failed @over?) (vreset! over? true) (end! @current)))
+       ;; What is left is tried once more, and does not hold up the end.
+       :drain! (fn []
+                 (-> (js/Promise.resolve @sending) (.then (fn [] (send!)))
+                     (.then (fn [] (when (seq @queue) (lost!))))))})))
 
 (defn ask! [state {:keys [id title narration?]}]
   (if (#{:starting :live :ending} (get-in @state [:share :step]))
@@ -171,11 +172,11 @@
         refused! #(when (= :denied (:error %))
                     (@stop!)
                     (patch! {:notice "Sharing ended. The room no longer accepts your screen."}))
-        segment! (fn [blob]
+        segment! (fn [blob began]
                    (vswap! speech
                            (fn [before]
                              (.then before
-                                    #(.then (post! "/screen/sound" token (assoc headers "Content-Type" "audio/webm") blob)
+                                    #(.then (post! "/screen/sound" token (assoc headers "Content-Type" "audio/webm" "X-Age" (str (- (js/Date.now) began))) blob)
                                             (fn [{:keys [error]}]
                                               (when error (patch! {:notice "Some of what was said could not be written down."}))))))))
         recorder (when (and sound written?) (listen! sound segment!))
@@ -216,8 +217,12 @@
                (when-not @over?
                  (vreset! over? true)
                  (patch! {:step :ending})
-                 (-> (js/Promise.all #js [(when recorder ((:stop! recorder))) (when film ((:stop! film)))])
-                     (.then (fn [] (release!) @speech))
+                 ;; The screen and microphone are given back at once. Only what was
+                 ;; recorded until now is still on its way.
+                 (still!)
+                 (-> (js/Promise.all #js [(when recorder ((:stop! recorder))) (when film ((:end! film)))])
+                     (.finally release!)
+                     (.then (fn [] (js/Promise.all #js [@speech (when film ((:drain! film)))])))
                      (.then #(control! token {:share id :event "stop"}))
                      (.then (fn [_]
                               (when (current?)
@@ -417,6 +422,9 @@
                     (when (and seek (not= (.-simmisSeek element) seek))
                       (set! (.-simmisSeek element) seek)
                       (set! (.-currentTime element) (max 0 (/ (- at start) 1000)))
+                      ;; The next part goes on at the speed that was chosen.
+                      (when-let [speed (some-> (.closest element ".picture-viewer") (.querySelector "select"))]
+                        (set! (.-playbackRate element) (js/parseFloat (.-value speed))))
                       (when play? (.catch (.play element) (fn [_] nil))))
                     nil)
        :on-timeupdate (fn [event]
@@ -431,9 +439,11 @@
 
 (defn viewer [{:keys [pictures]} dispatch!]
   (when-let [{:keys [times at src videos video kept? said]} pictures]
-    (let [move (fn [label at] (el/button {:class "desk-action" :disabled (nil? at) :title (str label " change on the screen")
-                                          :on-click #(dispatch! [:screen-picture at false])} label))
-          element #(.querySelector (.closest (.-currentTarget %) ".picture-viewer") "video")
+    (let [element #(.querySelector (.closest (.-currentTarget %) ".picture-viewer") "video")
+          ;; The video has moved on since this was drawn.
+          now #(if-let [v (when video (element %))] (+ (:start video) (* 1000 (.-currentTime v))) at)
+          move (fn [label pick] (el/button {:class "desk-action" :disabled (and (nil? video) (nil? (pick at))) :title (str label " change on the screen")
+                                            :on-click #(when-let [at (pick (now %))] (dispatch! [:screen-picture at false]) nil)} label))
           from (apply min at (concat (take 1 times) (map :start (take 1 videos))))
           until (apply max at (concat (take-last 1 times) (map :end videos)))]
       (el/section {:class "picture-viewer" :aria-label "Your shared screen"}
@@ -445,8 +455,8 @@
           (when (:src video)
             (el/element :select {:aria-label "Speed" :on-change #(do (set! (.-playbackRate (element %)) (js/parseFloat (.. % -target -value))) nil)}
               (mapv (fn [[value label]] (el/option {:key value :value value} label)) [["1" "1×"] ["1.5" "1.5×"] ["2" "2×"] ["4" "4×"]])))
-          (move "Previous" (last (take-while #(< % at) times)))
-          (move "Next" (first (drop-while #(<= % at) times)))
+          (move "Previous" (fn [at] (last (take-while #(< % (- at 200)) times))))
+          (move "Next" (fn [at] (first (drop-while #(<= % (+ at 200)) times))))
           (when (seq videos)
             (el/element :label {}
               (el/input {:type "checkbox" :checked (boolean kept?)

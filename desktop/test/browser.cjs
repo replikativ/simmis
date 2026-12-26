@@ -259,7 +259,8 @@ async function sharedScreen(page, button) {
   await viewer.getByLabel('Moment').evaluate(slider => {
     slider.value = Number(slider.min) + 3000; slider.dispatchEvent(new Event('change', {bubbles:true}));
   });
-  await page.waitForFunction(() => Math.abs(document.querySelector('.picture-viewer video').currentTime - 3) < 1.5);
+  await page.waitForFunction(() => { const v = document.querySelector('.picture-viewer video'); return !v.seeking && Math.abs(v.currentTime - 3) < 1.5; });
+  assert.ok((await shown()).light > 200);
   await viewer.locator('.watch-said button').first().click();
   await page.waitForFunction(() => document.querySelector('.picture-viewer video').currentTime < 1.5);
   await viewer.getByLabel(/longer than 30 days/).click();
@@ -268,6 +269,18 @@ async function sharedScreen(page, button) {
   page.once('dialog', d=>d.accept());
   await card.getByRole('button',{name:'Delete video and pictures'}).click();
   await card.getByText(/Video and pictures deleted/).waitFor();
+  // The screen is given back at once, also when the video does not get through.
+  let let_go; const stuck = new Promise(resolve => { let_go = resolve; });
+  await page.route('**/screen/video', async route => { await stuck; await route.continue(); });
+  await button('Share screen').click();
+  await button('Choose what to share').click();
+  await page.waitForRequest(r => r.url().endsWith('/screen/video'));
+  await button('Stop sharing').click();
+  await page.waitForFunction(() => window.testScreen.getTracks().every(track => track.readyState === 'ended'), null, {timeout:3000});
+  assert.equal(await bar.count(),1);
+  let_go();
+  await bar.waitFor({state:'detached'});
+  await page.unroute('**/screen/video');
   // Without a microphone it says what is heard, and it ends when the browser's own button is pressed.
   await page.evaluate(() => { window.noMicrophone = true; });
   await button('Share screen').click();

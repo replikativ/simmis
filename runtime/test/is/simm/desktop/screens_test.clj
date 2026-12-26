@@ -53,15 +53,17 @@
             magic (byte-array (map unchecked-byte [0x1A 0x45 0xDF 0xA3 1]))
             file #(screens/video root room id %)
             files #(set (map (fn [^java.io.File f] (.getName f)) (.listFiles (io/file root room id))))]
-        (screens/add-video! root room id start true magic)
-        (screens/add-video! root room id start false (byte-array 7))
+        (screens/add-video! root room id start (+ start 5000) true magic)
+        (screens/add-video! root room id start (+ start 9000) false (byte-array 7))
         (is (= 12 (.length (file start))))
-        (is (= [start] (map :start (screens/videos root room id))))
-        (is (thrown? Exception (screens/add-video! root room id 5 true (.getBytes "<html>"))) "only a video")
-        (is (thrown? Exception (screens/add-video! root "../x" id 5 true magic)))
+        (is (= [{:start start :end (+ start 9000)}] (screens/videos root room id)) "until when it was recorded, not until it arrived")
+        (with-redefs [screens/max-part-bytes 14]
+          (is (= :limit (try (screens/add-video! root room id start (+ start 9999) false (byte-array 7)) (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))
+        (is (thrown? Exception (screens/add-video! root room id 5 6 true (.getBytes "<html>"))) "only a video")
+        (is (thrown? Exception (screens/add-video! root "../x" id 5 6 true magic)))
         (testing "it goes after 30 days, unless somebody keeps it"
           (screens/save-picture! root room id 5 (jpeg 1))
-          (.setLastModified (file start) start)
+          (java.nio.file.Files/write (.toPath (io/file root room id (str "moment-" (+ start 2000) ".jpg"))) ^bytes (jpeg 1) (make-array java.nio.file.OpenOption 0))
           (screens/expire! root (+ start (* 29 day)))
           (is (file start))
           (screens/keep! root room id true)
@@ -69,11 +71,10 @@
           (is (file start))
           (screens/keep! root room id false)
           (screens/expire! root (+ start (* 31 day)))
-          (is (= #{"5.jpg"} (files)) "the pictures stay"))
+          (is (= #{"5.jpg"} (files)) "the pictures stay, but not what an assistant took from the video yesterday"))
         (when ffmpeg?
           (testing "an assistant can look at any second of it"
-            (screens/add-video! root room id start true (webm root))
-            (.setLastModified (file start) (+ start 4000))
+            (screens/add-video! root room id start (+ start 4000) true (webm root))
             (let [share {:id id :room room :who "Kim" :start start} fs (screens/filesystem root #(vector share))
                   folder (str "/" (screens/folder-name share))
                   at (fn [ms] (.format (.withZone (java.time.format.DateTimeFormatter/ofPattern "HHmmss") (java.time.ZoneId/systemDefault))
@@ -112,7 +113,7 @@
                   (is (= :busy (:error (ask kim :clear-screen {:share id})))))
                 (testing "and the video"
                   (let [bytes (byte-array (map unchecked-byte [0x1A 0x45 0xDF 0xA3])) ask-video (fn [actor] (ops/screen-video host actor {:room room :share id :start 6000}))]
-                    (screens/add-video! root room id 6000 true bytes)
+                    (screens/add-video! root room id 6000 7000 true bytes)
                     (is (= 4 (.length ^java.io.File (ask-video kim))))
                     (is (= [nil nil nil] [(ask-video sam) (ask-video lee) (ops/screen-video host kim {:room room :share id :start "../x"})]))
                     (is (= [[6000] false] ((juxt #(map :start (:videos %)) :kept?) (ask kim :screen-pictures {:share id}))))

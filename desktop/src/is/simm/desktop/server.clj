@@ -62,6 +62,19 @@
     (.sendResponseHeaders exchange status (alength body))
     (.write (.getResponseBody exchange) body)))
 
+(defn- send-file!
+  "Without having all of it in memory. A file that grows is sent as it was."
+  [^HttpExchange exchange mime ^java.io.File file]
+  (with-open [in (io/input-stream file)]
+    (let [size (.length file) out (.getResponseBody exchange) buffer (byte-array 65536)]
+      (doto (.getResponseHeaders exchange)
+        (.set "Content-Type" mime) (.set "X-Content-Type-Options" "nosniff") (.set "Cache-Control" "no-store"))
+      (.sendResponseHeaders exchange 200 (if (zero? size) -1 size))
+      (loop [left size]
+        (when (pos? left)
+          (let [n (.read in buffer 0 (int (min left (alength buffer))))]
+            (when (pos? n) (.write out buffer 0 n) (recur (- left n)))))))))
+
 (def mapper
   ;; Whole numbers as in EDN. The database refuses a 32 bit one for a long.
   (.enable ^ObjectMapper (json/object-mapper {:decode-key-fn true}) DeserializationFeature/USE_LONG_FOR_INTS))
@@ -375,7 +388,7 @@
                 (sharing/receive! host (.getFirst headers "Authorization") #(:actor (active host %))
                                   (partial call-membership host) (.getFirst headers "X-Share")
                                   (case uri "/screen/picture" :picture "/screen/video" :video :sound) (.getRequestBody exchange)
-                                  (into {} (for [[k name] {:part "X-Part" :piece "X-Piece" :age "X-Age"}]
+                                  (into {} (for [[k name] {:part "X-Part" :piece "X-Piece" :age "X-Age" :length "X-Length"}]
                                              [k (some-> (.getFirst headers name) parse-long)]))))
         (and (= method "POST") (= uri "/screen/watch") (= origin (.getFirst headers "Origin"))
              (= "application/edn" (.getFirst headers "Content-Type")))
@@ -383,7 +396,7 @@
               file (locking (:fence host)
                      (when-let [{:keys [actor]} (active host (.getFirst headers "Authorization"))]
                        (ops/screen-video host actor data)))]
-          (if file (respond! exchange 200 "video/webm" (Files/readAllBytes (.toPath ^java.io.File file)))
+          (if file (send-file! exchange "video/webm" file)
               (reply! exchange 404 {})))
         (and (= method "POST") (= uri "/narration") (:narrate host)
              (= origin (.getFirst headers "Origin"))

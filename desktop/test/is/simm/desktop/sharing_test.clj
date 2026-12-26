@@ -44,14 +44,14 @@
 (deftest pieces-of-a-video
   (let [saved (atom []) fail (atom nil)
         host {:fence (Object.) :shares (atom {}) :share-screen! (constantly "s1")
-              :add-video! (fn [_ _ start first? bytes] (when @fail (throw (ex-info "" {:reason @fail})))
-                            (swap! saved conj [start first? (alength ^bytes bytes)]))}
+              :add-video! (fn [_ _ start end first? bytes] (when @fail (throw (ex-info "" {:reason @fail})))
+                            (swap! saved conj [(- end start) first? (alength ^bytes bytes)]))}
         membership (constantly 1)
         send! (fn [part piece size] (sharing/receive! host "mine" (constantly "kim") membership "s1" :video
-                                                      (ByteArrayInputStream. (byte-array size)) {:part part :piece piece :age 0}))]
+                                                      (ByteArrayInputStream. (byte-array size)) {:part part :piece piece :age 60000 :length (* 5000 (inc piece))}))]
     (sharing/control! host "mine" "kim" membership {:event "start" :room "r"})
     (is (= (repeat 3 {:ok true}) [(send! 0 0 1) (send! 0 1 2) (send! 0 1 2)]) "one that arrives twice is kept once")
-    (is (= [[true 1] [false 2]] (map rest @saved)))
+    (is (= [[5000 true 1] [10000 false 2]] @saved) "with how long it is until there")
     (is (= :gap (:error (send! 0 3 1))))
     (is (= :gap (:error (send! 1 1 1))) "a part starts with its first piece")
     (is (= {:ok true} (send! 1 0 9)))
@@ -63,7 +63,7 @@
     (is (= {:ok true} (send! 1 1 1)) "it can be sent again")
     (is (= [:invalid :denied] [(:error (send! nil 0 1))
                                (:error (sharing/receive! host "other" (constantly "kim") membership "s1" :video
-                                                         (ByteArrayInputStream. (byte-array 1)) {:part 2 :piece 0 :age 0}))]))))
+                                                         (ByteArrayInputStream. (byte-array 1)) {:part 2 :piece 0 :age 0 :length 1}))]))))
 
 (deftest when-a-picture-is-taken
   (let [frame (fn [different] (int-array (concat (repeat different 200) (repeat (- 5000 different) 0))))

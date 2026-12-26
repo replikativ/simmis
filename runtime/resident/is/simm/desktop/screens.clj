@@ -58,17 +58,21 @@
 ;; or damaged takes no other with it.
 
 (def max-chunk-bytes 16777216)
+(def max-part-bytes "Three times what two minutes usually need." 67108864)
 (def video-days "How long a video stays, unless its owner keeps it." 30)
 (def ^:private spare-bytes "What a video leaves free on the disk." 2147483648)
 
 (defn- video-start [^File f]
   (some-> (re-matches #"video-(\d+)\.webm" (.getName f)) second parse-long))
 
+(defn- moment-time [^File f] (some-> (re-matches #"moment-(\d+)\.jpg" (.getName f)) second parse-long))
+
 (defn- video-file ^File [root room share start]
   (io/file (folder root room share) (str "video-" (long start) ".webm")))
 
 (defn videos
-  "The parts of the video of a share, oldest first, with when each starts and ends."
+  "The parts of the video of a share, oldest first, with when each starts and
+   ends. The time of a file is when its recording ended, not when it arrived."
   [root room share]
   (->> (.listFiles (folder root room share))
        (keep (fn [^File f] (when-let [start (video-start f)] {:start start :end (max start (.lastModified f))})))
@@ -80,17 +84,19 @@
   (let [file (video-file root room share start)] (when (.isFile file) file)))
 
 (defn add-video!
-  "Append the next piece of a part. The first one creates it."
-  [root room share start first? ^bytes bytes]
+  "Append the next piece of a part, which goes on until `end`. The first one creates it."
+  [root room share start end first? ^bytes bytes]
   (check (<= (alength bytes) max-chunk-bytes) :limit)
   (let [file (video-file root room share start)]
     (.mkdirs (.getParentFile file))
+    (check (<= (+ (.length file) (alength bytes)) max-part-bytes) :limit)
     (check (< spare-bytes (.getUsableSpace (.getParentFile file))) :space)
     (when first?
       (check (and (<= 4 (alength bytes)) (= [0x1A 0x45 -33 -93] (map #(aget bytes %) (range 4)))) :invalid))
     (Files/write (.toPath file) bytes
                  (into-array OpenOption (if first? [StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE]
-                                            [StandardOpenOption/WRITE StandardOpenOption/APPEND])))))
+                                            [StandardOpenOption/WRITE StandardOpenOption/APPEND])))
+    (.setLastModified file end)))
 
 (defn- keep-file ^File [root room share] (io/file (folder root room share) "keep"))
 (defn keep? [root room share] (.exists (keep-file root room share)))
@@ -106,9 +112,14 @@
   (let [before (- now (* video-days 86400000))]
     (doseq [^File room (.listFiles (io/file root)) ^File share (.listFiles room)
             :when (not (.exists (io/file share "keep")))
-            ^File file (.listFiles share)
-            :when (and (re-matches #"(video|moment)-\d+\.(webm|jpg)" (.getName file)) (< (.lastModified file) before))]
-      (.delete file))))
+            :let [files (.listFiles share) old (filter #(and (video-start %) (< (.lastModified ^File %) before)) files)]
+            :when (seq old)]
+      (let [spans (mapv (juxt video-start #(.lastModified ^File %)) old)]
+        (doseq [^File file files
+                :let [at (moment-time file)]
+                :when (and at (some (fn [[from until]] (<= from at until)) spans))]
+          (.delete file))
+        (run! #(.delete ^File %) old)))))
 
 (def ^:private ffmpeg?
   (delay (try (zero? (.waitFor (.start (doto (ProcessBuilder. ["ffmpeg" "-version"])
@@ -117,8 +128,6 @@
               (catch java.io.IOException _ false))))
 
 (def ^:private max-moments "How many pictures taken from a video are kept at hand." 200)
-
-(defn- moment-time [^File f] (some-> (re-matches #"moment-(\d+)\.jpg" (.getName f)) second parse-long))
 
 (defn moment
   "A picture of what the video showed at `at`, as a file, or nil."
@@ -142,7 +151,9 @@
 
 (defn- speech-file ^File [root room share] (io/file (folder root room share) "speech.txt"))
 
-(defn add-speech! [root room share at text]
+(defn add-speech!
+  "What was said in a stretch that began at `at`."
+  [root room share at text]
   (when-not (str/blank? text)
     (let [file (speech-file root room share)]
       (.mkdirs (.getParentFile file))
@@ -154,7 +165,7 @@
   (let [file (io/file (folder root room share) "speech.txt")]
     (if-not (.isFile file) []
       (vec (for [line (str/split-lines (slurp file)) :let [[_ at text] (re-matches #"(\S+)  (.*)" line)] :when at]
-             [(- (.toEpochMilli (Instant/parse at)) 30000) text])))))
+             [(.toEpochMilli (Instant/parse at)) text])))))
 
 (defn speech
   "What was said during a share, one line per stretch, each with its time."

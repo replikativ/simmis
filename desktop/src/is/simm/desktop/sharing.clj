@@ -7,6 +7,8 @@
   "A page in the background may be slowed down to one beat a minute."
   150000)
 
+(def ^:private max-delay "How long something recorded may have waited in the page." 3600000)
+
 (defn- held [{:keys [shares]} session actor membership share]
   (let [lease (get @shares share)]
     (when (and lease (= [session actor] ((juxt :session :actor) lease))
@@ -47,20 +49,23 @@
 (defn- film!
   "Take the next piece of a video. Pieces of a part come in order, and one that
    arrives again after a lost answer changes nothing. `age` is for how long the
-   part had been recording when its first piece was sent."
-  [{:keys [shares add-video!]} share {:keys [room video]} at {:keys [part piece age]} bytes]
+   part had been recording when its first piece was sent, and `length` when this
+   piece was complete."
+  [{:keys [shares add-video!]} share {:keys [room video]} at {:keys [part piece age length]} bytes]
   (let [now-part? (= part (:part video)) next-piece (:pieces video)]
     (cond
-      (not (and (nat-int? part) (nat-int? piece) (nat-int? age))) {:error :invalid}
+      (not (and (nat-int? part) (nat-int? piece) (nat-int? age) (nat-int? length))) {:error :invalid}
       (and now-part? (< piece next-piece)) {:ok true}
       (or (and now-part? (= piece next-piece))
           (and (zero? piece) (> part (:part video -1))))
-      (let [start (if now-part? (:start video) (- at (min age 600000)))]
+      (let [start (if now-part? (:start video) (- at (min age max-delay)))]
         (try
-          (add-video! room share start (not now-part?) bytes)
+          (add-video! room share start (min at (+ start length)) (not now-part?) bytes)
           (swap! shares update share assoc :until (+ at lease-ms) :video {:part part :pieces (inc piece) :start start})
           {:ok true}
-          (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))
+          (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})
+          ;; Nobody knows how much of it was written, so the part is over.
+          (catch java.io.IOException _ {:error :gap})))
       :else {:error :gap})))
 
 (defn receive!
@@ -84,5 +89,5 @@
         :sound (let [{:keys [text error]} (narrate stream)]
                  (or (when error {:error error})
                      (locking fence
-                       (if (lease) (do (add-speech! room share at text) {:ok true}) {:error :denied})))))
+                       (if (lease) (do (add-speech! room share (- at (min (or (:age place) 0) max-delay)) text) {:ok true}) {:error :denied})))))
       {:error :denied})))
