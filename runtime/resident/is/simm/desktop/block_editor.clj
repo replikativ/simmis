@@ -11,7 +11,8 @@
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.outline :as outline]
             [is.simm.schema.crm :as crm]
-            [is.simm.schema.managed :as m]))
+            [is.simm.schema.managed :as m]
+            [is.simm.schema.value :as value]))
 
 (defn- check [v]
   (when-not v (throw (ex-info "Unsupported block operation" {:reason :invalid})))
@@ -40,14 +41,16 @@
     [(vec (for [[field value] values
                 v (if (vector? value) value [value])]
             {:annotation/block id :annotation/field field
-             (cond (uuid? v) :annotation/ref (integer? v) :annotation/integer :else :annotation/text) v}))
+             (cond (uuid? v) :annotation/ref (integer? v) :annotation/integer :else :annotation/text)
+             ;; Amounts, days and yes/no are found by their text.
+             (if (or (uuid? v) (integer? v)) v (value/text v))}))
      {"types" (sort (map str (:roles record)))
      "properties" (into {} (for [{:keys [name dom]} (:fields row)
                                   :when (contains? values (ids name))]
                               [(str (ids name)) {"id" (str (ids name)) "type" (str (ids dom))}]))
      "values" (into {} (for [[k v] values]
-                          [(str k) (cond (vector? v) (mapv #(if (uuid? %) (str %) %) v)
-                                         (uuid? v) (str v) :else v)]))}]))
+                          [(str k) (let [f #(if (uuid? %) (str %) (value/to-page %))]
+                                     (if (vector? v) (mapv f v) (f v)))]))}]))
 
 (defn- editable [definition id scope]
   ;; Imported declarations may use different aliases or carry extra data.
@@ -61,8 +64,9 @@
                           [(str ((:ids definition) name)) field]))
         valid? (fn [[k v]]
                  (let [{:keys [dom codom cardinality]} (fields k)
-                       scalar? (case codom :Long int? :String string?
-                                     #(and (string? %) (= % (str (parse-uuid %)))))]
+                       scalar? (if (value/kinds codom)
+                                 #(some? (value/from-page codom %))
+                                 #(and (string? %) (= % (str (parse-uuid %)))))]
                    (and dom (= {"id" k "type" (str ((:ids definition) dom))} (bindings k))
                         (if (= :many cardinality)
                           (and (sequential? v) (every? scalar? v))

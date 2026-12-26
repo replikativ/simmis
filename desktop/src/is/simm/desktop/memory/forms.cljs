@@ -15,6 +15,11 @@
                             :choices ["New" "In review" "Closed"]}
                            {:id "notes" :type "text" :label "Notes"}]})})
 
+(defn shown
+  "A value as people read it."
+  [type value]
+  (if (= "boolean" type) (get {"true" "Yes" "false" "No"} (str value) value) value))
+
 (defn- control [{:keys [label type required choices many targets]} value disabled? change! candidates]
   (let [options (case type "boolean" ["true" "false"] "choice" choices nil)
         required? (and required (not many))
@@ -31,10 +36,11 @@
       options
       (el/element :select {:aria-label label :required required? :disabled disabled? :on-input input!}
         (el/element :option {:value "" :selected (empty? value)} "Choose…")
-        (mapv #(el/element :option {:key % :value % :selected (= value %)} %) options))
+        (mapv #(el/element :option {:key % :value % :selected (= value %)} (shown type %)) options))
       :else
       (el/input {:aria-label label :required required? :disabled disabled? :on-input input!
-                 :type (case type "integer" "number" "date" "date" "text")
+                 :type (case type ("integer" "decimal") "number" "date" "date" "text")
+                 :step (when (= type "decimal") "any")
                  :maxlength 2000 :value value
                  :list (when (= type "ref") candidates)
                  :placeholder (when (= type "ref") "Path in this Memory")}))))

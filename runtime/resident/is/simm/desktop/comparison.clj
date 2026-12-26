@@ -6,6 +6,7 @@
             [geschichte.diff :as diff]
             [is.simm.desktop.collections :as collections]
             [is.simm.schema.managed :as managed]
+            [is.simm.schema.value :as value]
             [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.outline :as outline]))
@@ -93,7 +94,7 @@
                            :when (types (keyword role))]
                        {:id id :label key :type kind :many many}))
        :values (into {"roles" (mapv field-name (sort roles)) "card" (mapv field-name card)}
-                     (for [[k v] values] [(str k) (if (vector? v) (mapv str v) (str v))]))})))
+                     (for [[k v] values] [(str k) (if (vector? v) (mapv value/text v) (value/text v))]))})))
 
 (defn- fields [source {:keys [path before after]} {:keys [state text]} basis current]
   (let [read-row (fn [revision s]

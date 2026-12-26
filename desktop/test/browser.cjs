@@ -1321,8 +1321,8 @@ async function collaboration(page, restored) {
   await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
   await click('Set up CRM');
   await page.getByText('Customize Person',{exact:true}).click();
-  await page.getByLabel('Property or role key').fill('preferred-language');
-  await click('Add to schema');
+  await page.getByLabel('Property or type key').fill('preferred-language');
+  await click('Add property');
   await page.getByLabel('Collection property').locator('option').filter({hasText:'Preferred language'}).waitFor({state:'attached'});
   await click('Customer');
   await click('New record');

@@ -63,6 +63,61 @@
             (is (empty? (get-in (read! {:path schema :revision (get-in ack [:receipt :revision])}) [:table :rows]))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
+(deftest every-kind-of-property
+  (let [root (.toFile (Files/createTempDirectory "kinds" (make-array FileAttribute 0)))]
+    (try
+      (files/with-store root c/memory
+        (fn [conn]
+          (let [schema "Schema/managed.edn"
+                command #(hash-map :command (str (random-uuid)) :memory c/memory :generation 1 :basis (files/head conn))
+                write! #(coll/write! conn "editor" (merge (command) {:path schema} %))
+                reason #(try (write! %) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))
+                domain #(get-in (coll/browse conn (merge {:path schema} %)) [:document :domain])
+                add {:op :extend-crm :as-type "agreement"}
+                _ (write! {:op :install-crm})
+                _ (doseq [[property kind] [["fee" "decimal"] ["ends" "date"] ["signed" "boolean"]]]
+                    (is (:receipt (write! (assoc add :property property :kind kind)))))
+                stage (assoc add :property "stage" :kind "choice" :choices ["Draft" "Final"])
+                _ (write! stage)
+                ids (into {} (map (juxt :key :id)) (:fields (domain {})))
+                id (random-uuid)
+                path (str "Entities/" id ".md")
+                company (str "Entities/" (random-uuid) ".md")
+                save (fn [values]
+                       {:op :save-entity :path path
+                        :text (json/write-value-as-string
+                               {:roles ["agreement"] :body "Signed on paper."
+                                :values (into {(ids "agreement/client") (subs company 9 45)
+                                               (ids "agreement/supplier") (subs company 9 45)
+                                               (ids "agreement/year") "2026"}
+                                              (for [[k v] values] [(ids (str "agreement/" k)) v]))})})
+                values {"fee" "12.50" "ends" "2027-01-31" "signed" "false" "stage" "Draft"}
+                shown #(let [saved (get-in (domain {:path path}) [:record :values])]
+                         (into {} (for [k (keys values)] [k (saved (ids (str "agreement/" k)))])))
+                found (fn [k v] (count (get-in (domain {:as-type "agreement" :property (ids (str "agreement/" k)) :equals v})
+                                               [:table :rows])))]
+            (write! {:op :save-entity :path company
+                     :text (json/write-value-as-string {:roles ["company"] :values {(ids "party/name") "B"} :body ""})})
+            (is (:receipt (write! (save values))))
+            (is (= values (shown)))
+            (is (re-find #"(?m)^agreement.fee: \"12.50\"$" (files/source conn path (files/head conn))))
+            (is (= [1 1 0] (map #(found "fee" %) ["12.50" "12.5" "13"])))
+            (is (= [1 1 0] (map #(found "signed" %) ["false" "No" "Yes"])))
+            (is (= [1 1] [(found "ends" "2027-01-31") (found "stage" "Draft")]))
+            (doseq [[k v] [["fee" "12,50"] ["fee" "1e3"] ["ends" "2027-02-29"] ["signed" "maybe"] ["stage" "Sent"]]]
+              (is (some? (reason (save (assoc values k v)))) [k v]))
+            (is (= values (shown)))
+            ;; Choices can be added, also to a property in use. Nothing else changes.
+            (is (:receipt (write! (assoc stage :choices ["Final" "Sent"]))))
+            (is (= ["Draft" "Final" "Sent"] (:choices (some #(when (= "agreement/stage" (:key %)) %) (:fields (domain {}))))))
+            (is (:receipt (write! (save (assoc values "stage" "Sent" "fee" "0.10")))))
+            (is (= (assoc values "stage" "Sent" "fee" "0.10") (shown)))
+            (is (= :conflict (reason (assoc add :property "fee" :kind "text"))))
+            (is (= :invalid (reason (assoc add :property "other" :kind "choice"))))
+            ;; The same rows come from the files alone.
+            (is (= 1 (count (get-in (domain {:as-type "agreement" :revision (files/head conn)}) [:table :rows])))))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
+
 (deftest stable-pages-across-historical-reconstruction
   (let [root (.toFile (Files/createTempDirectory "crm-pages" (make-array FileAttribute 0)))]
     (try

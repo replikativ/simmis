@@ -49,5 +49,29 @@
     (is (= :invalid-value
            (refusal #(crm/project plan (assoc-in crm/contacts ["b" :roles] #{:person})))))))
 
+(deftest kinds-of-values
+  (let [schema (-> crm/schema
+                   (update :attr-types into [:Decimal :Date :Boolean])
+                   (update :attrs into [{:name :agreement/fee :dom :agreement :codom :Decimal}
+                                        {:name :agreement/ends :dom :agreement :codom :Date}
+                                        {:name :agreement/signed :dom :agreement :codom :Boolean}
+                                        {:name :agreement/stage :dom :agreement :codom :String
+                                         :choices ["Draft" "Final"]}]))
+        plan (crm/plan schema)
+        with #(assoc-in crm/contacts ["ab" :values %1] %2)
+        ok? (fn [k v] (nil? (refusal #(crm/project plan (with k v)))))]
+    (doseq [[k good bad] [[:agreement/fee [12.50M 0M -3M] [12.5 "12.50" 1 1E+3M 0.12345678901M]]
+                          [:agreement/ends ["2028-02-29"] ["2027-02-29" "29.02.2028" 20280229]]
+                          [:agreement/signed [true false] ["true" nil]]
+                          [:agreement/stage ["Draft"] ["Sent" ""]]]]
+      (is (= [] (remove (partial ok? k) good)) k)
+      (is (= [] (filter (partial ok? k) bad)) k))
+    (is (= [:BigDec :String :Boolean]
+           (map #(:codom (ac/attr-by-name (:native plan) (crm/ident %)))
+                [:agreement/fee :agreement/ends :agreement/signed])))
+    (doseq [choices [[] ["A" "A"] [""] "AB" ["A" 1]]]
+      (is (= :invalid-field (refusal #(crm/plan (assoc-in crm/schema [:attrs 0 :choices] choices))))))
+    (is (= :invalid-field (refusal #(crm/plan (assoc-in crm/schema [:attrs 5 :choices] ["1"])))))))
+
 (defn -main []
   (System/exit (if (clojure.test/successful? (run-tests 'is.simm.schema.crm-test)) 0 1)))

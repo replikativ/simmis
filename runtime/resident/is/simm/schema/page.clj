@@ -5,6 +5,7 @@
             [is.simm.documents.identity :as identity]
             [lesart.markdown.syntax :as md]
             [is.simm.documents.metadata :as metadata]
+            [is.simm.schema.value :as value]
             [jsonista.core :as json]))
 
 (defn- require! [x]
@@ -25,7 +26,7 @@
   (let [fs (fields definition)
         props (into (sorted-map)
                     (for [[k v] values :let [{:keys [alias type]} (require! (fs k))]]
-                      [alias [v (array-map "id" (str k) "type" (str type))]]))]
+                      [alias [(if (vector? v) (mapv value/to-page v) (value/to-page v)) (array-map "id" (str k) "type" (str type))]]))]
     (str "---\nsimmis-id: " id "\n"
          (apply str (for [[alias [v]] props] (str alias ": " (scalar v) "\n")))
          "simmis:\n  version: 1\n  types: " (scalar (mapv str (sort roles))) "\n"
@@ -54,9 +55,9 @@
                         ;; A schema rename may leave a historical alias.
                         _ (require! (and (= type declaring-type) (= id (get aliases alias id))))
                         value (values alias)
-                        parse #(case codom
-                                 :String (do (require! (string? %)) %)
-                                 :Long (do (require! (int? %)) (long %))
-                                 (require! (identity/canonical-uuid %)))]]
+                        parse (fn [x]
+                                (let [v (if (value/kinds codom) (value/from-page codom x) (identity/canonical-uuid x))]
+                                  (require! (some? v))
+                                  v))]]
               [id (if (sequential? value) (mapv parse value) (parse value))]))}
       card (assoc :card card))))

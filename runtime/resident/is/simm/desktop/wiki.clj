@@ -6,6 +6,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.forms :as forms]
             [is.simm.schema.managed :as m]
+            [is.simm.schema.value :as value]
             [jsonista.core :as json]))
 
 (defn- check [v reason]
@@ -44,7 +45,7 @@
     {:card (mapv (comp field-name names) (:card record))
      :roles (mapv (comp name names) (sort (:roles record)))
      :values (into {} (for [[k v] (:values record)]
-                        [(field-name (names k)) (if (vector? v) (mapv str v) (str v))]))
+                        [(field-name (names k)) (if (vector? v) (mapv value/text v) (value/text v))]))
      :body (:body record)}))
 
 (defn query [conn {:keys [revision path property after-path] :as request}]

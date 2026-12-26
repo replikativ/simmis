@@ -329,6 +329,16 @@
              (is (.contains (:text (read! "A.md")) "tag: example # preserve\r\n"))
              (is (= {field "Ada"} (get-in (model "A.md") [:record :values])))
              (is (nil? (:block-model (block/browse c {:path "A.md" :block-id group :revision (head)}))))
+             ;; Every kind of value reads back as it was entered.
+             (doseq [[property kind] [["fee" "decimal"] ["since" "date"] ["active" "boolean"]]]
+               (coll/write! c "editor" (command {:op :extend-crm :path "Schema/managed.edn" :as-type "person"
+                                                 :property property :kind kind})))
+             (let [ids (into {} (map (juxt :key :id)) (:fields (model "A.md")))
+                   values {field "Ada" (ids "person/fee") "12.50" (ids "person/since") "2026-02-28" (ids "person/active") "false"}]
+               (is (:receipt (apply! (props values))))
+               (is (= values (get-in (model "A.md") [:record :values])))
+               (is (= (set (vals values)) (set (map :v (d/datoms @c :avet :annotation/text)))))
+               (is (:receipt (apply! (props {field "Ada"})))))
              ;; A raw source change may not retroactively validate the
              ;; declarations at that same immutable publication.
              (write! "A.md" (.replace ^String (:text (read! "A.md")) "Ada" "Eve"))

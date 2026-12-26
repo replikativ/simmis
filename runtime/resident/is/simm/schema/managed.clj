@@ -11,6 +11,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.page :as page]
+            [is.simm.schema.value :as value]
             [katzen.acset.datahike :as kd])
   (:import [java.nio.charset StandardCharsets]))
 
@@ -36,10 +37,10 @@
               (every? #(and (simple-keyword? %) (key? %)) objects)
               (map? requires) (every? set? (vals requires))
               (vector? attrs) (vector? homs) (<= (+ (count attrs) (count homs)) 128)
-              (= [] equations) (vector? attr-types) (every? #{:String :Long} attr-types))
+              (= [] equations) (vector? attr-types) (every? value/kinds attr-types))
          :invalid)
   (doseq [{:keys [name required label] :as field} (concat attrs homs)]
-    (check (and (every? #{:name :dom :codom :required :label :cardinality} (keys field))
+    (check (and (every? #{:name :dom :codom :required :label :cardinality :choices} (keys field))
                 (qualified-keyword? name) (key? name)
                 (re-matches #"[a-z][a-z0-9-]{0,63}" (namespace name))
                 (or (nil? required) (boolean? required))
@@ -67,6 +68,13 @@
     (check (every? (fn [[k id]] (= id (get (:ids definition) k id))) (:ids old))
            :alias-rebound)
     (check (= past (select-keys future (keys past))) :migration-required)
+    ;; Every saved value must still be a choice. More choices do no harm.
+    (let [choices (fn [{:keys [ids]} {:keys [fields]}]
+                    (into {} (for [{:keys [name choices]} fields] [(ids name) (some-> choices set)])))
+          after (choices definition next-plan)]
+      (doseq [[id before] (choices old before)]
+        (check (and (= (some? before) (some? (after id))) (set/subset? before (after id)))
+               :migration-required)))
     (doseq [{:keys [name required dom]} (:fields next-plan)]
       (when (and required (past ((:ids definition) dom)))
         (check (past ((:ids definition) name)) :migration-required)))))
@@ -201,7 +209,7 @@
               :when (contains? values name)
               value (if (= :many cardinality) (values name) [(values name)])]
           [(bindings name)
-           (case codom (:String :Long) value [:simmis.row/id value])])))
+           (if (value/kinds codom) value [:simmis.row/id value])])))
 
 (defn- replacement [definition plan id prior row fresh]
   (let [before (row-facts definition plan prior)

@@ -11,6 +11,7 @@
             [is.simm.desktop.knowledge :as kg]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.managed :as m]
+            [is.simm.schema.value :as value]
             [is.simm.desktop.forms :as forms])
   (:import [java.nio.charset StandardCharsets]))
 
@@ -35,7 +36,8 @@
                {:name :matter/stage :dom :matter :codom :String}
                {:name :document/title :dom :document :codom :String :required true}
                {:name :deadline/title :dom :deadline :codom :String :required true}
-               {:name :deadline/due :dom :deadline :codom :String}])
+               {:name :deadline/due :dom :deadline :codom :Date}])
+      (update :attr-types conj :Date)
       (update :homs into
               [{:name :matter/client :dom :matter :codom :party :required true}
                {:name :document/matter :dom :document :codom :matter :required true}
@@ -69,15 +71,22 @@
           (cond-> {:id (str (ids name)) :key (subs (str name) 1) :role (clojure.core/name dom)
                    :label (or (:label f) (label name))
                    :many (= cardinality :many) :required (boolean required)
-                   :kind (case codom :String "text" :Long "integer" "ref")}
+                   :kind (value/kind f)}
+            (:choices f) (assoc :choices (:choices f))
             (ids codom) (assoc :target (clojure.core/name codom))))
         (:fields plan)))
 
-(defn- title [entity plan]
-  (or (some #(get entity ((:bindings plan) %))
-            [:party/name :matter/title :document/title :deadline/title :claim/statement :evidence/locator])
-      (when-let [y (get entity (get-in plan [:bindings :agreement/year]))] (str "Agreement " y))
-      (str (:simmis.row/id entity))))
+(defn- title
+  "What a record is called: its name or title, else its first required text,
+   else its type with the first required value, as in Agreement 2026."
+  [entity {:keys [bindings fields]}]
+  (let [plain (filterv #(and (value/kinds (:codom %)) (not= :many (:cardinality %))) fields)
+        required (filterv :required plain)
+        saved #(get entity (bindings (:name %)))]
+    (or (some saved (filter (comp #{"name" "title"} name :name) plain))
+        (some saved (filter #(= :String (:codom %)) required))
+        (some #(when-some [v (saved %)] (str (label (:dom %)) " " (value/text v))) required)
+        (str (:simmis.row/id entity)))))
 
 (defn- summary [e plan]
   {:id (str (:simmis.row/id e)) :title (title e plan)})
@@ -92,7 +101,7 @@
 
 (defn- cell [e plan aliases {:keys [id kind many]}]
   (let [v (get e (get (:bindings plan) (aliases (uuid id))))]
-    (mapv #(if (= "ref" kind) (summary % plan) (str %))
+    (mapv #(if (= "ref" kind) (summary % plan) (value/text %))
           (cond (nil? v) [] many v :else [v]))))
 
 (defn table [db definition plan fs view {:keys [as-type property equals after-path]}]
@@ -107,6 +116,12 @@
         filter-value (or equals (:equals view))
         _ (ensure! (and (= (some? filter-id) (some? filter-value))
                         (or (nil? filter-id) (some #(= filter-id (:id %)) columns))) :invalid)
+        ;; People may write an amount as 12.5 or 12.50, and see yes or no.
+        written (case (:kind (first (filter #(= filter-id (:id %)) columns)))
+                  "decimal" #(or (value/parse :Decimal %) %)
+                  "boolean" #(get {"yes" "true" "no" "false"} (str/lower-case %) %)
+                  identity)
+        same? #(= (some-> filter-value written) (if (map? %) (:id %) (written %)))
         ;; Domain IDs retain their order when replay allocates fresh local EIDs.
         start (when after-path (uuid after-path))
         rows (->> (if start
@@ -119,8 +134,7 @@
                   (map (fn [e] (assoc (summary e plan) :cells
                                       (into {} (map (fn [f] [(:id f) (cell e plan aliases f)]) columns)))))
                   (filter #(or (nil? filter-id)
-                               (some (fn [v] (= filter-value (if (map? v) (:id v) v)))
-                                     (get-in % [:cells filter-id]))))
+                               (some same? (get-in % [:cells filter-id]))))
                   (take 51) vec)]
     {:role (name t) :columns columns :rows (vec (take 50 rows))
      :next (when (> (count rows) 50) (:id (nth rows 49)))
@@ -144,10 +158,11 @@
 (defn- display-record [definition id {:keys [roles values body card]}]
   (let [aliases (set/map-invert (:ids definition))]
     {:card (mapv str card) :id (str id) :body body
-     :title (title (assoc values :simmis.row/id id) {:bindings (:ids definition)})
+     :title (title (assoc values :simmis.row/id id) {:bindings (:ids definition)
+                                                           :fields (get-in definition [:schema :attrs])})
      :roles (mapv (comp name aliases) (sort roles))
      :values (into {} (for [[k v] values]
-                        [(str k) (if (vector? v) (mapv str v) (str v))]))}))
+                        [(str k) (if (vector? v) (mapv value/text v) (value/text v))]))}))
 
 (defn- preview [snapshot rev path]
   ;; A citation reads two blobs even at an old revision. Reference labels
@@ -226,30 +241,43 @@
      :values (into {} (for [[k v] values
                             :let [{:keys [kind many]} (ensure! (by-id k) :invalid)
                                   parse (fn [x] (ensure! (string? x) :invalid)
-                                          (case kind "integer" (ensure! (parse-long x) :invalid)
-                                                "ref" (uuid x) x))]]
+                                          (if (= "ref" kind) (uuid x)
+                                              (let [v (value/parse (if (= "choice" kind) :String (value/by-kind kind)) x)]
+                                                (ensure! (some? v) :invalid)
+                                                v)))]]
                         [(uuid k) (if many (do (ensure! (vector? v) :invalid) (mapv parse v)) (parse v))]))}))
 
 (defn parse-record [definition text]
   (decode-record definition (forms/parse-json text)))
 
 (defn- extend-definition [{:keys [ids schema] :as prior}
-                          {:keys [as-type property kind target command]}]
+                          {:keys [as-type property kind target choices command]}]
   (let [role! (fn [s] (ensure! (some #(when (= (name %) s) %) (:objects schema)) :invalid))
         parent (role! as-type)
         _ (ensure! (and (string? property) (re-matches #"[a-z][a-z0-9-]{0,63}" property)
-                        (= (= "ref" kind) (some? target))) :invalid)
+                        (= (= "ref" kind) (some? target))
+                        (= (= "choice" kind) (some? choices))) :invalid)
         k (if (= kind "role") (keyword property) (keyword as-type property))
-        _ (ensure! (not (contains? ids k)) :conflict)
-        add-field (fn [section codom]
-                    (update schema section conj {:name k :dom parent :codom codom}))]
-    (assoc prior :ids (assoc ids k (hasch/uuid [::extension command k]))
-           :schema (case kind
-                     "role" (-> schema (update :objects conj k) (assoc-in [:requires k] #{parent}))
-                     "text" (add-field :attrs :String)
-                     "integer" (add-field :attrs :Long)
-                     "ref" (add-field :homs (role! target))
-                     (ensure! false :invalid)))))
+        add-field (fn [section field]
+                    (update schema section conj (merge {:name k :dom parent} field)))
+        add-value (fn [codom field]
+                    (cond-> (add-field :attrs (assoc field :codom codom))
+                      (not-any? #{codom} (:attr-types schema)) (update :attr-types conj codom)))
+        more-choices (fn [attrs]
+                       (mapv (fn [field]
+                               (if (= k (:name field))
+                                 (update field :choices #(vec (distinct (into % choices))))
+                                 field)) attrs))]
+    (if (and choices (some #(and (= k (:name %)) (:choices %)) (:attrs schema)))
+      ;; Naming a choice property again only adds choices. None goes away.
+      (assoc prior :schema (update schema :attrs more-choices))
+      (do (ensure! (not (contains? ids k)) :conflict)
+          (assoc prior :ids (assoc ids k (hasch/uuid [::extension command k]))
+                 :schema (case kind
+                           "role" (-> schema (update :objects conj k) (assoc-in [:requires k] #{parent}))
+                           "ref" (add-field :homs {:codom (role! target)})
+                           "choice" (add-value :String {:choices (vec choices)})
+                           (add-value (ensure! (value/by-kind kind) :invalid) {})))))))
 
 (defn write!
   "Called inside the desktop's current membership fence. Route and generation

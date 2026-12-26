@@ -392,7 +392,7 @@ assignment before saving.
 
 ## Model customers and matters
 
-Use the managed schema for records with multiple roles and stable IDs.
+Use the managed schema for records with several types and stable IDs.
 `Schema/managed.edn` holds the schema. Each saved record has a Markdown
 file under `Entities/<uuid>.md`.
 
@@ -400,8 +400,11 @@ Use fictional data in a private writable Memory. Open **All files** and
 expand **Schemas → Set up CRM**. Reopen the catalog through **Contacts & matters**.
 
 1. Select **Person**, expand **Customize Person** and add the text property
-   `preferred-language`. Add a derived role such as `subscriber` to see the
-   same property on its form. New properties are optional.
+   `preferred-language`. Add a new type such as `subscriber` to see the
+   same property on its form. New properties are optional. A property holds
+   text, a whole or decimal number, a date, yes or no, one of several choices
+   or a link to another record. Enter the key of a choice property again to
+   add choices to it.
 2. Select **Customer**, click **New record**, then add **Partner**.
    Fill in the name once and set Customer status to Active. Add a wiki link
    in the notes. Save, follow the link and check the backlink.
@@ -410,13 +413,14 @@ expand **Schemas → Set up CRM**. Reopen the catalog through **Contacts & matte
    `Collections/Active clients.edn` to repeat that selection on current data.
    Saved columns are fixed at creation. Open history for a past result.
 4. Create a **Matter**, search for a client by name or record ID and select
-   the result. Add a Document or Deadline referencing that matter. A due
-   value is text. The demo sends no reminders and makes no legal decision.
+   the result. Add a Document or Deadline referencing that matter. The demo sends no
+   reminders and makes no legal decision.
 
 **View source** on a saved record shows the exact Markdown at that revision.
 **Back to note** returns to the form view. Edit through **Edit record**.
 The file starts with YAML. Its readable properties include `party.name` and
-`customer.status`. The `simmis` mapping binds those names to stable type and
+`customer.status`. Decimals are quoted there, as in `"12.50"`, so that no
+digit is lost. The `simmis` mapping binds those names to stable type and
 field IDs. A reference is a record UUID. Ordinary text that looks like a UUID
 stays text.
 

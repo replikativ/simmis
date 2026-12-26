@@ -141,11 +141,12 @@
                  collection-command [:memory :generation :path :command :basis]]
    :install-evidence ["Add evidence, sourced claims and external identity candidates to an installed managed schema. No import or external fetch." :admin
                       collection-command [:memory :generation :path :command :basis]]
-   :extend-crm ["Add a derived role or optional property to as-type at Schema/managed.edn. Property is a lowercase slug. A ref requires a target role." :admin
+   :extend-crm ["Add a type that builds on as-type, or an optional property of it, at Schema/managed.edn. Property is a lowercase slug and names either. Kind role adds a type. A ref requires a target type and a choice its choices. Naming a choice property again adds choices to it." :admin
                 (assoc collection-command :as-type text-field :property text-field
-                       :kind {:type "string" :enum ["role" "text" "integer" "ref"]} :target text-field)
+                       :kind {:type "string" :enum ["role" "text" "integer" "decimal" "date" "boolean" "choice" "ref"]} :target text-field
+                       :choices {:type "array" :minItems 1 :maxItems 32 :items (assoc text-field :maxLength 100)})
                 [:memory :generation :path :command :basis :as-type :property :kind]]
-   :save-entity ["Save Entities/<uuid>.md. Text is JSON containing roles (names), values (field UUID to string or string array, references use entity UUIDs), and body (Markdown). Get fields from Schema/managed.edn." :admin
+   :save-entity ["Save Entities/<uuid>.md. Text is JSON containing roles (names), values (field UUID to string or string array, references use entity UUIDs, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Get fields from Schema/managed.edn." :admin
                  (assoc collection-command :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
