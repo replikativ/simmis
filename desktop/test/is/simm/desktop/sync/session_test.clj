@@ -110,6 +110,20 @@
     (is (empty? (:editors (apply-reply "one"))))
     (is (= "two" (get-in (apply-reply "two") [:editors origin :draft :text])))))
 
+(deftest adding-a-property-keeps-the-type-open
+  (let [pane (layout/pane :memory "team")
+        editor {:as-type "agreement" :addition "date"}
+        after #(get-in (session/finish-command {:origin pane :waiting % :submitted-editor editor :editors {pane editor}}
+                                               % {:receipt {:revision "r2"}} false)
+                       [:editors pane])]
+    (is (= editor (after {:op :extend-crm :kind "date"})))
+    (let [form {:entity {:basis "r1" :roles ["tool"]}}
+          type! #(get-in (session/finish-command {:origin pane :waiting % :submitted-editor form :editors {pane form}}
+                                                 % {:receipt {:revision "r2"}} false) [:editors pane :entity])]
+      (is (= {:basis "r2" :roles ["tool"]} (type! {:op :extend-crm :kind "type" :basis "r1"})))
+      (is (= (:entity form) (type! {:op :extend-crm :kind "type" :basis "r0"}))))
+    (is (nil? (after {:op :save-collection})))))
+
 (deftest matching-text-in-a-new-draft-survives-old-ack
   (let [pane (layout/pane :memory "studio")
         cmd {:op :post :text "same" :command "old"}

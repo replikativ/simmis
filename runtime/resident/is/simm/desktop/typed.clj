@@ -2,8 +2,7 @@
   "Records and typed pages in a merge. Each is checked against the files as they
    are after it, so that new records may refer to each other. What the queries
    over them need is derived again, never taken from the other side."
-  (:require [clojure.string :as str]
-            [is.simm.desktop.files :as files]
+  (:require [is.simm.desktop.files :as files]
             [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.properties :as properties]
@@ -63,17 +62,20 @@
                                      (check form :invalid)
                                      (check (or (nil? prior) (= (:schema prior) (:schema form))) :conflict)
                                      {:form form :content content})))]))
-        definition (delay (managed/read-definition memory head))
-        records (into {} (for [[path {:keys [after]}] docs
-                               :let [id (managed/record-id path)] :when (and id after)]
-                           [id (fits path (fn []
-                                            (check @definition :no-schema)
-                                            (managed/submitted-record @definition id after)))]))]
+        definition (delay (managed/read-definition memory head))]
+    (doseq [[path {:keys [after]}] docs
+            :let [id (managed/record-id path)] :when (and id after)]
+      (fits path (fn []
+                   (check @definition :no-schema)
+                   (managed/submitted-record @definition id after))))
     (doseq [[path {:keys [after]}] docs :when (nil? after)
             :let [by (map :path (properties/incoming db entries path))]]
       (check (empty? by) :referenced {:path path :by (vec by)}))
-    (into (vec (when (seq records)
-                 (fits (managed/record-path (key (first records)))
-                       #(managed/record-changes memory head records))))
+    (into (try (managed/changes db (update-vals docs :after))
+               (catch clojure.lang.ExceptionInfo e
+                 (let [{:keys [reason path]} (ex-data e)]
+                   (throw (if (and path (not= :referenced reason))
+                            (ex-info "Unfit record" {:reason :record :path path :detail reason} e)
+                            e)))))
           (mapcat (fn [[_ {:keys [form content]}]] (properties/facts content form)))
           pages)))

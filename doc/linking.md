@@ -136,8 +136,9 @@ invalidates them. Raw YAML imports do not assert trusted CRM data.
 (d/q values (kg/at @conn prior) field-uuid)
 ```
 
-Use `:annotation/integer` for numbers and `:annotation/ref` for a referenced
-entity UUID. Join the latter to `:simmis.row/id` in the same cut.
+Use `:annotation/integer` for whole numbers and `:annotation/ref` for a referenced
+entity UUID. Decimals, dates and yes/no are found as text, for example `12.50`,
+`2027-01-31` and `true`. Join the latter to `:simmis.row/id` in the same cut.
 
 ## Trace a published page to its review
 
