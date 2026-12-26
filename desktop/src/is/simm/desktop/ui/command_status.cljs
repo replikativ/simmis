@@ -12,6 +12,7 @@
     :joined "This person has already joined. Only they can change their password."
     :not-joined "This person has not joined yet. They need to set a password first."
     :room-limit "You already own as many rooms as one person can."
+    :silent "Nothing was said in this file, or it could not be understood."
     :no-credit "No credit left this month, or your other agents are holding it. Ask an admin for a higher allowance."
     :room-spent "This room has used its monthly limit for agents. Its owner can raise it in Room settings."
     :invalid-account "Account names start with Assets, Liabilities, Equity, Income or Expenses, such as Expenses:Travel."
@@ -26,6 +27,8 @@
     :links "A link in one of these notes has a form that can't be updated. Change it to a plain link first."
     :unchanged "The file already has this content."
     :changed-since "Some of these files were changed since. Restore them one by one from their history."
+    :answering "An assistant is still working on this message. Stop it or wait for its answer first."
+    :hidden "This Memory has hidden files, which Git would pass on. Show them again first."
     :private "Private rooms and their Memories cannot be shared."
     :owner "The owner cannot leave. Make someone else the owner first."
     :no-access "Only someone who can already read this can take it over."
@@ -41,7 +44,8 @@
       (when (and undo (not waiting))
         (el/span {:role "status" :class "undo-change"}
           (el/span {} (:label undo))
-          (el/button {:class "btn desk-action" :on-click #(dispatch! [:arrange (:command undo)])} "Undo")
+          (when (:command undo)
+            (el/button {:class "btn desk-action" :on-click #(dispatch! [:arrange (:command undo)])} "Undo"))
           (el/button {:aria-label "Dismiss" :on-click #(dispatch! [:forget-undo])} "×")))
       (when (and waiting (not working?))
         (el/button {:class "btn desk-action" :on-click #(dispatch! [:act :retry])}

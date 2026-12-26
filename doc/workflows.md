@@ -75,7 +75,7 @@ records both choices atomically. For MCP, add `agent`, `coverage "room"`
 and `monitor-basis` to `simmis_set-room-model` to request the combined grant.
 
 In existing rooms choose **Follow room** in Room settings or Activity →
-Automations. Automatic prompt excerpts are independent. Through MCP use `simmis_set-monitor` with action
+Automations. What an assistant is given of the conversation is a separate setting. Through MCP use `simmis_set-monitor` with action
 `wiki`, the current basis, agent, route, `coverage "room"` and a fresh
 command ID. To enroll an on-demand plan use `follow` with its activation
 ID and the same explicit coverage. Omit agent and route on `wiki` for

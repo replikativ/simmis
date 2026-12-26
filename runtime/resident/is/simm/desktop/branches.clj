@@ -26,7 +26,8 @@
             [geschichte.workspace :as ws]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.git-exchange :as exchange])
+            [is.simm.desktop.git-exchange :as exchange]
+            [is.simm.desktop.hidden :as hidden])
   (:import [java.io ByteArrayInputStream]))
 
 (defn- check
@@ -290,12 +291,14 @@
 
 (defn- summary [proposal]
   (let [{:simmis.proposal/keys [id branch title author opened status decided decided-by revision agent room thread parent]} proposal
+        db (d/entity-db proposal)
+        secret (into #{} (map first) (hidden/pairs db))
         all (versions proposal)
         runs (into [] (keep :simmis.version/run) all)]
-    (cond-> (present {:id (str id) :branch branch :title title :author author :opened (inst-ms opened) :status status
+    (cond-> (present {:id (str id) :branch branch :title (hidden/mask db title) :author author :opened (inst-ms opened) :status status
                       :tip (tip proposal) :version (count all) :updated (inst-ms (:simmis.version/at (peek all)))
                       :agent agent :room room :thread thread :parent (some-> parent str) :runs (not-empty runs)
-                      :paths (not-empty (vec (sort (some (comp seq :simmis.version/paths) (rseq all)))))})
+                      :paths (not-empty (vec (sort (remove secret (some (comp seq :simmis.version/paths) (rseq all))))))})
       decided (assoc :decided (inst-ms decided) :decided-by decided-by)
       (:simmis.version/base (peek all)) (assoc :base (str (:simmis.version/base (peek all))))
       revision (assoc :revision revision))))
@@ -339,7 +342,7 @@
 (def ^:private shown-text (* 256 1024))
 
 (defn- commit-row [commit]
-  (let [message (or (:geschichte.commit/message commit) "")]
+  (let [message (or (hidden/mask (d/entity-db commit) (:geschichte.commit/message commit)) "")]
     {:oid (:geschichte.commit/git-oid commit) :title (shorten (first (str/split-lines (str message "\n"))) 200)
      :author (files/author-id (:geschichte.commit/author commit))
      :time (inst-ms (:geschichte.commit/time commit))}))
@@ -407,7 +410,7 @@
     (fn [{:keys [conn] :as repository}]
       (let [{:keys [base after]} (sides repository (find! repository id) version)
             commit (case side "before" base "after" after)
-            bytes (when commit (repo/read-at conn commit path))]
+            bytes (when commit (hidden/read-at conn commit path))]
         (check bytes :missing)
         bytes))))
 
@@ -425,7 +428,7 @@
             commits (reverse (map #(commit-of conn (:oid %))
                                   (:commits (reachable/new-commits objects [oid] (when against [(oid-of conn against)]) #{}))))]
         (cond-> (assoc (summary proposal)
-                       :text (:simmis.proposal/text proposal)
+                       :text (hidden/mask @conn (:simmis.proposal/text proposal))
                        :base (some-> base str)
                        :shown {:number (:simmis.version/number shown) :oid oid}
                        :checks (mapv (fn [{:simmis.check/keys [command exit ms]}] {:command command :exit exit :ms ms})

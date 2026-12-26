@@ -51,7 +51,7 @@
               (when (and (< (reduce + (map count (vals objects))) 4194304)
                          (= (files/listing tree {:folder "/"})
                             (dissoc (query/page (d/q (query/request db "/")) revision nil) :head)))
-                {:root {:store (str id) :commit (str (d/commit-id db)) :revision revision}
+                {:root {:store (str id) :commit (str (d/commit-id db)) :revision revision :state (:state tree)}
                  :objects objects}))
             (finally (d/release c))))
         (finally (doseq [f (reverse (file-seq dir))] (io/delete-file f)))))))
@@ -63,7 +63,7 @@
                (every? #{:memory :room :generation :folder :after-path} (keys request)))
     (ops/invoke! host actor :files request)
     (let [root (:root (get @directory-cache memory))
-          listing (ops/invoke! host actor :files (cond-> request root (assoc :if-head (:revision root))))]
+          listing (ops/invoke! host actor :files (cond-> request root (assoc :if-head (:state root))))]
       (cond
         (:unchanged? listing) {:directory-root root}
         (:error listing) listing
@@ -81,7 +81,7 @@
   (let [part (when directory-cache (get @directory-cache (:memory request)))]
     (if (and part (= root (:root part))
              (:unchanged? (ops/invoke! host actor :files
-                                       (assoc (route request) :if-head (:revision root)))))
+                                       (assoc (route request) :if-head (:state root)))))
       (case kind
         :verify {:valid? true}
         :edn (if-let [body (get-in part [:objects key])] {:bytes body} {:error :denied})

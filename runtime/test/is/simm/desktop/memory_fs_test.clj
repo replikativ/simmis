@@ -44,4 +44,7 @@
     (with-redefs [memory-fs/run-of (constantly run)
                   systems/has? (fn [_ sid] (= "simmis-memory-team" sid))]
       (is (= {"/memories/team" (mounts/repository "simmis-memory-team" {:working-directory? true :git-read? true})}
-             (provider {:world ::run}))))))
+             (provider {:world ::run})))
+      (testing "without Git for a Memory with hidden files, whose history has them"
+        (is (= {"/memories/team" (mounts/repository "simmis-memory-team" {:working-directory? true :git-read? false})}
+               ((memory-fs/provider {:memories (constantly [{:id "team" :native? true :git? false}])}) {:world ::run})))))))
