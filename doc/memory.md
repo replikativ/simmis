@@ -390,33 +390,54 @@ Use [MCP](mcp.md) to open a type through `simmis_files` and query rows
 with `property` and `equals`. Read a page with `as-type` to preview an
 assignment before saving.
 
+## Give pages types
+
+A type says what a page is about, and which properties it has. Open any
+Markdown page and choose **Add a type**. Pick a type, or make one under
+**New type** and add its properties under **Customize**. A page can have
+several types, and a type can build on others. The page keeps its name, its
+text and whatever else its header says.
+
+The header of the page holds the types and values, so they can also be edited
+as text, by an agent, or in a clone of the Memory. However a page is changed,
+Simmis checks its header against the types and refuses what does not fit. A
+page that others refer to can be renamed and moved, but not deleted, and it
+keeps the type they need. **Edit properties** without any type makes it a plain
+page again.
+
+**All files → Types** lists pages by type. Types and their properties are in
+`Schema/managed.edn`.
+
 ## Model customers and matters
 
-Use the managed schema for records with multiple roles and stable IDs.
-`Schema/managed.edn` holds the schema. Each saved record has a Markdown
-file under `Entities/<uuid>.md`.
+A record is a page that is nothing but typed. Its file is
+`Entities/<uuid>.md`, so it needs no name of its own.
 
 Use fictional data in a private writable Memory. Open **All files** and
-expand **Schemas → Set up CRM**. Reopen the catalog through **Contacts & matters**.
+expand **Schemas → Set up CRM**. Reopen the catalog through **Types**.
 
 1. Select **Person**, expand **Customize Person** and add the text property
-   `preferred-language`. Add a derived role such as `subscriber` to see the
-   same property on its form. New properties are optional.
+   "Preferred language". Add a type such as "Subscriber" that builds on it to
+   see the same property on its form. New properties are optional. A property
+   holds text, a whole or decimal number, a date, yes or no, one of several
+   choices or a link to another page. Enter the name of a choice property again
+   to add choices to it.
 2. Select **Customer**, click **New record**, then add **Partner**.
    Fill in the name once and set Customer status to Active. Add a wiki link
    in the notes. Save, follow the link and check the backlink.
-3. Under **Contacts & matters**, choose **Customer**, filter Customer status
+3. Under **Types**, choose **Customer**, filter Customer status
    by the exact value Active and save a view named Active clients. Open
    `Collections/Active clients.edn` to repeat that selection on current data.
    Saved columns are fixed at creation. Open history for a past result.
 4. Create a **Matter**, search for a client by name or record ID and select
-   the result. Add a Document or Deadline referencing that matter. A due
-   value is text. The demo sends no reminders and makes no legal decision.
+   the result. Add a Document or Deadline referencing that matter. The demo
+   sends no reminders and makes no legal decision.
 
 **View source** on a saved record shows the exact Markdown at that revision.
 **Back to note** returns to the form view. Edit through **Edit record**.
 The file starts with YAML. Its readable properties include `party.name` and
-`customer.status`. The `simmis` mapping binds those names to stable type and
+`customer.status`. Decimals are quoted there, as in `"12.50"`, so that no
+digit is lost. The `simmis` mapping binds those names to stable type and
 field IDs. A reference is a record UUID. Ordinary text that looks like a UUID
 stays text.
 

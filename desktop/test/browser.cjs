@@ -452,8 +452,8 @@ async function contactReview(page) {
   await source.waitFor();
   assert.match(await source.innerText(), /party.name: "Elena Example"/);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();
-  await page.getByRole('button',{name:'Contacts & matters',exact:true}).click();
-  await page.getByRole('heading',{name:'Contacts & matters',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Types',exact:true}).click();
+  await page.getByRole('heading',{name:'Types',exact:true}).waitFor();
   console.log('Named contact proposal, MCP access, pinned preview and full record passed');
   const text = ['# Overview', '', '```clojure',
     '(simmis.ui/show [[:card "Summary" [["Contacts" "1"]]] [:table ["Stage"] [["Active"]]]])',
@@ -1321,8 +1321,8 @@ async function collaboration(page, restored) {
   await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
   await click('Set up CRM');
   await page.getByText('Customize Person',{exact:true}).click();
-  await page.getByLabel('Property or role key').fill('preferred-language');
-  await click('Add to schema');
+  await page.getByLabel('Name of the property or type').fill('preferred-language');
+  await click('Add property');
   await page.getByLabel('Collection property').locator('option').filter({hasText:'Preferred language'}).waitFor({state:'attached'});
   await click('Customer');
   await click('New record');
@@ -1335,7 +1335,24 @@ async function collaboration(page, restored) {
   await click('Save record');
   await page.getByRole('heading',{name:'Elena Example'}).waitFor();
   await page.locator('.collection-card .wiki-link').filter({hasText:'Notes'}).waitFor();
-  await click('Contacts & matters');
+  // An ordinary page gets a type of its own, and keeps its name and text.
+  await click('All files');
+  await page.locator('.file-tree').getByRole('button',{name:'Welcome.md',exact:true}).click();
+  await click('Add a type');
+  await page.locator('summary').filter({hasText:/^New type$/}).click();
+  await page.getByLabel('Name of the new type').fill('Work step');
+  await click('Create type');
+  await page.getByText('Customize Work step',{exact:true}).click();
+  await page.getByLabel('Kind of property').selectOption('decimal');
+  await page.getByLabel('Name of the property or type').fill('Hours');
+  await click('Add property');
+  await page.getByRole('spinbutton',{name:'Work step · Hours',exact:true}).fill('1.50');
+  await click('Save properties');
+  await page.locator('.page-types').getByText('1.50',{exact:true}).waitFor();
+  const steps = call('wiki',{...ref,'as-type':'work-step'}).rows;
+  assert.deepEqual(steps.map(r=>[r.path,r.title]),[['Procedures/Welcome.md','Welcome']]);
+  await click('All files');
+  await click('Types');
   await click('Customer');
   await page.getByLabel('Collection property').selectOption({label:'Customer · Status'});
   await page.getByLabel('Match value').fill('Active');
@@ -1346,7 +1363,7 @@ async function collaboration(page, restored) {
   await page.waitForURL(/Collections/);
   await click('Elena Example');
   await page.getByText('elena@example.test',{exact:true}).waitFor();
-  await click('Contacts & matters');
+  await click('Types');
   await click('Matter');
   await click('New record');
   await page.getByRole('textbox',{name:'Matter · Title',exact:true}).fill('Initial assessment');

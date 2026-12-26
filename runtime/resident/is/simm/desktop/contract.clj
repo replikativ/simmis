@@ -134,18 +134,19 @@
                   :as-type text-field :property text-field :equals text-field
                   :locate id-field :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
                   :focused {:type "boolean"} :compact {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
-   :wiki ["Read one Entities/<uuid>.md with incoming and outgoing typed links, or list typed records with named fields. Select revision, db-commit or as-of. Filter by as-type and optional qualified property and equals. Pin revision with after-path for subsequent pages." :read
+   :wiki ["Read one typed page or Entities/<uuid>.md with incoming and outgoing typed links, or list typed records with named fields. Select revision, db-commit or as-of. Filter by as-type and optional qualified property and equals. Pin revision with after-path for subsequent pages." :read
           (assoc file-selector :revision id-field :path text-field :as-type text-field :property text-field :equals text-field :after-path id-field)
           [:memory :generation]]
    :install-crm ["Install the contact and matter vocabulary at Schema/managed.edn in this Memory." :admin
                  collection-command [:memory :generation :path :command :basis]]
    :install-evidence ["Add evidence, sourced claims and external identity candidates to an installed managed schema. No import or external fetch." :admin
                       collection-command [:memory :generation :path :command :basis]]
-   :extend-crm ["Add a derived role or optional property to as-type at Schema/managed.edn. Property is a lowercase slug. A ref requires a target role." :admin
+   :extend-crm ["Add a type, or an optional property of the type as-type, at Schema/managed.edn. The first type makes that file. Property is a lowercase slug and names either. A type can build on as-type and then has its properties too. A ref requires a target type and a choice its choices. Naming a choice property again adds choices to it." :admin
                 (assoc collection-command :as-type text-field :property text-field
-                       :kind {:type "string" :enum ["role" "text" "integer" "ref"]} :target text-field)
-                [:memory :generation :path :command :basis :as-type :property :kind]]
-   :save-entity ["Save Entities/<uuid>.md. Text is JSON containing roles (names), values (field UUID to string or string array, references use entity UUIDs), and body (Markdown). Get fields from Schema/managed.edn." :admin
+                       :kind {:type "string" :enum ["type" "text" "integer" "decimal" "date" "boolean" "choice" "ref"]} :target text-field
+                       :choices {:type "array" :minItems 1 :maxItems 32 :items (assoc text-field :maxLength 100)})
+                [:memory :generation :path :command :basis :property :kind]]
+   :save-entity ["Give a Markdown page types and properties, or save the record Entities/<uuid>.md. Text is JSON containing roles (names of types), values (field UUID to string or string array, references use the IDs of pages, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Without body an ordinary page keeps its text. Get fields from Schema/managed.edn." :admin
                  (assoc collection-command :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
@@ -270,7 +271,7 @@
    :wiki-note ["Propose your selected team message as a linked Markdown note in the native Memory." :admin
                {:command id-field :activation id-field :message id-field}
                [:command :activation :message]]
-   :propose-file ["Submit ordinary Markdown for review. For Entities/<uuid>.md use kind create or patch and JSON text with optional roles (additive), set (qualified fields to strings or lists), clear (field names), append or body, card (ordered field names for chat, [] resets)." :contribute
+   :propose-file ["Submit ordinary Markdown for review. For typed pages, anywhere or as Entities/<uuid>.md, use kind create or patch and JSON text with optional roles (additive), set (qualified fields to strings or lists), clear (field names), append or body, card (ordered field names for chat, [] resets). Roles name types. A patch can also give a plain page types." :contribute
                   (assoc collection-command :kind {:type "string" :enum ["create" "patch"]} :text (assoc text-field :maxLength 262144))
                   [:room :memory :generation :path :command :basis :text]]
    :create-book ["Start the business book of a Memory you own. Whoever can read the Memory can read its book. Currency is an ISO code such as USD." :admin

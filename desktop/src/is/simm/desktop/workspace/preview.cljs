@@ -149,7 +149,7 @@
       (assoc dest :detail (str (.-origin js/location)
                                (when last-sync (str "\nLast sync · " (.toLocaleTimeString last-sync)))))
       (= collections/schema-path (:path dest))
-      {:title "Contacts & matters" :detail "Browse records and the properties defined in this Memory."}
+      {:title "Types" :detail "Browse pages by type, and the properties defined in this Memory."}
       (and (:path dest) (re-matches #"Collections/[^/]+\.edn" (:path dest)))
       {:title (collections/file-label (:path dest)) :detail "Open a saved view of this Memory’s records."}
       (and (:path dest) (not (:memory dest))) (when memory (merge memory dest))
