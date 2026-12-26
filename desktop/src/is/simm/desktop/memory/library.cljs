@@ -497,7 +497,8 @@
                        (assoc scope :revision revision) changes dispatch!))
           (cond
             scene?
-            (let [shown (scene/view (cond-> document code (assoc :text (:text code))) (session/file-request directory pane) dispatch!)]
+            (let [shown (scene/view (cond-> document code (assoc :text (:text code)))
+                                    (assoc (session/file-request directory pane) :copy (scene/copy-of (:fragment location))) dispatch!)]
               (if code (el/div {:class "file-editor scene-page"} (notebook/code-file state dispatch! code false save! shown)) shown))
             code
             (el/div {:class "file-editor"}

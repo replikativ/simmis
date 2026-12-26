@@ -1,10 +1,14 @@
 (ns is.simm.desktop.world-tools
-  "Experiment. How a room agent tries the world that it writes.
+  "Experiment. How a room agent tries the world that it writes, and tries
+   something in a simulation that people already have.
 
    The tool reads the files of the Run as its file tools do, drafts included,
    so it needs no right of its own. It runs the rules without an audience and
    lets the host's `camera` draw the scene. What the picture shows can be asked
-   of the model that the Run uses, which the Run pays like any other call."
+   of the model that the Run uses, which the Run pays like any other call.
+
+   What it tries in a simulation of the room happens in a copy. People find that
+   copy in the menu of the scene, and on a card under the answer."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.walk :as walk]
@@ -19,6 +23,7 @@
            [javax.imageio ImageIO]))
 
 (def tool-key :simmis-world)
+(def tool-keys #{tool-key :simmis-simulation})
 
 (defonce ^{:doc "A function of `{:code :frames :from :at}` that returns `{:png bytes :problems [text]}`, or nil."}
   camera (atom nil))
@@ -87,9 +92,19 @@
 
 (def ^:private inputs-shape "inputs must be JSON such as [{\"at\": 5, \"value\": {\"type\": \"bread\", \"x\": 3}}], at most 100, with at in seconds")
 
+(defn- inputs-of [input]
+  (let [inputs (parsed (:inputs input) inputs-shape)]
+    (check (or (nil? inputs) (and (vector? inputs) (<= (count inputs) 100)
+                                  (every? #(and (number? (:at %)) (<= 0 (:at %)) (map? (:value %))) inputs)))
+           inputs-shape)
+    inputs))
+
+(defn- absolute [{:keys [filesystem cwd]} path]
+  (str (mfs/resolve filesystem (if (str/starts-with? path "/") path (str (str/replace (or cwd "/") #"/$" "") "/" path)))))
+
 (defn- attempt! [input ctx]
   (let [{:keys [path seconds question]} input
-        inputs (parsed (:inputs input) inputs-shape)
+        inputs (inputs-of input)
         from (point (:from input) "from must be three numbers in JSON, such as [20, 15, 30]")
         at (point (:at input) "at must be three numbers in JSON, such as [0, 0, 0]")
         [_ base] (when (string? path) (re-matches #"(.+)\.(?:world\.clj|scene\.js)" path))]
@@ -98,9 +113,6 @@
       (do
         (check base "path must end in .world.clj or .scene.js")
         (check (or (nil? seconds) (and (number? seconds) (<= 1 seconds 600))) "seconds must be from 1 to 600")
-        (check (or (nil? inputs) (and (vector? inputs) (<= (count inputs) 100)
-                                      (every? #(and (number? (:at %)) (<= 0 (:at %)) (map? (:value %))) inputs)))
-               inputs-shape)
         (let [rules (text-of ctx (str base ".world.clj")) code (text-of ctx (str base ".scene.js"))
               _ (check rules (str "There is no file " base ".world.clj"))
               {:keys [frames] :as ran} (worlds/trial rules {:seconds (or seconds 20) :inputs inputs})
@@ -138,4 +150,99 @@
                    (catch clojure.lang.ExceptionInfo e
                      (if (::invalid (ex-data e)) {:type :error :error (ex-message e)} (throw e)))))})
 
-(defn register! [] (tools/register! tool))
+;; Trying something in a simulation of the room
+
+(defonce ^:private hosts (atom {}))
+
+(defn bind!
+  "Let Runs reach the simulations of a host's rooms. `resolve` gets the context of
+   a call and the id and path of the rules in a Memory. It gives nil when the
+   Run is not the host's, or the `:service`, the `:key` and published `:text` of the
+   simulation, the `:name` and `:actor` who tries it, and the `:run` that people see.
+   It throws ex-info with a `:reason` to refuse. Returns a token for `unbind!`."
+  [resolve]
+  (let [token (random-uuid)] (swap! hosts assoc token resolve) token))
+
+(defn unbind! [token] (swap! hosts dissoc token) nil)
+
+(defonce ^:private runs (atom {}))
+
+(defn tried
+  "What a Run has tried in simulations, oldest first."
+  [run]
+  (get @runs run))
+
+(defn forget! [run] (swap! runs dissoc run) nil)
+
+(defn- brief
+  "Figures for a card: short text, and numbers without a long tail."
+  [figures]
+  (into {} (for [[k v] figures :when (and (not= :second k) (or (number? v) (string? v) (keyword? v)))]
+             [(let [k (if (keyword? k) (name k) (str k))] (subs k 0 (min 60 (count k))))
+              (cond (integer? v) v
+                    (number? v) (/ (Math/round (* 100.0 (double v))) 100.0)
+                    :else (let [v (if (keyword? v) (name v) v)] (subs v 0 (min 60 (count v)))))])))
+
+(defn- try-in-room! [input ctx]
+  (let [{:keys [path title seconds from copy]} input
+        inputs (inputs-of input)
+        _ (check (string? path) "path is missing")
+        [_ memory file] (re-matches #"/memories/([a-z0-9-]{1,64})/(.+)\.(?:world\.clj|scene\.js)" (absolute ctx path))
+        rules (str file ".world.clj")]
+    (check memory "path must be a .world.clj or .scene.js file of a Memory, under /memories/<id>")
+    (check (and (string? title) (<= 1 (count (str/trim title)) 60)) "title must say in up to 60 characters what you try")
+    (check (and (number? seconds) (<= 1 seconds 3600)) "seconds must be from 1 to 3600")
+    (check (seq inputs) (str "Without inputs nothing is different. " inputs-shape))
+    (check (every? #(< (:at %) seconds) inputs) "every input must come before seconds are over")
+    (check (contains? #{nil "now" "start"} from) "from must be now or start")
+    (check (or (nil? copy) (nat-int? copy)) "copy must be the number of a copy")
+    (let [{:keys [service key text run] :as place}
+          (or (some #(% ctx memory rules) (vals @hosts)) (check false "There are no simulations here."))
+          _ (check text (str "There is no file " rules " in this Memory yet. People get a simulation once your proposal is accepted. Try your draft with simmis_world."))
+          _ (check (= text (text-of ctx (str "/memories/" memory "/" rules)))
+                   "Your draft has other rules than the simulation that people have. Try the draft with simmis_world.")
+          title (str/trim title)
+          {:keys [failure id with without] :as made}
+          (try (worlds/try! service key text (merge (select-keys place [:name :actor])
+                                                    {:title title :copy (or copy 0) :start? (= "start" from) :seconds seconds :inputs inputs}))
+               (catch clojure.lang.ExceptionInfo e
+                 (check (not (#{:is.simm.desktop.worlds/missing :is.simm.desktop.worlds/full :is.simm.desktop.worlds/closed} (:type (ex-data e)))) (ex-message e))
+                 (throw e)))]
+      (when-not failure
+        (let [[_ _ generation] key]
+          (swap! runs update run
+                 #(vec (take-last 5 (conj (or % []) {:title title :memory memory :generation generation :path (str file ".scene.js") :copy id
+                                                     :from (:from made) :seconds (:seconds made)
+                                                     :with (brief (peek with)) :without (brief (peek without))}))))))
+      {:type :success
+       :content (pr-str (if failure
+                          {:failure failure :kept false}
+                          (assoc made :note "with has your inputs, without has none. Both had the same luck. People see the last figures of both under your answer, and can go on in the copy.")))})))
+
+(def room-tool
+  {:name "simmis_simulation"
+   :description (str "Try something in a simulation that people of this room already have, such as one more boat or a closed bridge. "
+                     "It happens in a copy, the simulation of the others stays as it is. Runs it with your inputs and without them, "
+                     "from the same moment and with the same luck, and returns the key figures of both over time. "
+                     "Read the rules first to know which inputs they take. If they take none for what you want to try, "
+                     "propose rules that do. Returns EDN.")
+   ;; It writes nothing of a Memory, and nobody is moved to the copy.
+   :effect :reads
+   :parameters {:type "object"
+                :properties {:path {:type "string" :description "The .world.clj or .scene.js file, as for read_file."}
+                             :title {:type "string" :maxLength 60 :description "What you try, as people should read it, such as Third boat."}
+                             :inputs {:type "string" :maxLength 20000
+                                      :description (str "What happens in the copy, as JSON: when in seconds from its beginning, and the value as the scene would send it. "
+                                                        "Example: [{\"at\": 0, \"value\": {\"type\": \"boats\", \"count\": 3}}]")}
+                             :seconds {:type "number" :description "How long to go on, in seconds of the simulation's clock, at most 3600."}
+                             :from {:type "string" :enum ["now" "start"] :description "Begin where the simulation is now, which is the default, or at its start."}
+                             :copy {:type "integer" :description "The number of an earlier copy to go on from, instead of the original."}}
+                :required ["path" "title" "inputs" "seconds"]}
+   :execute (fn [input ctx]
+              (try (try-in-room! (walk/keywordize-keys input) ctx)
+                   (catch clojure.lang.ExceptionInfo e
+                     (cond (::invalid (ex-data e)) {:type :error :error (ex-message e)}
+                           (:reason (ex-data e)) {:type :error :error (str "Refused: " (name (:reason (ex-data e))))}
+                           :else (throw e)))))})
+
+(defn register! [] (tools/register! tool) (tools/register! room-tool))

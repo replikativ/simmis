@@ -25,8 +25,8 @@
   "A server, which goes on with what an earlier one left."
   [f]
   (let [port (with-open [socket (java.net.ServerSocket. 0)] (.getLocalPort socket))
-        live (live/open! port nil (str *folder*))]
-    (try (binding [*live* live] (f)) (finally (live/close! live)))))
+        live (live/open! port nil (worlds/service (str *folder*)))]
+    (try (binding [*live* live] (f)) (finally (live/close! live) (worlds/close! live)))))
 
 (use-fixtures :each
   (fn [f]
@@ -124,6 +124,7 @@
       (is (within 5000 #(= 21 (get-in (peek @frames) [:seen (keyword viewer)]))))
       (reset! before (peek @frames)))
     (live/close! *live*)
+    (worlds/close! *live*)
     (with-live
       (fn []
         (let [{:keys [act! frames close!] :as a} (watch! "Ada") frame (last-of a)]

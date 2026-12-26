@@ -617,6 +617,11 @@
 }
 .proposal-link:hover, .proposal-menu > summary:hover { background:var(--mono-bg-overlay); }
 .proposal-link small { display:block; margin-top:3px; }
+.tried { margin-block:6px; padding:10px 12px; border:1px solid var(--mono-border); border-radius:9px; font-size:13px; max-width:34rem; }
+.tried small { color:var(--mono-text-secondary); }
+.tried table { width:100%; margin-block:8px; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.tried th { font-weight:400; color:var(--mono-text-secondary); text-align:start; padding:2px 0; }
+.tried :is(td, thead th) { text-align:end; padding:2px 0 2px 16px; }
 .proposal-status { flex:none; }
 .pending-review .proposal-status { color:inherit; font-weight:600; }
 .proposal-list summary, .proposal-menu summary, .document-history summary { cursor:pointer; font-size:13px; }

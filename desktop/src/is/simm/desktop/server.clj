@@ -439,7 +439,7 @@
           live (delay (live/open! (or (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)
                                       (inc (.getPort (.getAddress server))))
                                   (System/getenv "SIMMIS_LIVE_URL")
-                                  (str (:path host) "/simulations")))
+                                  (:worlds host)))
           host (assoc host :live live)]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
       (.setExecutor server executor)

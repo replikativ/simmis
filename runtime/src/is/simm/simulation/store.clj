@@ -193,22 +193,24 @@
    `state`. `main` is the first branch, which lists all copies. `facts` say how
    it came about. Gives the copy as in `copies`, its `:conn` and its `pack`."
   [main conn {:keys [tick state facts]}]
-  (let [branch (keyword (str "copy-" (random-uuid)))
-        id (inc (reduce max 0 (map :id (copies main))))]
-    (versioning/branch! conn (get-in @conn [:config :branch] :db) branch)
-    (let [new (open-copy! main branch)]
-      (try
-        (let [later (d/q '[:find [?e ...] :in $ ?tick ?n
-                           :where (or-join [?e ?tick ?n]
-                                           (and [?e :save/tick ?t] [(> ?t ?tick)])
-                                           (and [?e :act/n ?a] [(>= ?a ?n)]))]
-                         @new tick (* most (inc tick)))]
-          (when (seq later) (d/transact new (mapv #(vector :db/retractEntity %) later))))
-        (let [packed (save! new {:tick tick :state state})]
-          ;; Without this row nobody finds the branch, so it comes last.
-          (d/transact main [{:copy/id id :copy/branch branch :copy/about (pr-str facts)}])
-          (merge packed facts {:id id :branch branch :conn new}))
-        (catch Throwable e (d/release new) (throw e))))))
+  ;; Two at once would give out the same id.
+  (locking main
+    (let [branch (keyword (str "copy-" (random-uuid)))
+          id (inc (reduce max 0 (map :id (copies main))))]
+      (versioning/branch! conn (get-in @conn [:config :branch] :db) branch)
+      (let [new (open-copy! main branch)]
+        (try
+          (let [later (d/q '[:find [?e ...] :in $ ?tick ?n
+                             :where (or-join [?e ?tick ?n]
+                                             (and [?e :save/tick ?t] [(> ?t ?tick)])
+                                             (and [?e :act/n ?a] [(>= ?a ?n)]))]
+                           @new tick (* most (inc tick)))]
+            (when (seq later) (d/transact new (mapv #(vector :db/retractEntity %) later))))
+          (let [packed (save! new {:tick tick :state state})]
+            ;; Without this row nobody finds the branch, so it comes last.
+            (d/transact main [{:copy/id id :copy/branch branch :copy/about (pr-str facts)}])
+            (merge packed facts {:id id :branch branch :conn new}))
+          (catch Throwable e (d/release new) (throw e)))))))
 
 (defn resume
   "The last tick that is known to have happened, or `until`. `advance` gives the

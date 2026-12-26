@@ -444,7 +444,7 @@
                               w))))))))
     @accepted))
 
-;; Trying a world without anybody watching
+;; Trying a world, or something in it, without anybody watching
 
 (def ^:private trial-ms "What a trial may take altogether." 20000)
 
@@ -535,3 +535,95 @@
           ;; Also a stack overflow, which is no Exception.
           (catch Throwable e {:failure (failure @phase @at e)}))]
     (merge {:repeatable? true} @found ran)))
+
+;; Trying something in a simulation that people have
+
+(defn- with-world
+  "Call `f` with a world as it runs, or as it was left. Nobody joins or closes it
+   meanwhile, so be quick."
+  [{:keys [worlds closed?] :as service} key text f]
+  (let [lock (lock-of service key)]
+    (.lock lock)
+    (try
+      (when @closed? (throw (ex-info "The server is closing" {:type ::closed})))
+      (let [running (get @worlds key)]
+        (if (= text (:text running))
+          (f running)
+          (let [world (open-world service key text)]
+            (try (f world) (finally (close-world! world))))))
+      (finally (.unlock lock)))))
+
+(defn- with-branch
+  "Call `f` with a branch of a world and its state, looked at or not."
+  [world id f]
+  (let [b (or (get-in world [:branches id]) (throw (ex-info (str "There is no copy " id) {:type ::missing})))]
+    (if (:state b)
+      (f b)
+      (let [{:keys [branch conn] :as b} (load-branch world b)]
+        (try (f b) (finally (when branch (store/close! conn))))))))
+
+(defn- run-on
+  "Go on for some ticks as fast as it goes, exactly as a simulation would.
+   `inputs` are values by tick. Gives the end and the `:figures` on the way."
+  [{:keys [rules seed]} {:keys [tick state]} inputs ticks until]
+  (let [end (+ tick ticks) every (max 1 (quot ticks 6))
+        at (volatile! tick) phase (volatile! :step)
+        figures (fn [t world]
+                  (vreset! phase :view)
+                  (let [metrics (:metrics ((:view rules) world))]
+                    (vreset! phase :step)
+                    (when (map? metrics) (assoc (into {} (take 12) metrics) :second (/ (- t tick) (double hz))))))]
+    (try
+      (loop [t tick world state known nil found [(figures tick state)]]
+        (if (= t end)
+          {:tick t :state world :known known :figures (into [] (remove nil?) found)}
+          (let [next (inc t)
+                _ (vreset! at (- t tick))
+                _ (when (> (System/currentTimeMillis) (long until))
+                    (throw (ex-info (str "Stopped after " (quot trial-ms 1000) " s of computing. Try fewer seconds.") {})))
+                world (world-of (advance rules seed (state-of t world) (get inputs next)))
+                {world :state known :known} (if (zero? (mod next store/every)) (store/pack world known) {:state world :known known})]
+            (recur next world known
+                   (cond-> found (or (= next end) (zero? (mod (- next tick) every))) (conj (figures next world)))))))
+      (catch Throwable e {:failure (failure @phase @at e)}))))
+
+(defn try!
+  "Run a simulation on with `inputs`, `{:at second :value input}`, and keep that
+   as a copy with a `:title`. Also runs it on without them, from the same moment
+   and with the same luck. Begins now, or at its `:start?`, in the `:copy` with
+   this id if there is one. Gives the `:id` of the copy and the figures `:with` and
+   `:without`, or a `:failure`, which keeps no copy. The original stays where it is."
+  [service key text {:keys [title name actor copy start? seconds inputs] :or {copy 0}}]
+  (let [until (+ (System/currentTimeMillis) (long trial-ms))
+        ticks (long (* hz seconds))
+        {:keys [tick state] :as world}
+        (with-world service key text
+          (fn [{:keys [rules seed] :as world}]
+            (when (>= (count (:branches world)) (inc max-copies))
+              (throw (ex-info (str "There are " max-copies " copies already, which is as many as one can have.") {:type ::full})))
+            (with-branch world (if start? 0 copy)
+              (fn [{:keys [state]}]
+                (let [state (if start? (start rules seed) state)]
+                  ;; Go on from the state as the copy will have it.
+                  {:rules rules :seed seed :tick (:tick state) :state (:state (store/pack (world-of state)))})))))
+        inputs (group-by #(+ tick (min ticks (max 1 (inc (long (* hz (double (:at %)))))))) inputs)
+        given (update-vals inputs (fn [all] (mapv #(assoc (:value %) :by name) all)))
+        [with without] (together [#(run-on world world given ticks until)
+                                  #(run-on world world nil ticks until)])]
+    (if-let [failure (or (:failure with) (:failure without))]
+      {:failure failure}
+      (with-world service key text
+        (fn [{:keys [main] :as world}]
+          (with-branch world (if start? 0 copy)
+            (fn [{:keys [conn]}]
+              (let [made (store/copy! main conn {:tick tick :state state
+                                                 :facts {:name title :by name :from {:branch (if start? 0 copy) :tick tick}}})]
+                (try
+                  (doseq [[tick values] (sort-by clojure.core/key given)]
+                    (store/record! (:conn made) tick (map (fn [value] {:value value :actor actor}) values)))
+                  (store/save! (:conn made) (select-keys with [:tick :state :known]))
+                  (finally (store/close! (:conn made))))
+                (swap! (:worlds service)
+                       #(cond-> % (= text (get-in % [key :text])) (assoc-in [key :branches (:id made)] (entry made))))
+                {:id (:id made) :from (/ tick (double hz)) :seconds (/ ticks (double hz))
+                 :with (:figures with) :without (:figures without)}))))))))

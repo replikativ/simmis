@@ -881,6 +881,24 @@
               true)
             (catch clojure.lang.ExceptionInfo _ false))))))})
 
+(defn- simulations
+  "Finds the simulation of a room for a tool call (`world-tools/bind!`). The Run may
+   read the Memory with its rules, and people have it in the room of the Run."
+  [host]
+  (fn [{:keys [control-room run-id]} memory path]
+    (let [control-id (:id control-room)]
+      (when (room-of host control-id)
+        (let [{:keys [room generation name actor run]}
+              (locking (:fence host)
+                (let [{:keys [catalog scope room turn actor]} (run-scope host control-id run-id)
+                      {:keys [state]} (room-host host room)]
+                  {:room room :generation (:generation (memory/admit catalog scope room [memory :main] :read))
+                   :name (get-in @state [:roster (:agent turn) :name] "Agent") :actor actor :run (parse-uuid (:run turn))}))
+              conn ((:file-conn host) memory)
+              snapshot (atom @conn)]
+          {:service (:worlds host) :key [room memory generation path] :text (files/source snapshot path (files/head snapshot))
+           :name name :actor (str actor) :run run})))))
+
 (defn- programs-of
   "What a live Run of host's rooms may start (`programs/serve`)."
   [host]
@@ -897,9 +915,10 @@
   (memory-tools/register!)
   (world-tools/register!)
   (sandbox/register-ns-injector! memory-query/inject!)
-  (let [token (memory-tools/bind! (memory-reader host))]
+  (let [token (memory-tools/bind! (memory-reader host))
+        worlds (world-tools/bind! (simulations host))]
     (try (memory-fs/serve (memory-access host) #(programs/serve (programs-of host) f))
-         (finally (memory-tools/unbind! token)))))
+         (finally (world-tools/unbind! worlds) (memory-tools/unbind! token)))))
 
 (defn- agent-workspace
   "The assignment’s default workspace or a fresh one for maintenance, with the

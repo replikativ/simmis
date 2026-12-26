@@ -87,6 +87,45 @@
         (is (re-find #"from" (attempt! {:path "pond.world.clj" :from "[1, 2]"})))
         (is (string? (attempt! {:path "/../../etc/passwd.world.clj"})))))))
 
+(deftest an-agent-tries-something-in-a-simulation-of-the-room
+  (let [service (worlds/service nil) run (random-uuid)
+        text (atom (example "clojure")) asked (atom [])
+        token (world-tools/bind! (fn [{:keys [actor]} memory path]
+                                   (swap! asked conj [actor memory path])
+                                   (if (= memory "secret") (throw (ex-info "denied" {:reason :denied}))
+                                       {:service service :key ["room" memory 1 path] :text @text :name "mira" :actor "m1" :run run})))
+        call {:path "pond.scene.js" :title "More bread" :seconds 20
+              :inputs "[{\"at\": 0, \"value\": {\"type\": \"bread\", \"x\": 3, \"z\": 3}}]"}]
+    (try
+      (with-tool nil
+        (fn [_ _]
+          (let [ctx {:filesystem (virtual/make {"/memories/m/pond.world.clj" (example "clojure") "/memories/m/pond.scene.js" ""})
+                     :cwd "/memories/m" :actor :ada :tools (tools/normalize-tools world-tools/tool-keys)}
+                attempt! (fn [& [changes]]
+                           (let [{:keys [type content error]} (tools/execute "simmis_simulation" (merge call changes) ctx)]
+                             (if (= :success type) (edn/read-string content) error)))
+                {:keys [id with without]} (attempt!)]
+            (is (= 1 id))
+            (is (= [1 0] (map #(get (peek %) "Eaten") [with without])))
+            (is (= [:ada "m" "pond.world.clj"] (first @asked)))
+            (is (= [{:title "More bread" :memory "m" :generation 1 :path "pond.scene.js" :copy 1 :from 0.0 :seconds 20.0
+                     :with {"Eaten" 1} :without {"Eaten" 0}}]
+                   (world-tools/tried run)))
+            (testing "mistakes are answered"
+              (doseq [[pattern changes] [[#"title" {:title " "}] [#"nothing is different" {:inputs "[]"}] [#"before seconds" {:seconds 1 :inputs "[{\"at\": 5, \"value\": {}}]"}]
+                                         [#"no copy 7" {:copy 7}] [#"of a Memory" {:path "/tmp/pond.world.clj"}]
+                                         [#"Refused: denied" {:path "/memories/secret/pond.world.clj"}]]]
+                (is (re-find pattern (str (attempt! changes))))))
+            (testing "a draft of the rules is not what people have"
+              (reset! text (str (example "clojure") "\n"))
+              (is (re-find #"other rules" (attempt!)))
+              (reset! text nil)
+              (is (re-find #"once your proposal is accepted" (attempt!))))
+            (is (= 1 (count (world-tools/tried run))))
+            (world-tools/forget! run)
+            (is (nil? (world-tools/tried run))))))
+      (finally (world-tools/unbind! token) (worlds/close! service)))))
+
 (deftest a-model-sees-its-earlier-calls-as-they-were
   (let [input {:path "a.world.clj" :seconds 3.0 :question "?" :from "[0, 9, 0]"
                :inputs "[{\"at\": 5, \"value\": {\"type\": \"bread\"}}]"}]

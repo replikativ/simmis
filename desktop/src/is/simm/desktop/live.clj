@@ -20,8 +20,8 @@
 
 (defn open!
   "Listen. `address` is for browsers, by default the port on the page's host.
-   Simulations are kept in `folder`."
-  [port address folder]
+   `simulations` is the `worlds/service` to show."
+  [port address simulations]
   (let [url (str "ws://127.0.0.1:" port "/")
         id (random-uuid)
         peer (peer/server-peer S (http-kit/create-http-kit-handler! S url id (atom {}) (atom {})
@@ -29,11 +29,11 @@
                                                                      :max-frame-bytes 5242880})
                                id (pubsub/make-pubsub-peer-middleware {}) cbor)]
     (<?? S (peer/start peer))
-    (assoc (worlds/service folder) :peer peer :address (or address port) :topics (atom {}))))
+    (assoc simulations :peer peer :address (or address port) :topics (atom {}))))
 
-(defn close! [{:keys [peer topics] :as live}]
+(defn close! [{:keys [peer topics]}]
   (reset! topics {})
-  (try (worlds/close! live) (finally (<?? S (peer/stop peer)))))
+  (<?? S (peer/stop peer)))
 
 (defn- done [result] (doto (async/chan 1) (async/put! result) async/close!))
 

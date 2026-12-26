@@ -4,6 +4,7 @@
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.steps :as steps]
+            [is.simm.desktop.chat.tried :as tried]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.issues.board :as issues]
             [is.simm.desktop.memory.library :as library]
@@ -243,6 +244,7 @@
                           :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) (links (:run model-run)))))
                         (when issue (issues/room-card state dispatch! issue))
                         (mapv #(reviews/card dispatch! %) cards)
+                        (mapv #(tried/card dispatch! info %) (:tried model-run))
                         (when (and discussion (not root))
                           (discussion-link pane dispatch! id discussion))
                         (when-let [review (by-id wiki-review)] (reviews/card dispatch! review))

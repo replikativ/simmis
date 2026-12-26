@@ -1,5 +1,6 @@
 (ns is.simm.desktop.worlds-test
-  "What is left of a simulation when its process is killed."
+  "What is left of a simulation when its process is killed, and what somebody
+   tried in it."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
@@ -83,3 +84,78 @@
   (let [root (.toFile (java.nio.file.Files/createTempDirectory "simmis-crash-" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (try (crash! root 1)
          (finally (run! #(io/delete-file % true) (reverse (file-seq root)))))))
+
+(def ^:private shop
+  "Customers come by chance. More tills serve more of them."
+  "(defn init [_] {:queue {} :served 0 :tills 1})
+   (defn step [state inputs {:keys [tick random]}]
+     (let [state (reduce (fn [s {:keys [tills]}] (if tills (assoc s :tills tills) (/ 1 0))) state inputs)
+           state (if (< (random :come) 0.2) (assoc-in state [:queue tick] true) state)]
+       (if (zero? (mod tick 10))
+         (let [next (take (:tills state) (sort (keys (:queue state))))]
+           (-> state (update :queue (fn [q] (apply dissoc q next))) (update :served + (count next))))
+         state)))
+   (defn view [{:keys [queue served tills]}] {:tills tills :metrics {\"Waiting\" (count queue) :served served}})")
+
+(defn- frame-of [service key text id]
+  (let [frame (atom nil)]
+    (worlds/join! service key text "reader" {:name "Reader" :actor "reader"} (fn [_ f] (reset! frame f)))
+    (is (within 5000 #(:state @frame)))
+    (when id
+      (worlds/act! service key "reader" {:op :show :value id})
+      (is (within 5000 #(and (= id (:branch @frame)) (:state @frame)))))
+    frame))
+
+(deftest what-somebody-tries-is-kept-as-a-copy
+  (doseq [watched? [false true]]
+    (testing (if watched? "while people watch" "while nobody watches")
+      (let [service (worlds/service nil) key [(random-uuid) :shop]
+            frame (when watched? (frame-of service key shop nil))
+            attempt! #(worlds/try! service key shop (merge {:title "Third till" :name "mira" :actor "m1" :seconds 90
+                                                            :inputs [{:at 0 :value {:tills 3}}]} %))]
+        (try
+          (let [{:keys [id with without from] :as made} (attempt! {:start? true})]
+            (is (= [1 0.0 90.0] [id from (:seconds made)]))
+            (is (= [0.0 90.0] ((juxt (comp :second first) (comp :second peek)) with)))
+            (is (= (first with) (first without)) "both begin alike")
+            (is (< (get (peek with) "Waiting") (get (peek without) "Waiting")))
+            (is (= with (:with (attempt! {:start? true}))) "and once more the same happens")
+            (testing "people can go on in it"
+              (let [frame (or frame (frame-of service key shop nil))]
+                (is (within 5000 #(= 3 (count (:branches @frame)))))
+                (is (= {:id 1 :name "Third till" :by "mira" :from {:branch 0 :tick 0}} (dissoc (second (:branches @frame)) :tick :metrics)))
+                (is (= 1 (:tills (:state @frame))) "nobody was moved, and nothing changed for them")
+                (worlds/act! service key "reader" {:op :show :value 1})
+                (is (within 5000 #(= [1 3] ((juxt :branch (comp :tills :state)) @frame))))
+                (is (<= 900 (:tick @frame) 990)))))
+          (testing "and so can an agent"
+            (let [{:keys [id with from]} (attempt! {:copy 1 :title "Two again" :inputs [{:at 5 :value {:tills 2}}]})]
+              (is (= 3 id))
+              (is (<= 90.0 from))
+              (is (= 0.0 (:second (first with))))))
+          (testing "what fails is told, and not kept"
+            (is (re-find #"zero" (get-in (attempt! {:inputs [{:at 1 :value {}}]}) [:failure :message])))
+            (is (thrown-with-msg? Exception #"no copy 9" (attempt! {:copy 9})))
+            (is (= 4 (:id (attempt! {})))))
+          (finally (worlds/close! service)))))))
+
+(deftest a-copy-goes-on-exactly-like-the-one-that-was-tried
+  (let [service (worlds/service nil) key [(random-uuid) :town]
+        attempt! #(worlds/try! service key rules (merge {:title "Try" :name "mira" :start? true} %))]
+    (try
+      (let [states (atom {})
+            ;; Past a saved state, where the order of a map could change.
+            _ (attempt! {:seconds 61 :inputs [{:at 1 :value {:i 1}} {:at 60.5 :value {:i 2}}]})
+            frame (frame-of service key rules 1)]
+        (is (= [1 2] (done-by @frame "mira")))
+        (is (within 5000 #(do (swap! states assoc (:tick @frame) (:state @frame)) (> (count @states) 5))))
+        (attempt! {:seconds 63 :inputs [{:at 1 :value {:i 1}} {:at 60.5 :value {:i 2}}]})
+        (worlds/act! service key "reader" {:op :show :value 2})
+        (is (within 5000 #(and (= 2 (:branch @frame)) (>= (:tick @frame) 630))))
+        (let [longer (:state @frame) tick (:tick @frame)]
+          (worlds/act! service key "reader" {:op :show :value 1})
+          (is (within 9000 #(and (= 1 (:branch @frame)) (>= (:last @frame) tick))))
+          (worlds/act! service key "reader" {:op :look :value tick})
+          (is (within 5000 #(= [1 tick] ((juxt :branch :tick) @frame))))
+          (is (= longer (:state @frame)))))
+      (finally (worlds/close! service)))))

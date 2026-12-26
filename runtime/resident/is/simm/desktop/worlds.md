@@ -49,6 +49,7 @@ Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `cloju
 - A step should take less than 20 ms. Keep state in the map that you return, never in atoms.
 - The simulation is saved and goes on after a restart, so the state must be plain data: maps, vectors, sets, lists, text, numbers, keywords, `true`, `false` and `nil`. Functions belong in the rules. Give large things that never change, such as a street map, a key of their own in the outermost map. They are then stored only once.
 - Each room has a simulation of its own. Other rules begin another one, and the earlier rules find theirs again.
+- Make what people may want to change an input, such as the number of boats, also if the scene has no button for it. Then anybody can try it in a copy, and `simmis_simulation` can compare it with how it is.
 - Name each assumption as a `def` with a docstring that gives the unit and the source. Say so if you made a number up.
 
 ## Scene: `NAME.scene.js`

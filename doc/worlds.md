@@ -19,7 +19,7 @@ simulation. It moves while somebody watches. For an example copy
 | **Pause** | Stops the simulation for everybody who sees it. |
 | Slider and **Live** | Look back up to five minutes. The others stay where they are. |
 | **Try something from here** | Goes on in a copy, from the time you look at. The original stays as it is. |
-| Menu | Goes to the original or one of up to 50 copies. Each moves only while somebody looks at it. |
+| Menu | Goes to the original or one of up to 50 copies, by people or agents. Each moves only while somebody looks at it. |
 
 ## What is kept
 
@@ -45,6 +45,19 @@ proposal and tries them with `simmis_world` first. The tool runs the draft for s
 simulated seconds without an audience. It reports errors with their line, key
 figures over time and how long a step takes, and takes a picture of the scene.
 The agent can ask its model what the picture shows, which costs a model call.
+
+## Ask what would happen
+
+Ask an agent about a simulation that the room already has, for example “What would
+change if the north bridge were closed for five minutes?”. With `simmis_simulation`
+it goes on in a copy and also runs the same time without the change, with the same
+luck. Under its answer you see the last figures of both and can open the copy, which
+also stands in the menu above the scene. Nobody else is moved, and the original stays
+as it is.
+
+The agent can change only what the rules take as an input. For anything else it has
+to propose other rules. Both figures come from one run at one moment, so a small
+difference can be chance.
 
 A world that runs is not a model that is right. Look for the assumptions in the
 rules file, compare its figures with what you measured, and ask for a source of
