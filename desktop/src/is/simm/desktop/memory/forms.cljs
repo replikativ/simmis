@@ -42,8 +42,8 @@
                  :type (case type ("integer" "decimal") "number" "date" "date" "text")
                  :step (when (= type "decimal") "any")
                  :maxlength 2000 :value value
-                 :list (when (= type "ref") candidates)
-                 :placeholder (when (= type "ref") "Path in this Memory")}))))
+                 :list (when (#{"ref" "file"} type) candidates)
+                 :placeholder (when (#{"ref" "file"} type) "Path in this Memory")}))))
 
 (defn property-input [{:keys [id label required many type] :as field} values disabled? change! candidates open!]
   (let [v (get values id)
@@ -55,7 +55,7 @@
               (el/div {:class "property-row" :key i}
                 (control field (str x) disabled?
                          #(change! id (if many (assoc rows i %) %)) candidates)
-                (when (and (= type "ref") (seq x))
+                (when (and (#{"ref" "file"} type) (seq x))
                   (el/button {:type "button" :on-click #(open! x)} "Open"))
                 (when (and many (not disabled?))
                   (el/button {:type "button" :aria-label (str "Remove " label)

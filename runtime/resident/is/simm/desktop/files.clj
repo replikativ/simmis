@@ -577,7 +577,7 @@
                         ;; longer has any leaves them.
                         text #(when-not (bytes? %) %)
                         named (remove (comp binary? key))
-                        rows (managed/changes @snapshot (update-vals (into {} sources) text))
+                        rows (managed/changes @snapshot (update-vals (into {} sources) text) #(contains? index %))
                         facts (into (into (into (vec rows) (additions docs))
                                           (kg/changes @snapshot
                                                       (into {} (comp named (map (fn [[p [t content]]] [p [(text t) content]]))) docs)))

@@ -71,7 +71,7 @@
     (doseq [[path {:keys [after]}] docs :when (nil? after)
             :let [by (map :path (properties/incoming db entries path))]]
       (check (empty? by) :referenced {:path path :by (vec by)}))
-    (into (try (managed/changes db (update-vals docs :after))
+    (into (try (managed/changes db (update-vals docs :after) #(contains? entries %))
                (catch clojure.lang.ExceptionInfo e
                  (let [{:keys [reason path]} (ex-data e)]
                    (throw (if (and path (not= :referenced reason))

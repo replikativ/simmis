@@ -153,6 +153,19 @@
      :next (when (> (count rows) 50) (:id (nth rows 49)))
      :property filter-id :equals filter-value}))
 
+(defn- with-files
+  "Offer files where the types that somebody edits have a property for one."
+  [{:keys [roles fields] :as model} snapshot rev {:keys [editing-roles reference-search]}]
+  (let [editing (some-> editing-roles (str/split #",") set)
+        applicable (set (mapcat :includes (filter #(contains? editing (:id %)) roles)))
+        needle (some-> reference-search str/lower-case)]
+    (cond-> model
+      (some #(and (= "file" (:kind %)) (applicable (:role %))) fields)
+      (assoc :files (->> (keys (repo/tree-at snapshot (parse-uuid rev)))
+                         (remove #(re-find #"^(Entities|Collections|Schema)/" %))
+                         (filter #(or (nil? needle) (str/includes? (str/lower-case %) needle)))
+                         sort (take 100) vec)))))
+
 (defn editor-model [{:keys [ids schema] :as definition} plan db pages cmd]
   (let [fs (fields definition plan)
       roles (mapv (fn [t] {:id (name t) :label (label t)
@@ -212,6 +225,14 @@
        :field-id (str (get-in definition [:ids k])) :id (str source)
        :path (m/path-of pages source)})))
 
+(defn naming-file
+  "The first records that have this file as a property, in the current revision."
+  [snapshot rev path]
+  (when (= rev (files/head snapshot))
+    (when-let [definition (m/read-definition snapshot rev)]
+      (vec (take 100 (for [[id k file] (m/file-references @snapshot (m/compile-definition definition)) :when (= file path)]
+                       {:field (label k) :path (m/path-of @snapshot id)}))))))
+
 (defn browse [conn {:keys [revision path if-head] :as cmd}]
   (let [snapshot (atom @conn) head (files/head snapshot) rev (or revision head)]
     (cond
@@ -222,7 +243,7 @@
             plan (m/compile-definition definition)
             db (graph-db snapshot rev (m/record-id path))
             pages (m/graph snapshot rev)
-            {:keys [fields] :as model} (editor-model definition plan db pages cmd)
+            {:keys [fields] :as model} (with-files (editor-model definition plan db pages cmd) snapshot rev cmd)
             fs fields
             doc {:revision rev :path path}
             id (m/record-id path)
@@ -253,7 +274,7 @@
           plan (m/compile-definition definition)
           pages (m/graph snapshot rev)
           db (graph-db snapshot rev true)
-          model (editor-model definition plan db pages cmd)
+          model (with-files (editor-model definition plan db pages cmd) snapshot rev cmd)
           entity (when id (d/entity db [:simmis.row/id id]))
           aliases (set/map-invert (:ids definition))]
       (cond-> model

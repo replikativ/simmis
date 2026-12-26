@@ -81,10 +81,10 @@
         result (files/browse snapshot cmd)
         {:keys [sections revision path form]} (:document result)
         typed (when (and path (not form)) (coll/page-model snapshot revision path cmd))
+        incoming (concat (:incoming typed) (when path (coll/naming-file snapshot revision path)))
         result (cond-> result
                  typed (assoc-in [:document :typed] (dissoc typed :incoming))
-                 (seq (:incoming typed)) (update-in [:document :incoming] (fnil into [])
-                                                    (map #(select-keys % [:field :path])) (:incoming typed)))]
+                 (seq incoming) (update-in [:document :incoming] (fnil into []) (map #(select-keys % [:field :path])) incoming))]
     (if (and block-id (not (:revision cmd)) (some #(some #{block-id} (:groups %)) sections))
       (if-let [definition (m/read-definition snapshot revision)]
         (let [scope (get (:scopes (ordinary snapshot revision path)) block-id)

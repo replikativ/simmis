@@ -141,12 +141,12 @@
                  collection-command [:memory :generation :path :command :basis]]
    :install-evidence ["Add evidence, sourced claims and external identity candidates to an installed managed schema. No import or external fetch." :admin
                       collection-command [:memory :generation :path :command :basis]]
-   :extend-crm ["Add a type, or an optional property of the type as-type, at Schema/managed.edn. The first type makes that file. Property is a lowercase slug and names either. A type can build on as-type and then has its properties too. A ref requires a target type and a choice its choices. Naming a choice property again adds choices to it." :admin
+   :extend-crm ["Add a type, or an optional property of the type as-type, at Schema/managed.edn. The first type makes that file. Property is a lowercase slug and names either. A type can build on as-type and then has its properties too. A ref requires a target type and a choice its choices. A file is the path of any file in the Memory. Naming a choice property again adds choices to it." :admin
                 (assoc collection-command :as-type text-field :property text-field
-                       :kind {:type "string" :enum ["type" "text" "integer" "decimal" "date" "boolean" "choice" "ref"]} :target text-field
+                       :kind {:type "string" :enum ["type" "text" "integer" "decimal" "date" "boolean" "choice" "ref" "file"]} :target text-field
                        :choices {:type "array" :minItems 1 :maxItems 32 :items (assoc text-field :maxLength 100)})
                 [:memory :generation :path :command :basis :property :kind]]
-   :save-entity ["Give a Markdown page types and properties, or save the record Entities/<uuid>.md. Text is JSON containing roles (names of types), values (field UUID to string or string array, references use the IDs of pages, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Without body an ordinary page keeps its text. Get fields from Schema/managed.edn." :admin
+   :save-entity ["Give a Markdown page types and properties, or save the record Entities/<uuid>.md. Text is JSON containing roles (names of types), values (field UUID to string or string array, references use the IDs of pages, files their paths, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Without body an ordinary page keeps its text. Get fields from Schema/managed.edn." :admin
                  (assoc collection-command :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin

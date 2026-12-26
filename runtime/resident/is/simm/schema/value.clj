@@ -12,7 +12,10 @@
    :Long {:kind "integer" :column :Long}
    :Decimal {:kind "decimal" :column :BigDec}
    :Date {:kind "date" :column :String}
-   :Boolean {:kind "boolean" :column :Boolean}})
+   :Boolean {:kind "boolean" :column :Boolean}
+   ;; The path of any file in the Memory, as a receipt. Pages have ids, files
+   ;; do not. `managed/changes` sees to it that the file is there.
+   :File {:kind "file" :column :String}})
 
 (def by-kind (into {} (map (fn [[codom {:keys [kind]}]] [kind codom])) kinds))
 
@@ -23,6 +26,9 @@
 
 (defn- decimal [s]
   (when (re-matches #"-?\d{1,20}(\.\d{1,10})?" s) (BigDecimal. ^String s)))
+
+(defn- file [s]
+  (when (and (<= 1 (count s) 512) (not (str/blank? s)) (not (re-find #"\p{Cntrl}" s))) s))
 
 (defn- date [s]
   (when (re-matches #"\d{4}-\d{2}-\d{2}" s)
@@ -36,6 +42,7 @@
     :Decimal (and (decimal? x) (<= 0 (.scale ^BigDecimal x)) (some? (decimal (.toPlainString ^BigDecimal x))))
     :Date (and (string? x) (some? (date x)))
     :Boolean (boolean? x)
+    :File (and (string? x) (some? (file x)))
     false))
 
 (defn text
@@ -53,6 +60,7 @@
       :Decimal (decimal s)
       :Date (date s)
       :Boolean (parse-boolean s)
+      :File (file s)
       nil)))
 
 (defn to-page

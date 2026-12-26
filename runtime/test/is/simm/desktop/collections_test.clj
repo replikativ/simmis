@@ -237,6 +237,47 @@
             (is (= #{["B" other] ["Hafen AG" "Harbours/Hafen AG.md"]} (set (rows "company")))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
+(deftest a-property-can-be-any-file
+  (let [root (.toFile (Files/createTempDirectory "receipts" (make-array FileAttribute 0)))]
+    (try
+      (files/with-store root c/memory
+        (fn [conn]
+          (let [schema "Schema/managed.edn"
+                command #(hash-map :command (str (random-uuid)) :memory c/memory :generation 1 :basis (files/head conn))
+                write! #(coll/write! conn "editor" (merge (command) {:path schema} %))
+                arrange! #(arrange/write! conn "editor" (merge (command) {:op :arrange-files :files [%2]} {:kind %1}))
+                reason #(try (%) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))
+                record (str "Entities/" (random-uuid) ".md")
+                scan "Receipts/Scan.pdf"
+                named #(re-find #"(?m)^expense.receipt: .*$" (files/source conn % (files/head conn)))]
+            (files/save! conn "editor" (assoc (command) :path scan :base64 "JVBERi0=" :create-only true))
+            (write! {:op :extend-crm :property "expense" :kind "type"})
+            (write! {:op :extend-crm :as-type "expense" :property "receipt" :kind "file"})
+            (let [{:keys [fields files]} (get-in (coll/browse conn {:path schema :editing-roles "expense"}) [:document :domain])
+                  id (:id (first fields))
+                  save #(hash-map :op :save-entity :path %1
+                                  :text (json/write-value-as-string {:roles ["expense"] :values {id %2} :body "See [[Receipts/Scan.pdf]]."}))]
+              (is (= [["file"] [scan]] [(mapv :kind fields) files]))
+              (is (= :invalid-value (reason #(write! (save record "Receipts/None.pdf")))))
+              (is (:receipt (write! (save record scan))))
+              (is (:receipt (write! (save "Trips/Ferry.md" scan))))
+              (is (= #{record "Trips/Ferry.md"} (set (map :path (get-in (block/browse conn {:path scan}) [:document :incoming])))))
+              (is (= :referenced (reason #(arrange! "delete" {:path scan}))))
+              (let [moved (:revision (:receipt (arrange! "move" {:path scan :destination "2026/Scan.pdf"})))]
+                (doseq [path [record "Trips/Ferry.md"]]
+                  (is (= "expense.receipt: \"2026/Scan.pdf\"" (named path)))
+                  (is (str/ends-with? (files/source conn path moved) "\nSee [[2026/Scan.pdf]].")))
+                (is (:receipt (arrange! "move" {:path "2026" :destination "Old"})))
+                (is (:receipt (arrange! "move" {:path "Trips/Ferry.md" :destination "Trips/Boat.md"})))
+                (is (= "expense.receipt: \"Old/Scan.pdf\"" (named record) (named "Trips/Boat.md"))))
+              (is (= #{["Boat" ["Old/Scan.pdf"]] ["Old/Scan.pdf"]}
+                     (set (for [{:keys [title path cells]} (get-in (coll/browse conn {:path schema}) [:document :domain :table :rows])]
+                            (if (= path record) (cells id) [title (cells id)])))))
+              (let [undone (:receipt (arrange/write! conn "editor" (merge (command) {:op :arrange-files :kind "undo" :revision (files/head conn)})))]
+                (is undone)
+                (is (= "expense.receipt: \"Old/Scan.pdf\"" (named "Trips/Ferry.md"))))))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
+
 (deftest stable-pages-across-historical-reconstruction
   (let [root (.toFile (Files/createTempDirectory "crm-pages" (make-array FileAttribute 0)))]
     (try
