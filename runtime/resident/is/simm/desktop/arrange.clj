@@ -169,9 +169,10 @@
         within? (fn [path] (some #(or (= path %) (str/starts-with? path (str % "/"))) paths))
         present (vec (sort (filter within? now)))
         [changes additions] (if (seq present) (delete snapshot basis present) [{} (constantly [])])]
-    (check (and (seq paths) (<= (count present) max-files)) :limit)
+    (check (<= 1 (count paths) max-files) :limit)
     ;; A folder also had files that are gone by now.
     (let [plan (hidden/plan conn paths actor)]
+      (check (<= (count (into #{} (comp (map :hidden/path) (filter within?)) (:facts plan))) max-files) :limit)
       (check (not-any? #(and (within? %) (coll/managed? %)) (map :hidden/path (:facts plan))) :managed)
       (reset! copies (:copies plan))
       [changes (fn [docs] (into (vec (additions docs)) (:facts plan)))])))

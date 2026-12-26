@@ -70,6 +70,9 @@
     (is (= {:op :model-result :run "r1" :result {:answer now}} (forget {:op :model-result :run "r1" :result {:answer text}})))
     (is (= {:maintenance {:posts [{:id "q1" :text now} {:id "q2" :text text}]}}
            (forget {:maintenance {:posts [{:id "q1" :text text} {:id "q2" :text text}]}})))
+    (testing "a batch is asked by the last of its sources"
+      (is (= {:trigger "q1" :maintenance {:posts [{:id "q2" :text text} {:id "q1" :text now}]}}
+             (forget {:trigger "q1" :maintenance {:posts [{:id "q2" :text text} {:id "q1" :text text}]}}))))
     (doseq [other [{:op :ask-model :trigger "q2" :run "r2" :text text :intent {:text text}}
                    {:op :model-result :run "r2" :result {:answer text}}]]
       (is (= other (forget other)) "somebody else said the same"))))

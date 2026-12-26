@@ -131,3 +131,16 @@
                (is (:revision (do! "delete" "Gone/A.md")))
                (is (:revision (do! "hide" "Gone")))
                (is (= :missing (why #(files/document conn {:path "Gone/A.md" :revision r}))))))))))))
+
+(deftest no-more-than-a-request-can-name
+  (with-memory
+    (fn [open]
+      (open
+       (fn [{:keys [conn write! do!]}]
+         (write! "Private/A.md" "a\n") (write! "Private/B.md" "b\n")
+         (is (:revision (do! "delete" "Private")))
+         (with-redefs [arrange/max-files 1]
+           (is (= :limit (do! "hide" "Private")))
+           (is (= :limit (do! "hide" "Private/A.md" "Private/B.md"))))
+         (is (= [] (hidden/listing conn)))
+         (is (:revision (do! "hide" "Private"))))))))

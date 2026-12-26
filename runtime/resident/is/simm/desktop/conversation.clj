@@ -96,7 +96,9 @@
         walk (fn walk [x of-message? of-answer?]
                (cond
                  (map? x)
-                 (let [of-message? (or of-message? (some #(= message (get x %)) [:trigger :message :id]))
+                 (let [ids (keep x [:trigger :message :id])
+                       ;; A source has its own id, whatever the Run was asked by.
+                       of-message? (if (seq ids) (boolean (some #{message} ids)) of-message?)
                        of-answer? (or of-answer? (and run (= run (:run x))))]
                    (reduce-kv (fn [m k v]
                                 (assoc m k (cond (and of-message? (= :text k)) (swap v)

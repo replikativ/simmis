@@ -140,6 +140,7 @@
         still! (ticker tick!)
         release! (fn []
                    (still!)
+                   (when sound (doseq [track (array-seq (.getTracks sound))] (.stop track)))
                    (close!))]
     (vreset! stop!
              (fn []
