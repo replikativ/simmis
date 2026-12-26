@@ -1322,7 +1322,7 @@
           desk (access/describe
                 {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
-                 :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn row))) :ticket ticket :workflow workflow :conn conn
+                 :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn s row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
         (reset! state (reduce fold initial (journal/events desk)))

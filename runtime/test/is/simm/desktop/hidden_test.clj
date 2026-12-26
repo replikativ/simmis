@@ -113,3 +113,21 @@
          (is (= "same words\n" (:text (files/document conn {:path "B.md"}))))
          (is (nil? (:copies (do! "hide" "Empty.md"))))
          (is (= :missing (do! "hide" "Never.md"))))))))
+
+(deftest a-folder-with-what-it-once-had
+  (with-memory
+    (fn [open]
+      (open
+       (fn [{:keys [conn write! do!]}]
+         (let [old (write! "Private/Old.md" "zebra\n")]
+           (write! "Private/New.md" "zebra too\n") (write! "Privately.md" "for all\n")
+           (is (:revision (do! "delete" "Private/Old.md")))
+           (is (:revision (do! "hide" "Private")))
+           (is (= :missing (why #(files/document conn {:path "Private/Old.md" :revision old}))))
+           (is (= ["Private/New.md" "Private/Old.md"] (sort (map :path (hidden/listing conn)))))
+           (is (= "for all\n" (:text (files/document conn {:path "Privately.md"}))))
+           (testing "also when nothing is left in it"
+             (let [r (write! "Gone/A.md" "zebra again\n")]
+               (is (:revision (do! "delete" "Gone/A.md")))
+               (is (:revision (do! "hide" "Gone")))
+               (is (= :missing (why #(files/document conn {:path "Gone/A.md" :revision r}))))))))))))

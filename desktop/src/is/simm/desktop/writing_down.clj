@@ -34,9 +34,12 @@
               (not-any? (comp not str/blank? :text) chunks) {:error :silent}
               :else
               (locking fence
-                (let [reply (invoke! :save-file
+                ;; Meanwhile somebody may have deleted, hidden or replaced the file.
+                (let [now (ask {:path path :download true})
+                      reply (if (not= (:base64 document) (get-in now [:document :base64])) {:error (or (:error now) :missing)}
+                              (invoke! :save-file
                                      (merge scope {:command (str (random-uuid)) :path target :basis (:head (ask {}))
                                                    :create-only true
                                                    :base64 (.encodeToString (java.util.Base64/getEncoder)
-                                                                            (.getBytes ^String (page path chunks) "UTF-8"))}))]
+                                                                            (.getBytes ^String (page path chunks) "UTF-8"))})))]
                   (if (:error reply) reply {:path target}))))))))))

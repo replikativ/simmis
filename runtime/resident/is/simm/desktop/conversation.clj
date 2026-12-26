@@ -2,7 +2,6 @@
   "Bounded views and addressed delivery on the canonical Dvergr message log."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
-            [clojure.walk :as walk]
             [datahike.api :as dh]
             [datahike.index.entity-set :as es]
             [dvergr.search.secondary :as secondary]
@@ -60,36 +59,72 @@
 
 (declare public-post-cap)
 
-(defn- forget-tx
-  "Take a message's old text out of what assistants can look up: the logs of
-   Runs that were given it, and the journal's copy of a question or an answer.
-   Too short a text could be anybody's words. What people quoted stays."
-  [db old]
-  (when (>= (count old) 16)
+(defn- same-words?
+  "Does another message that people can read say the same?"
+  [db message old]
+  (some (fn [{:keys [e v]}]
+          (let [m (dh/entity db e)]
+            (and (= v old) (not= message (:message/id m)) (room-query/post? (:message/to m) (:message/recipients m)))))
+        (dh/datoms db :aevt :message/content)))
+
+(defn- forget-in-logs
+  "Take a message's old text out of the logs of Runs that were given it, as far
+   as assistants can look it up. The logs do not say whose words they are, so
+   what another message says as well stays, and so does what is too short to
+   tell. What people quoted stays."
+  [db message old]
+  (when (and (>= (count old) 16) (not (same-words? db message old)))
     (let [quoted #(let [s (pr-str %)] (subs s 1 (dec (count s))))
           olds (distinct (mapcat (juxt quoted identity) [old (subs old 0 (min (count old) public-post-cap))]))
           has? (fn [v] (and (string? v) (some #(str/includes? v %) olds)))
-          without #(reduce (fn [v o] (str/replace v o deleted)) % olds)
           post? (fn [e] (let [m (dh/entity db e)] (room-query/post? (:message/to m) (:message/recipients m))))]
-      (concat
-       (for [attribute logged
-             :when (dh/entity db [:db/ident attribute])
-             {:keys [e v]} (dh/datoms db :aevt attribute)
-             :when (and (has? v) (not (and (= :message/content attribute) (post? e))))]
-         [:db/add e attribute (without v)])
-       (for [{:keys [e v]} (dh/datoms db :aevt :desk/event) :when (has? v)
-             :let [row (edn/read-string v)
-                   row' (walk/postwalk #(if (map? %) (reduce (fn [m k] (cond-> m (has? (k m)) (update k without))) % [:text :answer]) %) row)]
-             :when (not= row row')]
-         [:db/add e :desk/event (binding [*print-length* nil *print-level* nil] (pr-str row'))])))))
+      (for [attribute logged
+            :when (dh/entity db [:db/ident attribute])
+            {:keys [e v]} (dh/datoms db :aevt attribute)
+            :when (and (has? v) (not (and (= :message/content attribute) (post? e))))]
+        [:db/add e attribute (reduce #(str/replace %1 %2 deleted) v olds)]))))
+
+(defn- answered [s message]
+  (some (fn [[run turn]] (when (= message (str (:response turn))) run)) (:turns s)))
+
+(defn forget-in-row
+  "An event of the journal without the old text of one message: as the question
+   or a source of a Run, as the answer of `run`, and in earlier changes of it.
+   Another message with the same words is not touched."
+  [row message run old now]
+  (let [swap #(if (= old %) now %)
+        walk (fn walk [x of-message? of-answer?]
+               (cond
+                 (map? x)
+                 (let [of-message? (or of-message? (some #(= message (get x %)) [:trigger :message :id]))
+                       of-answer? (or of-answer? (and run (= run (:run x))))]
+                   (reduce-kv (fn [m k v]
+                                (assoc m k (cond (and of-message? (= :text k)) (swap v)
+                                                 (and of-answer? (= :answer k)) (swap v)
+                                                 :else (walk v of-message? of-answer?))))
+                              x x))
+                 (or (vector? x) (set? x)) (into (empty x) (map #(walk % of-message? of-answer?)) x)
+                 (seq? x) (apply list (map #(walk % of-message? of-answer?) x))
+                 :else x))]
+    (walk row false false)))
+
+(defn- forget-in-journal [db s message old now]
+  (let [run (answered s message)]
+    (for [{:keys [e v]} (dh/datoms db :aevt :desk/event)
+          :when (or (str/includes? v message) (and run (str/includes? v run)))
+          :let [row (edn/read-string v) row' (forget-in-row row message run old now)]
+          :when (not= row row')]
+      [:db/add e :desk/event (binding [*print-length* nil *print-level* nil] (pr-str row'))])))
 
 (defn change-tx
   "The message itself, changed in the transaction that records the change."
-  [conn {:keys [op message text]}]
+  [conn s {:keys [op message text]}]
   (when (= :change-message op)
-    (let [db @conn id (parse-uuid message)]
-      (into [[:db/add [:message/id id] :message/content (or text deleted)]]
-            (forget-tx db (:message/content (dh/entity db [:message/id id])))))))
+    (let [db @conn id (parse-uuid message) now (or text deleted)
+          old (:message/content (dh/entity db [:message/id id]))]
+      (concat [[:db/add [:message/id id] :message/content now]]
+              (forget-in-journal db s message old now)
+              (forget-in-logs db id old)))))
 
 (defn change
   "A changed message, also where a turn kept it as a question or an answer, so
@@ -97,7 +132,7 @@
   [s {:keys [message text actor at]}]
   (let [now (or text deleted)
         asked (get-in s [:trigger-run message])
-        answered (some (fn [[run turn]] (when (= message (str (:response turn))) run)) (:turns s))]
+        answered (answered s message)]
     (cond-> (assoc-in s [:changed message] (cond-> {:at at :by actor} (nil? text) (assoc :deleted? true)))
       (get-in s [:turns asked]) (assoc-in [:turns asked :text] now)
       answered (assoc-in [:turns answered :answer] now))))

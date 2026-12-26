@@ -97,7 +97,8 @@ hide** files. Nobody can open any of their versions then, under this name or an
 earlier one: not from the history, a comparison, a proposal, search or a link,
 and not through an assistant. Files with the same content elsewhere stay and are
 named. A new file may have the same name. **Hidden files** above the listing
-says who hid what, and **Show again** takes it back.
+says who hid what, and **Show again** takes it back. Hiding a folder includes the
+files it had earlier.
 
 Hiding does not erase. The server, its backups, existing Git clones and text
 that people or assistants quoted still have the content, so it does not answer

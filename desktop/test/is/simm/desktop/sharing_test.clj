@@ -60,9 +60,10 @@
 (deftest a-page-of-what-a-file-says
   (let [saved (atom {}) heard (atom [{:start-seconds 0.0 :text "Good morning."} {:start-seconds 120.0 :text nil} {:start-seconds 240.0 :text "Goodbye."}])
         host {:fence (Object.) :transcribe-file (fn [bytes] (assert (= 3 (alength bytes))) {:chunks @heard})}
+        recording (atom "AAAA")
         invoke! (fn [op {:keys [path download base64 create-only]}]
                   (case op
-                    :files (cond download {:document (when (= path "Calls/Monday.mp3") {:base64 "AAAA"})}
+                    :files (cond download {:document (when (= path "Calls/Monday.mp3") {:base64 @recording})}
                                  path (when (@saved path) {:document {:path path}})
                                  :else {:head "h1"})
                     :save-file (do (assert create-only)
@@ -74,6 +75,13 @@
       (reset! heard [])
       (is (= {:path "Calls/Monday transcript.md"} (write! "Calls/Monday.mp3"))))
     (reset! saved {})
+    (testing "what was hidden, deleted or replaced meanwhile is not written down"
+      (doseq [now [nil "BBBB"]]
+        (reset! recording "AAAA")
+        (let [host (assoc host :transcribe-file (fn [_] (reset! recording now) {:chunks [{:start-seconds 0.0 :text "Secret."}]}))]
+          (is (= {:error :missing} (writing-down/write! host invoke! {:path "Calls/Monday.mp3"})))
+          (is (= {} @saved))))
+      (reset! recording "AAAA"))
     (is (= {:error :silent} (write! "Calls/Monday.mp3")))
     (is (= {:error :missing} (write! "Calls/Gone.mp3")))
     (is (= {:error :invalid} (write! "Notes.md")))))

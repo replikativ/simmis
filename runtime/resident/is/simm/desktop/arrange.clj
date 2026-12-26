@@ -166,12 +166,13 @@
   "Delete `paths`, as far as they are still there, and hide all their versions."
   [conn snapshot basis paths actor copies]
   (let [now (set (keys (entries snapshot basis)))
-        gone (into #{} (mapcat #(if (or (now %) (some (fn [p] (str/starts-with? p (str % "/"))) now)) (below now %) [%])) paths)
-        present (filterv now gone)
+        within? (fn [path] (some #(or (= path %) (str/starts-with? path (str % "/"))) paths))
+        present (vec (sort (filter within? now)))
         [changes additions] (if (seq present) (delete snapshot basis present) [{} (constantly [])])]
-    (check (<= 1 (count gone) max-files) :limit)
-    (check (not-any? coll/managed? gone) :managed)
-    (let [plan (hidden/plan conn gone actor)]
+    (check (and (seq paths) (<= (count present) max-files)) :limit)
+    ;; A folder also had files that are gone by now.
+    (let [plan (hidden/plan conn paths actor)]
+      (check (not-any? #(and (within? %) (coll/managed? %)) (map :hidden/path (:facts plan))) :managed)
       (reset! copies (:copies plan))
       [changes (fn [docs] (into (vec (additions docs)) (:facts plan)))])))
 
