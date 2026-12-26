@@ -36,6 +36,10 @@
          [:simmis.organization/programs? :db.type/boolean]
          [:simmis.room/programs :db.type/string]
          [:simmis.room/monthly-limit :db.type/long] ; microdollars its agents may spend
+         ;; Megabytes of the server's memory that the code of a room may keep:
+         ;; every room, and this one if it has a limit of its own.
+         [:simmis.organization/room-megabytes :db.type/long]
+         [:simmis.room/memory-megabytes :db.type/long]
          ;; Attachments made in a room so far. It outlives them, so a detached
          ;; and reattached Memory never gets an earlier generation back.
          [:simmis.room/attached :db.type/long]
@@ -399,6 +403,28 @@
     {:result id
      :tx (cond microdollars [{:room/id id :simmis.room/monthly-limit microdollars}]
                now [[:db/retract [:room/id id] :simmis.room/monthly-limit now]]
+               :else [])}))
+
+(defn each-room-memory
+  "Megabytes that the code of each room may keep. nil is the default of Dvergr."
+  [db]
+  (:simmis.organization/room-megabytes (d/entity db self)))
+
+(defn room-memory
+  "The limit of `:each` room, and `:own` if this one has a limit of its own."
+  [db id]
+  {:each (each-room-memory db)
+   :own (:simmis.room/memory-megabytes (d/entity db [:room/id id]))})
+
+(defmethod change :set-room-memory [db actor {:keys [megabytes] id :room}]
+  (check (can? db actor :manage-people :organization) :denied)
+  (check (or (nil? megabytes) (pos-int? megabytes)) :invalid)
+  (check (or (nil? id) (room db id)) :missing)
+  (let [[lookup attr] (if id [[:room/id id] :simmis.room/memory-megabytes] [self :simmis.organization/room-megabytes])
+        now (get (d/entity db lookup) attr)]
+    {:result (or id (:simmis.organization/id (d/entity db self)))
+     :tx (cond megabytes [(conj {attr megabytes} lookup)]
+               now [[:db/retract lookup attr now]]
                :else [])}))
 
 (defn- grouped [db actor kind attr parent tx]

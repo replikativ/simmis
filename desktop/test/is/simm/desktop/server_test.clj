@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [clojure.test :as t :refer [deftest is testing]]
             [datahike.api :as d]
+            [jsonista.core :as json]
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.instance :as instance]
@@ -170,6 +171,9 @@
           (is (= :denied (:error (post "/command" session {:op :read-proposal :memory (str (random-uuid)) :proposal id})))))
         (is (:receipt (command :revoke-token {:token (:id receipt)})))
         (is (= 401 (first (fetch! port git token))))))))
+
+(deftest whole-numbers-of-json-can-be-stored
+  (is (= [Long Long] (map class (vals (json/read-value "{\"microdollars\":64,\"megabytes\":5000000000}" server/mapper))))))
 
 (deftest what-an-mcp-call-may-hold
   (let [call (fn [name] (mcp/slow? {:method "tools/call" :params {:name name}}))]

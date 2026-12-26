@@ -28,6 +28,24 @@ are distinct observations. Use the [review operation](proposals.md) to
 publish an agent edit. See [recurring work](workflows.md) for delivery
 semantics and [linking](linking.md) for pinning source evidence.
 
+## Money and memory
+
+An agent needs money to call models and server memory to run code. Dvergr
+defines both, as [budgets and capacities](https://github.com/replikativ/dvergr/blob/main/doc/spec-v2.md#7a-capacities-added-2026-12-25):
+money is spent, memory is held for a time and given back. A fork of a room
+has money of its own and shares the memory of its room.
+
+Simmis adds who decides and who sees it:
+
+* Admins set the limits of [memory](desktop.md#limit-the-server-memory-of-a-room).
+  The organization stores one for every room, and rooms may have their own,
+  which wins. Without either, Dvergr's default applies. Simmis gives the limit
+  to Dvergr when it opens a room and when an admin changes it.
+* Everybody in a room sees what it holds and its limit. A client shows this
+  quietly and speaks up only when the room is full.
+* The amounts are estimates of now, not records. Do not store them, bill for
+  them or show them as exact.
+
 ## Design for the activity
 
 Start with what a person is doing. A meeting begins in the room, stays
