@@ -151,21 +151,33 @@ changes. Speaker labels and recognized words can be incorrect.
 
 **Share screen** in a room's header shows it to the room's assistants. The room
 gets a card that says who is sharing. The browser sends a picture when something
-on the screen changed, at most every 20 seconds, and keeps the video to itself.
-No model looks at the pictures by itself. An assistant does when a request is
-about your screen, and its model provider then receives that picture.
+on the screen changed, at most every 20 seconds, and a video of all that happens
+in between, unless you untick **Keep a video**. No model looks at either by itself.
+An assistant does when a request is about your screen: it can look at any second
+of the video, one picture at a time, and its model provider then receives that
+picture. This needs `ffmpeg` on the Simmis host.
 
-Only you can see the pictures of your share, with **See pictures** on its card, and
-delete them. Other people of the room see the card, and what an assistant says about
-your screen. A share keeps its last 500 pictures, in `screens` in the instance's
-folder and in no Memory. It ends with **Stop sharing**, the browser's own button,
+Only you can see the video and pictures of your share, with **Watch** on its card,
+and delete them. A slider, the pictures and the lines of what was said lead to any
+moment. Other people of the room see the card, and what an assistant says about
+your screen.
+
+A share keeps its last 500 pictures. A video is deleted after 30 days, unless you
+tick **Keep the video longer than 30 days**. It takes up to about 540 MB an hour,
+and stops when less than 2 GB are free on the disk, while pictures go on. All of it
+is in `screens` in the instance's folder and in no Memory. The video is stored in
+parts of two minutes, so that a lost connection costs little: what could not be
+sent waits in the page, up to about 60 MB. Recording needs a browser that writes
+WebM, such as Chrome, Edge or Firefox.
+
+It ends with **Stop sharing**, the browser's own button,
 signing out, losing the room, a restart of Simmis, or two and a half minutes
 without a sign of the page.
 
-When speech recognition is available you can have what is said written down, from
-your microphone and the sound of a shared tab. Get everyone's agreement first.
-The sound is turned into text on the Simmis host and not kept. The text is posted
-under the card when you stop, for the whole room.
+**Record what is said** takes your microphone and the sound of a shared tab. Get
+everyone's agreement first. It becomes the sound of the video. When speech
+recognition is available it is also turned into text on the Simmis host, and
+posted under the card when you stop, for the whole room.
 
 Assistants find the shares of their own room in the read-only folder `/screens`,
 while the person they work for can read that room. An assistant hired by

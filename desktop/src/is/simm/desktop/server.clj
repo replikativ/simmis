@@ -369,11 +369,22 @@
           (reply! exchange 404 {}))
         (and (= method "POST") (= origin (.getFirst headers "Origin"))
              (or (and (= uri "/screen/picture") (= "image/jpeg" (.getFirst headers "Content-Type")))
+                 (and (= uri "/screen/video") (= "video/webm" (.getFirst headers "Content-Type")))
                  (and (= uri "/screen/sound") (:narrate host) (= "audio/webm" (.getFirst headers "Content-Type")))))
         (reply! exchange 200
                 (sharing/receive! host (.getFirst headers "Authorization") #(:actor (active host %))
                                   (partial call-membership host) (.getFirst headers "X-Share")
-                                  (if (= uri "/screen/picture") :picture :sound) (.getRequestBody exchange)))
+                                  (case uri "/screen/picture" :picture "/screen/video" :video :sound) (.getRequestBody exchange)
+                                  (into {} (for [[k name] {:part "X-Part" :piece "X-Piece" :age "X-Age"}]
+                                             [k (some-> (.getFirst headers name) parse-long)]))))
+        (and (= method "POST") (= uri "/screen/watch") (= origin (.getFirst headers "Origin"))
+             (= "application/edn" (.getFirst headers "Content-Type")))
+        (let [data (payload exchange false)
+              file (locking (:fence host)
+                     (when-let [{:keys [actor]} (active host (.getFirst headers "Authorization"))]
+                       (ops/screen-video host actor data)))]
+          (if file (respond! exchange 200 "video/webm" (Files/readAllBytes (.toPath ^java.io.File file)))
+              (reply! exchange 404 {})))
         (and (= method "POST") (= uri "/narration") (:narrate host)
              (= origin (.getFirst headers "Origin"))
              (= "audio/webm" (.getFirst headers "Content-Type")))
@@ -494,9 +505,15 @@
                                       (= membership (call-membership instance actor room))))
                     sharing {:shares (atom {}) :share-screen! (partial ops/share-screen! instance)
                              :save-picture! (partial screens/save-picture! (:screens instance))
+                             :add-video! (partial screens/add-video! (:screens instance))
                              :add-speech! (partial screens/add-speech! (:screens instance))}
+                    checked (atom 0)
                     expire! #(locking (:fence instance)
                                (sharing/expire! sharing attending?)
+                               (let [now (System/currentTimeMillis)]
+                                 (when (< 3600000 (- now @checked))
+                                   (reset! checked now)
+                                   (screens/expire! (:screens instance) now)))
                                (when issue (attendance/expire! leases signal! attending?)))
                     receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
                 (with-open [watcher (meeting/watch! inbox receive! expire!)]

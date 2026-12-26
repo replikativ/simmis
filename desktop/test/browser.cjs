@@ -209,22 +209,31 @@ async function sharedScreen(page, button) {
       return window.testMicrophone = new AudioContext().createMediaStreamDestination().stream;
     };
   });
-  let pictures = 0;
-  const count = r => { if (r.url().endsWith('/screen/picture') && r.status() === 200) pictures++; };
+  let pictures = 0, pieces = [];
+  const count = r => {
+    if (r.url().endsWith('/screen/picture') && r.status() === 200) pictures++;
+    if (r.url().endsWith('/screen/video') && r.status() === 200) pieces.push(r.request().headers()['x-piece']);
+  };
   page.on('response', count);
   const bar = page.locator('.share-bar');
   await button('Share screen').click();
   await bar.getByRole('button',{name:'Cancel'}).click();
   assert.equal(await bar.count(),0);
   await button('Share screen').click();
-  await bar.locator('input').check();
+  assert.ok(await bar.getByLabel(/Keep a video/).isChecked());
+  await bar.getByLabel(/Record what is said/).check();
   await button('Choose what to share').click();
   await bar.getByRole('button',{name:'1 picture',exact:true}).waitFor();
+  await bar.getByText(/recording the video/).waitFor();
+  // The video goes out in pieces while it is recorded.
+  await page.waitForResponse(r => r.url().endsWith('/screen/video') && r.request().headers()['x-piece'] === '1');
   const card = page.locator('.meeting-card').filter({hasText:/shar(ed|ing) their screen/});
   await card.getByText(/is sharing their screen/).waitFor();
   await button('Stop sharing').click();
   await bar.waitFor({state:'detached'});
   assert.equal(pictures,1);
+  assert.deepEqual(pieces, pieces.map((_, i) => String(i)));
+  assert.ok(pieces.length >= 2);
   const released = name => page.evaluate(name => window[name].getTracks().every(track => track.readyState === 'ended'), name);
   assert.ok(await released('testScreen'));
   assert.ok(await released('testMicrophone'));
@@ -233,24 +242,44 @@ async function sharedScreen(page, button) {
   await said.locator('summary').click();
   await said.getByText(/Please check the second line of the invoice/).waitFor();
   await button('Open room').click();
-  await card.getByRole('button',{name:'See pictures'}).click();
-  const viewer = page.locator('.picture-viewer');
-  await viewer.locator('img').waitFor();
+  await card.getByRole('button',{name:'Watch'}).click();
+  const viewer = page.locator('.picture-viewer'), film = viewer.locator('video');
+  await film.waitFor();
+  const shown = () => film.evaluate(v => {
+    const c = Object.assign(document.createElement('canvas'), {width:v.videoWidth, height:v.videoHeight}).getContext('2d');
+    c.drawImage(v, 0, 0);
+    return {time:v.currentTime, light:c.getImageData(5, 5, 1, 1).data[0], sound:v.webkitAudioDecodedByteCount > 0};
+  });
+  await viewer.getByRole('button',{name:'Play',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('.picture-viewer video').currentTime > 1);
+  await viewer.getByRole('button',{name:'Pause',exact:true}).click();
+  const played = await shown();
+  assert.ok(played.light > 200 && played.sound, JSON.stringify(played));
+  // The slider goes to any moment, and so does a line of what was said.
+  await viewer.getByLabel('Moment').evaluate(slider => {
+    slider.value = Number(slider.min) + 3000; slider.dispatchEvent(new Event('change', {bubbles:true}));
+  });
+  await page.waitForFunction(() => Math.abs(document.querySelector('.picture-viewer video').currentTime - 3) < 1.5);
+  await viewer.locator('.watch-said button').first().click();
+  await page.waitForFunction(() => document.querySelector('.picture-viewer video').currentTime < 1.5);
+  await viewer.getByLabel(/longer than 30 days/).click();
+  await page.waitForFunction(() => document.querySelector('.picture-viewer input[type=checkbox]').checked);
   await viewer.getByRole('button',{name:'Close'}).click();
   page.once('dialog', d=>d.accept());
-  await card.getByRole('button',{name:'Delete pictures'}).click();
-  await card.getByText(/Pictures deleted/).waitFor();
+  await card.getByRole('button',{name:'Delete video and pictures'}).click();
+  await card.getByText(/Video and pictures deleted/).waitFor();
   // Without a microphone it says what is heard, and it ends when the browser's own button is pressed.
   await page.evaluate(() => { window.noMicrophone = true; });
   await button('Share screen').click();
-  await bar.locator('input').check();
+  await bar.getByLabel(/Keep a video/).uncheck();
+  await bar.getByLabel(/Record what is said/).check();
   await button('Choose what to share').click();
   await bar.getByText(/Only the sound of the tab/).waitFor();
   await page.evaluate(() => { const [track] = window.testScreen.getVideoTracks(); track.stop(); track.dispatchEvent(new Event('ended')); });
   await bar.waitFor({state:'detached'});
   assert.ok(await released('testScreen'));
   page.off('response', count);
-  console.log('Shared screen with pictures, speech, looking through and deleting passed');
+  console.log('Shared screen with pictures, speech, a video to watch, and deleting passed');
 }
 
 async function roomCall(page) {

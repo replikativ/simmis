@@ -1,6 +1,6 @@
 (ns is.simm.desktop.screens
-  "What people show a room of their screen: pictures of what changed, and what
-   was said meanwhile. The room's journal says who shared when. The pictures lie
+  "What people show a room of their screen: a video, pictures of what changed, and
+   what was said meanwhile. The room's journal says who shared when. The pictures lie
    in the instance's own folder, because they belong to the person who shared,
    who can delete them, and not to the history of a room or Memory.
 
@@ -12,7 +12,7 @@
             [is.simm.desktop.memory-fs :as memory-fs]
             [muschel.fs :as mfs])
   (:import [java.io ByteArrayInputStream File]
-           [java.nio.file CopyOption Files StandardCopyOption]
+           [java.nio.file CopyOption Files OpenOption StandardCopyOption StandardOpenOption]
            [java.time Instant ZoneId]
            [java.time.format DateTimeFormatter]))
 
@@ -54,6 +54,92 @@
     (doseq [old (drop-last max-pictures (pictures root room share))]
       (.delete (io/file folder (str old ".jpg"))))))
 
+;; The video comes in parts that each play alone, so that a part that got lost
+;; or damaged takes no other with it.
+
+(def max-chunk-bytes 16777216)
+(def video-days "How long a video stays, unless its owner keeps it." 30)
+(def ^:private spare-bytes "What a video leaves free on the disk." 2147483648)
+
+(defn- video-start [^File f]
+  (some-> (re-matches #"video-(\d+)\.webm" (.getName f)) second parse-long))
+
+(defn- video-file ^File [root room share start]
+  (io/file (folder root room share) (str "video-" (long start) ".webm")))
+
+(defn videos
+  "The parts of the video of a share, oldest first, with when each starts and ends."
+  [root room share]
+  (->> (.listFiles (folder root room share))
+       (keep (fn [^File f] (when-let [start (video-start f)] {:start start :end (max start (.lastModified f))})))
+       (sort-by :start) vec))
+
+(defn video
+  "The file of one part, or nil."
+  ^File [root room share start]
+  (let [file (video-file root room share start)] (when (.isFile file) file)))
+
+(defn add-video!
+  "Append the next piece of a part. The first one creates it."
+  [root room share start first? ^bytes bytes]
+  (check (<= (alength bytes) max-chunk-bytes) :limit)
+  (let [file (video-file root room share start)]
+    (.mkdirs (.getParentFile file))
+    (check (< spare-bytes (.getUsableSpace (.getParentFile file))) :space)
+    (when first?
+      (check (and (<= 4 (alength bytes)) (= [0x1A 0x45 -33 -93] (map #(aget bytes %) (range 4)))) :invalid))
+    (Files/write (.toPath file) bytes
+                 (into-array OpenOption (if first? [StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE]
+                                            [StandardOpenOption/WRITE StandardOpenOption/APPEND])))))
+
+(defn- keep-file ^File [root room share] (io/file (folder root room share) "keep"))
+(defn keep? [root room share] (.exists (keep-file root room share)))
+(defn keep! [root room share on?]
+  (let [file (keep-file root room share)]
+    (if-not on? (.delete file)
+      (when (.isDirectory (.getParentFile file)) (spit file "")))))
+
+(defn expire!
+  "Delete the videos that are older than `video-days` and were not kept. What
+   was taken from them for an assistant goes too. Pictures and speech stay."
+  [root now]
+  (let [before (- now (* video-days 86400000))]
+    (doseq [^File room (.listFiles (io/file root)) ^File share (.listFiles room)
+            :when (not (.exists (io/file share "keep")))
+            ^File file (.listFiles share)
+            :when (and (re-matches #"(video|moment)-\d+\.(webm|jpg)" (.getName file)) (< (.lastModified file) before))]
+      (.delete file))))
+
+(def ^:private ffmpeg?
+  (delay (try (zero? (.waitFor (.start (doto (ProcessBuilder. ["ffmpeg" "-version"])
+                                         (.redirectErrorStream true)
+                                         (.redirectOutput java.lang.ProcessBuilder$Redirect/DISCARD)))))
+              (catch java.io.IOException _ false))))
+
+(def ^:private max-moments "How many pictures taken from a video are kept at hand." 200)
+
+(defn- moment-time [^File f] (some-> (re-matches #"moment-(\d+)\.jpg" (.getName f)) second parse-long))
+
+(defn moment
+  "A picture of what the video showed at `at`, as a file, or nil."
+  ^File [root room share at]
+  (when-let [{:keys [start]} (last (filter #(<= (:start %) at (:end %)) (videos root room share)))]
+    (let [dir (folder root room share) out (io/file dir (str "moment-" at ".jpg")) part (io/file dir (str at "-" (random-uuid) ".part.jpg"))]
+      (when (and (not (.isFile out)) @ffmpeg?)
+        (try
+          (let [process (.start (doto (ProcessBuilder. ^java.util.List ["ffmpeg" "-v" "error" "-nostdin" "-i" (str (video-file root room share start))
+                                                                       "-ss" (String/format java.util.Locale/ROOT "%.3f" (object-array [(/ (- at start) 1000.0)]))
+                                                                       "-frames:v" "1" "-q:v" "3" "-y" (str part)])
+                                  (.redirectErrorStream true)
+                                  (.redirectOutput java.lang.ProcessBuilder$Redirect/DISCARD)))]
+            (when-not (.waitFor process 30 java.util.concurrent.TimeUnit/SECONDS) (.destroyForcibly process))
+            ;; The very end of a part may have no frame of its own.
+            (when (and (.isFile part) (pos? (.length part)))
+              (Files/move (.toPath part) (.toPath out) (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))))
+          (finally (.delete part)))
+        (doseq [^File old (drop max-moments (sort-by #(- (.lastModified ^File %)) (filter moment-time (.listFiles dir))))] (.delete old)))
+      (when (.isFile out) out))))
+
 (defn- speech-file ^File [root room share] (io/file (folder root room share) "speech.txt"))
 
 (defn add-speech! [root room share at text]
@@ -61,6 +147,14 @@
     (let [file (speech-file root room share)]
       (.mkdirs (.getParentFile file))
       (spit file (str (Instant/ofEpochMilli at) "  " (str/replace (str/trim text) #"\s+" " ") "\n") :append true))))
+
+(defn said
+  "What was said as [time text], where the time is when a stretch began."
+  [root room share]
+  (let [file (io/file (folder root room share) "speech.txt")]
+    (if-not (.isFile file) []
+      (vec (for [line (str/split-lines (slurp file)) :let [[_ at text] (re-matches #"(\S+)  (.*)" line)] :when at]
+             [(- (.toEpochMilli (Instant/parse at)) 30000) text])))))
 
 (defn speech
   "What was said during a share, one line per stretch, each with its time."
@@ -84,21 +178,37 @@
   (let [plain (str/replace (str/lower-case (or who "someone")) #"[^\p{L}\p{N}]+" "-")]
     (str (stamp "yyyy-MM-dd-HHmm" start) "-" (str/replace plain #"^-|-$" "") "-" (subs (str id) 0 4))))
 
+(defn- video-note [parts]
+  (str "This share has a video, from " (str/join ", from " (map (fn [{:keys [start end]}] (str (stamp "HH:mm:ss" start) " to " (stamp "HH:mm:ss" end))) parts)) ".\n"
+       "Read HHMMSS.jpg in this folder for what it showed at that second, such as " (stamp "HHmmss" (:start (first parts))) ".jpg.\n"))
+
+(defn- second-of
+  "The moment that a name like 142305.jpg stands for, if the video covers it."
+  [parts name]
+  (when-let [[_ clock] (re-matches #"(\d{6})\.jpg" (str name))]
+    (some (fn [{:keys [start end]}]
+            (let [from (quot start 1000)]
+              ;; At most a day of seconds, and a part has two minutes.
+              (some #(when (= clock (stamp "HHmmss" (* 1000 %))) (max start (* 1000 %))) (range from (inc (quot end 1000))))))
+          parts)))
+
 (defn- files-of
   "The files of a share by name: when each was made, and how to read it."
   [root room {:keys [id]}]
   (let [times (pictures root room id)
         entry (fn [at] {:at at :file (io/file (folder root room id) (str at ".jpg"))})
+        parts (when @ffmpeg? (videos root room id))
         said (speech-file root room id)]
     (cond-> (into {} (map (fn [at] [(str (stamp "HHmmss" at) "-" (mod at 1000) ".jpg") (entry at)])) times)
       (seq times) (assoc "latest.jpg" (entry (peek times)))
+      (seq parts) (assoc "video.txt" {:at (:end (peek parts)) :text (video-note parts)})
       (.isFile said) (assoc "speech.txt" {:at (.lastModified said) :file said}))))
 
 (defn- parts [path] (vec (remove str/blank? (str/split (str path) #"/"))))
 
 (defn- lookup
   "What is at `path`: [:dir entries] or [:file entry], or nil."
-  [{:keys [shares files]} path]
+  [{:keys [shares files moments]} path]
   (let [[share file & more] (parts path)
         all (shares)]
     (when (and all (empty? more))
@@ -107,12 +217,13 @@
         (when-let [s (some #(when (= share (folder-name %)) %) all)]
           (let [entries (files s)]
             (cond (nil? file) [:dir entries]
-                  (entries file) [:file (entries file)])))))))
+                  (entries file) [:file (entries file)]
+                  :else (when-let [found (moments s file)] [:file found]))))))))
 
-(defn- describe [name {:keys [type at ^File file]}]
-  {:name name :type (or type :file) :size (if file (.length file) 0) :mtime-ms at})
+(defn- describe [name {:keys [type at ^File file ^String text]}]
+  {:name name :type (or type :file) :size (cond file (.length file) text (alength (.getBytes text "UTF-8")) :else 0) :mtime-ms at})
 
-(defrecord ScreensFS [shares files]
+(defrecord ScreensFS [shares files moments]
   mfs/FS
   (-resolve [_ path] (str "/" (str/join "/" (parts path))))
   (-cwd [_] "/")
@@ -127,8 +238,10 @@
       (when (= :dir type) (mapv (fn [[name entry]] (describe name entry)) (sort-by key found)))))
   (-read-file [this path] (some-> (mfs/-read-bytes this path) (String. "UTF-8")))
   (-read-bytes [this path]
-    (when-let [[type {:keys [^File file]}] (lookup this path)]
-      (when (and (= :file type) (.isFile file)) (Files/readAllBytes (.toPath file)))))
+    (when-let [[type {:keys [^File file ^String text]}] (lookup this path)]
+      (cond (not= :file type) nil
+            text (.getBytes text "UTF-8")
+            (.isFile file) (Files/readAllBytes (.toPath file)))))
   (-open-source [this path] (some-> (mfs/-read-bytes this path) (ByteArrayInputStream.)))
   (-open-sink [_ _ _] nil)
   (-mkdir [_ _] nil)
@@ -144,7 +257,10 @@
 (defn filesystem
   "`shares` answers the shares that may be seen now, or nil for none at all."
   [root shares]
-  (->ScreensFS shares (fn [{:keys [room] :as share}] (files-of root room share))))
+  (->ScreensFS shares (fn [{:keys [room] :as share}] (files-of root room share))
+                (fn [{:keys [room id]} name]
+                  (when-let [at (second-of (videos root room id) name)]
+                    (when-let [file (moment root room id at)] {:at at :file file})))))
 
 (defn serve
   "Mount /screens in the Runs of a host while f runs. `visible` takes a Run
@@ -168,7 +284,9 @@
   (when (seq shares)
     (let [live (remove :end shares)]
       (str "\nPeople of this room can share their screen. /screens has a folder for each share, with pictures of what changed"
-           " (HHMMSS-….jpg, latest.jpg) and, if it was recorded, what was said (speech.txt). "
+           " (HHMMSS-….jpg, latest.jpg) and, if it was recorded, what was said (speech.txt)."
+           " If there is a video, video.txt says from when to when, and HHMMSS.jpg is what it showed at any second of that time, also between the other pictures."
+           " Use it to follow how somebody did something step by step. "
            (if (seq live)
              (str "Being shared now, newest first: "
                   (str/join ", " (map #(str (:who %) "'s screen, latest picture /screens/" (folder-name %) "/latest.jpg") (reverse (sort-by :start live))))
