@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [clojure.test :as t :refer [deftest is testing]]
             [datahike.api :as d]
+            [jsonista.core :as json]
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.instance :as instance]
