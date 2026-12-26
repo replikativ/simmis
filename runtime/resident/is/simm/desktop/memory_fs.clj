@@ -106,10 +106,10 @@
   (fn [{:keys [world]}]
     (when-let [run (run-of world)]
       (into {}
-            (keep (fn [{:keys [id native?]}]
+            (keep (fn [{:keys [id native? git?] :or {git? true}}]
                     (when (systems/has? world (system-id id))
                       [(str "/memories/" id)
-                       (mounts/repository (system-id id) {:working-directory? native? :git-read? true})])))
+                       (mounts/repository (system-id id) {:working-directory? native? :git-read? git?})])))
             (memories run)))))
 
 (defn admit

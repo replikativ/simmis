@@ -12,6 +12,7 @@
             [is.simm.desktop.books :as books]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.grid :as grid]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.package :as package]
             [hasch.core :as hasch]
@@ -66,6 +67,7 @@
     (d/transact conn kg/schema))
   (when-not (d/entity @conn [:db/ident :property/id])
     (d/transact conn properties/schema))
+  (hidden/install! conn)
   (install-search! conn)
   (code/install! conn)
   ;; Publishing needs an index that is at the head and made by these versions of
@@ -81,7 +83,7 @@
                 :store {:backend :file :path path :id (hasch/uuid [::store (str id)])}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
-      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (do (install! conn) (books/guard! conn))) conn
+      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (do (install! conn) (books/guard! conn) (hidden/open! conn))) conn
            (catch Throwable e (d/release conn) (throw e))))))
 
 (def ^:private names
@@ -132,7 +134,7 @@
           (finally
             (let [all (locking stores (vals (first (reset-vals! stores nil))))
                   _ (swap! names #(apply dissoc % (map store-id all)))
-                  failures (doall (keep #(try (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
+                  failures (doall (keep #(try (hidden/close! %) (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
               (when (seq failures) (throw (first failures)))))))))
 
 (defn archive-store [lookup]
@@ -143,6 +145,12 @@
 
 (defn head [conn]
   (or (some-> (repo/head-commit conn) :geschichte.commit/id str) "empty"))
+
+(defn state
+  "What a reader compares to know whether there is anything new: the head, and
+   what is hidden."
+  [conn]
+  (str/join "/" (remove nil? [(head conn) (hidden/version conn)])))
 
 (defn revision! [conn revision]
   (let [r (or revision (head conn))]
@@ -156,7 +164,7 @@
   ([conn revision]
    (let [snapshot (atom @conn)
          r (revision! snapshot revision)
-         entries (when-not (= r "empty") (repo/tree-at snapshot (parse-uuid r)))]
+         entries (when-not (= r "empty") (hidden/tree-at snapshot (parse-uuid r)))]
      {:revision r :files (mapv (fn [[path entry]] {:path path :size (:size entry)}) entries)})))
 
 (defn listing
@@ -179,19 +187,20 @@
     {:revision revision :files (vec (take 100 entries))
      :next (when (> (count entries) 100) (:path (nth entries 99)))}))
 
-(defn- commit-rows [commits]
-  (mapv (fn [commit]
+(defn- commit-rows [db commits]
+  (let [mask (hidden/mask db)]
+   (mapv (fn [commit]
           {:revision (str (:geschichte.commit/id commit))
            :parents (mapv (comp str :geschichte.commit/id) (:geschichte.commit/parents commit))
-           :message (:geschichte.commit/message commit)
+           :message (mask (:geschichte.commit/message commit))
            :author (author-id (:geschichte.commit/author commit))
            :time (.getTime ^java.util.Date (:geschichte.commit/time commit))})
-        commits))
+         commits)))
 
 (defn history [conn]
   (let [snapshot (atom @conn)]
     {:revision (head snapshot)
-     :history (commit-rows (repo/log snapshot {:limit 100}))}))
+     :history (commit-rows @snapshot (repo/log snapshot {:limit 100}))}))
 
 (defn history-window
   "Continue Geschichte's breadth-first walk. The frontier consists of
@@ -204,7 +213,7 @@
         pending (into [] (comp (remove visited) (distinct))
                       (concat frontier (map :geschichte.commit/id (mapcat :geschichte.commit/parents commits))))]
     (check (every? :geschichte.commit/id commits) :stale)
-    {:history (commit-rows commits)
+    {:history (commit-rows @snapshot commits)
      :next (when (seq pending) {:frontier pending :seen visited})}))
 
 (defn revision-db
@@ -232,7 +241,7 @@
   [before basis after revision]
   (cond
     (= basis revision) []
-    (= "empty" basis) (vec (keys (repo/tree-at after (parse-uuid revision))))
+    (= "empty" basis) (vec (keys (hidden/tree-at after (parse-uuid revision))))
     :else
     (let [a (revision-db before basis)
           b (revision-db after revision)
@@ -303,7 +312,7 @@
   "The text of a file, or nil if there is none: no such file, or other bytes."
   [snapshot path revision]
   (when (and (not (binary? path)) (not= revision "empty") (repo/commit-by-id snapshot (parse-uuid revision)))
-    (decode (repo/read-at snapshot (parse-uuid revision) path))))
+    (decode (hidden/read-at snapshot (parse-uuid revision) path))))
 
 (defn- install-search! [conn]
   ;; Existing published trees are indexed once under the exclusive store
@@ -321,13 +330,13 @@
 (defn- projection [snapshot revision]
   (if (= revision (head snapshot))
     @snapshot
-    (kg/at @snapshot revision)))
+    (hidden/graph @snapshot revision)))
 
 (defn navigation
   "Where the links and pictures of a note lead."
   [snapshot revision path]
   (let [db (projection snapshot revision)
-        entries (delay (repo/tree-at snapshot (parse-uuid revision)))
+        entries (delay (hidden/tree-at snapshot (parse-uuid revision)))
         ;; The graph knows pages only.
         file #(when (and (not (kg/markdown? %)) (contains? @entries %)) %)]
     (check db :unavailable)
@@ -395,7 +404,7 @@
       (when path (check-path! path))
       (let [snapshot (atom @conn)
             {:keys [revision] :as publication} (publication snapshot cmd)
-            db (kg/at @snapshot revision)]
+            db (hidden/graph @snapshot revision)]
         (check db :unavailable)
         (merge (if alias (kg/candidates db alias) (kg/inspect db path identity)) publication {:head (head snapshot)})))))
 
@@ -409,7 +418,7 @@
       (seq units) (assoc :units (vec (take 24 units))))))
 
 (defn- file-bytes [snapshot path revision]
-  (let [raw (when-not (= revision "empty") (repo/read-at snapshot (parse-uuid revision) path))]
+  (let [raw (when-not (= revision "empty") (hidden/read-at snapshot (parse-uuid revision) path))]
     (check raw :missing)
     raw))
 
@@ -462,7 +471,7 @@
 
 (defn- enrich [snapshot doc cmd]
   (let [{:keys [revision path form text]} doc
-        entries (repo/tree-at snapshot (parse-uuid revision))
+        entries (hidden/tree-at snapshot (parse-uuid revision))
         type? (forms/schema-path? path)
         definition (:as-type cmd)
         _ (when definition
@@ -495,7 +504,7 @@
     (check (not (and path (or folder search))) :invalid)
     (check (or path (not (or focused (:as-type cmd) (:property cmd) (:equals cmd)))) :invalid)
     (check (or (nil? (:after-path cmd)) folder search (forms/schema-path? path)) :invalid)
-    (if (= current if-head)
+    (if (= (state snapshot) if-head)
       {:unchanged? true}
       (let [tree (tree snapshot revision)
             result (cond
@@ -507,7 +516,7 @@
                               focused (assoc :completions (mapv :path (take 100 (:files tree))))
                               focused (update :files #(filterv (comp targets :path) %))))
                      :else (merge (history snapshot) tree))]
-        (assoc result :head current)))))
+        (assoc result :head current :state (state snapshot))))))
 
 (defn receipt [conn actor command]
   (boolean (and actor (uuid-text? command)

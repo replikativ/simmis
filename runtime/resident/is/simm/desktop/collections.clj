@@ -8,6 +8,7 @@
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.managed :as m]
@@ -108,7 +109,7 @@
 
 (defn- descriptor [snapshot rev path]
   (when (collection? path)
-    (let [bytes (ensure! (repo/read-at snapshot (parse-uuid rev) path) :missing)]
+    (let [bytes (ensure! (hidden/read-at snapshot (parse-uuid rev) path) :missing)]
       (edn/read-string (String. ^bytes bytes StandardCharsets/UTF_8)))))
 
 (defn- cell [e plan pages aliases {:keys [id kind many]}]
@@ -213,8 +214,8 @@
   ;; Historical table pagination relies on ordered AVET seek. Keep the
   ;; reconstruction oracle there until temporal seeks pass the page test.
   (cond (= rev (files/head snapshot)) @snapshot
-        record? (ensure! (kg/at @snapshot rev) :unavailable)
-        :else (:db (m/reconstruct snapshot rev))))
+        record? (m/visible snapshot rev (ensure! (kg/at @snapshot rev) :unavailable) false)
+        :else (m/visible snapshot rev (:db (m/reconstruct snapshot rev)) true)))
 
 (defn incoming [db pages definition plan id]
   (let [e (ensure! (d/entity db [:simmis.row/id id]) :missing)]
@@ -236,7 +237,7 @@
 (defn browse [conn {:keys [revision path if-head] :as cmd}]
   (let [snapshot (atom @conn) head (files/head snapshot) rev (or revision head)]
     (cond
-      (= head if-head) {:unchanged? true}
+      (= (files/state snapshot) if-head) {:unchanged? true}
       (:compact cmd) {:revision rev :head head :document (preview snapshot rev path)}
       :else
       (let [{:keys [ids schema] :as definition} (ensure! (m/read-definition snapshot rev) :missing)
@@ -263,7 +264,7 @@
               (assoc doc :domain (assoc model :table (table db pages definition plan fs (descriptor snapshot rev path) cmd))))]
         (merge (files/history snapshot)
                {:revision rev :head head :document document :backlinks (files/backlinks snapshot rev path)
-                :files (mapv (fn [p] {:path p}) (filter (set (keys (repo/tree-at snapshot (parse-uuid rev))))
+                :files (mapv (fn [p] {:path p}) (filter (set (keys (hidden/tree-at snapshot (parse-uuid rev))))
                                                       (files/link-targets (:links document))))})))))
 
 (defn page-model

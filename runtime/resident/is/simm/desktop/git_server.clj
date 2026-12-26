@@ -17,6 +17,7 @@
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.convert :as convert]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.meaning :as meaning]
@@ -194,8 +195,13 @@
                                           options))
                    request))]
       (when (may? :read) (organization/serve-git! organization (access/id memory)))
-      (if-not (and (str/ends-with? uri "/git-receive-pack") (may? :write))
+      (cond
+        (and (may? :read) (hidden/some? ((:file-conn host) memory))
+             (or (str/ends-with? uri "/git-upload-pack") (str/includes? (or (:query-string request) "") "git-upload-pack")))
+        (plain 403 "This Memory has hidden files, which a clone would contain. Until they are erased or shown again, it can only be pushed to.")
+        (not (and (str/ends-with? uri "/git-receive-pack") (may? :write)))
         (serve request nil)
+        :else
         (if-let [file (received request)]
           (try
             ;; Nobody else may change this repository until the push is answered.
