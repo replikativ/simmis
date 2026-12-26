@@ -294,6 +294,7 @@
                 :unshare-screen (share/discard! state)
                 :screen-pictures (share/look! state (:token @link) (partial (:send! transport) (:token @link)) x)
                 :screen-picture (share/step! state (:token @link) (partial (:send! transport) (:token @link)) x y)
+                :screen-speed (share/speed! state x)
                 :keep-screen (share/keep! state (partial (:send! transport) (:token @link)) x)
                 :close-pictures (share/close! state)
                 :clear-screen (share/clear! state (partial (:send! transport) (:token @link)) x)

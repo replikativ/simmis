@@ -112,14 +112,15 @@
   (let [before (- now (* video-days 86400000))]
     (doseq [^File room (.listFiles (io/file root)) ^File share (.listFiles room)
             :when (not (.exists (io/file share "keep")))
-            :let [files (.listFiles share) old (filter #(and (video-start %) (< (.lastModified ^File %) before)) files)]
-            :when (seq old)]
-      (let [spans (mapv (juxt video-start #(.lastModified ^File %)) old)]
-        (doseq [^File file files
-                :let [at (moment-time file)]
-                :when (and at (some (fn [[from until]] (<= from at until)) spans))]
-          (.delete file))
-        (run! #(.delete ^File %) old)))))
+            :let [files (.listFiles share)
+                  {old true left false} (group-by #(< (.lastModified ^File %) before) (filter video-start files))
+                  spans (mapv (juxt video-start #(.lastModified ^File %)) left)]]
+      (run! #(.delete ^File %) old)
+      ;; Also what an earlier attempt left behind.
+      (doseq [^File file files
+              :let [at (moment-time file)]
+              :when (and at (not-any? (fn [[from until]] (<= from at until)) spans))]
+        (.delete file)))))
 
 (def ^:private ffmpeg?
   (delay (try (zero? (.waitFor (.start (doto (ProcessBuilder. ["ffmpeg" "-version"])

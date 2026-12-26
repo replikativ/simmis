@@ -394,6 +394,8 @@
 (defn step! [state token send! at play?]
   (when-let [shown (:pictures @state)] (show! state token send! shown at play?)))
 
+(defn speed! [state value] (swap! state update :pictures #(when % (assoc % :speed value))))
+
 (defn keep! [state send! keep?]
   (let [{:keys [room share]} (:pictures @state)]
     (send! {:op :keep-screen :room room :share share :keep keep?}
@@ -410,7 +412,7 @@
 (defn- player
   "One part of the video. The slider and the clock beside it follow without a
    new view for every moment."
-  [{:keys [video at seek play? videos]} dispatch!]
+  [{:keys [video at seek play? videos speed]} dispatch!]
   (let [{:keys [start src]} video
         parts-after (filter #(< start (:start %)) videos)
         near #(.closest (.-currentTarget %) ".picture-viewer")
@@ -423,8 +425,7 @@
                       (set! (.-simmisSeek element) seek)
                       (set! (.-currentTime element) (max 0 (/ (- at start) 1000)))
                       ;; The next part goes on at the speed that was chosen.
-                      (when-let [speed (some-> (.closest element ".picture-viewer") (.querySelector "select"))]
-                        (set! (.-playbackRate element) (js/parseFloat (.-value speed))))
+                      (set! (.-playbackRate element) (js/parseFloat (or speed "1")))
                       (when play? (.catch (.play element) (fn [_] nil))))
                     nil)
        :on-timeupdate (fn [event]
@@ -438,7 +439,7 @@
        :on-ended (fn [_] (when-let [{:keys [start]} (first parts-after)] (dispatch! [:screen-picture start true])) nil)})))
 
 (defn viewer [{:keys [pictures]} dispatch!]
-  (when-let [{:keys [times at src videos video kept? said]} pictures]
+  (when-let [{:keys [times at src videos video kept? said speed]} pictures]
     (let [element #(.querySelector (.closest (.-currentTarget %) ".picture-viewer") "video")
           ;; The video has moved on since this was drawn.
           now #(if-let [v (when video (element %))] (+ (:start video) (* 1000 (.-currentTime v))) at)
@@ -452,8 +453,12 @@
           (when (:src video)
             (el/button {:class "desk-action watch-play"
                         :on-click #(let [v (element %)] (if (.-paused v) (.play v) (.pause v)) nil)} "Play"))
-          (when (:src video)
-            (el/element :select {:aria-label "Speed" :on-change #(do (set! (.-playbackRate (element %)) (js/parseFloat (.. % -target -value))) nil)}
+          (when video
+            (el/element :select {:aria-label "Speed"
+                                 :on-commit (fn [^js e] (set! (.-value e) (or speed "1")) nil)
+                                 :on-change (fn [e] (let [value (.. e -target -value)]
+                                                      (when-let [v (element e)] (set! (.-playbackRate v) (js/parseFloat value)))
+                                                      (dispatch! [:screen-speed value])) nil)}
               (mapv (fn [[value label]] (el/option {:key value :value value} label)) [["1" "1×"] ["1.5" "1.5×"] ["2" "2×"] ["4" "4×"]])))
           (move "Previous" (fn [at] (last (take-while #(< % (- at 200)) times))))
           (move "Next" (fn [at] (first (drop-while #(<= % (+ at 200)) times))))

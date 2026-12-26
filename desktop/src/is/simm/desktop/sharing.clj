@@ -89,5 +89,5 @@
         :sound (let [{:keys [text error]} (narrate stream)]
                  (or (when error {:error error})
                      (locking fence
-                       (if (lease) (do (add-speech! room share (- at (min (or (:age place) 0) max-delay)) text) {:ok true}) {:error :denied})))))
+                       (if (lease) (do (add-speech! room share (- at (max 0 (min (or (:age place) 0) max-delay))) text) {:ok true}) {:error :denied})))))
       {:error :denied})))

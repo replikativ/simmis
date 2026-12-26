@@ -263,6 +263,10 @@ async function sharedScreen(page, button) {
   assert.ok((await shown()).light > 200);
   await viewer.locator('.watch-said button').first().click();
   await page.waitForFunction(() => document.querySelector('.picture-viewer video').currentTime < 1.5);
+  await viewer.getByLabel('Speed').selectOption('2');
+  await viewer.getByRole('button',{name:'Play',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('.picture-viewer video').playbackRate === 2);
+  await viewer.getByRole('button',{name:'Pause',exact:true}).click();
   await viewer.getByLabel(/longer than 30 days/).click();
   await page.waitForFunction(() => document.querySelector('.picture-viewer input[type=checkbox]').checked);
   await viewer.getByRole('button',{name:'Close'}).click();
