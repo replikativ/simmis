@@ -1,13 +1,15 @@
 (ns is.simm.desktop.room-memory-test
   "How much of the server's memory the code of agents may keep in a room."
   (:require [clojure.test :refer [deftest is testing]]
+            [dvergr.room.capacity :as capacity]
             [dvergr.sandbox :as sandbox]
             [dvergr.sandbox.interpreters :as interpreters]
             [is.simm.desktop.company :as c :refer [do! refused]]
-            [is.simm.desktop.operations :as ops]))
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.programs :as programs]))
 
-(defn- use-of [host actor room]
-  (:memory-use (ops/invoke! host actor :workspace {:room room})))
+(defn- use-of [host actor room & [of]]
+  (get-in (ops/invoke! host actor :workspace {:room room}) [:memory-use (or of :heap)]))
 
 (defn- limits [host actor rooms] (mapv #(:limit (use-of host actor %)) rooms))
 
@@ -37,6 +39,56 @@
              (limit! {:megabytes 100 :room (first rooms)}))))
         (testing "after a restart"
           (open (fn [host] (let [[sam rooms] @made] (is (= [100 400] (limits host sam rooms)))))))))))
+
+(deftest programs-that-keep-running-have-a-limit-of-their-own
+  (let [megabyte 1048576 made (atom {}) ended (atom 0)] ; account -> megabytes, as machines would have it
+    (with-redefs [programs/installed (delay ["python"]) programs/in-bubblewrap (delay ["python"])]
+      (try
+        (capacity/provide! :programs {:usage #(some->> (@made %) (* megabyte) (hash-map :held (* 30 megabyte) :limit))
+                                      :set-limit! (fn [account bytes] (swap! made assoc account (quot (or bytes (* 700 megabyte)) megabyte)))
+                                      :close! #(swap! made dissoc %) :name "Memory of programs" :advice "End some."})
+        (c/with-company
+          (fn [{:keys [admin open]}]
+            (open
+             (fn [host]
+               (let [sam (c/add-person! host admin "Sam") room (c/room! host sam "One")
+                     choose! #(do! host sam :set-programs (merge {:room room} %))
+                     programs-of #((juxt :held :limit :own?) (use-of host sam room :programs))]
+                 (is (:receipt (do! host admin :allow-programs {:enabled true})))
+                 (testing "only on a server that can"
+                   (is (= :invalid (refused host sam :set-programs {:room room :programs ["python"] :keep_running true}))))
+                 (programs/keep-in! {:end! (fn [_] (swap! ended inc)) :memory (* 700 megabyte)})
+                 (testing "only where the owner wants it"
+                   (choose! {:programs ["python"]})
+                   (is (= [nil nil nil] (programs-of)))
+                   (is (empty? @made))
+                   (choose! {:programs ["python"] :keep_running true})
+                   (is (= [30 700 false] (programs-of)))
+                   (choose! {:programs ["python"]})
+                   (is (= [30 700 false] (programs-of)) "the choice stays when a command does not name it")
+                   (is (:keep-programs? (c/entry host sam room))))
+                 (testing "an admin limits it, apart from the code"
+                   (do! host admin :set-room-memory {:of "programs" :megabytes 500})
+                   (is (= [30 500 false] (programs-of)))
+                   (do! host admin :set-room-memory {:of "programs" :megabytes 200 :room room})
+                   (is (= [30 200 true] (programs-of)))
+                   (is (false? (:own? (use-of host sam room))))
+                   (is (= :denied (refused host sam :set-room-memory {:of "programs" :megabytes 900 :room room}))))
+                 (testing "programs end when the owner or an admin no longer wants them"
+                   (reset! ended 0)
+                   (choose! {:programs ["python"] :keep_running false})
+                   (is (= 1 @ended))
+                   (is (= [nil nil nil] (programs-of)))
+                   (choose! {:programs ["python"] :keep_running true})
+                   (do! host admin :allow-programs {:enabled false})
+                   (is (< 1 @ended))
+                   (is (= [nil nil nil] (programs-of))))
+                 (testing "never in bubblewrap what the owner wants in a machine"
+                   (do! host admin :allow-programs {:enabled true})
+                   (is (= ["python"] (:programs (c/entry host sam room))))
+                   (programs/keep-in! nil)
+                   (is (= [] (:programs (c/entry host sam room))))))))))
+        (finally (programs/keep-in! nil) (capacity/provide! :programs nil))))))
 
 (deftest people-see-that-a-room-is-full
   (let [woken (atom #{})]

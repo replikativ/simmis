@@ -22,6 +22,7 @@
             [is.simm.desktop.models :as models]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.sync.excerpt :as excerpt]
             [jsonista.core :as json])
   (:import [com.fasterxml.jackson.databind DeserializationFeature ObjectMapper]
@@ -402,6 +403,19 @@
    :credit (dollars "SIMMIS_START_CREDIT")
    :allowance (dollars "SIMMIS_START_ALLOWANCE")})
 
+(defn- keep-programs!
+  "Let rooms keep their programs running in gVisor, if SIMMIS_MACHINES has what
+   `machines.dvergr/open!` takes. Answers with what ends that."
+  []
+  (if-let [options (setting "SIMMIS_MACHINES" #(and (map? %) (every? string? (map % [:runsc :store :cgroup])))
+                            "a map with the paths :runsc, :store and :cgroup")]
+    (let [open! (or (try (requiring-resolve 'machines.dvergr/open!) (catch java.io.FileNotFoundException _))
+                    (throw (ex-info "SIMMIS_MACHINES needs the machines library, see the alias :machines" {})))
+          {:keys [close!] :as keeper} (open! options)]
+      (programs/keep-in! keeper)
+      (fn [] (programs/keep-in! nil) (close!)))
+    (fn [])))
+
 (defn- address
   "The public address, when a proxy serves this instance under another name."
   []
@@ -430,6 +444,7 @@
         issue (meeting/issuer #(System/getenv %) id)
         {:keys [luna? models] :as options} (options)
         address (address)
+        end-programs! (keep-programs!)
         dev-login (dev-login account address)
         streams (atom {})
         stop (promise)
@@ -477,4 +492,5 @@
                             @stop))))))))
       (println "Simmis desktop closed")
       (flush)
-      (finally (deliver closed true)))))
+      (finally
+        (try (end-programs!) (finally (deliver closed true)))))))

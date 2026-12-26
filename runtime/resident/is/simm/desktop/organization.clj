@@ -35,11 +35,14 @@
          ;; room chose, as names with spaces between.
          [:simmis.organization/programs? :db.type/boolean]
          [:simmis.room/programs :db.type/string]
+         [:simmis.room/keep-programs? :db.type/boolean] ; go on after a command
          [:simmis.room/monthly-limit :db.type/long] ; microdollars its agents may spend
-         ;; Megabytes of the server's memory that the code of a room may keep:
-         ;; every room, and this one if it has a limit of its own.
+         ;; Megabytes of the server's memory that the code of a room may keep, and its
+         ;; programs: every room, and this one if it has a limit of its own.
          [:simmis.organization/room-megabytes :db.type/long]
          [:simmis.room/memory-megabytes :db.type/long]
+         [:simmis.organization/program-megabytes :db.type/long]
+         [:simmis.room/program-megabytes :db.type/long]
          ;; Attachments made in a room so far. It outlives them, so a detached
          ;; and reattached Memory never gets an earlier generation back.
          [:simmis.room/attached :db.type/long]
@@ -390,11 +393,17 @@
   {:result (:simmis.organization/id (d/entity db self))
    :tx [{:simmis.organization/key :self :simmis.organization/programs? enabled}]})
 
-(defmethod change :set-programs [db actor {:keys [programs] id :room}]
+(defn keep-programs?
+  "Whether programs of a room go on after the command that started them."
+  [db id]
+  (boolean (:simmis.room/keep-programs? (room db id))))
+
+(defmethod change :set-programs [db actor {:keys [programs keep?] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
   (check (and (<= (count programs) 8) (every? #(re-matches #"[a-z]{1,20}" %) programs)) :invalid)
   (check (or (empty? programs) (programs? db)) :denied)
-  {:result id :tx [{:room/id id :simmis.room/programs (str/join " " (sort (distinct programs)))}]})
+  {:result id :tx [(cond-> {:room/id id :simmis.room/programs (str/join " " (sort (distinct programs)))}
+                     (some? keep?) (assoc :simmis.room/keep-programs? keep?))]})
 
 (defmethod change :set-room-limit [db actor {:keys [microdollars] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
@@ -405,22 +414,29 @@
                now [[:db/retract [:room/id id] :simmis.room/monthly-limit now]]
                :else [])}))
 
+(def ^:private memory-attributes
+  ;; what holds memory -> [the limit of every room, that of one]
+  {:heap [:simmis.organization/room-megabytes :simmis.room/memory-megabytes]
+   :programs [:simmis.organization/program-megabytes :simmis.room/program-megabytes]})
+
 (defn each-room-memory
-  "Megabytes that the code of each room may keep. nil is the default of Dvergr."
-  [db]
-  (:simmis.organization/room-megabytes (d/entity db self)))
+  "Megabytes that each room may keep, in its code (`:heap`) or its `:programs`. nil is the
+   default of the server."
+  [db of]
+  (get (d/entity db self) (first (memory-attributes of))))
 
 (defn room-memory
   "The limit of `:each` room, and `:own` if this one has a limit of its own."
-  [db id]
-  {:each (each-room-memory db)
-   :own (:simmis.room/memory-megabytes (d/entity db [:room/id id]))})
+  [db id of]
+  {:each (each-room-memory db of)
+   :own (get (d/entity db [:room/id id]) (second (memory-attributes of)))})
 
-(defmethod change :set-room-memory [db actor {:keys [megabytes] id :room}]
+(defmethod change :set-room-memory [db actor {:keys [megabytes of] id :room :or {of :heap}}]
   (check (can? db actor :manage-people :organization) :denied)
-  (check (or (nil? megabytes) (pos-int? megabytes)) :invalid)
+  (check (and (memory-attributes of) (or (nil? megabytes) (pos-int? megabytes))) :invalid)
   (check (or (nil? id) (room db id)) :missing)
-  (let [[lookup attr] (if id [[:room/id id] :simmis.room/memory-megabytes] [self :simmis.organization/room-megabytes])
+  (let [[each own] (memory-attributes of)
+        [lookup attr] (if id [[:room/id id] own] [self each])
         now (get (d/entity db lookup) attr)]
     {:result (or id (:simmis.organization/id (d/entity db self)))
      :tx (cond megabytes [(conj {attr megabytes} lookup)]

@@ -79,8 +79,8 @@
    :set-room-limit ["Limit what agents may spend in a room you own per calendar month (UTC), in microdollars. Without an amount there is no limit." :signed-in
                     {:command id-field :room id-field :microdollars {:type "integer" :minimum 0 :maximum 1000000000000}}
                     [:command :room]]
-   :set-programs ["Choose which programs agents may run in a room you own: python, node, both or none. They run on the server, one at a time, without network, on the files of a Memory as the Run has it. An admin has to allow programs first." :signed-in
-                  {:command id-field :room id-field :programs {:type "array" :maxItems 8 :items {:type "string" :enum ["python" "node"]}}}
+   :set-programs ["Choose which programs agents may run in a room you own: python, node, both or none. They run on the server, one at a time, without network, on the files of a Memory as the Run has it. With keep_running what a command starts goes on for the next ones, where the server offers that; without the argument that stays as it is. An admin has to allow programs first." :signed-in
+                  {:command id-field :room id-field :programs {:type "array" :maxItems 8 :items {:type "string" :enum ["python" "node"]}} :keep_running {:type "boolean"}}
                   [:command :room :programs]]
    :add-person ["Create an account with its private assistants room. Returns a one-time invitation secret, shown only now. Role is user or admin." :manage-people
                 {:command id-field :name (assoc text-field :maxLength 80) :email (assoc text-field :maxLength 254)
@@ -112,8 +112,9 @@
                    [:command]]
    :set-default-model ["Set the model that rooms created from now on start with, or off. Existing rooms keep theirs. Owners change it in their room. Agents can send what they read to the provider at the owner's cost." :manage-people
                        {:command id-field :route text-field} [:command :route]]
-   :set-room-memory ["Limit how much of the server's memory the code of agents may keep, in megabytes: in one room, or without a room in each. Without an amount one room follows the others, and all follow the default, a quarter of the server's memory." :manage-people
-                     {:command id-field :room id-field :megabytes {:type "integer" :minimum 64 :maximum 1048576}} [:command]]
+   :set-room-memory ["Limit how much of the server's memory the code of agents may keep, in megabytes: in one room, or without a room in each. Without an amount one room follows the others, and all follow the default, a quarter of the server's memory. With of \"programs\" it is the memory of programs that keep running, which has a limit of its own." :manage-people
+                     {:command id-field :room id-field :megabytes {:type "integer" :minimum 64 :maximum 1048576}
+                      :of {:type "string" :enum ["code" "programs"]}} [:command]]
    :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. Programs share the server's kernel. Allow this only if you trust everyone here." :manage-people
                     {:command id-field :enabled {:type "boolean"}} [:command :enabled]]
    :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin

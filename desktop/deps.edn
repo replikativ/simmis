@@ -6,6 +6,8 @@
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}
                         org.replikativ/kabel {:mvn/version "0.3.149"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
+  ;; Lets rooms keep programs running, with SIMMIS_MACHINES. The library is not released yet.
+  :machines {:extra-deps {org.replikativ/machines-dvergr {:local/root "../../machines/dvergr"}}}
   :dev {:extra-paths ["dev"]
         :extra-deps {nrepl/nrepl {:mvn/version "1.8.0"}}
         :jvm-opts ["-Dsimmis.watch=true"]}

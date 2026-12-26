@@ -250,8 +250,13 @@ This has nothing to do with the Memories that hold files.
 **Room context** shows what a room uses. An agent is told from 80 % of the
 limit on. At the limit, its code is stopped when it needs more, and the room
 says so. The figures are estimates, a few percent off, and may still include
-data that was let go of a moment ago. Programs such as Python
-run outside the server's memory and are not counted.
+data that was let go of a moment ago. Programs such as Python run outside of
+it and are not counted.
+
+Where a room [keeps its programs running](room-agents.md#keep-programs-running),
+those have a limit of their own, set in the same places. It is 1 GB unless the
+server says otherwise. The operating system counts and enforces it, so these
+figures are exact.
 
 ## Keep a business book
 
@@ -289,6 +294,27 @@ the drafts. The choice holds for this browser. Nobody else sees it.
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
+| `SIMMIS_MACHINES` | Lets rooms [keep programs running](#keep-programs-running-on-a-server). |
+
+### Keep programs running on a server
+
+This needs Linux, [gVisor](https://gvisor.dev/docs/user_guide/install/), and a
+directory of control groups (version 2) that the user of the server may write,
+with the `memory` and `cpu` controllers. Give the server the paths of all three,
+in EDN:
+
+```bash
+SIMMIS_MACHINES='{:runsc "/usr/local/bin/runsc"
+                  :store "/var/lib/simmis/machines"
+                  :cgroup "/sys/fs/cgroup/simmis/machines"}'
+```
+
+The user must also be allowed to create sandboxes. Distributions that restrict
+user namespaces with AppArmor, such as Ubuntu, need a profile for `runsc`.
+
+`:account-memory` in bytes and `:account-cpus` change what the programs of a room
+get, 1 GB and two processors. The store holds copies of running programs. Nothing
+in it needs a backup, and nothing limits its size yet.
 
 ### Back up and restore an instance
 

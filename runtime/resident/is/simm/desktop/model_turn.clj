@@ -492,6 +492,9 @@
               (let [result (sp/with-world (:ctx control) @handle)]
                 (when (= :review (:run/settlement-status result))
                   (harness/abandon-automatic! control id))
+                ;; Like its files and its REPL session, what it left running is there for the next Run.
+                (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
+                  (programs/hand-over! id w))
                 (let [reply (merge (outcome result (get @proposals id))
                                    {:presented presented :workspace (str (:workspace/id w))}
                                    (submit! host w turn result seed))]

@@ -290,7 +290,7 @@
 
 (defn- memory-notice
   "Said to everyone in the room, because code of their agents is stopped."
-  [{{:keys [limit]} :memory-use}]
+  [{{{:keys [limit]} :heap} :memory-use}]
   (el/p {:class "room-notice" :role "status"}
     (str "This room has used up its server memory (" limit " MB). Agents cannot run larger code until some is free.")))
 
@@ -298,7 +298,7 @@
   (el/component
     (el/div {:class "conversation"}
       (room-content state dispatch!)
-      (when (= :full (get-in workspace [:memory-use :level])) (memory-notice workspace))
+      (when (= :full (get-in workspace [:memory-use :heap :level])) (memory-notice workspace))
       (if (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
         (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
         (let [drafts (iv/get-new (sp/track composer))]

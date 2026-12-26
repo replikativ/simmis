@@ -23,6 +23,7 @@
             [geschichte.workspace :as gw]
             [dvergr.agent.workspace :as ws]
             [dvergr.agent.run :as native-run]
+            [dvergr.room.capacity :as capacity]
             [dvergr.room.store :as store]
             [dvergr.room.operation :as operation]
             [is.simm.desktop.company :as c]
@@ -36,6 +37,7 @@
             [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.programs :as programs]
+            [org.replikativ.spindel.core :as sp]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.office-test :as office]
             [is.simm.rooms.journal :as journal]
@@ -1494,6 +1496,39 @@
                 (reset! results [])
                 (ask "Run the tests again" (shell test-it))
                 (is (not (re-find #"Ran 1 test" (pr-str @results))))))))))))
+
+(deftest what-a-run-leaves-running-goes-on-in-the-next
+  ;; A machine that only counts its commands stands in for a real one (optional/is/simm/desktop/machines_test.clj).
+  (let [at [::machine] state #(sp/get-in-world % at) set-state! (fn [world n] (sp/update-in-world! world at (constantly n)) n)]
+    (with-redefs [programs/installed (delay ["python"]) programs/in-bubblewrap (delay [])]
+      (try
+        (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
+        (programs/keep-in! {:run (fn [world] (fn [{:keys [^java.io.OutputStream out]} _]
+                                               (.write out (.getBytes (str "command " (set-state! world (inc (or (state world) 0))) "\n")))
+                                               0))
+                            :session state :continue! set-state! :end! (fn [_]) :memory 1048576})
+        (with-composite
+          (fn [open agent]
+            (open
+              (fn [host call]
+                (let [results (atom [])
+                      shell (tool-call "shell" {:command (format "cd /memories/%s && python x.py" c/memory)} 0)
+                      ask (fn [& steps]
+                            (reset! results [])
+                            (with-model (fn [{:keys [step] seen :results}] (swap! results into seen)
+                                          (let [answer (nth steps step "Done")] (if (fn? answer) (answer) answer)))
+                              (let [run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
+                                (join! host 90000)
+                                [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"command \d+" (pr-str @results))))])))]
+                  (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+                  (is (:receipt (call :allow-programs {:command (uuid) :enabled true})))
+                  (is (:receipt (call :set-programs {:command (uuid) :room c/room :programs ["python"] :keep_running true})))
+                  (is (= [:completed ["command 1" "command 2"]] (ask shell shell)) (pr-str @results))
+                  (is (= [:completed ["command 3"]] (ask shell)))
+                  (testing "but not what a failed Run did"
+                    (is (= :failed (first (ask shell (fn [] (throw (ex-info "Provider stopped" {})))))))
+                    (is (= [:completed ["command 4"]] (ask shell)))))))))
+        (finally (programs/keep-in! nil) (capacity/provide! :programs nil))))))
 
 (deftest interrupted-composite-checkpoint
   (with-composite

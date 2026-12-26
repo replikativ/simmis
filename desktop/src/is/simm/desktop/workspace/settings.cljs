@@ -86,17 +86,25 @@
   "How much of the server's memory agents may use here. Everyone shares the
    server, so admins decide."
   [{:keys [workspace waiting admin?]} {:keys [id]} dispatch!]
-  (when-let [{:keys [held limit own?]} (and admin? (:memory-use workspace))]
-    (el/div {:class "room-limit"}
-      (el/h3 {} "Server memory")
-      (el/p {} (str "Code of agents uses " held " of " limit " MB here. At the limit it is stopped until it lets go of data."))
-      (megabytes {:label "Server memory of this room" :value limit :waiting waiting}
-                 #(dispatch! [:act {:op :set-room-memory :room id :megabytes %}]))
-      (when own?
-        (el/button {:class "thread-action" :disabled (boolean waiting)
-                    :on-click #(dispatch! [:act {:op :set-room-memory :room id}])} "Same as every room")))))
+  (when admin?
+    (let [part (fn [of title text]
+                 (when-let [{:keys [held limit own?]} (get-in workspace [:memory-use of])]
+                   (let [act {:op :set-room-memory :room id :of (if (= :programs of) "programs" "code")}]
+                     (el/div {:key (name of) :class "room-limit"}
+                       (el/h3 {} title)
+                       (el/p {} (text held limit))
+                       (megabytes {:label (str title " of this room") :value limit :waiting waiting}
+                                  #(dispatch! [:act (assoc act :megabytes %)]))
+                       (when own?
+                         (el/button {:class "thread-action" :disabled (boolean waiting)
+                                     :on-click #(dispatch! [:act act])} "Same as every room"))))))]
+      (el/div {}
+        (part :heap "Server memory"
+              #(str "Code of agents uses " %1 " of " %2 " MB here. At the limit it is stopped until it lets go of data."))
+        (part :programs "Memory of programs"
+              #(str "Programs that keep running use " %1 " of " %2 " MB here. At the limit, those that need more are ended."))))))
 
-(defn- each-room-memory [{:keys [room-memory waiting]} dispatch!]
+(defn- each-room-memory [{:keys [room-memory program-memory waiting]} dispatch!]
   (el/div {}
     (el/h3 {} "Server memory of a room")
     (el/p {} (str "The code that agents run in a room may use " (if room-memory (str room-memory " MB") "a quarter") " of the server's memory. "
@@ -105,7 +113,13 @@
                #(dispatch! [:act {:op :set-room-memory :megabytes %}]))
     (when room-memory
       (el/button {:class "thread-action" :disabled (boolean waiting)
-                  :on-click #(dispatch! [:act {:op :set-room-memory}])} "Use a quarter"))))
+                  :on-click #(dispatch! [:act {:op :set-room-memory}])} "Use a quarter"))
+    (when program-memory
+      (el/div {}
+        (el/h3 {} "Memory of programs of a room")
+        (el/p {} (str "Where owners let programs keep running, those of a room may use " program-memory " MB together."))
+        (megabytes {:label "Memory of programs of each room" :value program-memory :waiting waiting}
+                   #(dispatch! [:act {:op :set-room-memory :of "programs" :megabytes %}]))))))
 
 (defn- room-limit
   "What agents may spend here in a month. Only the owner's workspace has it."
@@ -126,7 +140,7 @@
 
 (defn- room-programs
   "What agents may run here. Only its owner sees it."
-  [{:keys [waiting] {:keys [offered allowed?]} :programs} {:keys [id programs]} dispatch!]
+  [{:keys [waiting] {:keys [offered allowed? keeps]} :programs} {:keys [id programs keep-programs?]} dispatch!]
   (when (seq offered)
     (el/div {:class "room-programs"}
       (el/h3 {} "Programs")
@@ -141,7 +155,16 @@
                                  :on-change #(dispatch! [:act {:op :set-programs :room id
                                                                :programs (vec (if on? (remove #{kit} programs) (conj (vec programs) kit)))}])})
                       (program-names kit kit))))
-                offered))
+                offered)
+          (when (and (or (= :choice keeps) keep-programs?) (or (seq programs) keep-programs?))
+            (el/label {:key (str "keep" keep-programs?) :class "settings-check"}
+              (el/input {:type "checkbox" :checked (boolean keep-programs?) :disabled (boolean waiting)
+                         :on-change #(dispatch! [:act {:op :set-programs :room id :programs (vec programs) :keep_running (not keep-programs?)}])})
+              "Keep programs running between commands"))
+          (when (or (= :always keeps) keep-programs?)
+            (el/p {} (if keeps
+                       "What an agent starts, such as a web server, is there for its next commands and answers until this server restarts."
+                       "This server cannot keep programs running now, so agents cannot run any here."))))
         (el/p {} "Agents cannot run Python or Node.js. An admin can allow it under People.")))))
 
 (defn- company-programs [{:keys [waiting] {:keys [offered allowed?]} :programs} dispatch!]

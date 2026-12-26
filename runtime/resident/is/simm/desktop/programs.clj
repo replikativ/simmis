@@ -1,15 +1,19 @@
 (ns is.simm.desktop.programs
   "Python and Node for the agents of a room, on the files of its Memories.
 
-   Each program runs once and is over, in Dvergr's jail (`dvergr.intake.jail`): it
-   sees the Memory that it is started in as the Run has it, and has no network and
-   no keys. Packages come from their registries in a step of its own.
+   They run in Dvergr's jail (`dvergr.intake.jail`): a program sees the Memory that it
+   is started in as the Run has it, and has no network and no keys. Packages come from
+   their registries in a step of its own. With bubblewrap each program runs once and is
+   over. A server can also have a keeper (`keep-in!`), with machines in which programs go
+   on: for the next command, for the next Run in the workspace, and with a copy of their
+   own in a fork. The owner of a room chooses that.
 
    They run on the server that everybody shares. So an admin allows them first, and
    then the owner of a room chooses some. What a Run started is remembered until its
    changes are proposed, see `ran`."
   (:require [clojure.java.shell :as shell]
             [clojure.string :as str]
+            [dvergr.agent.workspace :as ws]
             [dvergr.intake.jail :as jail]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.memory-fs :as memory-fs]
@@ -25,26 +29,40 @@
 (defn- works? [& command]
   (try (zero? (:exit (apply shell/sh command))) (catch IOException _ false)))
 
-(defonce ^:private elsewhere (atom nil))
+(defonce ^:private keeper (atom nil))
 
-(defn run-in!
-  "Run the programs of this server in `place` instead of in bubblewrap, nil for
-   bubblewrap again: `{:offered names :settings (fn [world] settings)}`, where the
-   settings are Dvergr's (`jail/register!`) and have a `:run`."
-  [place]
-  (reset! elsewhere place)
+(defn keep-in!
+  "Let rooms keep their programs running, nil to end that. `k` has
+
+     :run        (fn [world]), the `:run` of Dvergr's settings (`jail/register!`)
+     :session    (fn [world]), what its programs stand at now, a value
+     :continue!  (fn [world session]), lets those of a world go on from there
+     :end!       (fn [world]), ends the programs of its room and forks
+     :memory     bytes that they may hold in a room without a limit
+
+   and provides the capacity `:programs` (`dvergr.room.capacity`)."
+  [k]
+  (reset! keeper k)
   nil)
 
+(def ^:private installed
+  "Machines have the programs of this server too."
+  (delay (into [] (comp (filter (fn [[_ {:keys [needs]}]] (.canExecute (File. "/usr/bin" ^String needs)))) (map key))
+               (sort-by key kits))))
+
 (def ^:private in-bubblewrap
-  (delay (if (works? "bwrap" "--unshare-all" "--ro-bind" "/" "/" "true")
-           (into [] (comp (filter (fn [[_ {:keys [needs]}]] (.canExecute (File. "/usr/bin" ^String needs)))) (map key))
-                 (sort-by key kits))
-           [])))
+  (delay (if (works? "bwrap" "--unshare-all" "--ro-bind" "/" "/" "true") @installed [])))
+
+(defn keeps
+  "Whether rooms keep their programs running on this server: `:choice` of the owner, `:always`
+   where there is no other way to run any, or nil."
+  []
+  (when @keeper (if (seq @in-bubblewrap) :choice :always)))
 
 (defn offered
-  "What this server can run, by name. Nothing without bubblewrap or another place."
+  "What this server can run, by name."
   []
-  (if-let [place @elsewhere] (:offered place) @in-bubblewrap))
+  (if @keeper @installed @in-bubblewrap))
 
 (def ^:private limits
   "One program may take this much, where systemd can hold it to that."
@@ -54,7 +72,27 @@
 (defn available
   "The names of what agents can run in a room now."
   [{:keys [organization room-id]}]
-  (filterv (organization/programs @organization (access/id room-id)) (offered)))
+  (let [db @organization id (access/id room-id)
+        ;; never in bubblewrap what the owner wants in a machine
+        there (if (organization/keep-programs? db id) (when @keeper @installed) (offered))]
+    (filterv (organization/programs db id) there)))
+
+(defn kept?
+  "Whether the programs of this room go on after a command."
+  [{:keys [organization room-id] :as host}]
+  (boolean (and (seq (available host))
+                (or (= :always (keeps)) (organization/keep-programs? @organization (access/id room-id))))))
+
+(defn default-memory
+  "Bytes that the programs of a room may hold when nobody set a limit, or nil."
+  []
+  (:memory @keeper))
+
+(defn end!
+  "End what the programs of an open room left running."
+  [{:keys [control]}]
+  (when-let [{:keys [end!]} @keeper] (end! (:ctx control)))
+  nil)
 
 (defn note
   "What an agent should know about them, or nil."
@@ -62,6 +100,11 @@
   (when-let [names (seq (available host))]
     (str "In the shell you also have " (str/join ", and " (map (comp :note kits) names)) ". "
          "Change into the directory of the project first, under /memories/<id>: a program sees only that Memory. "
+         (if (kept? host)
+           (str "They run in a machine of this workspace. What you start with & keeps running there, for your next commands and after this answer, until the server restarts. "
+                "machine <command> runs any other program there, such as machine ps, machine kill or machine cat for files outside of the project: your other shell commands do not see the machine. "
+                "All programs of the room share its memory. End what you no longer need. ")
+           "Each program is over when its command ends. ")
          "It has no network. Install packages with "
          (str/join " or " (keep {"python" "pip install -r requirements.txt" "node" "npm install"} names))
          ", which reads what the project declares. "
@@ -73,8 +116,9 @@
   ;; Run id -> what `ran` returns, oldest first.
   (atom {}))
 
-(defn- finished! [run {:keys [command exit duration-ms system tree]}]
-  (when-let [[_ memory] (re-matches #"simmis-memory-(.+)" (str system))]
+(defn- finished! [run {:keys [command exit duration-ms system tree background?]}]
+  ;; What still runs has shown nothing yet.
+  (when-let [[_ memory] (when-not background? (re-matches #"simmis-memory-(.+)" (str system)))]
     (swap! runs update run
            #(vec (take-last remembered (conj (or % []) {:command (str/join " " command) :exit exit :ms duration-ms
                                                         :memory memory :tree tree}))))))
@@ -85,17 +129,33 @@
   [run memory]
   (filterv #(= memory (:memory %)) (get @runs run)))
 
-(defn forget! [run] (swap! runs dissoc run) nil)
+(defonce ^:private sessions
+  ;; Run id -> what its programs stood at after the last command.
+  (atom {}))
+
+(defn hand-over!
+  "Let the programs of a finished Run go on in the `workspace` that took in its files."
+  [run workspace]
+  (when-let [session (get @sessions run)]
+    (when-let [{:keys [continue!]} @keeper] (continue! (:ctx (ws/room-of workspace)) session)))
+  nil)
+
+(defn forget! [run] (run! #(swap! % dissoc run) [runs sessions]) nil)
 
 (defn serve
   "Let the Runs of a host start programs while `f` runs. `allowed` gets a Run
-   (`memory-fs/run-of`) and returns the `:names` of what it may start and the
-   assignment's `:run` that it belongs to, or nil when the Run is not the host's."
+   (`memory-fs/run-of`) and returns the `:names` of what it may start, whether they are
+   `:kept?`, and the assignment's `:run` that it belongs to, or nil when the Run is not
+   the host's."
   [allowed f]
   (let [id (keyword "is.simm.desktop.programs" (str "host-" (random-uuid)))]
     (jail/register! id (fn [{:keys [world]}]
-                         (when-let [{:keys [run names]} (some-> world memory-fs/run-of allowed)]
-                           (merge (if-let [place @elsewhere] ((:settings place) world) (assoc @limits :packages {}))
-                                  {:commands (into [] (mapcat (comp :commands kits)) names)
-                                   :on-exit (partial finished! run)}))))
+                         (let [{:keys [run-id] :as asking} (some-> world memory-fs/run-of) k @keeper]
+                           (when-let [{:keys [run names kept?]} (some-> asking allowed)]
+                             (merge {:packages {}}
+                                    (if kept? {:run ((:run k) world)} @limits)
+                                    {:commands (into (if (and kept? (seq names)) ["machine" "nohup"] []) (mapcat (comp :commands kits)) names)
+                                     :on-exit (fn [result]
+                                                (when (and kept? (= run run-id)) (swap! sessions assoc run ((:session k) world)))
+                                                (finished! run result))})))))
     (try (f) (finally (jail/unregister! id)))))

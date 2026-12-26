@@ -234,7 +234,7 @@ pytest -q                         # or npm test
 ```
 
 * A program runs once and is over after ten minutes at most. No service keeps
-  running.
+  running, unless the room [keeps its programs](#keep-programs-running).
 * It sees the files of the Memory that it starts in, with what the agent has
   changed. What it writes there belongs to the changes of the Run. Files that a
   `.gitignore` names, and directories such as `node_modules` and `target`, are
@@ -251,6 +251,29 @@ Programs run apart from the server's files, but on the same operating system.
 Allow them where you trust everyone who has an account. The server needs Linux with
 `bubblewrap` and `python3` or `node` in `/usr/bin`, and limits memory and
 processors if systemd lets it. Files over 10 MB that a program writes are not kept.
+
+### Keep programs running
+
+Some work needs a program that stays, for example a web server that the agent
+tests, or a database with test data. Where the server offers it, the owner of a
+room selects **Keep programs running between commands** in **Room settings**.
+
+What the agent starts with `&` is then there for its next command and for its
+next answer in the same workspace. With `machine ps` or `machine kill` it looks
+after its programs. `machine` runs any program of the server beside them. It belongs to the workspace like its
+files: a Run works on a copy, and when the Run fails, the workspace keeps the
+programs as they were before. A helper that the agent hires starts with a copy
+too, which is gone when the helper is done. Everything else stays as above,
+also that there is no network: programs reach each other, and nothing outside.
+
+All programs of a room share one [limit of memory](desktop.md#limit-the-server-memory-of-a-room).
+Files that they write outside the Memory count for it. At the limit, a program
+that needs more is ended, and the agent is told. Programs end when the owner
+turns this off, when an admin stops programs and when the server restarts.
+
+These programs run in [gVisor](https://gvisor.dev), which keeps them further from
+the server than bubblewrap does: they talk to a kernel of their own. An admin
+[sets it up](desktop.md#keep-programs-running-on-a-server) once.
 
 ## Query snapshots from the agent REPL
 
