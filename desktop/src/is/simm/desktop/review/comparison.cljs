@@ -95,7 +95,7 @@
         (el/element :tr {}
           (el/element :th {:scope "col"} "Property")
           (mapv (fn [label pin]
-                  (el/element :th {:scope "col" :title pin} label
+                  (el/element :th {:key label :scope "col" :title pin} label
                     (when pin (el/element :small {} (subs pin 0 7)))))
                 ["Base" "Current main" "Submitted"] pins)))
       (el/element :tbody {}
@@ -105,15 +105,15 @@
                     label
                     (el/element :small {} (if contract-changed? "Definition changed · check source"
                                              (str type (when many " · many")))))
-                  (mapv (fn [value present?]
-                          (el/element :td {}
+                  (mapv (fn [side value present?]
+                          (el/element :td {:key side}
                             (cond
                               (not present?) "—"
                               (nil? value) "Unset"
-                              (vector? value) (if (seq value) (mapv #(el/div {} (str %)) value) "Empty list")
+                              (vector? value) (if (seq value) (mapv #(el/div {:key (str %)} (str %)) value) "Empty list")
                               (= "" value) "Empty text"
                               :else (str value))))
-                        values defined)))
+                        (range) values defined)))
               rows)))
     (when (some some? pins)
       (el/p {} "Schema revisions shown under each column. Check source for body changes."))))
