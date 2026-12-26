@@ -15,4 +15,4 @@
     button #{:kind :disabled :on-click}
     records #{:columns :rows :empty :on-open}
     chart #{:kind :title :unit :x :series}
-    scene #{:file}})
+    scene #{:file} timeline #{:numbers}})

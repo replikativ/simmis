@@ -4,18 +4,18 @@
   (:require [clojure.string :as str]))
 
 (def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
-                         :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :proposals "Proposals"
+                         :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :issues "Issues" :proposals "Proposals"
                          :proposal "Proposal"})
 (def ^:private draft-titles (assoc titles :inbox "Issues" :goals "Goals" :relations "Relations" :accounting "Resources"))
 
-(def perspectives [:feed :inbox :proposals :history :accounting])
+(def perspectives [:feed :inbox :issues :proposals :history :accounting])
 (def ^:private draft-perspectives [:feed :inbox :goals :relations :accounting :history :proposals])
 (defn names
   "What the perspectives are called. A person who tries the draft screens has others."
   [layout] (if (:draft? layout) draft-titles titles))
 (defn shown [layout] (if (:draft? layout) draft-perspectives perspectives))
 (def home :inbox)
-(def ^:private fixed-tabs (conj draft-perspectives :search :settings :organization :system))
+(def ^:private fixed-tabs (conj draft-perspectives :issues :search :settings :organization :system))
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
 (defn room [tab] (when (and (vector? tab) (not= :proposal (kind tab))) (second tab)))
@@ -187,7 +187,7 @@
                                       columns))]
         (cond
           (not (and source (known k) (thread k)
-                    (or (= :proposal (kind target)) (= (room target) (room k))))) l
+                    (or (#{:proposal :issues} (kind target)) (= (room target) (room k))))) l
           (and i (not= source i)) (select-tab l i k)
           side (if i
                  (step l [:move k {:column side}])
@@ -199,6 +199,12 @@
                      available (some #(let [c (assoc k 2 %)] (when-not (index-of columns c) c))
                                      (range 10000))]
                  (step l [:open (or local available)])) l)
+      ;; The same tab goes on to show `target`, or gives way to one that does.
+      :turn (cond (or (nil? i) (not (known target))) l
+                  (index-of columns target) (let [l (step l [:open target])] (if (pins k) l (step l [:close k])))
+                  :else (-> (assoc-in l [:columns i :tabs] (mapv #(if (= k %) target %) (:tabs (get columns i))))
+                            (merge (update-vals (select-keys l [:pins :contexts :bottom]) #(cond-> % (contains? % k) (-> (disj k) (conj target)))))
+                            (select-tab i target)))
       :open (cond i (select-tab l i k)
                   (known k) (-> l (update-in [:columns focus :tabs] conj k) (select-tab focus k))
                   :else l)

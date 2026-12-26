@@ -51,6 +51,8 @@ the stdio bridge instead of reopening a running desktop's stores.
 | `simmis_code` | Memory ID and generation, with the room for an attachment, a `name` and a `question`: `definitions`, `uses`, `impact` or `history`. See [what uses this?](code.md). |
 | `simmis_save-file` | Same scope, UUID command, path, text and observed revision as basis. Empty stores use `"empty"`. Reuse the entire command for retry. Direct changes require Write on this exact path. |
 | `simmis_file-receipt` | Check your command in the authorized Memory without writing. |
+| `simmis_issues` | The [issues](desktop.md#issues) of every room you can read, with `who` can be asked in each, and the last closed ones. Each has a `version` and what you `can` do. |
+| `simmis_raise-issue`, `simmis_change-issue`, `simmis_settle-issue` | Room, UUID command and a title, or an `issue` with its version as `basis`. `owner` and `helpers` are ids from `who`. An empty `owner` or `due` removes it. Settle with `solved`, then `agreed` or `reopened` by whoever raised it. |
 | `simmis_workspace` | Room, optional thread root UUID and exclusive before-message UUID. Pass the returned `older` cursor for another page. Use `anchor` instead of `before` to include a specific public message at the end of the page. Thread results also carry the authorized root. Optional `limit` is 1–200, default 50. Reuse it with `anchor` set to `newer`. The final forward page may overlap. |
 | `simmis_evaluate` | Owner of the room only. Pass room, native Memory ID, generation, path, the document revision as basis, one saved unit ID from `document.units` as unit and a new UUID command. |
 | `simmis_repl` | Owner of the room only. Pass room, text and UUID command for a scratch expression. |

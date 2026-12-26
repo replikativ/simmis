@@ -8,20 +8,19 @@ watch and change together. It consists of two files in a Memory:
 * `town.scene.js` beside it draws that in 3D with [three.js](https://threejs.org/)
   and passes on what people do.
 
-Open the `.scene.js` file to join. Everybody who has it open sees the same
+Open the `.scene.js` file to join, or a [page](views.md) that shows it. **Source** has
+the text with a live preview, also before you save. Everybody who has it open sees the same
 world. It runs while somebody watches. For an example copy
 [town.world.clj](../examples/worlds/town.world.clj) and
 [town.scene.js](../examples/worlds/town.scene.js) into a folder of a Memory.
 
 | Control | Effect |
 |---|---|
-| **Pause** | Stops this branch for everybody. |
+| **Pause** | Stops the world for everybody. |
 | Slider and **Live** | Look back up to five minutes. The others stay where they are. |
-| **Branch here** | Goes on from this moment beside the original, so you can change something in one of them and compare the figures. Up to eight branches. |
 
-Branches meet the same luck, so they differ only by what people changed. If you
-save new rules, the world starts anew. **It is not kept**: branches and what
-happened end when the server restarts or the rules change.
+If you save new rules, the world starts anew. **It is not kept**: what happened
+ends when the server restarts or the rules change.
 
 ## Let an agent build one
 

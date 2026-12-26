@@ -14,6 +14,7 @@
             [is.simm.desktop.participant :as participant]
             [is.simm.memory :as memory]
             [is.simm.schema.managed :as managed]
+            [is.simm.view.page :as page]
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.yggdrasil :as ygg]
             [yggdrasil.adapters.geschichte :as gy]))
@@ -106,14 +107,16 @@
    :title title :message title :branch (str "edits/" (files/slug title)) :author (files/author conn actor)})
 
 (defn suggestion
-  "A person's edit of an ordinary page, or of a record as `wiki/prepare` reads it."
+  "A person's edit of a note, of a file of a page, or of a record as `wiki/prepare`
+   reads it."
   [conn actor {:keys [basis path text] :as request}]
   (check (= basis (files/head conn)) :stale)
   (if (:kind request)
     (edit conn actor request (:text (wiki/prepare conn request)) (str (str/capitalize (:kind request)) " a record"))
-    (let [original (do (ordinary! path text) (note conn basis path))]
+    (let [page? (page/kind path)
+          original (do (when-not page? (ordinary! path text)) (note conn basis path))]
       (check (and original (not= text original)) :invalid)
-      (ordinary! path original)
+      (when-not page? (ordinary! path original))
       (edit conn actor request text (str "Edit " path)))))
 
 (defn new-note

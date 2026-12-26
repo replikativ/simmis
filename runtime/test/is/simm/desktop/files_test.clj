@@ -14,6 +14,7 @@
             [is.simm.desktop.outline :as outline]
             [jsonista.core :as json]
             [is.simm.workflow-eval :as workflow]
+            [is.simm.desktop.draft :as draft]
             [is.simm.desktop.files :as files])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -532,3 +533,22 @@ Awaiting receipt"))
              (is (:receipt (save! (str folder "fixtures/docs/case.md") "second")))
              (is (= a (workflow/from-memory snapshot "demo")))
              (is (not= (:id a) (:id (workflow/from-memory @c "demo")))))))))))
+
+(deftest files-of-a-page
+  (rehearsal
+   (fn [root]
+     (files/with-store root (id)
+       (fn [c]
+         (let [save (fn [basis path text] (get-in (files/save! c "owner" (edit basis path text)) [:receipt :revision]))
+               page "Worlds/ferry.view.clj" text "(def sources {:w \"ferry.world.clj\"})"
+               head (-> "empty" (save page text) (save "Worlds/ferry.world.clj" "(ns w)") (save "Worlds/other.scene.js" "") (save "plain.clj" "(ns p)"))
+               parts #(get-in (files/browse c {:path %}) [:document :parts])
+               suggest #(result (fn [] (draft/suggestion c "peer" (edit head %1 %2))))]
+           (is (= [{:kind :page :path page} {:kind :rules :path "Worlds/ferry.world.clj"}] (parts page) (parts "Worlds/ferry.world.clj")))
+           (is (nil? (parts "plain.clj")))
+           (testing "can be proposed, and nothing is written"
+             (is (= [page] (keys (:files (suggest page "(def sources {})")))))
+             (is (= :invalid (suggest page text)) "nothing changed")
+             (is (= :invalid (suggest "Worlds/new.view.clj" "(ns n)")) "only files that are there")
+             (is (= :invalid (suggest "plain.clj" "(ns q)")))
+             (is (= head (files/head c))))))))))

@@ -3,6 +3,7 @@
    in the folder Requests, so it can be linked, searched and discussed."
   (:require [clojure.string :as str]))
 
+(def title "Customer requests")
 (def sources {:requests "Requests"})
 
 (def kinds ["Quote" "Repair" "Complaint" "Other"])

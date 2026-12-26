@@ -1,6 +1,6 @@
 (ns is.simm.desktop.view.host
-  "Experiment. Shows a `*.view.clj` of a Memory as part of the desktop. The code
-   runs apart from the page (`sandbox.cljs`) and only describes. This side draws
+  "Experiment. Shows a page of a Memory as part of the desktop: a `*.view.clj`, or a
+   `*.scene.js` that has no page of its own. The code of a view runs apart from the page (`sandbox.cljs`) and only describes. This side draws
    that with the parts of `kit.cljs`, brings the data that the view names, and
    does what a person asked for by using it, as that person."
   (:require [clojure.string :as str]
@@ -8,6 +8,7 @@
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.view.kit :as kit]
             [is.simm.view.entered :as entered]
+            [is.simm.view.page :as page]
             [is.simm.view.parts :as parts]
             [is.simm.view.records :as records]
             [org.replikativ.spindel.core :as sp :include-macros true]
@@ -16,16 +17,16 @@
             [org.replikativ.spindel.dom.render :as render]
             [org.replikativ.spindel.incremental.interval :as iv]))
 
-(defn view? [path] (boolean (some-> path (str/ends-with? ".view.clj"))))
-
-(defn pane "Where the view goes, in a page. It stays when other files change." [{:keys [path revision text]} target from dispatch! source!]
-  (el/div {:class "view-pane"}
-    (el/div {:class "view-bar"} (el/button {:class "thread-action" :on-click (fn [_] (source!))} "Source"))
-    (el/div {:key (str path (hash text)) :class "view-root"
-             :ref (fn [^js node]
-                    (when (and node (not (.hasAttribute node "data-requested")))
-                      (.setAttribute node "data-requested" "true")
-                      (dispatch! [:show-view (assoc target :path path :revision revision) node from])))})))
+(defn pane
+  "Where a page is shown. `document` has the text, unless the file is to be read
+   from the Memory. `preview?` says that the text is not saved."
+  [{:keys [path text]} preview? target from dispatch!]
+  (el/div {:key path :class "view-root"
+           :on-commit (fn [^js node]
+                        (when (not= [text preview?] (.-simmisShown node))
+                          (set! (.-simmisShown node) [text preview?])
+                          (dispatch! [:show-view (assoc target :path path) node from {:text text :preview? preview?}]))
+                        nil)}))
 
 (defonce ^:private interpreter (atom nil))
 (defn- program! []
@@ -37,7 +38,7 @@
 (defn- draw
   "An element for what the view describes. Only known tags, and of those only
    a title: neither styles nor addresses come from a view."
-  [[tag attrs children :as x] {:keys [event! scene! entries] :as host}]
+  [[tag attrs children :as x] {:keys [event! scene! entries time] :as host}]
   (if (string? x) x
     (let [kids (mapv #(draw % host) children)
           entry (get entries (get-in attrs [:on-change :handler]))
@@ -47,30 +48,47 @@
         "ui/row" (kit/row props kids) "ui/column" (kit/column props kids) "ui/card" (kit/card props kids) "ui/note" (kit/note props kids)
         "ui/figures" (kit/figures props) "ui/stepper" (kit/stepper props) "ui/slider" (kit/slider props) "ui/choice" (kit/choice props)
         "ui/field" (kit/field props) "ui/button" (kit/button props kids) "ui/chart" (kit/chart props) "ui/records" (kit/records props)
+        "ui/timeline" (kit/timeline (merge props time))
         "ui/scene" (el/element :iframe {:key (:key props) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html" :title "Scene"
                                         :on-load (fn [^js e] (scene! (.-currentTarget e) (:file props)))})
         (if (contains? parts/tags (symbol tag))
           (el/element (keyword tag) {:key (:key props) :title (:title props)} kids)
           (el/p {:key (:key attrs) :class "kit-note warning"} (str "There is no part " tag)))))))
 
-(defn show!
-  "Run the view in `node` until that leaves the page. `ask!` sends a command
-   and gives its answer, `act!` one that changes something, `open!` a tab."
-  [^js node token {:keys [path] :as target} code me {:keys [ask! act! open!]}]
+(defn- scene-page
+  "What a scene without a page of its own is shown in."
+  [path]
+  (let [file (last (str/split path #"/"))]
+    {:sources {:world (str/replace file #"\.scene\.js$" ".world.clj")}
+     :tree ["ui/column" {:key "page"} [["ui/timeline" {:key "time" :numbers true} []] ["ui/scene" {:key "scene" :file file} []]]]}))
+
+(defn- show!
+  "Run the page in `node` until that leaves the document. `ask!` sends a command
+   and gives its answer, `act!` one that changes something, `open!` a tab.
+   `ready!` is called once, with true when there is something to see and false
+   when there is only a problem."
+  [^js node token {:keys [path] :as target} code me {:keys [ask! act! open! ready! preview?]}]
   (let [viewer (str (random-uuid))
         folder (str/replace path #"[^/]*$" "")
-        memory (dissoc target :revision :path)
+        memory (dissoc target :path)
+        scene (when (= :scene (page/kind path)) (scene-page path))
+        ready! (let [told (atom false)] (fn [ok?] (when-not @told (reset! told true) (ready! ok?))))
         ended (atom false) sources (atom {}) links (atom []) scenes (atom {}) last-frame (atom nil) round (atom 0)
         ;; What a person did, to tell from what the code does by itself.
         touched (atom 0) heads (atom {}) past (atom []) sent (atom 0) saves (atom 0) day (atom (today)) queue (atom #queue []) texts (atom {})
         channel (js/MessageChannel.) port (.-port1 channel)
         world (sp/world) state (atom {}) shown (sp/signal world {})
         show! (fn [k v] (when-not (or @ended (= v (get @state k))) (sp/write! shown (swap! state assoc k v))))
+        fail! (fn [text] (show! :problem text) (ready! false))
         ;; The tree that the view describes and what people entered change together.
         answer! (fn [seen tree] (when-not @ended
                                   (let [{:keys [entries] :as now} (cond-> (assoc @state :seen seen) tree (assoc :tree tree))]
-                                    (sp/write! shown (reset! state (assoc now :entries (entered/settle entries (:tree now) seen (js/Date.now))))))))
+                                    (sp/write! shown (reset! state (assoc now :entries (entered/settle entries (:tree now) seen (js/Date.now)))))
+                                    (when tree (ready! true)))))
         input! (fn [input] (.postMessage port #js {:type "show" :input (clj->js input)}))
+        time! (fn [op & [value]] (doseq [l @links] ((:act! l) op value)))
+        ;; The slider follows the pointer until the world has answered.
+        look! (fn [v] (show! :time (assoc (:time @state) :looking v)) (time! "look" v))
         frame (doto (.createElement js/document "iframe") (.setAttribute "sandbox" "allow-scripts") (.setAttribute "aria-hidden" "true") (set! -tabIndex -1) (set! -className "view-code") (set! -src "/view.html"))
         read! (fn [path done!] (ask! (assoc memory :op :files :download true :path path)
                                      (fn [{:keys [document]}] (done! (some->> document (#(when (:base64 %) (.decode (js/TextDecoder.) (transfer/buffer %))))) (:revision document)))))
@@ -92,6 +110,12 @@
                    (when (.-state f)
                      (reset! last-frame f)
                      (doseq [s (vals @scenes)] ((:frame! s) f))
+                     (let [{:keys [tick live running looking]} (:time @state)]
+                       (when (or (not= [live running] [(.-live f) (.-running f)]) (not= (quot (or tick -9) 5) (quot (.-tick f) 5)) (= looking (.-tick f)))
+                         (show! :time {:tick (.-tick f) :first (.-first f) :last (.-last f) :hz (.-hz f) :live (.-live f) :running (.-running f)
+                                       :looking (when-not (= looking (.-tick f)) looking)
+                                       :people (mapv #(.-name %) (.-viewers f)) :metrics (js->clj (.. f -state -metrics))
+                                       :on-run (partial time! "run") :on-look look!})))
                      (let [second (quot (.-tick f) (.-hz f))]
                        (when (not= second (:second (peek @past)))
                          (swap! past #(vec (take-last 300 (conj (if (> (or (:second (peek %)) 0) second) [] %) {:second second :metrics (js->clj (.. f -state -metrics))}))))))
@@ -117,7 +141,10 @@
                       (when-let [{:keys [k dir path new? text]} (peek @queue)]
                         (let [finish! (fn [problem]
                                         (swap! queue pop)
-                                        (if problem (show! :problem problem) (do (swap! texts assoc path text) (show! :problem nil) (show! :said (str "Saved " path))))
+                                        (if problem (show! :problem problem) (do (swap! texts assoc path text)
+                                              ;; That some were not saved stays until the next thing somebody does.
+                                              (when (<= @saves 20) (show! :problem nil))
+                                              (show! :said (str "Saved " path))))
                                         (if (seq @queue) (write-next! 0) (records! k dir)))
                               save! (fn [head]
                                       (act! (assoc memory :op :save-file :path path :text text :basis head)
@@ -133,6 +160,7 @@
         save! (fn [k {:keys [file] :as record}]
                 (let [dir (some-> (get @sources (keyword k)) (#(str folder %))) path (or file (str dir "/" (records/file-name record)))]
                   (cond
+                    preview? (show! :said "This is a preview of unsaved text, so nothing was saved.")
                     (not (gesture?)) (show! :problem "The view tried to save without being asked. Nothing was saved.")
                     (> (swap! saves inc) 20) (show! :problem "The view may save 20 notes at a time. The rest was not saved.")
                     (or (nil? dir) (not (str/starts-with? path (str dir "/"))) (str/includes? path "..")) (show! :problem (str "The view may only save in the folders it names in sources."))
@@ -141,7 +169,7 @@
         scene! (fn [^js frame file]
                  (when-not (.hasAttribute frame "data-requested")
                    (.setAttribute frame "data-requested" "true")
-                   (read! (str folder file)
+                   ((if (and scene (= path (str folder file))) (fn [_ done!] (done! code)) read!) (str folder file)
                           (fn [code]
                             (if-not code (show! :problem (str "There is no scene " file))
                               (let [s (scene/play! frame code {:id viewer :name me}
@@ -151,10 +179,10 @@
                                 (when-let [f @last-frame] ((:frame! s) f))))))))
         root (sp/with-world world
                (sp/spin
-                 (let [{:keys [tree problem said entries]} (iv/get-new (sp/track shown))]
+                 (let [{:keys [tree problem said entries time]} (iv/get-new (sp/track shown))]
                    (el/div {:class "view-shown"}
                      (when problem (el/p {:key "problem" :role "alert" :class "scene-issue"} problem))
-                     (if tree (draw tree {:event! event! :scene! scene! :entries entries}) (when-not problem (el/p {:key "wait" :class "kit-note"} "Starting…")))
+                     (if tree (draw tree {:event! event! :scene! scene! :entries entries :time time}) (when-not problem (el/p {:key "wait" :class "kit-note"} "Starting…")))
                      (when said (el/p {:key "said" :role "status" :class "kit-note"} said))))))
         mount (render/render! node root (browser/make-dom-discharge js/document) {:world world})
         clock (js/setInterval #(do (when (not= @day (today)) (input! {:today (reset! day (today))}))
@@ -170,19 +198,45 @@
                            (answer! (.-seen m) (js->clj (js/JSON.parse (.-tree m)) :keywordize-keys true))))
                 "seen" (answer! (.-seen m) nil)
                 "loaded" (start! (js->clj (.-sources m) :keywordize-keys true))
-                "failed" (show! :problem (.-message m))
+                "failed" (fail! (.-message m))
                 "ask" (case (.-op m)
                         "send!" (doseq [l @links] ((:act! l) "input" (.-value m) (js/Date.now)))
                         "save!" (save! (.-source m) (js->clj (.-record m) :keywordize-keys true))
                         "open!" (when (gesture?) (open! (.-path m))))
                 nil))))
-    (.appendChild (.-parentElement node) frame)
+    (if scene
+      (do (start! (:sources scene)) (answer! 0 (:tree scene)))
+      (.appendChild (.-parentElement node) frame))
     (set! (.-onload frame)
           (fn [_] (-> (program!)
                       (.then (fn [text] (.postMessage (.-contentWindow frame) #js {:type "simmis:view" :program text :code code :me me} "*" #js [(.-port2 channel)])))
-                      (.catch (fn [_] (reset! interpreter nil) (show! :problem "The interpreter could not be loaded."))))))
+                      (.catch (fn [_] (reset! interpreter nil) (fail! "The interpreter could not be loaded."))))))
     (scene/while-shown! node
       (fn []
         (reset! ended true) (js/clearInterval clock) (.close port) (.remove frame)
         (doseq [l @links] ((:close! l))) (doseq [s (vals @scenes)] ((:close! s)))
         (render/unmount! mount) (sp/release-world! world)))))
+
+(defn present!
+  "Show a page in `node`, again whenever its text changes. While somebody types,
+   the last version that ran stays until the next one has something to show, with
+   what is wrong with the text above it."
+  [^js node token {:keys [path] :as target} {:keys [text preview?]} me {:keys [ask!] :as host}]
+  (let [again? (some? (.-firstChild node)) wanted (.-simmisShown node)
+        run! (fn [text]
+               (when (and (.-isConnected node) (= wanted (.-simmisShown node)))
+                 (let [old (array-seq (js/Array.from (.-children node)))
+                       box (doto (.createElement js/document "div") (set! -className "view-run"))]
+                   (set! (.-hidden box) (some? (seq old)))
+                   (.prepend node box)
+                   (show! box token target text me
+                          (assoc host :preview? preview?
+                                 :ready! (fn [ok?]
+                                           (set! (.-hidden box) false)
+                                           (.toggleAttribute box "data-failed" (not ok?))
+                                           (doseq [^js o old :when (or ok? (.hasAttribute o "data-failed"))] (.remove o))))))))]
+    (js/clearTimeout (.-simmisTimer node))
+    (if (nil? text)
+      (ask! (assoc target :op :files :download true)
+            (fn [{:keys [document]}] (when (:base64 document) (run! (.decode (js/TextDecoder.) (transfer/buffer document))))))
+      (set! (.-simmisTimer node) (js/setTimeout #(run! text) (if again? 700 0))))))

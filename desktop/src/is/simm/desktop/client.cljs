@@ -2,7 +2,6 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.media :as media]
-            [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.view.host :as view]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
@@ -160,13 +159,13 @@
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
                                                                      :proposals (:proposals result)
-                                                                     :accounting nil :briefing nil :search nil :activity nil :version nil
+                                                                     :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
                                                                                  (= (:owned result) (get-in % [:enquiries :owned]))
                                                                                  (= (:proposals result) (get-in % [:enquiries :proposals])))
                                                                               (get-in % [:enquiries :names])
                                                                               (nav/labels (:directory result) (:owned result) (:proposals result)))}
-                                                   (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing])))))))))
+                                                   (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing :issues])))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
@@ -329,17 +328,11 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
-                :show-scene (read-file! x (fn [document]
-                                            (when (and document (.-isConnected y))
-                                              (scene/show! y (:token @link) x
-                                                           (.decode (js/TextDecoder.) (transfer/buffer document))
-                                                           (:name @link) z))))
-                :show-view (read-file! x (fn [document]
-                                           (when (and document (.-isConnected y))
-                                             (view/show! y (:token @link) x (.decode (js/TextDecoder.) (transfer/buffer document)) (:name @link)
-                                                         {:ask! #((:send! transport) (:token @link) %1 %2)
-                                                          :act! (fn [cmd done!] (if (some (get-in @state [:enquiries]) [:waiting :upload :working?]) (done! {:error :busy}) (act! cmd nil done!)))
-                                                          :open! (fn [path] (dispatch! [:follow z {:path path}]))}))))
+                :page-source (swap! state update-in [:enquiries :editors x] #(if y (assoc % :source? true) (dissoc % :source?)))
+                :show-view (view/present! y (:token @link) x (nth event 4) (:name @link)
+                                          {:ask! #((:send! transport) (:token @link) %1 %2)
+                                           :act! (fn [cmd done!] (if (some (get-in @state [:enquiries]) [:waiting :upload :working?]) (done! {:error :busy}) (act! cmd nil done!)))
+                                           :open! (fn [path] (dispatch! [:follow z {:path path}]))})
                 :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)

@@ -6,6 +6,15 @@ play with, or the controls of a [world](worlds.md). Ask an agent of the room,
 for example “Build a page where we record who borrows which tool, and what is
 overdue”. It proposes the file, you accept it and open it.
 
+| At the top | Effect |
+|---|---|
+| **Page** and **Source** | What people use, and its text with a live preview beside it. The preview runs what you type before you save, and stores no records. If the text has a mistake, the last version that ran stays below the message. |
+| **Page**, **Rules**, **3D scene** | Under Source: the files of the page. New rules take effect once they are saved. |
+| **Ask for a change** | Puts a reference to the page in the composer of its room. Write what should be different and pick an agent. |
+| **Save** or **Propose** | If you may only propose changes to the Memory, your text becomes a [proposal](proposals.md). |
+
+A page is called what `(def title "Offers")` in it says, or like its file.
+
 * **It says what to show, Simmis draws it.** Views are made of parts such as cards,
   fields, tables and charts, and have no styles of their own. So they fit in,
   in light and dark and on a phone.

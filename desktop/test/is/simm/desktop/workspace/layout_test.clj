@@ -41,6 +41,15 @@
       (is (= other (layout/from-url other bad))))
     (is (= l (layout/step other [:close :history])))))
 
+(deftest a-tab-turns-to-another-file
+  (let [file #(layout/address studio {:path %}) page (file "a.view.clj") rules (file "a.world.clj")
+        l (run [:visit page] [:pin page] [:open :history]) turned (layout/step l [:turn page rules])]
+    (is (= [:inbox rules :history] (layout/tabs turned)))
+    (is (= [rules #{rules}] [(layout/focused turned) (:pins turned)]))
+    (is (= l (layout/step l [:turn rules page])) "only an open tab turns")
+    (testing "one that shows it already is used"
+      (is (= [:inbox rules] (layout/tabs (layout/step (run [:visit page] [:visit rules]) [:turn page rules])))))))
+
 (deftest independent-stacks
   (let [l (run [:open room] [:split] [:open studio] [:split] [:open :feed])
         moved (layout/step l [:move studio {:column 2}])]
@@ -175,7 +184,7 @@
     (is (not= pane (layout/focused (layout/reconcile l [{:id "team" :memories [{:id "notes" :generation 4}]}]))))))
 
 (deftest examples-are-optional
-  (is (= [:feed :inbox :proposals :history :accounting] layout/perspectives))
+  (is (= [:feed :inbox :issues :proposals :history :accounting] layout/perspectives))
   (doseq [tab [:intake :campaigns :research :simulations]]
     (is (= (layout/initial) (layout/from-url (layout/initial) (name tab))))
     (is (= (layout/initial) (layout/restore {:columns [{:tabs [tab]}]})))))
@@ -207,6 +216,7 @@
     (is (= switched (layout/restore switched)))
     (is (= [room a] (layout/showing (layout/step switched [:close b]))))
     (is (= opened (layout/step opened [:discuss b studio])))
+    (is (= [:issues a] (layout/showing (run [:open :issues] [:discuss a :issues]))))
     (is (= [room a] (layout/showing (run [:open a] [:open room] [:discuss a room]))))))
 
 (deftest draft-screens

@@ -1,6 +1,7 @@
 (ns is.simm.desktop.view-test
   (:require [clojure.test :refer [deftest is testing]]
             [is.simm.view.entered :as entered]
+            [is.simm.view.page :as page]
             [is.simm.view.program :as program]
             [is.simm.view.records :as records]))
 
@@ -48,3 +49,15 @@
   (is (= {:file "c.md" :body "Just text"} (records/parse "c.md" "Just text\n")))
   (is (re-matches #"Größere Öfen 3 Stück [0-9a-f]{4}\.md" (records/file-name {:title "Größere Öfen, 3 Stück?"})))
   (is (re-matches #"etc passwd [0-9a-f]{4}\.md" (records/file-name {:title "../etc/passwd"}))))
+
+(deftest files-of-a-page
+  (let [all ["Worlds/ferry.view.clj" "Worlds/ferry.world.clj" "Worlds/port.scene.js" "ferry.scene.js" "Worlds/ferry.md"]
+        text "(ns a)\n(def title \"The ferry\")\n(def sources {:x \"ferry.world.clj\"}) (ui/scene {:file \"port.scene.js\"}) \"gone.scene.js\""
+        found [{:kind :page :path "Worlds/ferry.view.clj"} {:kind :rules :path "Worlds/ferry.world.clj"} {:kind :scene :path "Worlds/port.scene.js"}]]
+    (is (= found (page/files (first all) text all)))
+    (is (= (pop found) (page/files (second all) "" all)) "the rules do not know a scene with another name")
+    (is (= "Worlds/ferry.view.clj" (page/front found)))
+    (is (= "Worlds/port.scene.js" (page/front [(peek found)])))
+    (is (nil? (page/front [(second found)])))
+    (is (= ["The ferry" "Tool loans" "Port"] [(page/title (first all) text) (page/title "a/tool-loans.view.clj" "(ns b)") (page/title "port.scene.js" text)]))
+    (is (nil? (page/kind "a/b.clj")))))

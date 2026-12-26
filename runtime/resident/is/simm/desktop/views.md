@@ -9,6 +9,7 @@ Work in small steps: write the file, call this tool with its `path`, fix what it
   "Offers we wait for. Each offer is a note in the folder Offers."
   (:require [clojure.string :as str]))
 
+(def title "Offers")
 (def sources {:offers "Offers"})
 
 (def states ["Open" "Won" "Lost"])
@@ -41,6 +42,7 @@ Work in small steps: write the file, call this tool with its `path`, fix what it
 
 ## Data
 
+- `(def title "Offers")` is what the page is called: one text without quotation marks in it. Otherwise it gets the words of its file name.
 - `sources` names what the view shows, relative to the folder of the view. A folder gives its notes, as a vector of maps. The head of a note (`key: value` lines between `---`) gives the keys, its text is `:body`, its path `:file`. A `NAME.world.clj` gives what the `view` of its rules gives, as it runs, ten times per second (see simmis_world).
 - `(view {...})` gets one map: a key for each source, `:me`, the name of who looks, `:today`, such as "2026-12-25", and with a world also `:past`, a vector of `{:second :metrics}`. A source is nil until it has arrived. `view` runs again whenever something changes, so it must be fast and only describe.
 - What somebody is typing or has selected goes in a `(def x (atom ...))`. It belongs to one person and is gone when they leave. What should last is a record.
@@ -68,6 +70,7 @@ All take a map first, which may be left out where there is nothing to say, then 
 - `(ui/records {:columns [["title" "Title"] ["value" "CAD"]] :rows offers :empty "None" :on-open f})` is a table. `f` gets the number of the row.
 - `(ui/chart {:kind :title :unit :x :series [{:label :values}]})`, kind `"line"` or `"bars"`, at most four series in one unit.
 - `(ui/scene {:file "ferry.scene.js"})` shows the 3D scene of a world.
+- `(ui/timeline {})` pauses the world for everybody and looks back up to five minutes.
 - For text: `el/p`, `el/h2` to `el/h4`, `el/ul`, `el/ol`, `el/li`, `el/strong`, `el/em`, `el/small`, `el/code`, `el/pre`, `el/div`, `el/span`, `el/table` and what goes in it.
 
 Only `clojure.core`, `clojure.string`, `clojure.set` and `clojure.math` exist besides `ui`, `el` and `app`.

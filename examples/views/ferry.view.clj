@@ -2,6 +2,7 @@
   "Shows the ferry and lets people change the fleet while it runs."
   (:require [clojure.math :as math]))
 
+(def title "Ferry to the island")
 (def sources {:ferry "ferry.world.clj"})
 
 (def shown (atom "Average wait (min)"))
@@ -32,6 +33,7 @@
               (ui/choice {:label "Speed" :value (:pace set) :options [[1 "Slow"] [2 "Normal"] [6 "Fast"]]
                           :on-change #(app/send! {:type "pace" :value (parse-long %)})})
               (ui/button {:on-click (fn [_] (app/send! {:type "restart"}))} "Restart the day"))))
+        (ui/timeline {})
         (ui/scene {:file "ferry.scene.js"})
         (ui/card
           (ui/choice {:label "Over time" :value @shown :options (keys metrics) :on-change #(reset! shown %)})

@@ -55,6 +55,20 @@
         (el/textarea {:key "in" :rows 4 :value (or value "") :placeholder placeholder :on-input change})
         (el/input {:key "in" :type (if (#{"number" "date" "email" "tel"} type) type "text") :value (if (nil? value) "" value) :placeholder placeholder :on-input change})))))
 
+(defn timeline
+  "Pause a world for everybody and look back in it. Nothing before it moves."
+  [{:keys [key tick first last hz live running looking people metrics numbers on-run on-look]}]
+  (let [at (or looking tick) clock #(let [s (quot % (or hz 10))] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))
+        look (fn [^js e] (on-look (js/parseInt (.. e -target -value))))]
+    (el/div {:key key :class "kit-timeline"}
+      (when tick
+        [(el/button {:key "run" :type "button" :class "kit-button" :on-click (fn [_] (on-run (not running)))} (if running "Pause" "Continue"))
+         (el/input {:key "at" :type "range" :aria-label "Look back" :min first :max last :value at :on-input look})
+         (el/span {:key "clock" :class "kit-clock"} (clock at))
+         (when-not (and live (nil? looking)) (el/button {:key "live" :type "button" :class "kit-button" :on-click (fn [_] (on-look nil))} "Live"))
+         (when (> (count people) 1) (el/span {:key "people" :class "kit-label"} (str (count people) " here · " (str/join ", " (take 4 (distinct people))))))
+         (when (and numbers (seq metrics)) (el/p {:key "numbers"} (str/join " · " (for [[k v] metrics] (str k " " (text v))))))]))))
+
 (defn button [{:keys [key kind disabled on-click]} children]
   (el/button {:key key :type "button" :class (if (= kind "main") "btn desk-action" "kit-button") :disabled (boolean disabled)
               :on-click (fn [_] (on-click nil))} (vec children)))

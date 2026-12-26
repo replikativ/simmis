@@ -5,6 +5,7 @@
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.steps :as steps]
             [is.simm.desktop.chat.timeline :as timeline]
+            [is.simm.desktop.issues.board :as issues]
             [is.simm.desktop.memory.library :as library]
             [is.simm.desktop.memory.media :as media]
             [is.simm.desktop.memory.notebook :as notebook]
@@ -204,7 +205,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue] evidence :guide-activity}]
                     (let [cards (by-message id)]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :tabindex 0 :aria-label author
@@ -231,6 +232,8 @@
                             (models/unsubmitted model-run)))
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
                         (cond
+                          ;; A card says what its post says. A post somebody made an issue stays.
+                          (and issue (= text (:title issue))) nil
                           call (call-card pane dispatch! id call)
                           transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
@@ -238,6 +241,7 @@
                           (and proposal (seq cards)) nil
                           (= :automation author-kind) (el/p {:class "schedule-post"} text)
                           :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) (links (:run model-run)))))
+                        (when issue (issues/room-card state dispatch! issue))
                         (mapv #(reviews/card dispatch! %) cards)
                         (when (and discussion (not root))
                           (discussion-link pane dispatch! id discussion))
@@ -262,6 +266,10 @@
                                                   (composer/focus-composer! e)
                                                   (dispatch! [:reply pane id]))}
                             (icons/icon :reply))
+                          (when (and (not issue) (not evidence) (not reply) (= id thread) (not root) (ui/allowed? state :raise-issue))
+                            (el/button {:class "thread-action" :title "Make it an issue" :aria-label "Make it an issue"
+                                        :on-click (fn [_] (issues/raise! dispatch! (layout/room pane) {:id id :text (library/message-body info text)}) nil)}
+                              (icons/icon :issues)))
                           (when (and thread (not root))
                             (el/button {:class "thread-action" :title "View thread" :aria-label (if reply "View thread" "Open thread")
                                         :on-click #(reviews/open-thread! dispatch! pane thread)}
