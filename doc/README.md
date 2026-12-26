@@ -15,6 +15,7 @@
 | Ask what defines, uses or changed a function, section or cell | [What uses this?](code.md) |
 | Let agents run the tests of a project | [Python and Node.js](room-agents.md#let-agents-run-python-or-nodejs) |
 | Explore a simulation together in 3D (experiment) | [Worlds](worlds.md) |
+| Build forms, dashboards and tools for your room (experiment) | [Views](views.md) |
 | Compare a change, ask for revisions or decide what to adopt | [Proposals](proposals.md) |
 
 ## Build on Simmis
