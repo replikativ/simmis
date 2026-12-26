@@ -7,7 +7,8 @@
             [is.simm.desktop.forms :as forms]
             [is.simm.schema.managed :as m]
             [is.simm.schema.value :as value]
-            [jsonista.core :as json]))
+            [jsonista.core :as json]
+            [lesart.markdown.syntax :as md]))
 
 (defn- check [v reason]
   (when-not v (throw (ex-info (name reason) {:reason reason})))
@@ -56,17 +57,17 @@
         _ (check (or (nil? after-path) revision) :missing-revision)
         definition (check (m/read-definition snap rev) :no-schema)
         plan (m/compile-definition definition)
-        id (when path (check (m/record-id path) :invalid-record))]
+        pages (m/graph snap rev)
+        [id row] (when path (check (m/record-at snap rev definition path) :missing))]
     (if id
-      (let [row (check (m/read-record snap rev id definition) :missing)
-            db (collections/graph-db snap rev id)
-            incoming (vec (take 101 (collections/incoming db definition plan id)))
+      (let [db (collections/graph-db snap rev id)
+            incoming (vec (take 101 (collections/incoming db pages definition plan id)))
             outgoing (for [{k :name} (get-in definition [:schema :homs])
                            :let [field (get-in definition [:ids k])
                                  value (get-in row [:values field])]
                            target (if (vector? value) value (when value [value]))]
                        {:property (field-name k) :field-id (str field)
-                        :id (str target) :path (m/record-path target)})]
+                        :id (str target) :path (m/path-of pages target)})]
         (assoc (named definition row) :id (str id) :revision rev :path path
                :citation (link request rev path)
                :incoming (vec (take 100 incoming)) :more-incoming? (> (count incoming) 100)
@@ -75,21 +76,25 @@
       (let [selector (cond-> (assoc (select-keys request [:as-type :equals :after-path]) :path m/path :revision rev)
                        property (assoc :property (str (check (get (fields definition plan) property) :unknown-field))))
             db (collections/graph-db snap rev id)
-            {:keys [fields roles]} (collections/editor-model definition plan db {})
-            table (collections/table db definition plan fields nil selector)
+            {:keys [fields roles]} (collections/editor-model definition plan db pages {})
+            table (collections/table db pages definition plan fields nil selector)
             by-id (into {} (map (juxt :id :key) fields))]
         {:revision rev :roles roles :fields (mapv #(dissoc % :id) fields)
          :next (:next table)
-         :rows (mapv (fn [{:keys [id title cells]}]
-                       (let [p (m/record-path (parse-uuid id))]
-                         {:path p :title title :citation (link request rev p)
-                          :cells (into {} (for [[k v] cells] [(by-id k) v]))})) (:rows table))}))))
+         :rows (mapv (fn [{:keys [title path cells]}]
+                       {:path path :title title :citation (link request rev path)
+                        :cells (into {} (for [[k v] cells] [(by-id k) v]))}) (:rows table))}))))
 
 (defn- prepare-row [snap basis definition fs {:keys [path kind text]}]
-  (let [id (check (m/record-id path) :invalid-record)
-        old (m/read-record snap basis id definition)
-        _ (check (case kind "create" (nil? old) "patch" (some? old) false) :conflict)
-        prior (when old (named definition old))
+  (let [_ (check (or (m/record-id path) (collections/page-path? path)) :invalid-record)
+        text-before (files/source snap path basis)
+        [_ old] (when text-before (m/page-record definition path text-before))
+        id (m/page-id path text-before basis)
+        ;; A plain page can be given types, and keeps its text.
+        _ (check (and (not (forms/page? text-before))
+                      (case kind "create" (nil? text-before) "patch" (some? text-before) false)) :conflict)
+        prior (cond old (named definition old)
+                    text-before {:body (subs text-before (or (:to (md/frontmatter text-before)) 0))})
         {:strs [roles set clear append body card] :as edit} (forms/parse-json text)
         _ (check (and (map? edit) (seq edit)
                       (every? #{"roles" "set" "clear" "append" "body" "card"} (keys edit))
@@ -108,7 +113,7 @@
         display (or card (:card prior))
         record (cond-> (collections/decode-record definition payload)
                  (seq display) (assoc :card (mapv fs display)))
-        source (m/record-text definition id record)]
+        source (m/page-text definition path text-before id record)]
     (check (not= old record) :unchanged)
     (files/write-bytes path source)
     {:path path :basis basis :text source :record record}))
@@ -124,7 +129,7 @@
         definition (check (m/read-definition snap basis) :no-schema)
         fs (fields definition (m/compile-definition definition))
         rows (mapv (partial prepare-row snap basis definition fs) edits)]
-    (m/record-changes snap basis (into {} (map (juxt (comp m/record-id :path) :record)) rows))
+    (m/changes @snap (into {} (map (juxt :path :text)) rows))
     rows))
 
 (defn prepare [conn request]

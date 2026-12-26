@@ -12,6 +12,7 @@
             [is.simm.schema.crm :as crm]
             [is.simm.schema.managed :as m]
             [is.simm.schema.value :as value]
+            [is.simm.schema.writer :as writer]
             [is.simm.desktop.forms :as forms])
   (:import [java.nio.charset StandardCharsets]))
 
@@ -24,6 +25,12 @@
 
 (defn- collection? [path]
   (boolean (re-matches #"Collections/[a-zA-Z0-9][a-zA-Z0-9 _-]{0,79}\.edn" path)))
+
+(defn page-path?
+  "Whether an ordinary page can be kept there, which can have types."
+  [path]
+  (boolean (and (string? path) (kg/markdown? path)
+                (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)))))
 
 (defn managed? [path]
   (and path (or (= path m/path) (m/record-id path) (collection? path))))
@@ -78,18 +85,23 @@
 
 (defn- title
   "What a record is called: its name or title, else its first required text,
-   else its type with the first required value, as in Agreement 2026."
-  [entity {:keys [bindings fields]}]
+   else the name of its page, else its type with the first required value, as in
+   Agreement 2026."
+  [entity {:keys [bindings fields]} path]
   (let [plain (filterv #(and (value/kinds (:codom %)) (not= :many (:cardinality %))) fields)
         required (filterv :required plain)
         saved #(get entity (bindings (:name %)))]
     (or (some saved (filter (comp #{"name" "title"} name :name) plain))
         (some saved (filter #(= :String (:codom %)) required))
+        (when (and path (not (m/record-id path))) (str/replace (kg/basename path) #"(?i)\.(md|markdown)$" ""))
         (some #(when-some [v (saved %)] (str (label (:dom %)) " " (value/text v))) required)
         (str (:simmis.row/id entity)))))
 
-(defn- summary [e plan]
-  {:id (str (:simmis.row/id e)) :title (title e plan)})
+(defn- summary
+  "`pages` finds where records are kept, see `m/path-of`."
+  [e plan pages]
+  (let [path (m/path-of pages (:simmis.row/id e))]
+    {:id (str (:simmis.row/id e)) :title (title e plan path) :path path}))
 
 (defn- members [db type-id]
   (map #(d/entity db (:e %)) (d/datoms db :avet :simmis.row/type type-id)))
@@ -99,16 +111,17 @@
     (let [bytes (ensure! (repo/read-at snapshot (parse-uuid rev) path) :missing)]
       (edn/read-string (String. ^bytes bytes StandardCharsets/UTF_8)))))
 
-(defn- cell [e plan aliases {:keys [id kind many]}]
+(defn- cell [e plan pages aliases {:keys [id kind many]}]
   (let [v (get e (get (:bindings plan) (aliases (uuid id))))]
-    (mapv #(if (= "ref" kind) (summary % plan) (value/text %))
+    (mapv #(if (= "ref" kind) (summary % plan pages) (value/text %))
           (cond (nil? v) [] many v :else [v]))))
 
-(defn table [db definition plan fs view {:keys [as-type property equals after-path]}]
+(defn table [db pages definition plan fs view {:keys [as-type property equals after-path]}]
   (let [ids (:ids definition)
         aliases (set/map-invert ids)
         t (or (aliases (:role view)) (some #(when (= as-type (name %)) %) (keys (:memberships plan)))
-              (when-not as-type :person))
+              (when-not as-type (or (some #{:person} (get-in definition [:schema :objects]))
+                                    (first (get-in definition [:schema :objects])))))
         types (ensure! (get-in plan [:memberships t]) :invalid)
         columns (filterv #(and (types (keyword (:role %)))
                                (or (nil? view) (contains? (:columns view) (uuid (:id %))))) fs)
@@ -131,8 +144,8 @@
                   (remove #(= start (:v %)))
                   (map #(d/entity db (:e %)))
                   (filter #(contains? (:simmis.row/type %) (ids t)))
-                  (map (fn [e] (assoc (summary e plan) :cells
-                                      (into {} (map (fn [f] [(:id f) (cell e plan aliases f)]) columns)))))
+                  (map (fn [e] (assoc (summary e plan pages) :cells
+                                      (into {} (map (fn [f] [(:id f) (cell e plan pages aliases f)]) columns)))))
                   (filter #(or (nil? filter-id)
                                (some same? (get-in % [:cells filter-id]))))
                   (take 51) vec)]
@@ -140,7 +153,7 @@
      :next (when (> (count rows) 50) (:id (nth rows 49)))
      :property filter-id :equals filter-value}))
 
-(defn editor-model [{:keys [ids schema] :as definition} plan db cmd]
+(defn editor-model [{:keys [ids schema] :as definition} plan db pages cmd]
   (let [fs (fields definition plan)
       roles (mapv (fn [t] {:id (name t) :label (label t)
                            :includes (mapv name (sort (get-in plan [:memberships t])))}) (:objects schema))
@@ -149,17 +162,18 @@
       needle (some-> (:reference-search cmd) str/lower-case)
       options (into {} (for [target (distinct (keep :target (filter #(applicable (:role %)) fs)))]
                          [target (->> (members db (ids (keyword target)))
-                                      (map #(summary % plan))
+                                      (map #(summary % plan pages))
                                       (filter #(or (nil? needle) (str/includes? (str/lower-case (:title %)) needle)
                                                    (str/includes? (:id %) needle)))
                                       (take 101) vec)]))]
     {:roles roles :fields fs :options options}))
 
-(defn- display-record [definition id {:keys [roles values body card]}]
+(defn display-record [definition id path {:keys [roles values body card]}]
   (let [aliases (set/map-invert (:ids definition))]
-    {:card (mapv str card) :id (str id) :body body
+    {:card (mapv str card) :id (str id) :path path :body body
      :title (title (assoc values :simmis.row/id id) {:bindings (:ids definition)
-                                                           :fields (get-in definition [:schema :attrs])})
+                                                           :fields (get-in definition [:schema :attrs])}
+                   path)
      :roles (mapv (comp name aliases) (sort roles))
      :values (into {} (for [[k v] values]
                         [(str k) (if (vector? v) (mapv value/text v) (value/text v))]))}))
@@ -171,9 +185,9 @@
         definition (ensure! (m/read-definition snapshot rev) :missing)
         plan (m/compile-definition definition)
         row (ensure! (m/read-record snapshot rev id definition) :missing)
-        record (display-record definition id row)
+        record (display-record definition id path row)
         selected (set (:card record))
-        model (editor-model definition plan nil {})
+        model (editor-model definition plan nil nil {})
         fs (filterv #(and (contains? (:values record) (:id %))
                           (or (empty? selected) (selected (:id %)))) (:fields model))]
     {:revision rev :path path
@@ -189,14 +203,14 @@
         record? (ensure! (kg/at @snapshot rev) :unavailable)
         :else (:db (m/reconstruct snapshot rev))))
 
-(defn incoming [db definition plan id]
+(defn incoming [db pages definition plan id]
   (let [e (ensure! (d/entity db [:simmis.row/id id]) :missing)]
     (for [{k :name} (get-in definition [:schema :homs])
           datom (d/datoms db :avet ((:bindings plan) k) (:db/id e))
           :let [source (:simmis.row/id (d/entity db (:e datom)))]]
       {:field (label k) :property (subs (str k) 1)
        :field-id (str (get-in definition [:ids k])) :id (str source)
-       :path (m/record-path source)})))
+       :path (m/path-of pages source)})))
 
 (defn browse [conn {:keys [revision path if-head] :as cmd}]
   (let [snapshot (atom @conn) head (files/head snapshot) rev (or revision head)]
@@ -207,7 +221,8 @@
       (let [{:keys [ids schema] :as definition} (ensure! (m/read-definition snapshot rev) :missing)
             plan (m/compile-definition definition)
             db (graph-db snapshot rev (m/record-id path))
-            {:keys [fields] :as model} (editor-model definition plan db cmd)
+            pages (m/graph snapshot rev)
+            {:keys [fields] :as model} (editor-model definition plan db pages cmd)
             fs fields
             doc {:revision rev :path path}
             id (m/record-id path)
@@ -217,18 +232,38 @@
               (let [source (ensure! (files/source snapshot path rev) :missing)
                     row (m/parse-record definition id source)
                     e (ensure! (d/entity db [:simmis.row/id id]) :missing)
-                    sources (incoming db definition plan id)
+                    sources (incoming db pages definition plan id)
                     refs (into {} (for [f fs :when (:target f)
-                                        target (cell e plan aliases f)]
+                                        target (cell e plan pages aliases f)]
                                     [(:id target) target]))
-                    record (assoc (display-record definition id row) :references refs)]
+                    record (assoc (display-record definition id path row) :references refs)]
                 (assoc (merge doc (files/navigation snapshot rev path)) :incoming (mapv #(select-keys % [:field :path]) (take 100 sources)) :links (files/links snapshot rev path)
                        :record-source source :domain (assoc model :record record)))
-              (assoc doc :domain (assoc model :table (table db definition plan fs (descriptor snapshot rev path) cmd))))]
+              (assoc doc :domain (assoc model :table (table db pages definition plan fs (descriptor snapshot rev path) cmd))))]
         (merge (files/history snapshot)
                {:revision rev :head head :document document :backlinks (files/backlinks snapshot rev path)
                 :files (mapv (fn [p] {:path p}) (filter (set (keys (repo/tree-at snapshot (parse-uuid rev))))
                                                       (files/link-targets (:links document))))})))))
+
+(defn page-model
+  "What a form needs to show and change the types of an ordinary page."
+  [snapshot rev path cmd]
+  (if-let [definition (when (page-path? path) (m/read-definition snapshot rev))]
+    (let [[id row] (m/record-at snapshot rev definition path)
+          plan (m/compile-definition definition)
+          pages (m/graph snapshot rev)
+          db (graph-db snapshot rev true)
+          model (editor-model definition plan db pages cmd)
+          entity (when id (d/entity db [:simmis.row/id id]))
+          aliases (set/map-invert (:ids definition))]
+      (cond-> model
+        id (assoc :record (-> (display-record definition id path row)
+                              (dissoc :body)
+                              (assoc :references (into {} (for [f (:fields model) :when (and entity (:target f))
+                                                                target (cell entity plan pages aliases f)]
+                                                            [(:id target) target])))))
+        entity (assoc :incoming (vec (take 100 (incoming db pages definition plan id))))))
+    (when (page-path? path) {:roles [] :fields [] :options {}})))
 
 (defn decode-record [definition raw]
   (let [{:strs [roles values body]} raw
@@ -240,24 +275,32 @@
     {:roles (set (map #(ensure! (by-role %) :invalid) roles)) :body body
      :values (into {} (for [[k v] values
                             :let [{:keys [kind many]} (ensure! (by-id k) :invalid)
-                                  parse (fn [x] (ensure! (string? x) :invalid)
-                                          (if (= "ref" kind) (uuid x)
+                                  parse (fn [x]
+                                          ;; Tools may send numbers and yes/no as such.
+                                          (let [x (cond-> x (and (or (boolean? x) (number? x))
+                                                                 (#{"integer" "decimal" "boolean"} kind)) str)]
+                                            (if (= "ref" kind)
+                                              (uuid x)
                                               (let [v (value/parse (if (= "choice" kind) :String (value/by-kind kind)) x)]
                                                 (ensure! (some? v) :invalid)
-                                                v)))]]
+                                                v))))]]
                         [(uuid k) (if many (do (ensure! (vector? v) :invalid) (mapv parse v)) (parse v))]))}))
 
 (defn parse-record [definition text]
   (decode-record definition (forms/parse-json text)))
 
+(def ^:private no-types
+  {:schema {:name :Memory :objects [] :requires {} :attrs [] :homs [] :attr-types [] :equations []} :ids {}})
+
 (defn- extend-definition [{:keys [ids schema] :as prior}
                           {:keys [as-type property kind target choices command]}]
   (let [role! (fn [s] (ensure! (some #(when (= (name %) s) %) (:objects schema)) :invalid))
-        parent (role! as-type)
+        ;; A type can also stand for itself.
+        parent (when (or as-type (not= kind "type")) (role! as-type))
         _ (ensure! (and (string? property) (re-matches #"[a-z][a-z0-9-]{0,63}" property)
                         (= (= "ref" kind) (some? target))
                         (= (= "choice" kind) (some? choices))) :invalid)
-        k (if (= kind "role") (keyword property) (keyword as-type property))
+        k (if (= kind "type") (keyword property) (keyword as-type property))
         add-field (fn [section field]
                     (update schema section conj (merge {:name k :dom parent} field)))
         add-value (fn [codom field]
@@ -274,7 +317,7 @@
       (do (ensure! (not (contains? ids k)) :conflict)
           (assoc prior :ids (assoc ids k (hasch/uuid [::extension command k]))
                  :schema (case kind
-                           "role" (-> schema (update :objects conj k) (assoc-in [:requires k] #{parent}))
+                           "type" (cond-> (update schema :objects conj k) parent (assoc-in [:requires k] #{parent}))
                            "ref" (add-field :homs {:codom (role! target)})
                            "choice" (add-value :String {:choices (vec choices)})
                            (add-value (ensure! (value/by-kind kind) :invalid) {})))))))
@@ -283,7 +326,7 @@
   "Called inside the desktop's current membership fence. Route and generation
    participate in the same receipt fingerprint as normal file edits."
   [conn actor {:keys [op command basis path text as-type property equals] :as cmd}]
-  (let [ops (m/operations conn actor (fn [_ f] (f)) cmd)
+  (let [ops (writer/operations conn actor (fn [_ f] (f)) cmd)
         snapshot (atom @conn)
         prior (m/read-definition snapshot basis)]
     (case op
@@ -301,16 +344,19 @@
       :extend-crm
       (do (ensure! (= path m/path) :invalid)
           ((:install! ops) command
-           {:basis basis :definition (extend-definition (ensure! prior :missing) cmd)}))
+           {:basis basis :definition (extend-definition (or prior no-types) cmd)}))
       :save-entity
-      ((:save-record! ops) command basis (ensure! (m/record-id path) :invalid)
-       (let [payload (forms/parse-json text)
-             record (decode-record (ensure! prior :missing) (dissoc payload "card"))
-             card (if (contains? payload "card")
-                    (do (ensure! (vector? (payload "card")) :invalid-card)
-                        (mapv uuid (payload "card")))
-                    (:card (m/read-record snapshot basis (m/record-id path))))]
-         (cond-> record (seq card) (assoc :card card))))
+      (let [payload (forms/parse-json text)
+            _ (ensure! (or (m/record-id path) (page-path? path)) :invalid)
+            keep? (not (contains? payload "body"))
+            _ (ensure! (or (not keep?) (not (m/record-id path))) :invalid)
+            record (decode-record (ensure! prior :missing) (merge {"body" ""} (dissoc payload "card")))
+            card (if (contains? payload "card")
+                   (do (ensure! (vector? (payload "card")) :invalid-card)
+                       (mapv uuid (payload "card")))
+                   (:card (second (m/record-at snapshot basis prior path))))]
+        (writer/save-page! conn actor (select-keys cmd [:room :memory :generation :command :basis :path])
+                           (cond-> record keep? (dissoc :body) (seq card) (assoc :card card))))
       :save-collection
       (let [_ (ensure! (and prior (collection? path)) :invalid)
             role (some #(when (= as-type (name %)) %) (get-in prior [:schema :objects]))

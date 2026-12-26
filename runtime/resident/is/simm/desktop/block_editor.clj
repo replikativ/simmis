@@ -79,12 +79,17 @@
 (defn browse [conn {:keys [block-id] :as cmd}]
   (let [snapshot (atom @conn)
         result (files/browse snapshot cmd)
-        {:keys [sections revision path]} (:document result)]
+        {:keys [sections revision path form]} (:document result)
+        typed (when (and path (not form)) (coll/page-model snapshot revision path cmd))
+        result (cond-> result
+                 typed (assoc-in [:document :typed] (dissoc typed :incoming))
+                 (seq (:incoming typed)) (update-in [:document :incoming] (fnil into [])
+                                                    (map #(select-keys % [:field :path])) (:incoming typed)))]
     (if (and block-id (not (:revision cmd)) (some #(some #{block-id} (:groups %)) sections))
       (if-let [definition (m/read-definition snapshot revision)]
         (let [scope (get (:scopes (ordinary snapshot revision path)) block-id)
               record (editable definition block-id scope)
-              model (coll/editor-model definition (m/compile-definition definition) @snapshot cmd)]
+              model (coll/editor-model definition (m/compile-definition definition) @snapshot @snapshot cmd)]
           (assoc result :block-model (assoc model :record record)))
         result)
       result)))

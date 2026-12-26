@@ -7,6 +7,7 @@
             [is.simm.schema.crm :as crm]
             [is.simm.schema.crm-test]
             [is.simm.schema.managed :as managed]
+            [is.simm.schema.writer :as writer]
             [katzen.acset.datahike :as kd]
             [dvergr.room.resident :as resident])
   (:import [java.nio.file Files]
@@ -43,7 +44,7 @@
         gate (fn [action f]
                (locking rights
                  (if (@rights action) (f) (throw (ex-info "Denied" {:reason :denied})))))
-        open #(managed/operations % "reviewer" gate)
+        open #(writer/operations % "reviewer" gate)
         trial (assoc cfg :branch :trial)
         original (files/head main)]
     (v/branch! main :db :trial)
@@ -125,7 +126,7 @@
                  (:simmis.row/id (d/entity db v)) v)])))
 
 (defn- replay-history [main cfg]
-  (let [open #(managed/operations % "reviewer" (fn [_ f] (f)))
+  (let [open #(writer/operations % "reviewer" (fn [_ f] (f)))
         {:keys [preview install! save-record! record]} (open main)
         plan (preview crm/schema {})
         ids (get-in plan [:definition :ids])

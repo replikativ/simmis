@@ -2,8 +2,12 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [is.simm.desktop.company :as c]
+            [clojure.string :as str]
+            [is.simm.desktop.arrange :as arrange]
+            [is.simm.desktop.block-editor :as block]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.wiki :as wiki]
             [jsonista.core :as json])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -54,7 +58,7 @@
             (is (= ["Alice"] (mapv :title (get-in (read! {:path view}) [:table :rows]))))
             (is (= "Alice" (get-in (read! {:path path}) [:record :title])))
             (let [install! #(write! (merge (command) {:op :extend-crm :path schema} %))
-                  role {:as-type "customer" :property "subscriber" :kind "role"}]
+                  role {:as-type "customer" :property "subscriber" :kind "type"}]
               (is (:receipt (install! role)))
               (is (thrown? Exception (install! role)))
               (is (:receipt (install! {:as-type "person" :property "mentor" :kind "ref" :target "person"})))
@@ -116,6 +120,121 @@
             (is (= :invalid (reason (assoc add :property "other" :kind "choice"))))
             ;; The same rows come from the files alone.
             (is (= 1 (count (get-in (domain {:as-type "agreement" :revision (files/head conn)}) [:table :rows])))))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
+
+(deftest types-from-nothing
+  (let [root (.toFile (Files/createTempDirectory "types" (make-array FileAttribute 0)))]
+    (try
+      (files/with-store root c/memory
+        (fn [conn]
+          (let [write! #(coll/write! conn "editor" (merge {:command (str (random-uuid)) :memory c/memory :generation 1
+                                                           :basis (files/head conn) :path "Schema/managed.edn"} %))
+                domain #(get-in (coll/browse conn (merge {:path "Schema/managed.edn"} %)) [:document :domain])
+                add (fn [& [property kind as-type more]]
+                      (write! (merge {:op :extend-crm :property property :kind kind} (when as-type {:as-type as-type}) more)))]
+            (files/save! conn "editor" {:command (str (random-uuid)) :basis "empty" :path "Shed/Drill.md" :text "Green."})
+            (is (:receipt (add "tool" "type")))
+            (is (:receipt (add "loan" "type")))
+            (is (:receipt (add "power-tool" "type" "tool")))
+            (is (:receipt (add "price" "decimal" "tool")))
+            (is (:receipt (add "tool" "ref" "loan" {:target "tool"})))
+            (is (thrown? Exception (add "price" "decimal")))
+            (is (= [{:id "tool" :label "Tool" :includes ["tool"]} {:id "loan" :label "Loan" :includes ["loan"]}
+                    {:id "power-tool" :label "Power tool" :includes ["power-tool" "tool"]}] (:roles (domain {}))))
+            (let [price (some #(when (= "tool/price" (:key %)) (:id %)) (:fields (domain {})))]
+              (is (:receipt (write! {:op :save-entity :path "Shed/Drill.md"
+                                     :text (json/write-value-as-string {:roles ["power-tool"] :values {price "89.90"}})})))
+              (is (= [["Drill" "Shed/Drill.md" ["89.90"]]]
+                     (mapv (juxt :title :path #(get-in % [:cells price])) (get-in (domain {:as-type "tool"}) [:table :rows]))))))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
+
+(deftest any-page-can-have-types
+  (let [root (.toFile (Files/createTempDirectory "typed" (make-array FileAttribute 0)))]
+    (try
+      (files/with-store root c/memory
+        (fn [conn]
+          (let [schema "Schema/managed.edn"
+                command #(hash-map :command (str (random-uuid)) :memory c/memory :generation 1 :basis (files/head conn))
+                write! #(coll/write! conn "editor" (merge (command) {:path schema} %))
+                save! #(files/save! conn "editor" (merge (command) {:path %1 :text %2}))
+                arrange! #(arrange/write! conn "editor" (merge (command) {:op :arrange-files} %))
+                reason #(try (%) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))
+                text #(files/source conn % (files/head conn))
+                domain #(get-in (coll/browse conn (merge {:path schema} %)) [:document :domain])
+                typed #(get-in (block/browse conn {:path %}) [:document :typed])
+                rows #(mapv (juxt :title :path) (get-in (domain {:as-type %}) [:table :rows]))
+                port "Places/Hafen AG.md"
+                deal "Deals/Mooring.md"
+                plain "---\ntags: [port] # keep\nowner: Kim\n---\n# Hafen\n\nSee [[Mooring]].\n"
+                _ (save! port plain)
+                _ (save! deal "Paid by the metre.\n")
+                _ (write! {:op :install-crm})
+                _ (write! {:op :extend-crm :as-type "agreement" :property "fee" :kind "decimal"})
+                ids (into {} (map (juxt :key :id)) (:fields (domain {})))
+                assign (fn [path roles values & [more]]
+                         {:op :save-entity :path path
+                          :text (json/write-value-as-string
+                                 (merge {:roles roles :values (update-keys values ids)} more))})
+                other (str "Entities/" (random-uuid) ".md")]
+            (is (and (seq (:roles (typed port))) (nil? (:record (typed port)))) "a plain page can be given types")
+            (is (:receipt (write! (assign port ["company"] {"party/name" "Hafen AG"}))))
+            (is (str/starts-with? (text port) "---\ntags: [port] # keep\nowner: Kim\nsimmis-id: "))
+            (is (str/ends-with? (text port) "\n---\n# Hafen\n\nSee [[Mooring]].\n"))
+            (is (= [["Hafen AG" port]] (rows "company")))
+            (let [id (get-in (typed port) [:record :id])
+                  contract {"agreement/client" id "agreement/supplier" id "agreement/year" "2027" "agreement/fee" "12.50"}
+                  before (files/head conn)]
+              (is (:receipt (write! (assign deal ["agreement"] contract))))
+              (is (= [["Mooring" deal]] (rows "agreement")) "it is called like its page")
+              (is (= [{:field "Client" :path deal} {:field "Supplier" :path deal}]
+                     (sort-by :field (get-in (block/browse conn {:path port}) [:document :incoming]))))
+              ;; The text and its header are edited like any other.
+              (is (:receipt (save! deal (str/replace (text deal) "Paid by the metre." "Paid monthly."))))
+              (is (:receipt (save! deal (str/replace (text deal) "\"12.50\"" "\"15.00\""))))
+              (is (= "15.00" (get-in (typed deal) [:record :values (ids "agreement/fee")])))
+              (is (= "Paid monthly.\n" (:body (wiki/query conn {:path deal}))))
+              (is (= :invalid-record (reason #(save! deal (str/replace (text deal) "\"15.00\"" "\"a lot\"")))))
+              (is (= :required (reason #(save! deal (str/replace (text deal) #"(?m)^(agreement.year: .*|    agreement.year: .*)\n" "")))))
+              ;; What others refer to stays, wherever it is moved.
+              (is (= :referenced (reason #(arrange! {:kind "delete" :files [{:path port}]}))))
+              (is (= :invalid-value (reason #(write! (assign port ["person"] {"party/name" "Hafen AG"})))))
+              (is (= :referenced (reason #(write! (assign port [] {})))))
+              (is (:receipt (arrange! {:kind "move" :files [{:path port :destination "Harbours/Hafen AG.md"}]})))
+              (let [port "Harbours/Hafen AG.md" moved (files/head conn)]
+                (is (= [["Hafen AG" port]] (rows "company")))
+                (is (= id (get-in (typed port) [:record :id])))
+                (is (= [{:title "Hafen AG" :path port}]
+                       (distinct (map #(select-keys % [:title :path]) (vals (get-in (typed deal) [:record :references]))))))
+                (is (= [["Hafen AG" "Places/Hafen AG.md"]]
+                       (mapv (juxt :title :path) (get-in (domain {:as-type "company" :revision before}) [:table :rows]))))
+                ;; Its last reference goes, then its types, then all of it comes back.
+                (is (:receipt (arrange! {:kind "delete" :files [{:path deal}]})))
+                (is (empty? (rows "agreement")))
+                (is (:receipt (write! (assign port [] {}))))
+                (is (empty? (rows "company")))
+                (is (str/starts-with? (text port) "---\ntags: [port] # keep\nowner: Kim\nsimmis-id: "))
+                (is (not (str/includes? (text port) "simmis:")))
+                (is (= :invalid-value (reason #(arrange! {:kind "restore" :path deal :revision moved}))))
+                (is (:receipt (arrange! {:kind "restore" :path port :revision moved})))
+                (is (:receipt (arrange! {:kind "restore" :path deal :revision moved})))
+                (is (= [["Mooring" deal]] (rows "agreement")))))
+            ;; Agents name properties, and can propose types for a plain page or a new one.
+            (save! "People/Kim.md" "Likes boats.\n")
+            (let [prepare #(wiki/prepare conn {:basis (files/head conn) :path %1 :kind %2 :text (json/write-value-as-string %3)})
+                  kim (prepare "People/Kim.md" "patch" {:roles ["person"] :set {"party/name" "Kim"}})]
+              (is (str/ends-with? (:text kim) "\n---\nLikes boats.\n"))
+              (is (= (:text kim) (:text (prepare "People/Kim.md" "patch" {:roles ["person"] :set {"party/name" "Kim"}}))))
+              (is (:receipt (save! "People/Kim.md" (:text kim))))
+              (is (= [["Kim" "People/Kim.md"]] (rows "person")))
+              (is (:text (prepare "People/Ada.md" "create" {:roles ["person"] :set {"party/name" "Ada"} :body "New."})))
+              (is (= :conflict (reason #(prepare "People/Kim.md" "create" {:roles ["person"] :set {"party/name" "Kim"}})))))
+            ;; The same id twice, a type from elsewhere, and a new file for a record.
+            (is (= :conflict (reason #(save! "Copy.md" (text "People/Kim.md")))))
+            (is (:receipt (save! "Import.md" (str "---\nsimmis-id: " (random-uuid) "\nsimmis:\n  version: 1\n  types: [\"" (random-uuid) "\"]\n---\nText"))))
+            (is (nil? (:record (typed "Import.md"))))
+            (is (:receipt (write! (assign other ["company"] {"party/name" "B"} {:body ""}))))
+            (is (= :invalid (reason #(write! (assign other ["company"] {"party/name" "B"})))) "a record needs its text")
+            (is (= #{["B" other] ["Hafen AG" "Harbours/Hafen AG.md"]} (set (rows "company")))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
 (deftest stable-pages-across-historical-reconstruction

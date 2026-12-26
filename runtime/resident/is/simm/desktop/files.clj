@@ -21,7 +21,8 @@
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.outline :as outline]
-            [is.simm.desktop.properties :as properties])
+            [is.simm.desktop.properties :as properties]
+            [is.simm.schema.managed :as managed])
   (:import [java.nio.charset StandardCharsets]))
 
 (defn- check [ok reason]
@@ -576,7 +577,8 @@
                         ;; longer has any leaves them.
                         text #(when-not (bytes? %) %)
                         named (remove (comp binary? key))
-                        facts (into (into (vec (additions docs))
+                        rows (managed/changes @snapshot (update-vals (into {} sources) text))
+                        facts (into (into (into (vec rows) (additions docs))
                                           (kg/changes @snapshot
                                                       (into {} (comp named (map (fn [[p [t content]]] [p [(text t) content]]))) docs)))
                                     (finder/changes @snapshot (update-vals (into {} named sources) text)))]
@@ -631,9 +633,11 @@
    ;; additionally match the reviewed destination and revalidate each path.
    (publish-batch! conn actor (adoption-command command cut) cut plan! onto)))
 
-(defn commit-source! [conn actor {:keys [path text] :as cmd} admit]
-  (check (utf8? text) :invalid)
-  (publish-files! conn actor cmd (fn [snapshot] [{path text} (admit snapshot)])))
+(defn commit-source!
+  ([conn actor cmd] (commit-source! conn actor cmd (constantly (constantly []))))
+  ([conn actor {:keys [path text] :as cmd} admit]
+   (check (utf8? text) :invalid)
+   (publish-files! conn actor cmd (fn [snapshot] [{path text} (admit snapshot)]))))
 
 (defn- decode-upload [encoded]
   (check (string? encoded) :invalid)

@@ -337,6 +337,25 @@
                      (commit! wc "Ada" "Remove a person" {})
                      (git! wc "Ada" "push" "-q" "origin" "gone")
                      (is (= [:managed :managed] (refused "gone"))))
+                   (testing "types on a page that is kept anywhere"
+                     (let [page (fn [header text]
+                                  (managed/page-text definition "Staff/Kim.md" header (java.util.UUID. 0 7)
+                                                     {:roles #{(ids :person)} :values {(ids :party/name) "Kim"} :body text}))
+                           text (page "---\nowner: Ada\n---\n" "Rows.\n\n\n\nSails.\n")
+                           names #(set (d/q '[:find [?v ...] :in $ ?a :where [_ ?a ?v]] @conn
+                                            (get-in (managed/compile-definition definition) [:bindings :party/name])))]
+                       (push! "kim" "Add Kim" {"Staff/Kim.md" text})
+                       (accept! "kim")
+                       (is (= #{"Kim" "Maja"} (names)))
+                       ;; Its header and its text are merged like those of any page.
+                       (push! "text" "Text" {"Staff/Kim.md" (str/replace text "Sails." "Sails well.")})
+                       (push! "name" "Name" {"Staff/Kim.md" (str/replace text "\"Kim\"" "\"Kim K.\"")})
+                       (push! "bad" "No name" {"Staff/Kim.md" (str/replace text "\"Kim\"" "7")})
+                       (is (= :record (first (refused "bad"))))
+                       (accept! "text")
+                       (accept! "name")
+                       (is (= #{"Kim K." "Maja"} (names)))
+                       (is (str/ends-with? (files/source conn "Staff/Kim.md" (files/head conn)) "Rows.\n\n\n\nSails well.\n"))))
                    (testing "both sides change one record, though not the same line"
                      (push! "ours" "Longer note" {(managed/record-path person) (entity person [:person] {:party/name "Maja"} "Met at the fair.\n\n\n\nAnd again.\n")})
                      (push! "theirs" "Other name" {(managed/record-path person) (entity person [:person] {:party/name "Maia"} "Met at the fair.\n")})
