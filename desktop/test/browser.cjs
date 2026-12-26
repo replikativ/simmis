@@ -404,7 +404,8 @@ async function listeningTest(page) {
   const route=page.getByLabel('Direct reply model for @mira');
   await route.selectOption('rehearsal');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Direct reply model for @mira"]')?.value==='rehearsal');
-  for (const label of ['Include recent posts in prompts','Compact long runs']) {
+  assert.equal(await page.getByLabel('Reads the conversation').isChecked(),true);
+  for (const label of ['Compact long runs']) {
     page.once('dialog', d=>d.accept());
     await page.getByLabel(label).click();
     await page.waitForFunction(label=>Array.from(document.querySelectorAll('.assignment-setting'))
@@ -415,7 +416,7 @@ async function listeningTest(page) {
   await page.getByRole('button',{name:'Post only',exact:true}).click();
   await page.locator('[data-message]').getByText('Local detail',{exact:true}).waitFor();
   await input.fill('Friday deadline');
-  await page.getByRole('button',{name:'Share in room',exact:true}).click();
+  await page.getByRole('button',{name:'Post message',exact:true}).click();
   const shared=page.locator('[data-message]').filter({hasText:'Friday deadline'});
   await shared.waitFor();
   const view=()=>mcp([['workspace',{room:STUDIO}]],true)[0];
@@ -424,8 +425,8 @@ async function listeningTest(page) {
   await input.press('Enter');
   await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
   const result=view();
-  const id=result.chat.find(m=>m.text==='Friday deadline').id;
-  assert.deepEqual(result.models.runs[0].context['excerpt-ids'],[id]);
+  const given=result.models.runs[0].context['excerpt-ids'];
+  for (const text of ['Local detail','Friday deadline']) assert.ok(given.includes(result.chat.find(m=>m.text===text).id));
   assert.equal(result.models.runs[0].context['compact?'],true);
   console.log('Room listening, post only, direct rehearsal and evidence receipt passed');
 }
@@ -1328,10 +1329,10 @@ async function collaboration(page, restored) {
   await officeImport(page, call, ref);
   await click('New file');
   await page.getByRole('menuitem',{name:'Word document',exact:true}).click();
-  await page.locator('[data-current-file="Document.docx"], .open-document').first().waitFor();
+  await page.locator('.open-document').first().waitFor();
   assert.equal(call('files',{...ref,path:'Document.docx'}).document.path,'Document.docx');
   call('arrange-files',{...ref,kind:'delete',command:uuid(),basis:call('files',ref).revision,files:[{path:'Document.docx'}]});
-  await click('Browse '+title);
+  await click('All files');
   await click('New file');
   await page.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();
   await page.getByLabel('File path').fill('Procedures/Welcome.md');

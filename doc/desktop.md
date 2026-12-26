@@ -53,8 +53,9 @@ delete anybody's message there, but not reword it. An edited message says so, an
 a deleted one leaves "Message deleted" in its place, so replies still make sense.
 Search, threads and assistants use the new text. An assistant is not asked again
 and doesn't change an answer it gave, and a message can't be changed while one is
-still answering it. The old text stays where someone quoted it, in the working
-logs of assistants that read it, and in the server's history and backups.
+still answering it. The old text is also taken out of the working logs that
+assistants can query, unless it is shorter than 16 characters. It stays where
+someone quoted it and in the server's history and backups.
 
 Drag tabs between panes or Shift-click a destination to open it alongside.
 Double-click a tab to close it. You are asked first if a file in it has unsaved

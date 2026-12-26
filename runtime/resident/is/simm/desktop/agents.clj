@@ -112,17 +112,6 @@
                         :session (str (hasch/uuid [::direct model-session id session])))
     :else a))
 
-(defn sharing
-  "Pin the exact set of listening assignments and their model sessions.
-   Changing that set starts an empty shared window."
-  [s]
-  (let [listeners (->> (:roster s) vals (map #(effective s %))
-                       (filter #(and (:active %) (:listen %) (= "contextual" (:policy %)) (:route %)))
-                       (sort-by :id))]
-    (when (seq listeners)
-      {:scope (str (hasch/uuid [::listening (mapv (juxt :id :session :route) listeners)]))
-       :handles (mapv :handle listeners)})))
-
 (defn visible [s]
   (->> (:roster s) vals (remove :removed) (sort-by :handle)
        (mapv #(-> % (dissoc :owner :actor) (update :identity str) (update :program str)))))

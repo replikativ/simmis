@@ -1,0 +1,104 @@
+(ns is.simm.desktop.reading-test
+  "What an assistant is given of a room's conversation, and what it can look up."
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [datahike.api :as d]
+            [is.simm.desktop.asking-test :as asking]
+            [is.simm.desktop.company :as c :refer [do!]]
+            [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.operations :as ops]))
+
+(def ^:private with-team #'asking/with-team)
+(def ^:private with-model #'asking/with-model)
+(def ^:private tool-call #'asking/tool-call)
+
+(defn- posts [task] (keep #(when (str/starts-with? % "{") (edn/read-string %)) (str/split-lines task)))
+
+(deftest an-assistant-follows-the-discussion
+  (with-team
+    (fn [{:keys [host sam kim room agent change! ask!]}]
+      (let [seen (atom []) answer (atom "Fine by me.")
+            last-task #(:task (peek @seen))
+            say (fn [who text & [reply]] (get-in (do! host who :post (cond-> {:room room :text text} reply (assoc :reply reply))) [:receipt :message]))
+            stored #(let [conn (:conn ((:lookup host) room))]
+                      (filter string? (map :v (d/datoms @conn :eavt))))]
+        (with-model (fn [step] (swap! seen conj step) (let [a @answer] (if (fn? a) (a step) a)))
+          (fn []
+            (testing "with nothing said before, the request stands alone"
+              (ask! sam "Hello")
+              (is (= "Hello" (last-task))))
+            (let [price (say kim "The warehouse asks 4,200 a month, zebra terms")
+                  _ (say sam "That is above what we planned")
+                  side (say kim "Meanwhile, who books the flights?")
+                  _ (say sam "I can book them" side)]
+              (testing "what others said is there, in order, with who said it"
+                (ask! sam "What do you think?")
+                (let [task (last-task) said (posts task)]
+                  (is (= [["Sam" "Hello"] ["Mira (you)" "Fine by me."] ["Kim" "The warehouse asks 4,200 a month, zebra terms"]
+                          ["Sam" "That is above what we planned"] ["Kim" "Meanwhile, who books the flights?"] ["Sam" "I can book them"]]
+                         (map (juxt :by :text) said)))
+                  (is (= side (:reply-to (last said))))
+                  (is (str/includes? task "In this room: Kim, Sam, Mira (assistant)."))
+                  (is (str/ends-with? task "Current request from Sam:\nWhat do you think?"))
+                  (is (= 1 (count (re-seq #"Hello" task))) "its own exchanges are not repeated")))
+              (testing "it knows what is open, and a change of that does not refuse a waiting request"
+                (let [issue (get-in (do! host sam :raise-issue {:room room :title "Book flights"}) [:receipt :command])
+                      issue (or issue (:id (first (:rows (:issues (ops/invoke! host sam :workspace {:room room}))))))
+                      ask {:room room :agent agent :text "What is left?"}
+                      digest (get-in (ops/invoke! host sam :model-context ask) [:context :digest])]
+                  (is (string? digest))
+                  (do! host sam :change-issue {:room room :issue issue :basis (some #(when (= issue (:id %)) (:version %)) (mapcat :rows (:rooms (ops/invoke! host sam :issues {})))) :title "Book trains"})
+                  (ask! sam "What is left?" {:context-digest digest})
+                  (is (str/includes? (last-task) "Open issues: Book trains"))))
+              (testing "in a thread it knows the thread and what goes on around it"
+                (ask! sam "And the hotel?" {:thread side :route "rehearsal"})
+                (is (str/includes? (last-task) (str "in the thread that starts with message " side)))
+                (is (some #(= price (:id %)) (posts (last-task)))))
+              (testing "it can search and read further back"
+                (reset! answer (fn [{:keys [step results]}]
+                                 (case step
+                                   0 (tool-call "simmis_chat" {:search "zebra"} 0)
+                                   1 (tool-call "simmis_chat" {:before side :limit 1} 0)
+                                   2 (tool-call "simmis_chat" {:thread side} 0)
+                                   3 (tool-call "simmis_chat" {:limit 500} 0)
+                                   (do (reset! seen [{:task "" :results results}]) "Done"))))
+                (ask! sam "Look it up")
+                (let [[found earlier thread refused] (:results (first @seen))]
+                  (is (str/includes? found price))
+                  (is (str/includes? earlier "above what we planned"))
+                  (is (not (str/includes? earlier "flights")))
+                  (is (every? #(str/includes? thread %) ["flights" "I can book them" "And the hotel?"]))
+                  (is (str/includes? refused "refused")))
+                (reset! answer "Noted."))
+              (testing "a deleted message is not given again, nor left in the logs that assistants can query"
+                (is (some #(str/includes? % "zebra terms") (stored)))
+                (do! host sam :change-message {:room room :message price :delete true})
+                (is (not-any? #(str/includes? % "zebra terms") (stored)))
+                (ask! sam "And now?")
+                (is (not (str/includes? (last-task) "zebra terms")))
+                (is (not-any? #(= price (:id %)) (posts (last-task)))))
+              (testing "nor is a question that was deleted"
+                (let [secret (:trigger (ask! sam "My number is 555 0199 0199, keep it"))]
+                  (is (some #(str/includes? % "555 0199") (stored)))
+                  (do! host sam :change-message {:room room :message secret :text "My number is with Kim"})
+                  (is (not-any? #(str/includes? % "555 0199") (stored)))
+                  (ask! sam "Anything else?")
+                  (is (str/includes? (last-task) "My number is with Kim"))))
+              (testing "turned off, it knows only its own exchanges"
+                (change! sam {:listen false})
+                (ask! sam "First")
+                (is (= "First" (last-task)))
+                (let [asked (:trigger (ask! sam "Second question here"))]
+                  (is (str/includes? (last-task) "Earlier in this conversation"))
+                  (is (not (str/includes? (last-task) "flights")))
+                  (do! host sam :change-message {:room room :message asked :delete true})
+                  (ask! sam "Third")
+                  (is (str/includes? (last-task) "First"))
+                  (is (not (re-find #"Second question|deleted" (last-task)))))))))))))
+
+(deftest only-as-much-as-fits
+  (let [fitting #'conversation/fitting row (fn [n] {:message/content (apply str (repeat n "x"))})]
+    (is (= 2 (count (fitting 2400 (repeat 5 (row 1000))))))
+    (is (= 1 (count (fitting 10 [(row 1000)]))) "at least the last one")
+    (is (= 2 (count (fitting 13000 (repeat 5 (row 100000))))) "a long one counts with what is shown of it")))

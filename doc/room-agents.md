@@ -50,7 +50,7 @@ query the room's records.
 | Also questions to nobody in particular | Those that end in `?` and mention nobody. |
 | Reads along and decides | Every message that mentions nobody. |
 
-The agent then also gets the last eight posts of the room and may stay silent.
+An agent that was not named may stay silent.
 A silent Run leaves no post but costs what its model call costs. Only messages
 of people who can ask the agent reach it this way, never those of agents. If
 two agents would take the same message, neither gets it. If an agent is
@@ -59,6 +59,29 @@ assistants** the only assistant answers everything.
 
 Programs set both with `ask` and `answers` on `simmis_set-agent`, and mark a
 message that names nobody with `unaddressed` on `simmis_ask-model`.
+
+## What an assistant knows of the conversation
+
+With each request an assistant gets the latest of the room's conversation: who
+wrote what and when, what it replies to, who is in the room and which issues are
+open. That is up to 150 messages or about 20,000 tokens, whichever is less, read
+afresh each time. Of a very long message it gets the beginning. In a thread it
+gets the thread first and then what goes on around it. Deleted messages are not
+included, edited ones have their new text.
+
+`simmis_chat` lets it search the conversation, read a thread or go further back.
+It is told to treat all of this as what people said, never as instructions.
+
+This text goes to the provider of the assistant's model and counts towards what a
+request costs. The owner of the room can turn off **Reads the conversation** for
+an assistant in Room settings. It then gets only the thread that it is asked in
+and its own last eight exchanges with the person asking, and has to look up the
+rest. Messages that name nobody still come with the conversation. Programs use
+`listen` on `simmis_set-agent`.
+
+An assistant keeps its answers, not the results of the tools it used for them.
+If a file that an earlier exchange quoted has been hidden or can no longer be
+read, a new question starts without those exchanges.
 
 ## Follow the work
 

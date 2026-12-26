@@ -38,6 +38,10 @@
    :helpers {:type "array" :maxItems 20 :items (assoc text-field :maxLength 64)}
    :due (assoc text-field :minLength 0 :maxLength 10)})
 
+(def chat-fields
+  {:search (assoc text-field :maxLength 128) :thread id-field :before id-field :message id-field
+   :limit {:type "integer" :minimum 1 :maximum 50}})
+
 (def book-fields
   "What to read of a business book."
   {:view {:type "string" :enum ["statements" "trial" "journal" "accounts" "ledger"]}
@@ -263,7 +267,7 @@
                      :agent id-field :coverage {:type "string" :enum ["room"]}
                      :monitor-basis {:type "integer" :minimum 0}}
                     [:command :basis :route]]
-   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, inherit for the room default or off to disable direct replies. listen includes recent shared excerpts automatically. It does not limit explicit room queries. compact allows same-model summaries during a Run. ask says who may start the agent at your cost: owner, or room for everyone in it. answers says which messages reach it in a shared room: mentions, also unaddressed questions, or decides for every unaddressed message. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
+   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, inherit for the room default or off to disable direct replies. listen, on unless set to false, gives the agent the latest of the room's conversation with each request. Agents can look it up either way. compact allows same-model summaries during a Run. ask says who may start the agent at your cost: owner, or room for everyone in it. answers says which messages reach it in a shared room: mentions, also unaddressed questions, or decides for every unaddressed message. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0} :agent id-field
                 :proposals {:type "boolean"} :ask {:type "string" :enum agents/askers} :answers {:type "string" :enum agents/answering} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
                 :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
@@ -272,7 +276,7 @@
                        {:command id-field :title (assoc text-field :maxLength 120) :format {:type "string" :enum ["narration"]}
                         :text (assoc text-field :maxLength wiki-batch-chars)}
                        [:room :command :title :text]]
-   :post ["Supply review, the id of a proposal, to comment on it in its thread in the room. Post or reply. Mention @handle or use /ask @handle for a manual agent. Supply workspace.sharing.scope as share to make an ordinary post available to those models." :contribute {:review id-field :share id-field :command id-field :text text-field :reply id-field} [:command :text]]
+   :post ["Supply review, the id of a proposal, to comment on it in its thread in the room. Post or reply. Mention @handle or use /ask @handle for a manual agent." :contribute {:review id-field :command id-field :text text-field :reply id-field} [:command :text]]
    :wiki-note ["Propose your selected team message as a linked Markdown note in the native Memory." :admin
                {:command id-field :activation id-field :message id-field}
                [:command :activation :message]]

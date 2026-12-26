@@ -1,6 +1,8 @@
 (ns is.simm.desktop.conversation
   "Bounded views and addressed delivery on the canonical Dvergr message log."
-  (:require [clojure.string :as str]
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
+            [clojure.walk :as walk]
             [datahike.api :as dh]
             [datahike.index.entity-set :as es]
             [dvergr.search.secondary :as secondary]
@@ -52,11 +54,42 @@
         (or mine? owner?) (conj :delete)
         (and mine? (not= ::transcript kind)) (conj :edit)))))
 
+(def ^:private logged
+  "Where the working logs of assistants keep text."
+  [:message/content :message/reasoning :message/summary :tool-call/input :tool-call/result])
+
+(declare public-post-cap)
+
+(defn- forget-tx
+  "Take a message's old text out of what assistants can look up: the logs of
+   Runs that were given it, and the journal's copy of a question or an answer.
+   Too short a text could be anybody's words. What people quoted stays."
+  [db old]
+  (when (>= (count old) 16)
+    (let [quoted #(let [s (pr-str %)] (subs s 1 (dec (count s))))
+          olds (distinct (mapcat (juxt quoted identity) [old (subs old 0 (min (count old) public-post-cap))]))
+          has? (fn [v] (and (string? v) (some #(str/includes? v %) olds)))
+          without #(reduce (fn [v o] (str/replace v o deleted)) % olds)
+          post? (fn [e] (let [m (dh/entity db e)] (room-query/post? (:message/to m) (:message/recipients m))))]
+      (concat
+       (for [attribute logged
+             :when (dh/entity db [:db/ident attribute])
+             {:keys [e v]} (dh/datoms db :aevt attribute)
+             :when (and (has? v) (not (and (= :message/content attribute) (post? e))))]
+         [:db/add e attribute (without v)])
+       (for [{:keys [e v]} (dh/datoms db :aevt :desk/event) :when (has? v)
+             :let [row (edn/read-string v)
+                   row' (walk/postwalk #(if (map? %) (reduce (fn [m k] (cond-> m (has? (k m)) (update k without))) % [:text :answer]) %) row)]
+             :when (not= row row')]
+         [:db/add e :desk/event (binding [*print-length* nil *print-level* nil] (pr-str row'))])))))
+
 (defn change-tx
   "The message itself, changed in the transaction that records the change."
-  [_state {:keys [op message text]}]
+  [conn {:keys [op message text]}]
   (when (= :change-message op)
-    [[:db/add [:message/id (parse-uuid message)] :message/content (or text deleted)]]))
+    (let [db @conn id (parse-uuid message)]
+      (into [[:db/add [:message/id id] :message/content (or text deleted)]]
+            (forget-tx db (:message/content (dh/entity db [:message/id id])))))))
 
 (defn change
   "A changed message, also where a turn kept it as a question or an answer, so
@@ -168,26 +201,20 @@
         (into [first-post] (map-indexed #(post (inc %1) %2 root) (next parts))))
       [first-post])))
 
-(defn post! [{:keys [control notify! guide state members decide-attention]} actor {:keys [command text reply share]}]
+(defn post! [{:keys [control notify! guide state members decide-attention]} actor {:keys [command text reply]}]
   (let [id (post-id command)
         prior (message control command)
         sender (keyword actor)
         to (speaker/address text)
         parent (when reply (speaker/lookup-message control (parse-uuid reply)))]
-    (when (and share (not prior))
-      (require! (and (= share (:scope (agents/sharing @state)))
-                     (= :team to) (not (re-find #"^\s*/|@" text))) :stale))
     (when reply (require! (room-query/post? (:to parent) (get-in parent [:metadata :dvergr/recipients])) :denied))
     (when (and prior (not (get-in @state [:changed (str id)])))
-      (require! (= share (when (= ::shared (get-in prior [:metadata :object :kind]))
-                           (str (get-in prior [:metadata :object :id])))) :conflict)
       (require! (= [sender text reply] [(:from prior) (:content prior) (some-> prior :in-reply-to str)]) :conflict))
     (when (and (nil? prior) (= to :guide)) (require! (:guide-enabled @state) :paused))
     (let [{:keys [targets mentions audience]}
           (when-not prior (agents/attention @state members
                                             text (:from parent) (or decide-attention agents/contextual-decision)))
           metadata (cond-> {:role :user}
-                     share (assoc :object {:kind ::shared :id (parse-uuid share)})
                      (seq mentions) (assoc :mentions mentions)
                      (or (seq audience) (seq targets)) (assoc :audience (into audience targets))
                      (and (= to :guide) (:checklist @state))
@@ -229,34 +256,6 @@
     (= :guide from) {:author speaker/label :author-kind :agent :handle "@guide"}
     (contains? people from) (get people from)
     :else {:author (get people (some-> from name) "Participant")}))
-
-(defn shared-posts
-  "One immutable window, newest first. Read only explicitly shared team
-   posts for automatic prompt inclusion. Explicit room queries are independent."
-  [{:keys [conn control people]} scope pinned]
-  (let [db @conn
-        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
-        ids (if pinned
-              (mapv (fn [id]
-                      (let [row (public-message db chat (parse-uuid id))]
-                        (require! (and (= :team (:message/to row))
-                                       (= ::shared (:message/object-kind row))
-                                       (= scope (str (:message/object-id row)))) :stale)
-                        [(:db/id row)]))
-                    pinned)
-              (dh/q {:query '[:find ?m :in $ ?chat ?scope ?kind
-                            :where [?m :message/object-id ?scope]
-                                   [?m :message/object-kind ?kind]
-                                   [?m :message/chat ?chat]
-                                   [?m :message/to :team]]
-                   :args [db chat (parse-uuid scope) ::shared]
-                   :order-by '[?m :desc] :limit 6}))]
-    (mapv (fn [[eid]]
-            (let [m (dh/entity db eid)]
-              (cond-> {:id (str (:message/id m)) :text (:message/content m)
-                       :author (:author (author people (:message/from m)))}
-                (:message/thread-root-id m) (assoc :thread (str (:message/thread-root-id m))))))
-          ids)))
 
 (defn- snippet [^String text]
   ;; Stop at a code point boundary, including when an emoji straddles the limit.
@@ -385,35 +384,82 @@
 (defn- thread-tail [db chat root n]
   (take n (posts db chat root Long/MAX_VALUE :older)))
 
-(defn thread-posts
-  "Pin a public root and recent replies before the request itself is posted."
-  [{:keys [control conn]} thread pinned]
-  (let [db @conn
-        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
-        root (parse-uuid thread)
-        post (fn [id]
-               (let [m (public-message db chat id)]
-                 (require! (and m (= root (or (:message/thread-root-id m) id))) :denied)
-                 m))
-        rows (if pinned (map #(post (parse-uuid %)) pinned)
-                 (concat (thread-tail db chat root 5) [(post root)]))]
-    (mapv (fn [m] {:id (str (:message/id m)) :author (str (:message/from m))
-                    :text (:message/content m)}) rows)))
+(def public-post-cap
+  "How much of one long post, such as a transcript, an assistant is given unasked." 6000)
 
-(defn recent-posts
-  "The last posts of the room, newest first, for an agent that nobody
-   addressed. Pin them like the shared ones."
-  [{:keys [control conn people state]} pinned]
-  (let [db @conn
+(def ^:private reading-limits
+  "What an assistant is given of a room unasked: about 20,000 tokens, of which
+   the thread that it was asked in may take most."
+  {:posts 150 :chars 80000 :thread 60000})
+
+(defn- as-read
+  "A post as an assistant reads it. `you` is the assistant's own name in the room."
+  [names you limit m]
+  (let [text (:message/content m) {:keys [author author-kind]} (author names (:message/from m))]
+    (cond-> {:id (str (:message/id m)) :at (str/replace (subs (str (.toInstant ^java.util.Date (:message/created-at m))) 0 16) "T" " ")
+             :by (cond (and you (= you (:message/from m))) (str author " (you)")
+                       (= :agent author-kind) (str author " (assistant)")
+                       :else author)
+             :text text}
+      (:message/in-reply-to m) (assoc :reply-to (str (:message/in-reply-to m)))
+      (> (count text) limit) (assoc :text (subs text 0 (.offsetByCodePoints ^String text 0 (.codePointCount ^String text 0 (int limit)))) :truncated true))))
+
+(defn- deleted? [snapshot m] (get-in snapshot [:changed (str (:message/id m)) :deleted?]))
+
+(defn- fitting
+  "The first of rows that together fit into so many characters."
+  [chars rows]
+  (loop [left chars [row & more] rows taken []]
+    (let [left (when row (- left 150 (min public-post-cap (count (:message/content row)))))]
+      (if (and row (or (nat-int? left) (empty? taken))) (recur left more (conj taken row)) taken))))
+
+(defn reading
+  "What an assistant is given of the conversation, the oldest first: the whole
+   thread that it was asked in, as far as it fits, and the latest of the room.
+   Pin the ids before the request itself is posted."
+  [{:keys [control conn people state]} {:keys [thread room? you]} pinned]
+  (let [db @conn snapshot @state
         chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
-        names (participants people @state)]
-    (mapv (fn [m]
-            (require! m :stale)
-            {:id (str (:message/id m)) :text (:message/content m)
-             :author (:author (author names (:message/from m)))})
-          (if pinned
-            (map #(public-message db chat (parse-uuid %)) pinned)
-            (take 8 (posts db chat nil Long/MAX_VALUE :older))))))
+        root (when thread
+               (let [m (public-message db chat (parse-uuid thread))]
+                 (require! (and m (= (:message/id m) (or (:message/thread-root-id m) (:message/id m)))) :denied)
+                 m))
+        rows (if pinned
+               (mapv #(let [m (public-message db chat (parse-uuid %))] (require! m :stale) m) pinned)
+               (let [{:keys [chars] limit :posts} reading-limits
+                     alive (remove #(deleted? snapshot %))
+                     within (when root (fitting (:thread reading-limits)
+                                                (cons root (sequence (comp alive (take limit)) (posts db chat (:message/id root) Long/MAX_VALUE :older)))))
+                     seen (into #{} (map :db/id) within)
+                     used (transduce (map #(+ 150 (count (:message/content %)))) + 0 within)
+                     around (when (and room? (< used chars))
+                              (fitting (- chars used) (sequence (comp alive (remove #(seen (:db/id %))) (take (- limit (count within))))
+                                                                (posts db chat nil Long/MAX_VALUE :older))))]
+                 (sort-by :db/id (concat within around))))
+        names (participants people snapshot)]
+    (mapv (partial as-read names you public-post-cap) rows)))
+
+(defn look
+  "What an assistant asks to see of the conversation: a search, a thread, or
+   the posts before one. The oldest first."
+  [{:keys [control conn people state] :as host} {query :search :keys [before thread message limit]}]
+  (let [db @conn snapshot @state
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        known (fn [id] (let [m (some->> (parse-uuid id) (public-message db chat))] (require! m :missing) m))
+        limit (min 50 (or limit 20))
+        rows (cond message [(known message)]
+                   query (let [{:keys [messages unavailable?]} (search host (index/words query) nil)]
+                            (require! (not unavailable?) :unavailable)
+                            (map (comp known :id) messages))
+                   :else (let [root (some-> thread known) from (some-> before known)
+                               older (posts db chat (:message/id root) (or (:db/id from) Long/MAX_VALUE) :older)]
+                           (cond->> (take limit older) (and root (nil? before)) (cons root))))
+        rows (sort-by :db/id (distinct (remove #(deleted? snapshot %) rows)))
+        names (participants people snapshot)
+        found (mapv (partial as-read names nil (if message 200000 public-post-cap)) rows)]
+    {:messages (loop [left 40000 [m & more] (rseq found) taken ()]
+                 (let [left (when m (- left (count (:text m))))]
+                   (if (and m (or (nat-int? left) (empty? taken))) (recur left more (cons m taken)) (vec taken))))}))
 
 (defn- thread-summary [db chat people id]
   (let [tail (thread-tail db chat id 51)]

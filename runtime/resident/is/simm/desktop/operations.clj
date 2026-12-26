@@ -226,7 +226,7 @@
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
     (cond-> (assoc (merge (conversation/window host args) (select-keys s [:checklist]))
-                   :sharing (agents/sharing s) :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
+                   :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
                    :people people
                    :members members
@@ -742,7 +742,7 @@
               :post (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                         (if-let [review (:review cmd)]
                           (do
-                            (require! (not (or (:reply cmd) (:share cmd))) :invalid)
+                            (require! (not (:reply cmd)) :invalid)
                             (conversation/comment! host actor (:command cmd) ((:proposal host) review) (:text cmd)))
                           (conversation/post! host actor cmd)))
               (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file
@@ -899,7 +899,12 @@
               ;; a hired Run was let in by its hirer, under a name of its own
               (require! (or hired? (= owner actor)) :denied)))
           (fn [op {:keys [memory] :as input}]
-            (if (= :room-db op)
+            (case op
+              ;; What everybody in the room can read. The live Run was checked above.
+              :chat (let [desk (room-host host room)]
+                      (require! (contract/valid? (contract/object contract/chat-fields []) input) :invalid)
+                      (conversation/look (access/describe desk) input))
+              :room-db
               ;; Only the SCI path above supplies a Run. It has already
               ;; checked the live assignment, initiator and execution policy.
               (let [desk (room-host host room)]
@@ -908,6 +913,7 @@
                   (let [{:keys [initiator access]} (run-principals host control-id run-id)]
                     (require! (and initiator (= :all access) (or (can? desk initiator :admin) (steps/open-to? desk initiator))) :denied)))
                 @(:conn desk))
+              ;; else
               (let [[grant basis]
                     (locking (:fence host)
                       (let [{:keys [catalog scope room turn]} (run-scope host control-id run-id)
@@ -1316,7 +1322,7 @@
           desk (access/describe
                 {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
-                 :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx s row))) :ticket ticket :workflow workflow :conn conn
+                 :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
         (reset! state (reduce fold initial (journal/events desk)))
