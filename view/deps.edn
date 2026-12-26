@@ -1,0 +1,2 @@
+{:paths ["src"]
+ :deps {org.replikativ/sci {:mvn/version "0.15.60-replikativ.5"}}}

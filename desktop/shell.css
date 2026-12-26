@@ -1228,7 +1228,10 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .kit-stepper > output { min-width:3.2em; text-align:center; font-weight:600; }
 .kit-slider > input { flex:1; accent-color:var(--accent); }
 .kit-card > button, .kit-column > button, .view-shown > button { align-self:flex-start; }
-.kit-field:has(> select) { max-width:320px; }
+.kit-field:has(> select, > input[type=date], > input[type=number]) { max-width:320px; }
+/* Text beside a button, rather than fields that begin at the same height. */
+.kit-row:not(:has(> .kit-field, > .kit-card, > .kit-column, > .kit-chart)) { align-items:center; }
+.kit-row > p { margin:0; }
 .kit-button { padding:7px 12px; border:1px solid var(--mono-border); background:var(--mono-bg-elevated); }
 .kit-figures { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px 18px; margin:0; }
 .kit-figures dt { font-size:12px; color:var(--mono-text-secondary); }

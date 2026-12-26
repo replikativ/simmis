@@ -6,8 +6,10 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.transfer :as transfer]
-            [is.simm.desktop.view.entered :as entered]
             [is.simm.desktop.view.kit :as kit]
+            [is.simm.view.entered :as entered]
+            [is.simm.view.parts :as parts]
+            [is.simm.view.records :as records]
             [org.replikativ.spindel.core :as sp :include-macros true]
             [org.replikativ.spindel.dom.browser :as browser]
             [org.replikativ.spindel.dom.elements :as el]
@@ -25,29 +27,12 @@
                       (.setAttribute node "data-requested" "true")
                       (dispatch! [:show-view (assoc target :path path :revision revision) node from])))})))
 
-(defonce ^:private program (atom nil))
+(defonce ^:private interpreter (atom nil))
 (defn- program! []
-  (or @program (reset! program (-> (js/fetch "/view/sandbox.js") (.then (fn [^js r] (if (.-ok r) (.text r) (throw (js/Error. "unavailable")))))))))
+  (or @interpreter (reset! interpreter (-> (js/fetch "/view/sandbox.js") (.then (fn [^js r] (if (.-ok r) (.text r) (throw (js/Error. "unavailable")))))))))
 
-;; Records are notes with a head of `key: value` lines.
-
-(defn- parse [path text]
-  (let [[_ head body] (re-matches #"(?s)---\r?\n(.*?)\r?\n---\r?\n?(.*)" text)]
-    (into {:file path :body (str/trim (or body text))}
-          (for [line (str/split-lines (or head "")) :let [[_ k v] (re-matches #"([\w-]+):\s*(.*)" line)] :when k]
-            [(keyword k) (cond (re-matches #"-?\d+(\.\d+)?" v) (js/parseFloat v) (= v "true") true (= v "false") false
-                               (str/starts-with? v "\"") (try (js/JSON.parse v) (catch :default _ v))
-                               :else v)]))))
-(defn- write [record]
-  (str "---\n"
-       (str/join (for [[k v] (sort-by (comp name key) (dissoc record :file :body)) :when (and (some? v) (re-matches #"[\w-]+" (name k)))]
-                   (str (name k) ": " (if (or (number? v) (boolean? v)) v (js/JSON.stringify (str v))) "\n")))
-       "---\n\n" (:body record) "\n"))
-(defn- file-name [record]
-  (let [name (or (:title record) (:name record) "Record")]
-    (str (subs (str/trim (.replace (str name) (js/RegExp. "[^\\p{L}\\p{N} _-]+" "gu") " ")) 0 60) " " (subs (str (random-uuid)) 0 4) ".md")))
-
-(def ^:private plain-tags #{"div" "span" "p" "h2" "h3" "h4" "ul" "ol" "li" "strong" "em" "small" "code" "pre" "table" "thead" "tbody" "tr" "th" "td"})
+(defn- today "Where the viewer is, as date fields write it." []
+  (let [d (js/Date.) two #(.padStart (str %) 2 "0")] (str (.getFullYear d) "-" (two (inc (.getMonth d))) "-" (two (.getDate d)))))
 
 (defn- draw
   "An element for what the view describes. Only known tags, and of those only
@@ -64,7 +49,7 @@
         "ui/field" (kit/field props) "ui/button" (kit/button props kids) "ui/chart" (kit/chart props) "ui/records" (kit/records props)
         "ui/scene" (el/element :iframe {:key (:key props) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html" :title "Scene"
                                         :on-load (fn [^js e] (scene! (.-currentTarget e) (:file props)))})
-        (if (plain-tags tag)
+        (if (contains? parts/tags (symbol tag))
           (el/element (keyword tag) {:key (:key props) :title (:title props)} kids)
           (el/p {:key (:key attrs) :class "kit-note warning"} (str "There is no part " tag)))))))
 
@@ -77,7 +62,7 @@
         memory (dissoc target :revision :path)
         ended (atom false) sources (atom {}) links (atom []) scenes (atom {}) last-frame (atom nil) round (atom 0)
         ;; What a person did, to tell from what the code does by itself.
-        touched (atom 0) heads (atom {}) past (atom []) sent (atom 0) saves (atom 0) queue (atom #queue []) texts (atom {})
+        touched (atom 0) heads (atom {}) past (atom []) sent (atom 0) saves (atom 0) day (atom (today)) queue (atom #queue []) texts (atom {})
         channel (js/MessageChannel.) port (.-port1 channel)
         world (sp/world) state (atom {}) shown (sp/signal world {})
         show! (fn [k v] (when-not (or @ended (= v (get @state k))) (sp/write! shown (swap! state assoc k v))))
@@ -101,7 +86,7 @@
                                    found (atom {}) finish! (fn [] (swap! heads assoc k head) (input! {k (mapv @found paths)}))]
                                (if (empty? paths) (finish!)
                                  (doseq [p paths]
-                                   (read! p (fn [text _] (swap! texts assoc p text) (swap! found assoc p (parse p (or text ""))) (when (= (count @found) (count paths)) (finish!)))))))))))
+                                   (read! p (fn [text _] (swap! texts assoc p text) (swap! found assoc p (records/parse p text)) (when (= (count @found) (count paths)) (finish!)))))))))))
         receive! (fn [k ^js f]
                    (when (.-tick f) (show! :problem (when (.-failure f) (str "The rules stopped: " (.-failure f)))))
                    (when (.-state f)
@@ -117,7 +102,7 @@
                    (if (str/ends-with? v ".world.clj")
                      (swap! links conj (scene/link! token (assoc memory :path (str folder v)) viewer {:receive! (partial receive! k) :problem! #(show! :problem %)}))
                      (records! k (str folder v))))
-                 (input! {}))
+                 (input! {:today (today)}))
         gesture? #(< (- (js/performance.now) @touched) 1500)
         event! (fn [handler & [value entered]]
                  (swap! sent inc) (reset! saves 0)
@@ -146,12 +131,12 @@
                                           (if (= now (get @texts path)) (save! head)
                                             (finish! "Not saved, because somebody else has changed this meanwhile. Here is the newest state."))))))))
         save! (fn [k {:keys [file] :as record}]
-                (let [dir (some-> (get @sources (keyword k)) (#(str folder %))) path (or file (str dir "/" (file-name record)))]
+                (let [dir (some-> (get @sources (keyword k)) (#(str folder %))) path (or file (str dir "/" (records/file-name record)))]
                   (cond
                     (not (gesture?)) (show! :problem "The view tried to save without being asked. Nothing was saved.")
                     (> (swap! saves inc) 20) (show! :problem "The view may save 20 notes at a time. The rest was not saved.")
                     (or (nil? dir) (not (str/starts-with? path (str dir "/"))) (str/includes? path "..")) (show! :problem (str "The view may only save in the folders it names in sources."))
-                    :else (do (swap! queue conj {:k (keyword k) :dir dir :path path :new? (nil? file) :text (write record)})
+                    :else (do (swap! queue conj {:k (keyword k) :dir dir :path path :new? (nil? file) :text (records/write record)})
                               (when (= 1 (count @queue)) (write-next! 0))))))
         scene! (fn [^js frame file]
                  (when-not (.hasAttribute frame "data-requested")
@@ -172,7 +157,8 @@
                      (if tree (draw tree {:event! event! :scene! scene! :entries entries}) (when-not problem (el/p {:key "wait" :class "kit-note"} "Starting…")))
                      (when said (el/p {:key "said" :role "status" :class "kit-note"} said))))))
         mount (render/render! node root (browser/make-dom-discharge js/document) {:world world})
-        clock (js/setInterval #(doseq [[k v] @sources :when (not (str/ends-with? v ".world.clj"))] (records! k (str folder v))) 10000)]
+        clock (js/setInterval #(do (when (not= @day (today)) (input! {:today (reset! day (today))}))
+                                    (doseq [[k v] @sources :when (not (str/ends-with? v ".world.clj"))] (records! k (str folder v)))) 10000)]
     (doseq [kind ["pointerdown" "keydown" "input" "change"]]
       (.addEventListener node kind (fn [^js e] (when (.-isTrusted e) (reset! touched (js/performance.now)))) true))
     (set! (.-onmessage port)
@@ -194,7 +180,7 @@
     (set! (.-onload frame)
           (fn [_] (-> (program!)
                       (.then (fn [text] (.postMessage (.-contentWindow frame) #js {:type "simmis:view" :program text :code code :me me} "*" #js [(.-port2 channel)])))
-                      (.catch (fn [_] (reset! program nil) (show! :problem "The interpreter could not be loaded."))))))
+                      (.catch (fn [_] (reset! interpreter nil) (show! :problem "The interpreter could not be loaded."))))))
     (scene/while-shown! node
       (fn []
         (reset! ended true) (js/clearInterval clock) (.close port) (.remove frame)

@@ -1,4 +1,4 @@
-(ns is.simm.desktop.view.entered
+(ns is.simm.view.entered
   "What people have just entered, by the handler that hears of it. The code of a
    view answers later than somebody types, and a simulation on the server later
    still. Until then an input keeps what was entered, or letters would vanish
