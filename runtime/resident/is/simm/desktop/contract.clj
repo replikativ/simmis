@@ -166,8 +166,8 @@
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field :text (assoc text-field :maxLength 262144))
                 [:memory :generation :path :kind :command :basis]]
-   :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back." :admin
-                   (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo"]}
+   :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back. With hide, which only an owner may do, the files are deleted and nobody can read any version of them, also not of files deleted before, until show with the same paths. The receipt names copies that stay. Hidden is not erased: the server and existing Git clones still hold them, and Git reads are refused meanwhile." :admin
+                   (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo" "hide" "show"]}
                           :files {:type "array" :minItems 1 :maxItems 100
                                   :items (object {:path text-field :destination text-field} [:path])}
                           :path text-field :revision text-field :command id-field :basis text-field)
@@ -220,6 +220,8 @@
    :settle-issue ["Say that an issue is solved, as whoever is responsible. The person who raised it then agrees or reopens it. If that is you, it is done at once. Use the issue’s version as basis." :contribute
                   {:command id-field :issue id-field :basis {:type "integer" :minimum 1} :note (assoc text-field :maxLength 1000)
                    :answer {:type "string" :enum ["solved" "agreed" "reopened"]}} [:command :issue :basis :answer]]
+   :change-message ["Correct one of your messages in a room, or delete one. Supply either text or delete. The room's owner can delete anybody's. Everybody then sees the new text, or that a message was deleted. Assistants are not asked again. The earlier text stays in the server's history until it is erased." :contribute
+                    {:command id-field :message id-field :text (assoc text-field :maxLength 4000) :delete {:type "boolean"}} [:command :message]]
    :calendar ["UTC year, month or day containing date (YYYY-MM-DD, defaults to today). Page public messages with after. Supply native memory and generation for published journal summaries." :read
               {:date text-field :level {:type "string" :enum ["year" "month" "day"]}
                :after id-field :memory text-field :generation {:type "integer" :minimum 1}} []]
@@ -290,7 +292,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:screen-pictures :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:change-message :screen-pictures :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

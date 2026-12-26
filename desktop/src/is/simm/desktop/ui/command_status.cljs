@@ -27,6 +27,8 @@
     :links "A link in one of these notes has a form that can't be updated. Change it to a plain link first."
     :unchanged "The file already has this content."
     :changed-since "Some of these files were changed since. Restore them one by one from their history."
+    :answering "An assistant is still working on this message. Stop it or wait for its answer first."
+    :hidden "This Memory has hidden files, which Git would pass on. Show them again first."
     :private "Private rooms and their Memories cannot be shared."
     :owner "The owner cannot leave. Make someone else the owner first."
     :no-access "Only someone who can already read this can take it over."
@@ -42,7 +44,8 @@
       (when (and undo (not waiting))
         (el/span {:role "status" :class "undo-change"}
           (el/span {} (:label undo))
-          (el/button {:class "btn desk-action" :on-click #(dispatch! [:arrange (:command undo)])} "Undo")
+          (when (:command undo)
+            (el/button {:class "btn desk-action" :on-click #(dispatch! [:arrange (:command undo)])} "Undo"))
           (el/button {:aria-label "Dismiss" :on-click #(dispatch! [:forget-undo])} "×")))
       (when (and waiting (not working?))
         (el/button {:class "btn desk-action" :on-click #(dispatch! [:act :retry])}

@@ -18,6 +18,7 @@
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.office :as office]
@@ -119,7 +120,7 @@
   "The files of a commit, for `raw`. Nil has none. Finding a commit takes much
    longer than reading a file, so do it once for all of them."
   [conn commit]
-  (if commit (repo/source-view conn commit) {:tree {}}))
+  (if commit (hidden/source-view conn commit) {:tree {}}))
 
 (defn- raw [{:keys [db]} {:keys [content]}]
   (when content (content/read-by-id (atom db) content)))

@@ -11,6 +11,7 @@
             [geschichte.code :as code]
             [geschichte.content :as content]
             [geschichte.repo :as repo]
+            [is.simm.desktop.hidden :as hidden]
             [hasch.core :as hasch]
             [lesart.core :as lesart]))
 
@@ -44,7 +45,8 @@
       (let [{:code.ref/keys [commit] indexed :code.ref/readers} (d/entity @conn [:code.ref/name repo/default-branch])]
         (when-not (and (= id (:geschichte.commit/id commit))
                        (every? (set indexed) (map #(str (name (:name %)) "/" (:version %)) readers)))
-          (code/index! conn {:readers readers}))))
+          (code/index! conn {:readers readers})
+          (hidden/forget-text! conn))))
     readers))
 
 (defn- excerpt [text limit]

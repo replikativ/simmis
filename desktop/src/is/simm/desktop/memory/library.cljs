@@ -52,7 +52,27 @@
       (icons/tool :rename (str "Rename or move " path) #(ask-destination path move!))
       (icons/tool :delete (str "Delete " path) #(delete! [path])))))
 
-(defn- marked-bar [{:keys [paths copies]} scope {:keys [upload! move! delete! mark!]} dispatch!]
+(defn- ask-hide [paths hide!]
+  (when (js/confirm (str "Delete " (if (next paths) (str (count paths) " files or folders") (first paths)) " and hide every version?"
+                         "\n\nNobody can open it any more, also not from the history, in proposals or through assistants. "
+                         "You can show it again. Until then, this Memory can't be cloned with Git."
+                         "\n\nThis does not erase it: the server, backups and existing Git clones still have it."))
+    (hide! paths)))
+
+(defn- hidden-files [hidden locked? show!]
+  (when (seq hidden)
+    (el/details {:class "hidden-files document-history"}
+      (el/summary {} (str "Hidden files (" (count hidden) ")"))
+      (el/ul {}
+        (mapv (fn [{:keys [path versions by at]}]
+                (el/li {:key path}
+                  (el/span {} (el/strong {} path)
+                    (el/small {} (str versions (if (= 1 versions) " version" " versions") " · hidden" (when by (str " by " by))
+                                      " on " (.toLocaleDateString (js/Date. at)))))
+                  (el/button {:disabled locked? :class "desk-action" :aria-label (str "Show " path " again") :on-click #(show! path)} "Show again")))
+              hidden)))))
+
+(defn- marked-bar [{:keys [paths copies]} scope {:keys [upload! move! delete! hide! mark!]} dispatch!]
   (el/div {:class "file-toolbar marked-files" :role "group" :aria-label "Selected files"}
     (el/span {:role "status"} (str (count paths) " selected"))
     (when upload!
@@ -62,6 +82,7 @@
         "Move"))
     (el/button {:on-click #(doseq [[_ path] copies] (dispatch! [:download (assoc scope :path path)]))} "Download")
     (when upload! (el/button {:on-click #(delete! paths)} "Delete"))
+    (when hide! (el/button {:on-click #(ask-hide paths hide!)} "Delete and hide"))
     (el/button {:on-click #(mark! #{} nil)} "Clear")))
 
 (defn- between
@@ -370,7 +391,12 @@
           copy! (fn [folder ref] (dispatch! [:copy pane ref (batch folder)]))
           arrange! (fn [then kind files]
                      (dispatch! [:arrange (assoc scope :op :arrange-files :kind kind :basis revision :files files) pane then]))
-          changes {:upload! upload! :copy! copy!
+          ;; Only an owner is told what is hidden. An earlier version can be hidden too.
+          hide! (when (and arrangeable? (:hidden files) (not locked?))
+                  (fn [then paths] (dispatch! [:arrange (assoc scope :op :arrange-files :kind "hide" :basis (or (:head files) revision)
+                                                               :files (mapv #(hash-map :path %) paths)) pane then])))
+          show! (fn [path] (dispatch! [:arrange (assoc scope :op :arrange-files :kind "show" :basis (or (:head files) revision) :files [{:path path}]) pane nil]))
+          changes {:hide! (when hide! #(hide! nil %)) :upload! upload! :copy! copy!
                    :move! (fn [pairs] (when (seq pairs) (arrange! nil "move" (mapv (fn [[from to]] {:path from :destination to}) pairs))))
                    :delete! (fn [paths] (when upload! (arrange! nil "delete" (mapv #(hash-map :path %) paths))))
                    ;; What was selected may be gone by now.
@@ -435,6 +461,9 @@
                 (el/button {:disabled locked? :on-click #(dispatch! [:arrange (assoc scope :op :arrange-files :kind "delete" :basis revision
                                                                                       :files [{:path path}]) pane :listing])}
                   "Delete file"))
+              (when hide!
+                (el/button {:on-click #(ask-hide [path] (partial hide! :listing))}
+                  (if (and selected (not (paths path))) "Hide all versions" "Delete and hide")))
               (when-not (= "owned" (layout/room pane))
                 (el/button {:disabled locked?
                             :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
@@ -485,6 +514,8 @@
         (el/div {:class (cond addressed? "document-pane"
                               (or code note? draft document) "file-panes"
                               :else "file-panes file-listing")}
+          (when-not addressed?
+            (hidden-files (:hidden files) locked? show!))
           (when-not addressed?
             (file-tree (:files files) open! path locked?
                        (assoc scope :revision revision) changes dispatch!))

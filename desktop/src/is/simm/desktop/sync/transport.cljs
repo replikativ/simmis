@@ -144,7 +144,7 @@
                                   result (reuse-files previous result)
                                   status (apply! result)
                                   heads (into {} (for [[pane entry] (:browsers result)
-                                                       :let [head (get-in entry [:data :head])]
+                                                       :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
                                                        :when head] [pane head]))]
                               (when (= epoch @generation)
                                 (cond

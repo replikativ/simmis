@@ -407,3 +407,43 @@
          (fn [host]
            (is (= ["Drop the plan" :open] ((juxt :title :status) (first (proposals host owner)))) "it survives a restart")
            (is (= {:state :ready} (:merge (proposal! host owner {:memory memory :id @seen}))))))))))
+
+(deftest hidden-files-leave-by-no-clone
+  (c/with-rooms {:owner-name "Ada" :peers ["Bob"]}
+    (fn [{owner :owner [bob] :peers :keys [open root]}]
+      (let [memory c/memory laptops (io/file root "laptops") a (io/file laptops "ada")]
+        (.mkdirs laptops)
+        (open
+         (fn [host]
+           (save! host owner memory "Plan.md" "# Plan\n")
+           (save! host owner memory "Ada.md" "# Ada\n\nzebra\n")
+           (let [conn ((:file-conn host) memory)
+                 old (files/head conn)
+                 arrange (fn [actor kind] (ops/invoke! host actor :arrange-files
+                                            {:room c/room :memory memory :generation 1 :kind kind :command (c/id)
+                                             :basis (files/head conn) :files [{:path "Ada.md"}]}))
+                 look (fn [actor args] (ops/invoke! host actor :files (merge {:room c/room :memory memory :generation 1} args)))
+                 tokens [(token! host owner) (token! host bob)]]
+             (with-http (git-server/handler host)
+               (fn [port]
+                 (let [[ada-url bob-url] (map #(url port host %1 memory %2) [owner bob] tokens)]
+                   (git! laptops "Ada" "clone" "-q" ada-url "ada")
+                   (is (= :denied (:error (arrange bob "hide"))) "a member may not")
+                   (is (:receipt (arrange owner "hide")))
+                   (is (= :missing (:error (look bob {:path "Ada.md" :revision old}))))
+                   (is (= :missing (:error (look owner {:path "Ada.md" :revision old}))))
+                   (is (= [{:path "Ada.md" :versions 1 :by "Ada"}] (map #(dissoc % :at) (:hidden (look owner {})))))
+                   (is (nil? (:hidden (look bob {}))) "only an owner sees what is hidden")
+                   (let [{:keys [ok? said]} (git laptops "Bob" "clone" "-q" bob-url "bob")]
+                     (is (not ok?))
+                     (is (str/includes? said "403")))
+                   (is (not (:ok? (git a "Ada" "fetch"))))
+                   (testing "a push still arrives, and leads nowhere near it"
+                     (git! a "Ada" "checkout" "-q" "-b" "more")
+                     (commit! a "Ada" "More" {"More.md" "# More\n"})
+                     (git! a "Ada" "push" "-q" "origin" "more")
+                     (is (not (re-find #"zebra|Ada\\.md" (pr-str (proposal! host owner (first (proposals host owner))))))))
+                   (is (= :denied (:error (arrange bob "show"))))
+                   (is (:receipt (arrange owner "show")))
+                   (git! laptops "Bob" "clone" "-q" bob-url "bob")
+                   (is (str/includes? (git! laptops "Bob" "-C" "bob" "log" "-p") "zebra"))))))))))))

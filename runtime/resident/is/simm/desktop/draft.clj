@@ -9,6 +9,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.wiki :as wiki]
             [is.simm.desktop.forms :as forms]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.memory-mount :as mount]
             [is.simm.desktop.participant :as participant]
@@ -86,7 +87,7 @@
 
 (defn- note [snapshot revision path]
   (when-not (= "empty" revision)
-    (when-let [^bytes raw (repo/read-at snapshot (parse-uuid revision) path)]
+    (when-let [^bytes raw (hidden/read-at snapshot (parse-uuid revision) path)]
       (check (<= (alength raw) (long files/max-text-bytes)) :limit)
       (let [text (files/decode raw)]
         (check (and text (not (files/binary? path))) :invalid)

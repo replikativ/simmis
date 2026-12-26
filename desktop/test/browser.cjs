@@ -969,6 +969,21 @@ async function arrangeFiles(page, call, ref) {
   await undo.getByRole('button',{name:'Undo',exact:true}).click();
   await row('First.txt').waitFor();
   await undo.waitFor({state:'detached'});
+  // Hidden from everybody, and shown again.
+  const hidden = page.locator('.hidden-files');
+  const before = call('files',{...ref}).revision;
+  await row('First.txt').click({modifiers:['Control']});
+  page.once('dialog',d => d.accept());
+  await page.getByRole('button',{name:'Delete and hide',exact:true}).click();
+  await row('First.txt').waitFor({state:'detached'});
+  await undo.getByText(/Nobody can open any version/).waitFor();
+  assert.equal(call('files',{...ref,path:'First.txt',revision:before}).error,'missing');
+  await hidden.locator('summary').click();
+  await hidden.getByRole('button',{name:'Show First.txt again',exact:true}).click();
+  await hidden.waitFor({state:'detached'});
+  assert.ok(call('files',{...ref,path:'First.txt',revision:before}).document);
+  call('arrange-files',{...ref,kind:'restore',path:'First.txt',revision:before,command:require('node:crypto').randomUUID(),basis:call('files',ref).revision});
+  await row('First.txt').waitFor();
   answer('Papers/Second.txt');
   await act(row('Second.txt'),'Rename or move Second.txt');
   await folder('Papers').waitFor();
@@ -2089,6 +2104,27 @@ async function team(context, page, button, restored) {
     await signIn(peer, 'colleague.edn');
     await peer.getByText('Check interrupted command', {exact:true}).click();
     await peer.getByText('The interrupted command was recorded.').waitFor();
+    // The author of a message corrects it. The owner of the room can only delete it.
+    await nav(peer, 'Team room');
+    const messageOf = (who, text) => who.locator('.message-row').filter({hasText:text}).last();
+    await peer.getByLabel('Team message').fill('Meet at nine');
+    await peer.getByLabel('Team message').press('Enter');
+    await messageOf(peer,'Meet at nine').hover();
+    await messageOf(peer,'Meet at nine').getByRole('button',{name:'Edit message',exact:true}).click();
+    const wording = peer.getByLabel('Edit message',{exact:true}).and(peer.locator('textarea'));
+    assert.equal(await wording.inputValue(),'Meet at nine');
+    await wording.fill('Meet at ten');
+    await wording.press('Enter');
+    const corrected = messageOf(page,'Meet at ten');
+    await corrected.getByText('edited').waitFor();
+    assert.equal(await page.getByText('Meet at nine',{exact:true}).count(),0);
+    assert.equal(await corrected.getByRole('button',{name:'Edit message',exact:true}).count(),0);
+    await corrected.hover();
+    page.once('dialog',dialog=>dialog.accept());
+    await corrected.getByRole('button',{name:'Delete message',exact:true}).click();
+    await peer.getByText('Message deleted',{exact:true}).waitFor();
+    assert.equal(await peer.getByText('Meet at ten',{exact:true}).count(),0);
+    console.log('Message corrected by its author and deleted by the owner of the room passed');
     await nav(peer, 'Team room · Memory');
     // A member proposes a change to a shared note. The owner of the room decides.
     const agreed = () => mcp([['files',{room:TEAM,memory:TEAM_FILES,generation:GENERATION,path:'AGENTS.md'}]])[0].document;

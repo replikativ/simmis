@@ -4,6 +4,7 @@
    or writer."
   (:require [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.git-server :as git-server]
+            [is.simm.desktop.hidden :as hidden]
             [clojure.set :as set]
             [clojure.string :as str]
             [replikativ.logging :as log]
@@ -67,6 +68,7 @@
     (case op
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
       (:raise-issue :change-issue :settle-issue) (issues/project s row)
+      :change-message (conversation/change s row)
       :refresh-workspace (assoc-in s [:roster (:agent row) :session] command)
       :set-room-model (cond-> (assoc (room-model s row) :model-version position)
                         (:program row) (automation/project (assoc row :action "wiki")))
@@ -123,7 +125,7 @@
       :else
       (do
         (case op
-          (:set-monitor :raise-issue :change-issue :settle-issue) nil
+          (:set-monitor :raise-issue :change-issue :settle-issue :change-message) nil
           :add-agent (require! (not (organization/handle? @(:organization host) (str/lower-case (:handle cmd)))) :conflict)
           :refresh-workspace
           (let [a (get-in s [:roster (:agent cmd)])
@@ -171,6 +173,9 @@
                     (do (when-let [m (:message request)] (require! (conversation/root? host m) :invalid)
                           (require! (nil? (get-in s [:issue-posts m])) :conflict))
                         (issues/prepare host request))
+                    :change-message
+                    (do (conversation/check-change! host actor (access/can? host actor :admin) request)
+                        (assoc request :at (System/currentTimeMillis)))
                     :set-monitor (assoc request :program (automation/configure host request))
                     (:add-agent :set-agent)
                     (let [prepared (agents/prepare s request)
@@ -476,6 +481,7 @@
     (if (= :git-status (:op cmd))
       {:git (git-sync/view service memory (authorize!) path)}
       (do (require! service :unavailable)
+          (require! (not (hidden/some? ((:file-conn host) memory))) :hidden)
           (git-sync/submit! service (assoc cmd :actor actor)
                             {:lock (:fence host) :authorize! authorize!
                              :lookup (:file-conn host) :notify! (:notify! host)})))))
@@ -490,6 +496,8 @@
     (require! (= generation (:generation basis)) :stale)
     ;; It cannot be undone, so only the owner starts a book.
     (when (= op :create-book) (require! (access/memory-can? host actor :manage memory) :denied))
+    (when (and (= op :arrange-files) (#{"hide" "show"} (:kind cmd)))
+      (require! (access/memory-can? host actor :hide memory) :denied))
     (let [conn ((:file-conn host) memory)]
       (case op
         :evaluate
@@ -532,7 +540,11 @@
                    (:grid cmd) {:document (files/grid snapshot request)}
                    (collections/managed? path) (collections/browse snapshot request)
                    (:compact cmd) {:document (files/compact-document snapshot request)}
-                   :else (block-editor/browse snapshot request)))
+                   :else
+                   (let [found (block-editor/browse snapshot request) people (access/people host)]
+                     (cond-> found
+                       (and (not (:unchanged? found)) (access/memory-can? host actor :hide memory))
+                       (assoc :hidden (mapv #(update % :by people) (hidden/listing conn)))))))
         :file-receipt {:recorded (or (files/receipt conn actor command) (books/recorded? conn actor command))}
         :book-report (books/read-report conn (access/people host) cmd)
         (:create-book :post-entry :reverse-entry)
@@ -734,7 +746,7 @@
                             (conversation/comment! host actor (:command cmd) ((:proposal host) review) (:text cmd)))
                           (conversation/post! host actor cmd)))
               (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file
-                                  :raise-issue :change-issue :settle-issue)
+                                  :raise-issue :change-issue :settle-issue :change-message)
               (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
                     (require! (nil? (:endpoint @(:notebook host))) :busy))
                   (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
@@ -925,7 +937,8 @@
          (when (run-principals host room-id run-id)
            (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
              (mapv (fn [{[id] :target}]
-                     {:id id :native? (= id (native catalog room))})
+                     ;; Git would show hidden files.
+                     {:id id :native? (= id (native catalog room)) :git? (not (hidden/some? ((:file-conn host) id)))})
                    (memory/paths catalog scope {:room room})))))))
    :allowed?
    (fn [{:keys [run-id room-id]} id action]
@@ -1303,7 +1316,7 @@
           desk (access/describe
                 {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
-                 :projection agents/projection :ticket ticket :workflow workflow :conn conn
+                 :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx s row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
         (reset! state (reduce fold initial (journal/events desk)))

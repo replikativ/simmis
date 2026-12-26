@@ -1045,6 +1045,11 @@
 .file-tree .marked { background: var(--mono-bg-overlay); }
 .file-tree > .marked-files { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; margin: 6px 0 0; border: 1px solid var(--mono-border); border-radius: 6px; background: var(--mono-bg-overlay); }
 .file-tree > .marked-files > button { width: auto; }
+.message-deleted { color:var(--mono-text-secondary); font-style:italic; }
+.message-editor textarea { width:100%; box-sizing:border-box; }
+.hidden-files ul { list-style:none; margin:8px 0 0; padding:0; }
+.hidden-files li { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:6px 0; }
+.hidden-files small { display:block; color:var(--mono-text-secondary); }
 .undo-change { display: inline-flex; gap: 8px; align-items: center; }
 @media (hover: none) { .file-tools .shell-tool { opacity: 1; height: 36px; } .file-tree .file-row > [data-file], .file-tree summary { padding-block: 8px; } }
 [data-dropping] { outline: 1px dashed currentColor; outline-offset: -2px; background: var(--mono-bg-overlay); }

@@ -35,6 +35,49 @@
                 (not (get-in snapshot [:turns (get-in snapshot [:trigger-run (str id)]) :maintenance]))
                 (room-query/post? to (:dvergr/recipients metadata)))))
 
+(def deleted "What stands in the place of a deleted message, for people and assistants." "Message deleted")
+
+(defn rights
+  "What this person may do with a post: its author can change and delete it,
+   the owner of the room can delete anybody's. Cards that Simmis keeps, such as
+   calls, issues and proposals, are not messages."
+  [snapshot actor owner? {:keys [id from to metadata]}]
+  (let [kind (get-in metadata [:object :kind])
+        mine? (and actor (= (keyword actor) from))]
+    (when (and (room-query/post? to (:dvergr/recipients metadata))
+               (not (get-in snapshot [:changed (str id) :deleted?]))
+               (not= :automation from)
+               (or (nil? kind) (#{::shared ::checklist ::transcript ::comment :is.simm.desktop.model-turn/request} kind)))
+      (cond-> #{}
+        (or mine? owner?) (conj :delete)
+        (and mine? (not= ::transcript kind)) (conj :edit)))))
+
+(defn change-tx
+  "The message itself, changed in the transaction that records the change."
+  [_state {:keys [op message text]}]
+  (when (= :change-message op)
+    [[:db/add [:message/id (parse-uuid message)] :message/content (or text deleted)]]))
+
+(defn change
+  "A changed message, also where a turn kept it as a question or an answer, so
+   an assistant does not go on from the old text."
+  [s {:keys [message text actor at]}]
+  (let [now (or text deleted)
+        asked (get-in s [:trigger-run message])
+        answered (some (fn [[run turn]] (when (= message (str (:response turn))) run)) (:turns s))]
+    (cond-> (assoc-in s [:changed message] (cond-> {:at at :by actor} (nil? text) (assoc :deleted? true)))
+      (get-in s [:turns asked]) (assoc-in [:turns asked :text] now)
+      answered (assoc-in [:turns answered :answer] now))))
+
+(defn check-change! [{:keys [control state]} actor owner? {:keys [message text delete]}]
+  (let [s @state post (speaker/lookup-message control (parse-uuid message))
+        at-work #(#{:running :stopping} (get-in s [:turns % :status]))]
+    (require! post :missing)
+    (require! (not= (boolean text) (boolean delete)) :invalid)
+    (require! (contains? (rights s actor owner? post) (if delete :delete :edit)) :denied)
+    ;; A turn publishes its answer under the question that it was given.
+    (require! (not (some at-work [(get-in s [:trigger-run message]) (get-in s [:wiki-runs message])])) :answering)))
+
 (defn- deliver-guide! [guide control state post]
   (require! (or (:guide-enabled state) (speaker/recorded-reply control (:id post))) :paused)
   (let [object (get-in post [:metadata :object])
@@ -135,7 +178,7 @@
       (require! (and (= share (:scope (agents/sharing @state)))
                      (= :team to) (not (re-find #"^\s*/|@" text))) :stale))
     (when reply (require! (room-query/post? (:to parent) (get-in parent [:metadata :dvergr/recipients])) :denied))
-    (when prior
+    (when (and prior (not (get-in @state [:changed (str id)])))
       (require! (= share (when (= ::shared (get-in prior [:metadata :object :kind]))
                            (str (get-in prior [:metadata :object :id])))) :conflict)
       (require! (= [sender text reply] [(:from prior) (:content prior) (some-> prior :in-reply-to str)]) :conflict))
@@ -159,7 +202,8 @@
                  post)]
       (try
         (when-not prior (d/post! control post))
-        (deliver! control guide @state post)
+        ;; Sending again what has been changed since does not start anything.
+        (when-not (get-in @state [:changed (str id)]) (deliver! control guide @state post))
         {:receipt {:command command :message (str id)}}
         (finally (notify!))))))
 
@@ -417,8 +461,12 @@
                          summary (when (and (not thread) (= id (:thread-root-id msg)))
                                    (thread-summary db chat people id))
                          row (project control people snapshot visible loaded msg)
-                         turn (get-in snapshot [:turns (get-in row [:model-run :run])])]
+                         turn (get-in snapshot [:turns (get-in row [:model-run :run])])
+                         changed (get-in snapshot [:changed (str id)])
+                         may (rights snapshot actor admin? msg)]
                      (cond-> row
+                       (seq may) (assoc :may may)
+                       changed (assoc (if (:deleted? changed) :deleted :edited) (:at changed))
                        ;; Under the question while the agent works, then with its answer.
                        (and turn (= (str id) (if (:published? turn) (:response turn) (:trigger turn))))
                        (update :model-run merge (steps/summary host actor turn)

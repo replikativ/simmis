@@ -48,6 +48,14 @@ already in them, with `simmis_transfer` over [MCP](mcp.md). Private assistants r
 4. Open **Proposals** to review an [agent's changes](proposals.md).
    Use **Timelines** for events.
 
+Point at your own message to **Edit** or **Delete** it. The owner of a room can
+delete anybody's message there, but not reword it. An edited message says so, and
+a deleted one leaves "Message deleted" in its place, so replies still make sense.
+Search, threads and assistants use the new text. An assistant is not asked again
+and doesn't change an answer it gave, and a message can't be changed while one is
+still answering it. The old text stays where someone quoted it, in the working
+logs of assistants that read it, and in the server's history and backups.
+
 Drag tabs between panes or Shift-click a destination to open it alongside.
 Double-click a tab to close it. You are asked first if a file in it has unsaved
 text. Pin a tab to keep it available. Open room context to inspect participants,
