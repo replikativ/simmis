@@ -63,14 +63,21 @@
 
 (defn- undoable
   "What the last change to whole files did, with the command to take it back."
-  [{:keys [kind files path] :as cmd} revision]
+  [{:keys [kind files path] :as cmd} {:keys [revision copies]}]
   (let [[{from :path :keys [destination]} & more] files]
-    {:label (case kind
+    (cond->
+     {:label (case kind
               "delete" (if more (str "Deleted " (count files) " files or folders") (str "Deleted " from))
               "move" (if more (str "Moved " (count files) " files or folders") (str "Moved " from " to " destination))
-              "restore" (str "Restored " path))
-     :command (assoc (select-keys cmd [:op :room :memory :generation])
-                     :kind "undo" :revision revision :basis revision)}))
+              "restore" (str "Restored " path)
+              "hide" (str "Hidden. Nobody can open any version."
+                          (when (seq copies) (str " The same content is still in " (str/join ", " (take 3 copies))
+                                                  (when (next (drop 2 copies)) " and others") ".")))
+              "show" "Its versions can be opened again, from the revision history.")}
+     ;; Hiding is taken back in the list of hidden files.
+     (not (#{"hide" "show"} kind))
+     (assoc :command (assoc (select-keys cmd [:op :room :memory :generation])
+                     :kind "undo" :revision revision :basis revision)))))
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
@@ -101,7 +108,7 @@
       (update-in [:editors origin :draft] assoc :basis (:revision receipt) :saved (:text cmd))
       (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
       (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
-      (assoc :undo (undoable cmd (:revision receipt)))
+      (assoc :undo (undoable cmd receipt))
       (and (nil? error) origin (#{:propose-file :convert-types} (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})
@@ -549,7 +556,7 @@
    off. Reason is :no-model, :off or :unavailable."
   [{:keys [models chat] :as workspace}]
   (when models
-    (let [person? #(not (or (:assignment %) (= :automation (:author-kind %)) (:call %) (:transcript? %)))
+    (let [person? #(not (or (:assignment %) (= :automation (:author-kind %)) (:call %) (:shared %) (:transcript? %)))
           asked (fn [{:keys [text reply] :as message}]
                   (when (person? message)
                     (when-let [agent (direct-assistant workspace {:text text} reply)]

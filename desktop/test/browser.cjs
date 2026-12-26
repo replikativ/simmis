@@ -185,6 +185,74 @@ async function composerTest(page) {
   console.log('Completion, reply, immediate send, delayed acknowledgement and room switching passed');
 }
 
+async function sharedScreen(page, button) {
+  // A drawn screen and a hummed voice stand in for real ones.
+  await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), {width:640, height:360});
+    const draw = canvas.getContext('2d');
+    window.showOnScreen = text => {
+      draw.fillStyle='#fff'; draw.fillRect(0,0,640,360); draw.fillStyle='#000'; draw.font='24px sans-serif'; draw.fillText(text,40,80);
+    };
+    // A canvas gives a frame only when it is drawn. A real screen gives one at once.
+    const redraw = setInterval(() => window.showOnScreen('Total $2,000'), 200);
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const stream = canvas.captureStream(5);
+      const context = new AudioContext(), voice = context.createOscillator(), out = context.createMediaStreamDestination();
+      voice.connect(out); voice.start();
+      out.stream.getAudioTracks().forEach(track => stream.addTrack(track));
+      window.testScreen = stream;
+      stream.getVideoTracks()[0].addEventListener('ended', () => clearInterval(redraw));
+      return stream;
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (window.noMicrophone) throw new Error('no microphone');
+      return window.testMicrophone = new AudioContext().createMediaStreamDestination().stream;
+    };
+  });
+  let pictures = 0;
+  const count = r => { if (r.url().endsWith('/screen/picture') && r.status() === 200) pictures++; };
+  page.on('response', count);
+  const bar = page.locator('.share-bar');
+  await button('Share screen').click();
+  await bar.getByRole('button',{name:'Cancel'}).click();
+  assert.equal(await bar.count(),0);
+  await button('Share screen').click();
+  await bar.locator('input').check();
+  await button('Choose what to share').click();
+  await bar.getByRole('button',{name:'1 picture',exact:true}).waitFor();
+  const card = page.locator('.meeting-card').filter({hasText:/shar(ed|ing) their screen/});
+  await card.getByText(/is sharing their screen/).waitFor();
+  await button('Stop sharing').click();
+  await bar.waitFor({state:'detached'});
+  assert.equal(pictures,1);
+  const released = name => page.evaluate(name => window[name].getTracks().every(track => track.readyState === 'ended'), name);
+  assert.ok(await released('testScreen'));
+  assert.ok(await released('testMicrophone'));
+  await card.getByRole('button',{name:'View transcript'}).click();
+  const said = page.locator('.meeting-card').filter({hasText:'others who could be heard'});
+  await said.locator('summary').click();
+  await said.getByText(/Please check the second line of the invoice/).waitFor();
+  await button('Open room').click();
+  await card.getByRole('button',{name:'See pictures'}).click();
+  const viewer = page.locator('.picture-viewer');
+  await viewer.locator('img').waitFor();
+  await viewer.getByRole('button',{name:'Close'}).click();
+  page.once('dialog', d=>d.accept());
+  await card.getByRole('button',{name:'Delete pictures'}).click();
+  await card.getByText(/Pictures deleted/).waitFor();
+  // Without a microphone it says what is heard, and it ends when the browser's own button is pressed.
+  await page.evaluate(() => { window.noMicrophone = true; });
+  await button('Share screen').click();
+  await bar.locator('input').check();
+  await button('Choose what to share').click();
+  await bar.getByText(/Only the sound of the tab/).waitFor();
+  await page.evaluate(() => { const [track] = window.testScreen.getVideoTracks(); track.stop(); track.dispatchEvent(new Event('ended')); });
+  await bar.waitFor({state:'detached'});
+  assert.ok(await released('testScreen'));
+  page.off('response', count);
+  console.log('Shared screen with pictures, speech, looking through and deleting passed');
+}
+
 async function roomCall(page) {
   // Exercise the host and Spindel lifecycle offline. No media permissions.
   const crypto = require('node:crypto');
@@ -244,6 +312,7 @@ async function roomCall(page) {
   assert.equal(await page.evaluate(() => window.testTrack.readyState),'ended');
   await button('Discard recording').click();
   assert.equal(await page.locator('.capture-bar').count(),0);
+  await sharedScreen(page, button);
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   const emit = (name, on) => frame.locator('body').evaluate((_, [name,on]) => {
@@ -348,7 +417,8 @@ async function listeningTest(page) {
   const route=page.getByLabel('Direct reply model for @mira');
   await route.selectOption('rehearsal');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Direct reply model for @mira"]')?.value==='rehearsal');
-  for (const label of ['Include recent posts in prompts','Compact long runs']) {
+  assert.equal(await page.getByLabel('Reads the conversation').isChecked(),true);
+  for (const label of ['Compact long runs']) {
     page.once('dialog', d=>d.accept());
     await page.getByLabel(label).click();
     await page.waitForFunction(label=>Array.from(document.querySelectorAll('.assignment-setting'))
@@ -356,10 +426,10 @@ async function listeningTest(page) {
   }
   await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
   await input.fill('Local detail');
-  await page.getByRole('button',{name:'Post only',exact:true}).click();
+  await page.getByRole('button',{name:'Post message',exact:true}).click();
   await page.locator('[data-message]').getByText('Local detail',{exact:true}).waitFor();
   await input.fill('Friday deadline');
-  await page.getByRole('button',{name:'Share in room',exact:true}).click();
+  await page.getByRole('button',{name:'Post message',exact:true}).click();
   const shared=page.locator('[data-message]').filter({hasText:'Friday deadline'});
   await shared.waitFor();
   const view=()=>mcp([['workspace',{room:STUDIO}]],true)[0];
@@ -368,10 +438,10 @@ async function listeningTest(page) {
   await input.press('Enter');
   await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).first().waitFor();
   const result=view();
-  const id=result.chat.find(m=>m.text==='Friday deadline').id;
-  assert.deepEqual(result.models.runs[0].context['excerpt-ids'],[id]);
+  const given=result.models.runs[0].context['excerpt-ids'];
+  for (const text of ['Local detail','Friday deadline']) assert.ok(given.includes(result.chat.find(m=>m.text===text).id));
   assert.equal(result.models.runs[0].context['compact?'],true);
-  console.log('Room listening, post only, direct rehearsal and evidence receipt passed');
+  console.log('Room reading, direct rehearsal and evidence receipt passed');
 }
 
 async function attachedRooms(page) {
@@ -913,6 +983,21 @@ async function arrangeFiles(page, call, ref) {
   await undo.getByRole('button',{name:'Undo',exact:true}).click();
   await row('First.txt').waitFor();
   await undo.waitFor({state:'detached'});
+  // Hidden from everybody, and shown again.
+  const hidden = page.locator('.hidden-files');
+  const before = call('files',{...ref}).revision;
+  await row('First.txt').click({modifiers:['Control']});
+  page.once('dialog',d => d.accept());
+  await page.getByRole('button',{name:'Delete and hide',exact:true}).click();
+  await row('First.txt').waitFor({state:'detached'});
+  await undo.getByText(/Nobody can open any version/).waitFor();
+  assert.equal(call('files',{...ref,path:'First.txt',revision:before}).error,'missing');
+  await hidden.locator('summary').click();
+  await hidden.getByRole('button',{name:'Show First.txt again',exact:true}).click();
+  await hidden.waitFor({state:'detached'});
+  assert.ok(call('files',{...ref,path:'First.txt',revision:before}).document);
+  call('arrange-files',{...ref,kind:'restore',path:'First.txt',revision:before,command:require('node:crypto').randomUUID(),basis:call('files',ref).revision});
+  await row('First.txt').waitFor();
   answer('Papers/Second.txt');
   await act(row('Second.txt'),'Rename or move Second.txt');
   await folder('Papers').waitFor();
@@ -998,6 +1083,21 @@ async function issues(page) {
   console.log('Issues from a post and from the board, with their discussion, passed');
 }
 
+async function typingWhileRedrawn(page) {
+  // Anything that changes on the page redraws the box with the draft of that
+  // moment, and more letters arrive before the drawing is done.
+  const input = page.getByLabel('Team message');
+  const text = 'Every letter of this line stays where it was typed. '.repeat(4);
+  await input.fill('');
+  await page.evaluate(() => { window.redraws = setInterval(() => window.dispatchEvent(new PopStateEvent('popstate')), 7); });
+  await input.press('Control+End');
+  await page.keyboard.type(text, {delay:3});
+  await page.evaluate(() => clearInterval(window.redraws));
+  assert.equal(await input.inputValue(), text);
+  await input.fill('');
+  console.log('Typing on while the box is redrawn passed');
+}
+
 async function pastedPicture(page) {
   const before = page.url();
   await page.goto(origin+'/?workspace=room.'+STUDIO);
@@ -1080,7 +1180,8 @@ async function workbook(page, call, ref) {
   const cell = text => page.locator('simmis-sheet .sheet-cell').getByText(text,{exact:true});
   const cells = page.locator('simmis-sheet .sheet-scroll');
   const grid = () => call('files',{...ref,path:name,grid:true}).document.grid;
-  await page.getByRole('button',{name:'New workbook',exact:true}).click();
+  await page.getByRole('button',{name:'New file',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Excel workbook',exact:true}).click();
   await cells.waitFor();
   const type = async (at, text) => {
     await page.getByLabel('Go to cell').fill(at);
@@ -1291,6 +1392,13 @@ async function collaboration(page, restored) {
   await ready('Notes.md');
   await officeImport(page, call, ref);
   await click('New file');
+  await page.getByRole('menuitem',{name:'Word document',exact:true}).click();
+  await page.locator('.open-document').first().waitFor();
+  assert.equal(call('files',{...ref,path:'Document.docx'}).document.path,'Document.docx');
+  call('arrange-files',{...ref,kind:'delete',command:uuid(),basis:call('files',ref).revision,files:[{path:'Document.docx'}]});
+  await click('All files');
+  await click('New file');
+  await page.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();
   await page.getByLabel('File path').fill('Procedures/Welcome.md');
   await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes|Team notes]] and `[[Notes]]`');
   await click('Save file');
@@ -1961,8 +2069,8 @@ async function team(context, page, button, restored) {
     await page.locator('section.column[aria-label="Research studio · Memory · 2"]').waitFor();
     const start = page.getByRole('button',{name:'New file',exact:true});
     await start.nth(1).waitFor();
-    await start.first().click();await drafts.first().waitFor();
-    await start.last().click();await drafts.nth(1).waitFor();
+    await start.first().click();await page.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();await drafts.first().waitFor();
+    await start.last().click();await page.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();await drafts.nth(1).waitFor();
     await drafts.first().fill('First draft');
     await drafts.last().fill('Second draft');
     assert.deepEqual(await drafts.evaluateAll(fields => fields.map(f => f.value)), ['First draft', 'Second draft']);
@@ -2068,6 +2176,27 @@ async function team(context, page, button, restored) {
     await signIn(peer, 'colleague.edn');
     await peer.getByText('Check interrupted command', {exact:true}).click();
     await peer.getByText('The interrupted command was recorded.').waitFor();
+    // The author of a message corrects it. The owner of the room can only delete it.
+    await nav(peer, 'Team room');
+    const messageOf = (who, text) => who.locator('.message-row').filter({hasText:text}).last();
+    await peer.getByLabel('Team message').fill('Meet at nine');
+    await peer.getByLabel('Team message').press('Enter');
+    await messageOf(peer,'Meet at nine').hover();
+    await messageOf(peer,'Meet at nine').getByRole('button',{name:'Edit message',exact:true}).click();
+    const wording = peer.getByLabel('Edit message',{exact:true}).and(peer.locator('textarea'));
+    assert.equal(await wording.inputValue(),'Meet at nine');
+    await wording.fill('Meet at ten');
+    await wording.press('Enter');
+    const corrected = messageOf(page,'Meet at ten');
+    await corrected.getByText('edited').waitFor();
+    assert.equal(await page.getByText('Meet at nine',{exact:true}).count(),0);
+    assert.equal(await corrected.getByRole('button',{name:'Edit message',exact:true}).count(),0);
+    await corrected.hover();
+    page.once('dialog',dialog=>dialog.accept());
+    await corrected.getByRole('button',{name:'Delete message',exact:true}).click();
+    await peer.getByText('Message deleted',{exact:true}).waitFor();
+    assert.equal(await peer.getByText('Meet at ten',{exact:true}).count(),0);
+    console.log('Message corrected by its author and deleted by the owner of the room passed');
     await nav(peer, 'Team room · Memory');
     // A member proposes a change to a shared note. The owner of the room decides.
     const agreed = () => mcp([['files',{room:TEAM,memory:TEAM_FILES,generation:GENERATION,path:'AGENTS.md'}]])[0].document;
@@ -2352,6 +2481,13 @@ async function creditAndBooks(page) {
       }
     });
   });
+  // An exception of a compiled build reaches pageerror as its class alone.
+  await context.addInitScript(() => {
+    const tell = x => console.log('PAGE EXCEPTION '+String(x)+'\n'+(x?.stack || ''));
+    addEventListener('error', e => tell(e.error));
+    addEventListener('unhandledrejection', e => tell(e.reason));
+  });
+  context.on('page', p => p.on('console', m => m.text().startsWith('PAGE EXCEPTION') && console.error(m.text().slice(0,2000))));
   context.setDefaultTimeout(20000);
   await context.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort());
   const page = await context.newPage();
@@ -2382,6 +2518,7 @@ async function creditAndBooks(page) {
       await listeningTest(page);
       await wikiActivity(page);
       await pastedPicture(page);
+      await typingWhileRedrawn(page);
       await issues(page);
       await roomCall(page);
       assert.deepEqual(errors, []);

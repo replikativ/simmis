@@ -188,7 +188,7 @@
            (is (= ["Docs/Welcome.md"] (files/backlinks c linked "Home.md")))
            (is (= ["Home.md"] (mapv :path (:files (files/browse c {:revision linked :path "Docs/Welcome.md" :focused true})))))
            (is (= [] (:files (files/browse c {:path "Docs/Welcome.md" :focused true}))))
-           (is (= #{:revision :head :next :files} (set (keys (files/browse c {:folder "/"})))))
+           (is (= #{:revision :head :state :next :files} (set (keys (files/browse c {:folder "/"})))))
            (is (= [] (files/backlinks c removed "Home.md")))))))))
 
 (deftest code-files-do-not-participate-in-wiki-indexing

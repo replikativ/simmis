@@ -77,6 +77,9 @@ far as it knows their format. A note shows a picture of its Memory with
 loaded. File names cannot contain
 `\` or `:`.
 
+**New file** starts a note, text or code file, a Word document or an Excel
+workbook. An Office file is saved at once under a plain name that you can change.
+
 Drop files or whole folders onto **All files** or a folder in the listing.
 Subfolders are kept and hidden files left out. Multiple uploads save one
 revision at a time. Refused files are skipped and listed at the end.
@@ -88,6 +91,21 @@ open it from **Revision history** and choose **Restore this version**. Deleting
 removes a file from the current listing, not from the history. Business
 records, collections and types keep their names, and what other pages
 depend on through their properties can't be moved or deleted alone.
+
+The owner of a Memory, or of the room it belongs to, can also **Delete and
+hide** files. Nobody can open any of their versions then, under this name or an
+earlier one: not from the history, a comparison, a proposal, search or a link,
+and not through an assistant. Files with the same content elsewhere stay and are
+named. A new file may have the same name. **Hidden files** above the listing
+says who hid what, and **Show again** takes it back. Hiding a folder includes the
+files it had earlier.
+
+Hiding does not erase. The server, its backups, existing Git clones and text
+that people or assistants quoted still have the content, so it does not answer
+a request to erase personal data. A Git clone contains every version, so clones,
+fetches, the exchange with a Git remote and assistants' Git commands are refused
+while a Memory has hidden files. Pushing a proposal still works. An assistant
+that is already at work keeps the files it began with until it ends.
 
 Select several files or folders with Ctrl or Cmd, or a range of files with
 Shift, to move, download or delete them together. Escape clears the
@@ -120,8 +138,8 @@ Through MCP use `simmis_save-file` with `base64` instead of `text`, and
 
 ## Edit workbooks
 
-Open an `.xlsx` file to see it as a grid, or choose **New workbook** in the
-file listing. In a writable Memory type into a cell, or start with `=` for a
+Open an `.xlsx` file to see it as a grid, or choose **New file** and
+**Excel workbook** in the file listing. In a writable Memory type into a cell, or start with `=` for a
 formula and click cells to refer to them. Everything recalculates as you type,
 in your browser. Copy and paste works with Excel in both directions, and the
 corner of the selection fills down or to the right.

@@ -38,6 +38,7 @@
                        :set-guide (if enabled "enabled Guide" "paused Guide")
                        :propose-file "submitted a note for review"
                        :raise-issue "raised an issue"
+                       :change-message "changed or deleted a message"
                        :change-issue "changed an issue"
                        :settle-issue "moved an issue forward"
                        :answer-request "decided about an action"

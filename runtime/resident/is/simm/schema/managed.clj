@@ -10,6 +10,7 @@
             [datahike.db :as db]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.page :as page]
@@ -205,9 +206,9 @@
         (kg/markdown? path) (typed-page definition text)))
 
 (defn graph
-  "The pages of a Memory as they were at a revision."
+  "The pages of a Memory as they were at a revision, without the hidden ones."
   [snapshot revision]
-  (if (= revision (head snapshot)) @snapshot (kg/at @snapshot revision)))
+  (if (= revision (head snapshot)) @snapshot (hidden/graph @snapshot revision)))
 
 (defn path-of
   "Where the page with this id is kept."
@@ -215,7 +216,7 @@
   (or (when graph (:kg/file (kg/resolve-id graph id))) (record-path id)))
 
 (defn- text-at [snapshot revision path]
-  (when-let [raw (repo/read-at snapshot (parse-uuid revision) path)]
+  (when-let [raw (hidden/read-at snapshot (parse-uuid revision) path)]
     (String. ^bytes raw StandardCharsets/UTF_8)))
 
 (defn read-record
@@ -251,13 +252,16 @@
 
 (defn- records [snapshot revision definition]
   (let [paths (keys (repo/tree-at snapshot (parse-uuid revision)))
-        graph (graph snapshot revision)
+        ;; Others may refer to a hidden page, so it takes part here. `visible`
+        ;; takes it out of the result.
+        graph (if (= revision (head snapshot)) @snapshot (kg/at @snapshot revision))
+        text #(some-> ^bytes (repo/read-at snapshot (parse-uuid revision) %) (String. StandardCharsets/UTF_8))
         typed (when graph
                 (set (d/q '[:find [?path ...] :where [?page :kg/types _] [?page :kg/page ?path]] graph)))]
     (into {}
           (for [p paths :when (or (str/starts-with? p "Entities/") (contains? typed p))
                 :let [_ (check (or (record-id p) (not (str/starts-with? p "Entities/"))) :invalid-record)
-                      found (page-record definition p (text-at snapshot revision p))]
+                      found (page-record definition p (text p))]
                 :when found]
             found))))
 
@@ -313,6 +317,29 @@
         tx (for [[id row] world [a v] (row-facts definition plan row)]
              [:db/add [:simmis.row/id id] a v])]
     (assoc model :db (if (seq tx) (d/db-with seeded (vec tx)) seeded))))
+
+(defn- hidden-rows
+  "The ids of the hidden pages that a revision has."
+  [snapshot revision]
+  (let [pairs (hidden/pairs @snapshot)]
+    (when (seq pairs)
+      (let [tree (repo/tree-at snapshot (parse-uuid revision)) graph (kg/at @snapshot revision)]
+        (into #{} (for [[path content] pairs
+                        :when (= content (:content (get tree path)))
+                        :let [id (or (record-id path) (when graph (:kg/id (d/entity graph [:kg/page path]))))] :when id]
+                    id))))))
+
+(defn visible
+  "`db`, the rows of a revision, without those of hidden pages and what refers
+   to them. `own?` says that nobody else has this database, as after
+   `reconstruct`. Then its indexes stay ordered."
+  [snapshot revision db own?]
+  (let [gone (into #{} (keep #(:db/id (d/entity db [:simmis.row/id %]))) (hidden-rows snapshot revision))
+        schema (d/schema db)]
+    (cond (empty? gone) db
+          own? (d/db-with db (mapv #(vector :db/retractEntity %) gone))
+          :else (d/filter db (fn [_ {:keys [e a v]}]
+                               (not (or (gone e) (and (gone v) (= :db.type/ref (get-in schema [a :db/valueType]))))))))))
 
 (defn- saved-facts
   "What the database says about a row, in the form of `row-facts`."

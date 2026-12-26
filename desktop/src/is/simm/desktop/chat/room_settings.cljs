@@ -108,7 +108,7 @@
                 (when (and manage? model active (= policy "contextual"))
                   (el/div {}
                     (mapv (fn [[setting label confirmation]]
-                            (let [enabled? (boolean (get assignment setting))]
+                            (let [enabled? (boolean (get assignment setting (= :listen setting)))]
                               (el/element :label {:key setting :class "assignment-setting"}
                                 (el/span {} label)
                                 (el/input {:type "checkbox" :checked enabled? :disabled (boolean waiting)
@@ -117,8 +117,8 @@
                                                         (when (or enabled? (js/confirm confirmation))
                                                           (dispatch! [:act (assoc base :op :set-agent :agent id
                                                                                    :policy policy setting (not enabled?))])))}))))
-                          [[:listen "Include recent posts in prompts"
-                                    (str "Include excerpts from up to six shared posts when asking " handle "? This starts a fresh conversation. Agents can query all room posts either way.")]
+                          [[:listen "Reads the conversation"
+                                    (str "Give " handle " the latest of this room's conversation with each request? It goes to the provider of its model, up to about 20,000 tokens each time. This starts a fresh conversation.")]
                                    [:compact "Compact long runs"
                                     "Allow additional calls to the same model to summarize long runs using the room budget? This starts a fresh conversation."]])))
                 (when (and manage? model active (= policy "contextual") (not (:personal? model)))

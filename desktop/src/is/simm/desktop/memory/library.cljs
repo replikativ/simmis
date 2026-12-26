@@ -53,7 +53,52 @@
       (icons/tool :rename (str "Rename or move " path) #(ask-destination path move!))
       (icons/tool :delete (str "Delete " path) #(delete! [path])))))
 
-(defn- marked-bar [{:keys [paths copies]} scope {:keys [upload! move! delete! mark!]} dispatch!]
+(defn- ask-hide [paths hide!]
+  (when (js/confirm (str "Delete " (if (next paths) (str (count paths) " files or folders") (first paths)) " and hide every version?"
+                         "\n\nNobody can open it any more, also not from the history, in proposals or through assistants. "
+                         "You can show it again. Until then, this Memory can't be cloned with Git."
+                         "\n\nThis does not erase it: the server, backups and existing Git clones still have it."))
+    (hide! paths)))
+
+(defn- hidden-files [hidden locked? show!]
+  (when (seq hidden)
+    (el/details {:class "hidden-files document-history"}
+      (el/summary {} (str "Hidden files (" (count hidden) ")"))
+      (el/ul {}
+        (mapv (fn [{:keys [path versions by at]}]
+                (el/li {:key path}
+                  (el/span {} (el/strong {} path)
+                    (el/small {} (str versions (if (= 1 versions) " version" " versions") " · hidden" (when by (str " by " by))
+                                      " on " (.toLocaleDateString (js/Date. at)))))
+                  (el/button {:disabled locked? :class "desk-action" :aria-label (str "Show " path " again") :on-click #(show! path)} "Show again")))
+              hidden)))))
+
+(def ^:private empty-document "A Word document with nothing in it, as base64."
+  "UEsDBBQAAAAIAAAAIVx5bjPX6AAAAK0BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH1QyU7DMBD9FWuuKHHggBCK0wPLETiUDxjZk8SqN3nc0v49Tlt6QIXjzFv1+tXeO7GjzDYGBbdtB4KCjsaGScHn+rV5AMEFg0EXAyk4EMNq6NeHRCyqNrCCuZT0KCXrmTxyGxOFiowxeyz1zJNMqDc4kbzrunupYygUSlMWDxj6Zxpx64p42df3qUcmxyCeTsQlSwGm5KzGUnG5C+ZXSnNOaKvyyOHZJr6pBJBXExbk74Cz7r0Ok60h8YG5vKGvLPkVs5Em6q2vyvZ/mys94zhaTRf94pZy1MRcF/euvSAebfjpL49zD99QSwMEFAAAAAgAAAAhXJv9N+qtAAAAKQEAAAsAAABfcmVscy8ucmVsc43POw7CMAwG4KtE3mlaBoRQ0y4IqSsqB7ASN61oHkrCo7cnAwNFDIy2f3+W6/ZpZnanECdnBVRFCYysdGqyWsClP232wGJCq3B2lgQsFKFt6jPNmPJKHCcfWTZsFDCm5A+cRzmSwVg4TzZPBhcMplwGzT3KK2ri27Lc8fBpwNpknRIQOlUB6xdP/9huGCZJRydvhmz6ceIrkWUMmpKAhwuKq3e7yCzwpuarF5sXUEsDBBQAAAAIAAAAIVygX7hr2QAAAFMBAAARAAAAd29yZC9kb2N1bWVudC54bWxNkMFqwzAMhl/F+L4qDd1WQt3eehsMtj2AaytxILaMrc7rnn5Oykgvkj5J/PrR4fTjJ/GNKY8UlNxuGikwGLJjGJT8+jw/7aXIrIPVEwVU8oZZno6H0lkyV4+BRRUIuStKOubYAWTj0Ou8oYihznpKXnPFNEChZGMigzlXfT9B2zQv4PUY5Cx5IXubc4Q5ZjT8nhYePn5FmU9s23ZXHZbO1fp5X2u4L7zpVLtMsfZ395U0Do5XvBAz+ZUn7B+mDrXFpORru2BPxA84XHnB5Rys1uDfM6z/OP4BUEsBAhQDFAAAAAgAAAAhXHluM9foAAAArQEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAMUAAAACAAAACFcm/036q0AAAApAQAACwAAAAAAAAAAAAAAgAEZAQAAX3JlbHMvLnJlbHNQSwECFAMUAAAACAAAACFcoF+4a9kAAABTAQAAEQAAAAAAAAAAAAAAgAHvAQAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAMAAwC5AAAA9wIAAAAA")
+
+(defn- new-file
+  "One button for everything that can be written here. A note, text or code gets
+   its name while it is written, an Office file is there at once."
+  [locked? write! create!]
+  (let [choice (fn [label icon make!]
+                 (el/button {:role "menuitem" :on-click #(do (.hidePopover (.closest (.-currentTarget %) "[popover]")) (make!) nil)}
+                   (icons/icon icon) (el/span {} label)))]
+    (el/span {:class "new-file"}
+      (el/button {:disabled locked? :aria-haspopup "menu"
+                  :on-click (fn [^js e]
+                              (let [button (.-currentTarget e) menu (.-nextElementSibling button) at (.getBoundingClientRect button)]
+                                (.showPopover menu)
+                                (set! (.. menu -style -top) (str (+ 4 (.-bottom at)) "px"))
+                                (set! (.. menu -style -left) (str (min (.-left at) (- js/innerWidth (.-offsetWidth menu) 8)) "px")))
+                              nil)}
+        "New file")
+      (el/div {:class "file-kinds" :popover "auto" :role "menu"}
+        (choice "Note, text or code" :note write!)
+        (choice "Word document" :word #(create! "Document" ".docx" {:base64 empty-document}))
+        ;; The first command keeps Sheet1 where it is, so the workbook starts empty.
+        (choice "Excel workbook" :sheet #(create! "Workbook" ".xlsx" {:edits [{:sheet "Sheet1" :position 0}]}))))))
+
+(defn- marked-bar [{:keys [paths copies]} scope {:keys [upload! move! delete! hide! mark!]} dispatch!]
   (el/div {:class "file-toolbar marked-files" :role "group" :aria-label "Selected files"}
     (el/span {:role "status"} (str (count paths) " selected"))
     (when upload!
@@ -63,6 +108,7 @@
         "Move"))
     (el/button {:on-click #(doseq [[_ path] copies] (dispatch! [:download (assoc scope :path path)]))} "Download")
     (when upload! (el/button {:on-click #(delete! paths)} "Delete"))
+    (when hide! (el/button {:on-click #(ask-hide paths hide!)} "Delete and hide"))
     (el/button {:on-click #(mark! #{} nil)} "Clear")))
 
 (defn- between
@@ -364,7 +410,12 @@
           copy! (fn [folder ref] (dispatch! [:copy pane ref (batch folder)]))
           arrange! (fn [then kind files]
                      (dispatch! [:arrange (assoc scope :op :arrange-files :kind kind :basis revision :files files) pane then]))
-          changes {:upload! upload! :copy! copy!
+          ;; Only an owner is told what is hidden. An earlier version can be hidden too.
+          hide! (when (and arrangeable? (:hidden files) (not locked?))
+                  (fn [then paths] (dispatch! [:arrange (assoc scope :op :arrange-files :kind "hide" :basis (or (:head files) revision)
+                                                               :files (mapv #(hash-map :path %) paths)) pane then])))
+          show! (fn [path] (dispatch! [:arrange (assoc scope :op :arrange-files :kind "show" :basis (or (:head files) revision) :files [{:path path}]) pane nil]))
+          changes {:hide! (when hide! #(hide! nil %)) :upload! upload! :copy! copy!
                    :move! (fn [pairs] (when (seq pairs) (arrange! nil "move" (mapv (fn [[from to]] {:path from :destination to}) pairs))))
                    :delete! (fn [paths] (when upload! (arrange! nil "delete" (mapv #(hash-map :path %) paths))))
                    ;; What was selected may be gone by now.
@@ -429,6 +480,9 @@
                 (el/button {:disabled locked? :on-click #(dispatch! [:arrange (assoc scope :op :arrange-files :kind "delete" :basis revision
                                                                                       :files [{:path path}]) pane :listing])}
                   "Delete file"))
+              (when hide!
+                (el/button {:on-click #(ask-hide [path] (partial hide! :listing))}
+                  (if (and selected (not (paths path))) "Hide all versions" "Delete and hide")))
               (when-not (= "owned" (layout/room pane))
                 (el/button {:disabled locked?
                             :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
@@ -453,17 +507,12 @@
                                   :on-click #(dispatch! [:act {:op :convert-types :memory memory} pane])}
                         (str "Convert " earlier (if (= 1 earlier) " earlier type" " earlier types")))))))
         (when (and (not addressed?) ready? (not readonly?))
-          (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
-                     "New file"))
-        (when (and (not addressed?) ready? (not readonly?))
-          (el/button {:disabled locked?
-                      :on-click (fn [_]
-                                  (let [path (first (remove paths (cons "Workbook.xlsx" (map #(str "Workbook " % ".xlsx") (iterate inc 2)))))]
-                                    ;; The first command keeps Sheet1 where it is, so the workbook starts empty.
-                                    (dispatch! [:act (merge (session/file-request directory pane)
-                                                            {:op :save-file :path path :basis revision :create-only true :edits [{:sheet "Sheet1" :position 0}]})
-                                                pane #(when-not (:error %) (visit! {:path path}))])))}
-                     "New workbook"))
+          (new-file locked? #(edit! {:path "" :text "" :basis revision :new? true})
+                    (fn [title extension content]
+                      (let [path (first (remove paths (cons (str title extension) (map #(str title " " % extension) (iterate inc 2)))))]
+                        (dispatch! [:act (merge (session/file-request directory pane) content
+                                                {:op :save-file :path path :basis revision :create-only true})
+                                    pane #(when-not (:error %) (visit! {:path path}))])))))
         (when (and (not addressed?) ready? (not readonly?))
           (transfer/upload "Upload file" locked? #(upload! "/" %)))
         (when (or selected error)
@@ -485,6 +534,8 @@
         (el/div {:class (cond addressed? "document-pane"
                               (or code note? draft document) "file-panes"
                               :else "file-panes file-listing")}
+          (when-not addressed?
+            (hidden-files (:hidden files) locked? show!))
           (when-not addressed?
             (file-tree (:files files) open! path locked?
                        (assoc scope :revision revision) changes dispatch!))
@@ -561,7 +612,9 @@
                             (when-not readonly? write!) locked? (boolean (or waiting (:refreshing? files))) editor select!)
 
             (and (:binary document) (media/kind path))
-            (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!)
+            (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!
+                        (when (and (not readonly?) (not locked?) (some :narration? directory))
+                          #(dispatch! [:write-down pane (assoc (session/file-request directory pane) :path path)])))
             (:binary document)
             (el/p {} (str (:size document) " bytes · Download to open this file."))
             (:domain document)

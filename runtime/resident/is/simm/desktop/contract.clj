@@ -38,6 +38,10 @@
    :helpers {:type "array" :maxItems 20 :items (assoc text-field :maxLength 64)}
    :due (assoc text-field :minLength 0 :maxLength 10)})
 
+(def chat-fields
+  {:search (assoc text-field :maxLength 128) :thread id-field :before id-field :message id-field
+   :limit {:type "integer" :minimum 1 :maximum 50}})
+
 (def book-fields
   "What to read of a business book."
   {:view {:type "string" :enum ["statements" "trial" "journal" "accounts" "ledger"]}
@@ -172,8 +176,8 @@
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field :text (assoc text-field :maxLength 262144))
                 [:memory :generation :path :kind :command :basis]]
-   :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back." :admin
-                   (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo"]}
+   :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back. With hide, which only an owner may do, the files are deleted and nobody can read any version of them, also not of files deleted before, until show with the same paths. The receipt names copies that stay. Hidden is not erased: the server and existing Git clones still hold them, and Git reads are refused meanwhile." :admin
+                   (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo" "hide" "show"]}
                           :files {:type "array" :minItems 1 :maxItems 100
                                   :items (object {:path text-field :destination text-field} [:path])}
                           :path text-field :revision text-field :command id-field :basis text-field)
@@ -214,6 +218,10 @@
    :briefing ["Recent public conversation highlights and direct replies from accessible rooms, five per room. Pass next as offset." :signed-in
               {:offset {:type "integer" :minimum 0 :maximum 1000000}} []]
    :issues ["The issues of every room you can read: what has to be solved, who is responsible, who helps, until when and how far it is. Lists who can be asked in each room, and the last closed ones." :signed-in {} []]
+   :screen-pictures ["When the pictures of a screen you shared were taken, in epoch milliseconds. Supply at for one of them." :read
+                     {:share id-field :at {:type "integer" :minimum 0}} [:share]]
+   :clear-screen ["Delete the pictures and the recorded speech of a screen you shared. What was posted in the room stays." :read
+                  {:share id-field} [:share]]
    :raise-issue ["Raise an issue in a room: a title, and optionally who is responsible (a person or agent id from issues), who helps and a due date (YYYY-MM-DD). It appears as a card in the room and is discussed in its thread. Supply message, the id of a post that starts a thread, to make that post the issue. You are asked to agree once it is solved." :contribute
                  (assoc issue-fields :command id-field :message id-field) [:command :title]]
    :change-issue ["Change an open issue: title, responsible, helpers, due date or stage. An empty owner or due removes it. Use the issue’s version as basis." :contribute
@@ -227,6 +235,8 @@
                     [:command :request :answer]]
    :withdraw-permission ["Ask again before an action that is allowed in this room. See allowed in the workspace." :admin
                          {:command id-field :memory text-field :action (assoc text-field :maxLength 512)} [:command :memory :action]]
+   :change-message ["Correct one of your messages in a room, or delete one. Supply either text or delete. The room's owner can delete anybody's. Everybody then sees the new text, or that a message was deleted. Assistants are not asked again. The earlier text stays in the server's history until it is erased." :contribute
+                    {:command id-field :message id-field :text (assoc text-field :maxLength 4000) :delete {:type "boolean"}} [:command :message]]
    :calendar ["UTC year, month or day containing date (YYYY-MM-DD, defaults to today). Page public messages with after. Supply native memory and generation for published journal summaries." :read
               {:date text-field :level {:type "string" :enum ["year" "month" "day"]}
                :after id-field :memory text-field :generation {:type "integer" :minimum 1}} []]
@@ -268,7 +278,7 @@
                      :agent id-field :coverage {:type "string" :enum ["room"]}
                      :monitor-basis {:type "integer" :minimum 0}}
                     [:command :basis :route]]
-   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, inherit for the room default or off to disable direct replies. listen includes recent shared excerpts automatically. It does not limit explicit room queries. compact allows same-model summaries during a Run. ask says who may start the agent at your cost: owner, or room for everyone in it. answers says which messages reach it in a shared room: mentions, also unaddressed questions, or decides for every unaddressed message. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
+   :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, inherit for the room default or off to disable direct replies. listen, on unless set to false, gives the agent the latest of the room's conversation with each request. Agents can look it up either way. compact allows same-model summaries during a Run. ask says who may start the agent at your cost: owner, or room for everyone in it. answers says which messages reach it in a shared room: mentions, also unaddressed questions, or decides for every unaddressed message. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0} :agent id-field
                 :proposals {:type "boolean"} :ask {:type "string" :enum agents/askers} :answers {:type "string" :enum agents/answering} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
                 :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
@@ -277,7 +287,7 @@
                        {:command id-field :title (assoc text-field :maxLength 120) :format {:type "string" :enum ["narration"]}
                         :text (assoc text-field :maxLength wiki-batch-chars)}
                        [:room :command :title :text]]
-   :post ["Supply review, the id of a proposal, to comment on it in its thread in the room. Post or reply. Mention @handle or use /ask @handle for a manual agent. Supply workspace.sharing.scope as share to make an ordinary post available to those models." :contribute {:review id-field :share id-field :command id-field :text text-field :reply id-field} [:command :text]]
+   :post ["Supply review, the id of a proposal, to comment on it in its thread in the room. Post or reply. Mention @handle or use /ask @handle for a manual agent." :contribute {:review id-field :command id-field :text text-field :reply id-field} [:command :text]]
    :wiki-note ["Propose your selected team message as a linked Markdown note in the native Memory." :admin
                {:command id-field :activation id-field :message id-field}
                [:command :activation :message]]
@@ -297,7 +307,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:change-message :screen-pictures :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

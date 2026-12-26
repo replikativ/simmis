@@ -4,6 +4,7 @@
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.requests :as requests]
+            [is.simm.desktop.chat.share :as share]
             [is.simm.desktop.chat.steps :as steps]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.issues.board :as issues]
@@ -23,6 +24,22 @@
             [is.simm.desktop.ui.routes :as routes]
             [org.replikativ.spindel.dom.elements :as el]
             [org.replikativ.spindel.incremental.interval :as iv]))
+
+(defn- message-editor [text save! close!]
+  (let [save! (fn [^js e] (let [now (str/trim (.-value (.querySelector (.closest (.-target e) ".message-editor") "textarea")))]
+                            (cond (str/blank? now) nil (= now (str/trim text)) (close!) :else (save! now)))
+                nil)]
+    (el/div {:class "message-editor"}
+      (el/textarea {:aria-label "Edit message" :rows (min 12 (max 2 (count (str/split-lines text)))) :maxlength 4000
+                    :ref (fn [^js box] (when box (set! (.-value box) text) (.focus box)) nil)
+                    :on-keydown (fn [^js e]
+                                  (when-not (.-isComposing e)
+                                    (cond (= "Escape" (.-key e)) (do (.stopPropagation e) (close!))
+                                          (and (= "Enter" (.-key e)) (not (.-shiftKey e))) (do (.preventDefault e) (save! e))))
+                                  nil)})
+      (el/div {:class "file-toolbar"}
+        (el/button {:class "btn desk-action" :on-click save!} "Save")
+        (el/button {:class "thread-action" :on-click #(close!)} "Cancel")))))
 
 (defn- timestamp [ms]
   (when ms
@@ -56,7 +73,7 @@
     (when author (el/span {} (str " · " author)))
     (timestamp time)))
 
-(defn- room-tools [{:keys [workspace pane context?]} info proposals target dispatch!]
+(defn- room-tools [{:keys [workspace pane context?] :as state} info proposals target dispatch!]
   (let [members (filter :active (:members workspace))
         agents (filter :active (:agents workspace))
         roster (concat (map :name members) (map :handle agents))]
@@ -65,6 +82,9 @@
       (when (:meeting? info)
         (preview/control :video "Join room call" "Open Jitsi. You can minimize the call while working in other tabs."
                          #(dispatch! [:meeting (:id info)])))
+      (when (and (share/supported?) (ui/allowed? state :post))
+        (preview/control :screen "Share screen" "Show this room what is on your screen. Its assistants can look at pictures of it."
+                         #(dispatch! [:ask-share info])))
       (preview/control :calendar "Browse by date" "Find messages and activity on a particular day in this room."
                        #(do (dispatch! [:editor :history {:room (layout/room pane) :source :calendar}])
                             (dispatch! [:layout :open :history])))
@@ -206,8 +226,11 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue] asked :requests evidence :guide-activity}]
-                    (let [cards (by-message id)]
+            (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue may edited deleted] asked :requests evidence :guide-activity}]
+                    (let [cards (by-message id)
+                          editing! #(dispatch! [:editor pane (assoc (:editor state) :message %)])
+                          change! #(do (editing! nil)
+                                       (dispatch! [:act (merge {:op :change-message :room (layout/room pane) :message id} %)]))]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :tabindex 0 :aria-label author
                                 :data-peek (author-hint workspace author author-kind handle)}
@@ -216,6 +239,7 @@
                         (el/strong {} author)
                         (when assignment (el/element :small {:title assignment} (str " · Agent " handle)))
                         (timestamp time)
+                        (when edited (el/element :small {:title (.toLocaleString (js/Date. edited))} " · edited"))
                         (when (seq audience)
                           (el/element :small {:title (str/join ", " (map :actor audience))}
                             (str " → " (str/join ", " (map #(or (:handle %) (:author %)) audience)))))
@@ -233,9 +257,13 @@
                             (models/unsubmitted model-run)))
                         (when work-truncated? (el/span {} "Showing the first 32 actions only"))
                         (cond
+                          deleted (el/p {:class "message-deleted"} text)
+                          (and (= id (:message (:editor state))) (:edit may))
+                          (message-editor text #(change! {:text %}) #(editing! nil))
                           ;; A card says what its post says. A post somebody made an issue stays.
                           (and issue (= text (:title issue))) nil
                           call (call-card pane dispatch! id call)
+                          shared (share/card dispatch! (layout/room pane) shared #(reviews/open-thread! dispatch! pane id))
                           transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)
                           ;; The card says what this post says.
@@ -257,6 +285,15 @@
                         (when (= id (:id unanswered)) (models/silence state dispatch! unanswered))
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
+                          (when (:edit may)
+                            (el/button {:class "thread-action" :title "Edit" :aria-label "Edit message" :on-click #(editing! id)}
+                              (icons/icon :rename)))
+                          (when (:delete may)
+                            (el/button {:class "thread-action" :title "Delete" :aria-label "Delete message"
+                                        :on-click #(when (js/confirm (str "Delete this message?\n\nNobody in this room can read it any more, and assistants are no longer given it. "
+                                                                          "Copies stay where it was quoted, in the working logs of assistants that read it, and on the server until it is erased."))
+                                                     (change! {:delete true}))}
+                              (icons/icon :delete)))
                           (when (and own-post? (not wiki-review) (= :enabled (:state wiki)))
                             (activity-panel/propose-note state dispatch! wiki id true))
                           (el/button {:class "thread-action" :title "Copy link" :aria-label "Copy link"
