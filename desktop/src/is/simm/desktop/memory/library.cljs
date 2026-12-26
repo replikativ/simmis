@@ -72,6 +72,31 @@
                   (el/button {:disabled locked? :class "desk-action" :aria-label (str "Show " path " again") :on-click #(show! path)} "Show again")))
               hidden)))))
 
+(def ^:private empty-document "A Word document with nothing in it, as base64."
+  "UEsDBBQAAAAIAAAAIVx5bjPX6AAAAK0BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH1QyU7DMBD9FWuuKHHggBCK0wPLETiUDxjZk8SqN3nc0v49Tlt6QIXjzFv1+tXeO7GjzDYGBbdtB4KCjsaGScHn+rV5AMEFg0EXAyk4EMNq6NeHRCyqNrCCuZT0KCXrmTxyGxOFiowxeyz1zJNMqDc4kbzrunupYygUSlMWDxj6Zxpx64p42df3qUcmxyCeTsQlSwGm5KzGUnG5C+ZXSnNOaKvyyOHZJr6pBJBXExbk74Cz7r0Ok60h8YG5vKGvLPkVs5Em6q2vyvZ/mys94zhaTRf94pZy1MRcF/euvSAebfjpL49zD99QSwMEFAAAAAgAAAAhXJv9N+qtAAAAKQEAAAsAAABfcmVscy8ucmVsc43POw7CMAwG4KtE3mlaBoRQ0y4IqSsqB7ASN61oHkrCo7cnAwNFDIy2f3+W6/ZpZnanECdnBVRFCYysdGqyWsClP232wGJCq3B2lgQsFKFt6jPNmPJKHCcfWTZsFDCm5A+cRzmSwVg4TzZPBhcMplwGzT3KK2ri27Lc8fBpwNpknRIQOlUB6xdP/9huGCZJRydvhmz6ceIrkWUMmpKAhwuKq3e7yCzwpuarF5sXUEsDBBQAAAAIAAAAIVygX7hr2QAAAFMBAAARAAAAd29yZC9kb2N1bWVudC54bWxNkMFqwzAMhl/F+L4qDd1WQt3eehsMtj2AaytxILaMrc7rnn5Oykgvkj5J/PrR4fTjJ/GNKY8UlNxuGikwGLJjGJT8+jw/7aXIrIPVEwVU8oZZno6H0lkyV4+BRRUIuStKOubYAWTj0Ou8oYihznpKXnPFNEChZGMigzlXfT9B2zQv4PUY5Cx5IXubc4Q5ZjT8nhYePn5FmU9s23ZXHZbO1fp5X2u4L7zpVLtMsfZ395U0Do5XvBAz+ZUn7B+mDrXFpORru2BPxA84XHnB5Rys1uDfM6z/OP4BUEsBAhQDFAAAAAgAAAAhXHluM9foAAAArQEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAMUAAAACAAAACFcm/036q0AAAApAQAACwAAAAAAAAAAAAAAgAEZAQAAX3JlbHMvLnJlbHNQSwECFAMUAAAACAAAACFcoF+4a9kAAABTAQAAEQAAAAAAAAAAAAAAgAHvAQAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAMAAwC5AAAA9wIAAAAA")
+
+(defn- new-file
+  "One button for everything that can be written here. A note, text or code gets
+   its name while it is written, an Office file is there at once."
+  [locked? write! create!]
+  (let [choice (fn [label icon make!]
+                 (el/button {:role "menuitem" :on-click #(do (.hidePopover (.closest (.-currentTarget %) "[popover]")) (make!) nil)}
+                   (icons/icon icon) (el/span {} label)))]
+    (el/span {:class "new-file"}
+      (el/button {:disabled locked? :aria-haspopup "menu"
+                  :on-click (fn [^js e]
+                              (let [button (.-currentTarget e) menu (.-nextElementSibling button) at (.getBoundingClientRect button)]
+                                (.showPopover menu)
+                                (set! (.. menu -style -top) (str (+ 4 (.-bottom at)) "px"))
+                                (set! (.. menu -style -left) (str (min (.-left at) (- js/innerWidth (.-offsetWidth menu) 8)) "px")))
+                              nil)}
+        "New file")
+      (el/div {:class "file-kinds" :popover "auto" :role "menu"}
+        (choice "Note, text or code" :note write!)
+        (choice "Word document" :word #(create! "Document" ".docx" {:base64 empty-document}))
+        ;; The first command keeps Sheet1 where it is, so the workbook starts empty.
+        (choice "Excel workbook" :sheet #(create! "Workbook" ".xlsx" {:edits [{:sheet "Sheet1" :position 0}]}))))))
+
 (defn- marked-bar [{:keys [paths copies]} scope {:keys [upload! move! delete! hide! mark!]} dispatch!]
   (el/div {:class "file-toolbar marked-files" :role "group" :aria-label "Selected files"}
     (el/span {:role "status"} (str (count paths) " selected"))
@@ -482,17 +507,12 @@
               (el/button {:on-click #(edit! (assoc (forms/example) :new? true :basis revision))} "New form template"))
             (forms/new-type paths revision save!)))
         (when (and (not addressed?) ready? (not readonly?))
-          (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
-                     "New file"))
-        (when (and (not addressed?) ready? (not readonly?))
-          (el/button {:disabled locked?
-                      :on-click (fn [_]
-                                  (let [path (first (remove paths (cons "Workbook.xlsx" (map #(str "Workbook " % ".xlsx") (iterate inc 2)))))]
-                                    ;; The first command keeps Sheet1 where it is, so the workbook starts empty.
-                                    (dispatch! [:act (merge (session/file-request directory pane)
-                                                            {:op :save-file :path path :basis revision :create-only true :edits [{:sheet "Sheet1" :position 0}]})
-                                                pane #(when-not (:error %) (visit! {:path path}))])))}
-                     "New workbook"))
+          (new-file locked? #(edit! {:path "" :text "" :basis revision :new? true})
+                    (fn [title extension content]
+                      (let [path (first (remove paths (cons (str title extension) (map #(str title " " % extension) (iterate inc 2)))))]
+                        (dispatch! [:act (merge (session/file-request directory pane) content
+                                                {:op :save-file :path path :basis revision :create-only true})
+                                    pane #(when-not (:error %) (visit! {:path path}))])))))
         (when (and (not addressed?) ready? (not readonly?))
           (transfer/upload "Upload file" locked? #(upload! "/" %)))
         (when (or selected error)

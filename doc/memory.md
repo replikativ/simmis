@@ -77,6 +77,9 @@ far as it knows their format. A note shows a picture of its Memory with
 loaded. File names cannot contain
 `\` or `:`.
 
+**New file** starts a note, text or code file, a Word document or an Excel
+workbook. An Office file is saved at once under a plain name that you can change.
+
 Drop files or whole folders onto **All files** or a folder in the listing.
 Subfolders are kept and hidden files left out. Multiple uploads save one
 revision at a time. Refused files are skipped and listed at the end.
@@ -134,8 +137,8 @@ Through MCP use `simmis_save-file` with `base64` instead of `text`, and
 
 ## Edit workbooks
 
-Open an `.xlsx` file to see it as a grid, or choose **New workbook** in the
-file listing. In a writable Memory type into a cell, or start with `=` for a
+Open an `.xlsx` file to see it as a grid, or choose **New file** and
+**Excel workbook** in the file listing. In a writable Memory type into a cell, or start with `=` for a
 formula and click cells to refer to them. Everything recalculates as you type,
 in your browser. Copy and paste works with Excel in both directions, and the
 corner of the selection fills down or to the right.

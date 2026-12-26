@@ -1151,7 +1151,8 @@ async function workbook(page, call, ref) {
   const cell = text => page.locator('simmis-sheet .sheet-cell').getByText(text,{exact:true});
   const cells = page.locator('simmis-sheet .sheet-scroll');
   const grid = () => call('files',{...ref,path:name,grid:true}).document.grid;
-  await page.getByRole('button',{name:'New workbook',exact:true}).click();
+  await page.getByRole('button',{name:'New file',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Excel workbook',exact:true}).click();
   await cells.waitFor();
   const type = async (at, text) => {
     await page.getByLabel('Go to cell').fill(at);
@@ -1326,6 +1327,13 @@ async function collaboration(page, restored) {
   await ready('Notes.md');
   await officeImport(page, call, ref);
   await click('New file');
+  await page.getByRole('menuitem',{name:'Word document',exact:true}).click();
+  await page.locator('[data-current-file="Document.docx"], .open-document').first().waitFor();
+  assert.equal(call('files',{...ref,path:'Document.docx'}).document.path,'Document.docx');
+  call('arrange-files',{...ref,kind:'delete',command:uuid(),basis:call('files',ref).revision,files:[{path:'Document.docx'}]});
+  await click('Browse '+title);
+  await click('New file');
+  await page.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();
   await page.getByLabel('File path').fill('Procedures/Welcome.md');
   await page.locator('.cm-content[aria-label="Markdown source"]').fill('Review [[Notes|Team notes]] and `[[Notes]]`');
   await click('Save file');
@@ -1997,8 +2005,8 @@ async function team(context, page, button, restored) {
     await page.locator('section.column[aria-label="Research studio · Memory · 2"]').waitFor();
     const start = page.getByRole('button',{name:'New file',exact:true});
     await start.nth(1).waitFor();
-    await start.first().click();await drafts.first().waitFor();
-    await start.last().click();await drafts.nth(1).waitFor();
+    await start.first().click();await page.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();await drafts.first().waitFor();
+    await start.last().click();await page.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();await drafts.nth(1).waitFor();
     await drafts.first().fill('First draft');
     await drafts.last().fill('Second draft');
     assert.deepEqual(await drafts.evaluateAll(fields => fields.map(f => f.value)), ['First draft', 'Second draft']);
