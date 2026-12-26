@@ -1,6 +1,10 @@
 {:deps {:aliases [:build]}
  :http {:host "127.0.0.1"}
- :builds {:watch {:target :browser
+ :builds {:bench {:target :node-script :main is.simm.desktop.view.bench/main :output-to "target/bench.js"}
+          :view {:target :browser :output-dir "target/view" :asset-path "/view"
+                 :modules {:sandbox {:init-fn is.simm.desktop.view.sandbox/init! :web-worker true}}
+                 :devtools {:enabled false}}
+          :watch {:target :browser
                   :output-dir "target/watch/js"
                   :asset-path "/js"
                   :modules {:app {:init-fn is.simm.desktop.client/init!}

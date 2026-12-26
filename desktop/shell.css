@@ -1204,3 +1204,63 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .scene-branches > button[aria-pressed=true] { outline:2px solid currentColor; outline-offset:-2px; }
 .scene-branches span { font-size:12px; opacity:.75; }
 .scene-issue { flex-basis:100%; margin:0; color:#b3372b; }
+
+/* Views written in a Memory. Their parts are kit.cljs. */
+.view-pane { width:100%; display:flex; flex-direction:column; gap:6px; }
+.view-bar { display:flex; justify-content:flex-end; font-size:12px; }
+.view-root { contain:paint; container-type:inline-size; }
+.view-code { position:absolute; width:0; height:0; border:0; visibility:hidden; }
+.view-shown, .kit-column { display:flex; flex-direction:column; gap:14px; }
+.view-shown { font-size:14px; }
+.kit-row { display:flex; flex-wrap:wrap; gap:14px 20px; align-items:flex-start; }
+.kit-row > .kit-card, .kit-row > .kit-column, .kit-row > .kit-chart { flex:1 1 260px; min-width:0; }
+.kit-card { display:flex; flex-direction:column; gap:12px; padding:14px 16px; border:1px solid var(--mono-border); border-radius:var(--radius-lg); background:var(--mono-bg-surface); }
+.kit-card > h3, .view-shown h2, .view-shown h3 { margin:0; font-size:15px; font-weight:600; }
+.view-shown h2 { font-size:20px; }
+.kit-field { display:flex; flex-direction:column; gap:4px; min-width:150px; }
+.kit-label { font-size:12px; color:var(--mono-text-secondary); }
+.kit-field small, .kit-figures small { font-size:12px; color:var(--mono-text-secondary); }
+.kit-field :is(input:not([type=range]), select, textarea) { width:100%; padding:7px 9px; font:inherit; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:var(--radius-sm); }
+.kit-field :is(input, select, textarea):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.kit-stepper, .kit-slider { display:inline-flex; align-items:center; gap:8px; font-variant-numeric:tabular-nums; }
+.kit-stepper > button { width:30px; height:30px; border:1px solid var(--mono-border); background:var(--mono-bg-elevated); font-size:16px; line-height:1; }
+.kit-stepper > button:hover:not(:disabled), .kit-button:hover:not(:disabled) { background:var(--mono-bg-overlay); }
+.kit-stepper > output { min-width:3.2em; text-align:center; font-weight:600; }
+.kit-slider > input { flex:1; accent-color:var(--accent); }
+.kit-card > button, .kit-column > button, .view-shown > button { align-self:flex-start; }
+.kit-field:has(> select) { max-width:320px; }
+.kit-button { padding:7px 12px; border:1px solid var(--mono-border); background:var(--mono-bg-elevated); }
+.kit-figures { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px 18px; margin:0; }
+.kit-figures dt { font-size:12px; color:var(--mono-text-secondary); }
+.kit-figures dd { margin:0; font-variant-numeric:tabular-nums; }
+.kit-figures strong { font-size:22px; font-weight:600; }
+.kit-figures dd > small { display:block; }
+.kit-note { margin:0; color:var(--mono-text-secondary); }
+.kit-note.warning { padding-left:10px; border-left:3px solid var(--status-unread); color:inherit; }
+.kit-note.good { padding-left:10px; border-left:3px solid var(--status-online); color:inherit; }
+.kit-records { overflow-x:auto; }
+.kit-records table { width:100%; border-collapse:collapse; }
+.kit-records :is(th, td) { padding:7px 10px; text-align:left; border-bottom:1px solid var(--mono-border-subtle); }
+.kit-records th { font-size:12px; font-weight:500; color:var(--mono-text-secondary); }
+.kit-records .number { text-align:right; font-variant-numeric:tabular-nums; }
+.kit-records td > button { padding:0; border:0; background:none; text-align:left; font-weight:500; }
+.kit-records tr.open { cursor:pointer; }
+.kit-records tr.open:hover { background:var(--mono-bg-elevated); }
+.kit-chart { margin:0; --s0:#257de0; --s1:#f47230; --s2:#00b894; --s3:#f2a600; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .kit-chart { --s0:#338ced; --s1:#e76624; --s2:#00a888; --s3:#d28e05; } }
+[data-theme="dark"] .kit-chart { --s0:#338ced; --s1:#e76624; --s2:#00a888; --s3:#d28e05; }
+.kit-chart figcaption { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; font-size:13px; }
+.kit-chart figcaption > span:not(.kit-legend) { color:var(--mono-text-secondary); }
+.kit-legend { display:inline-flex; gap:12px; margin-left:auto; font-size:12px; }
+.kit-legend > span::before { content:""; display:inline-block; width:10px; height:10px; margin-right:5px; border-radius:2px; background:var(--c); }
+.kit-chart svg { display:block; width:100%; height:auto; }
+.kit-chart svg text { font-size:11px; fill:var(--mono-text-secondary); font-variant-numeric:tabular-nums; }
+.kit-chart .series-0 { --c:var(--s0); } .kit-chart .series-1 { --c:var(--s1); } .kit-chart .series-2 { --c:var(--s2); } .kit-chart .series-3 { --c:var(--s3); }
+.kit-chart path { fill:none; stroke:var(--c); stroke-width:2; stroke-linejoin:round; }
+.kit-chart g[class^=series] rect { fill:var(--c); }
+.kit-grid line { stroke:var(--mono-border-subtle); }
+.kit-hover rect { fill:transparent; }
+.kit-hover line { stroke:var(--mono-text-tertiary); opacity:0; }
+.kit-hover g:hover line { opacity:1; }
+.kit-chart details { font-size:12px; color:var(--mono-text-secondary); }
+.kit-chart details td, .kit-chart details th { padding:2px 10px 2px 0; text-align:right; font-weight:400; }

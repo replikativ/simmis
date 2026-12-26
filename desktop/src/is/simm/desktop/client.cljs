@@ -3,6 +3,7 @@
             [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.media :as media]
             [is.simm.desktop.memory.scene :as scene]
+            [is.simm.desktop.view.host :as view]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -333,6 +334,12 @@
                                               (scene/show! y (:token @link) x
                                                            (.decode (js/TextDecoder.) (transfer/buffer document))
                                                            (:name @link) z))))
+                :show-view (read-file! x (fn [document]
+                                           (when (and document (.-isConnected y))
+                                             (view/show! y (:token @link) x (.decode (js/TextDecoder.) (transfer/buffer document)) (:name @link)
+                                                         {:ask! #((:send! transport) (:token @link) %1 %2)
+                                                          :act! (fn [cmd done!] (if (some (get-in @state [:enquiries]) [:waiting :upload :working?]) (done! {:error :busy}) (act! cmd nil done!)))
+                                                          :open! (fn [path] (dispatch! [:follow z {:path path}]))}))))
                 :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)
