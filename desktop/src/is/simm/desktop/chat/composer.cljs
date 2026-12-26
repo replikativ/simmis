@@ -79,8 +79,6 @@
                                          (when-not (and (:thread workspace)
                                                         (= replying (:thread workspace))
                                                         (re-find #"^\s*(?:/ask\s+)?@" text)) replying))
-     :share (when-not (or (:citation draft) (:route draft) (re-find #"^\s*/|@" text))
-              (:sharing workspace))
      :blank? (str/blank? text)
      :paused? (and (false? (:guide-enabled workspace))
                    (boolean (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text))))
@@ -136,7 +134,6 @@
                     (when (and mine? (= :running status))
                       (assoc run :name (or (some #(when (= agent (:id %)) (:name %)) agents) (:handle run))))))
         adding (when (and direct? (not aside?) (= (:agent working) (:id addressed))) working)
-        sharing (when-not (or direct? (and addressed (not aside?))) (:share mode))
         disabled? (or (and direct? run-busy? (not adding))
                       waiting paused? blank?)
         post [:send-chat (cond-> {:op :post :room (layout/room pane)}
@@ -151,7 +148,7 @@
                                     {:review revising}
                                     (if-let [thread (:thread workspace)]
                                       {:thread thread} {:direct (:session addressed)}))) pane]
-               :else (cond-> post sharing (assoc-in [1 :share] (:scope sharing))))
+               :else post)
         changed #(assoc (dissoc draft :dismissed?) :text %)
         edit! #(dispatch! [:draft pane (changed %)])
         suggestions (when token
@@ -190,10 +187,9 @@
                             (str "Message " (str/join ", " (map :name (filter #(and (:active %) (= "always" (:policy %))) agents))) "…")
                             :else "Message the room · @ to mention")
          ;; Chat is native between semantic changes. A controlled :value
-         ;; would restore the last published string after every input.
-         :on-commit (fn [^js box]
-                      (when (not= text (.-value box)) (set! (.-value box) text))
-                      nil)
+         ;; would restore the last published string after every input. What
+         ;; was typed since this view was made is newer than its text.
+         :on-commit (fn [^js box] (dispatch! [:show-draft pane box]) nil)
          :on-paste (fn [event]
                      (when-let [files (transfer/pasted event)]
                        (.preventDefault event)
@@ -225,7 +221,6 @@
               (and direct? unfunded) (models/unfunded unfunded)
               (and direct? run-busy?) (str (:handle (first runs)) " is still working here. One request at a time.")
               (and direct? aside?) (str (:name addressed) (if (= "decides" (:answers addressed)) " reads this and decides whether to answer" " answers this question"))
-              sharing (str "Include in the next prompt for " (str/join ", " (:handles sharing)))
               (or direct? aside?) "Enter to send · Shift+Enter for a new line"
               (and addressed (not may-ask?)) (str "Only the owner of this room can ask " (:handle addressed) ". This goes to the people here.")
               (and addressed (:route addressed)) "Assigned model unavailable · Room post only"
@@ -234,11 +229,11 @@
               addressed "Choose a model in Room settings"
               :else "Enter to send · Shift+Enter for a new line"))
         (models/stop state dispatch!)
-        (when (or direct? sharing)
+        (when direct?
           (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))
-                      :title "Skip direct dispatch. Later thread requests may quote this post. Room agents and wiki maintenance can still read it."
+                      :title "Ask nobody. Assistants read it when they are asked something later."
                       :on-click #(dispatch! post)} "Post only"))
         (el/button {:class "btn desk-action" :disabled (boolean disabled?)
                     :on-click #(dispatch! send)}
           (cond (and direct? revising) "Request changes" (and direct? (not aside?)) (str "Send to " (:name addressed))
-                sharing "Share in room" :else "Post message"))))))
+                :else "Post message"))))))

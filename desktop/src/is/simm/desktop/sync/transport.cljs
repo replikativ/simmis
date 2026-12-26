@@ -8,7 +8,9 @@
         timer (js/setTimeout #(.abort abort)
                              ;; Merging a whole imported history takes a while, and
                              ;; a large file gets a second more for every 100 KB.
-                             (+ (if (#{:read-proposal :decide-proposal} (:op data)) 300000 30000)
+                             (+ (cond (= path "/transcribe") 3600000
+                                   (#{:read-proposal :decide-proposal} (:op data)) 300000
+                                   :else 30000)
                                 (quot (count body) 100)))]
     (-> (js/fetch path
                   #js {:method "POST" :body body :signal (.-signal abort)
@@ -142,7 +144,7 @@
                                   result (reuse-files previous result)
                                   status (apply! result)
                                   heads (into {} (for [[pane entry] (:browsers result)
-                                                       :let [head (get-in entry [:data :head])]
+                                                       :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
                                                        :when head] [pane head]))]
                               (when (= epoch @generation)
                                 (cond
@@ -163,4 +165,5 @@
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
        :subscribe! (fn [token interest apply!] (observe! token interest {} apply! nil))
        :ticket! (fn [token data] (request! token "/ticket" data identity))
+       :write-down! (fn [token file reply!] (request! token "/transcribe" file reply!))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

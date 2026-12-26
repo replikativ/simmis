@@ -45,7 +45,7 @@
         (el/button {:class "thread-action" :on-click #(dispatch! [:meeting room])} "Open call"))
       (when (ui/allowed? state :import-transcript)
         (transcript-picker state dispatch!))
-      (when (and (exists? js/MediaRecorder) (.-getDisplayMedia js/navigator.mediaDevices)
+      (when (and (exists? js/MediaRecorder) (some-> js/navigator.mediaDevices .-getDisplayMedia)
                  (.isTypeSupported js/MediaRecorder "video/webm"))
         (el/div {}
           (el/p {} "Record up to five minutes. Video stays in this browser until you save or discard it.")
