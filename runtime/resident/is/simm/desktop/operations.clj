@@ -125,7 +125,8 @@
             (require! (and w (= basis (:position s))) :stale)
             (require! (not (or @(get-in host [:models :active]) (:endpoint @(:notebook host)))) :busy)
             (journal/acknowledge-duplicate! host)
-            (ws/discard! w))
+            (ws/discard! w)
+            (programs/forget-saved! host (:actor a)))
           :set-room-model
           (let [models (:models host)]
             (require! (and models (or (= "off" (:route cmd)) (some #{(:route cmd)} (:routes models)))) :denied)
@@ -205,17 +206,18 @@
     (capacity/set-limits! control (cond-> {:heap (limit :heap)} (programs/kept? host) (assoc :programs (limit :programs))))))
 
 (defn- memory-use
-  "What agents keep in memory here, in megabytes, and the limit: their code in `:heap`, and
-   `:programs` where those keep running."
+  "What agents keep on this server here, in megabytes, and the limit: their code in `:heap`, and
+   where programs keep running, those in `:programs` and what they take on disk in `:program-files`."
   [{:keys [organization control room-id] :as host}]
   (let [status (cond-> (capacity/status control)
                  ;; until a first program runs nothing is counted
                  (programs/kept? host) (update :programs #(or % {:held 0 :limit (programs/default-memory) :level :ok}))
-                 (not (programs/kept? host)) (dissoc :programs))]
+                 (not (programs/kept? host)) (dissoc :programs :program-files))]
     (not-empty
      (into {} (for [[of {:keys [held limit level]}] status]
                 [of {:held (quot held 1048576) :limit (quot limit 1048576) :level level
-                     :own? (some? (:own (organization/room-memory @organization (access/id room-id) of)))}])))))
+                     ;; the server alone limits what they take on disk
+                     :own? (and (not= :program-files of) (some? (:own (organization/room-memory @organization (access/id room-id) of))))}])))))
 
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]

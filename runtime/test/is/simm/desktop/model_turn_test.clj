@@ -1499,14 +1499,16 @@
 
 (deftest what-a-run-leaves-running-goes-on-in-the-next
   ;; A machine that only counts its commands stands in for a real one (optional/is/simm/desktop/machines_test.clj).
-  (let [at [::machine] state #(sp/get-in-world % at) set-state! (fn [world n] (sp/update-in-world! world at (constantly n)) n)]
+  (let [saved (atom {}) at [::machine] state #(sp/get-in-world % at) set-state! (fn [world n] (sp/update-in-world! world at (constantly n)) n)]
     (with-redefs [programs/installed (delay ["python"]) programs/in-bubblewrap (delay [])]
       (try
         (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
         (programs/keep-in! {:run (fn [world] (fn [{:keys [^java.io.OutputStream out]} _]
                                                (.write out (.getBytes (str "command " (set-state! world (inc (or (state world) 0))) "\n")))
                                                0))
-                            :session state :continue! set-state! :end! (fn [_]) :memory 1048576})
+                            :session state :continue! set-state! :end! (fn [_]) :memory 1048576
+                            :save! (fn [world name] (swap! saved assoc name (state world))) :forget! #(swap! saved dissoc %)
+                            :load! (fn [world name] (some->> (@saved name) (set-state! world)))})
         (with-composite
           (fn [open agent]
             (open

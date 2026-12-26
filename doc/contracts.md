@@ -43,7 +43,11 @@ Simmis adds who decides and who sees it:
   to Dvergr when it opens a room and when an admin changes it.
 * Programs that a room keeps running hold memory of their own, with its own
   limit. The server provides this capacity to Dvergr as `:programs`, only where
-  it can keep programs, and the operating system enforces it.
+  it can keep programs, and the operating system enforces it. Their copies on
+  disk are another, `:program-files`: at its limit no other program starts.
+* Programs belong to the workspace of an agent like its files. After a restart
+  they go on from where the last settled Run left them, or the agent is told
+  that they ended.
 * Everybody in a room sees what it holds and its limit. A client shows this
   quietly and speaks up only when the room is full.
 * The amounts say what is held now. They are no records: do not store them or

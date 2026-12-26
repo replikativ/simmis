@@ -57,7 +57,7 @@
                  (is (:receipt (do! host admin :allow-programs {:enabled true})))
                  (testing "only on a server that can"
                    (is (= :invalid (refused host sam :set-programs {:room room :programs ["python"] :keep_running true}))))
-                 (programs/keep-in! {:end! (fn [_] (swap! ended inc)) :memory (* 700 megabyte)})
+                 (programs/keep-in! {:end! (fn [_] (swap! ended inc)) :forget! identity :memory (* 700 megabyte)})
                  (testing "only where the owner wants it"
                    (choose! {:programs ["python"]})
                    (is (= [nil nil nil] (programs-of)))

@@ -75,3 +75,37 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
                 (is (nil? (memory)))
                 (is (= [] (second (ask visit))))))))))
       (finally (programs/keep-in! nil) (close!)))))
+
+(deftest programs-go-on-after-a-restart
+  (let [options (update (edn/read-string (System/getenv "SIMMIS_MACHINES")) :store str "-restart") keeper (atom nil)
+        serve! #(programs/keep-in! (reset! keeper (ableger/open! options)))
+        stop! #(do (programs/keep-in! nil) ((:close! @keeper)))
+        count-up "python -c \"import os; p='/tmp/n'; n=int(open(p).read())+1 if os.path.exists(p) else 1; open(p,'w').write(str(n)); print('count', n)\""]
+    (serve!)
+    (try
+      (#'t/with-composite
+       (fn [open agent]
+         (let [ask (fn [host call & steps]
+                     (let [results (atom [])]
+                       (#'t/with-model* (fn [{:keys [step] seen :results}]
+                                          (swap! results into seen) (nth steps step "Done"))
+                         (fn []
+                           (let [run (get-in (call :ask-model {:command (c/id) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
+                             (#'t/join! host 300000)
+                             [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"count \d+|sleep 777" (pr-str @results))))])))))
+               shell #(#'t/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)]
+           (open (fn [host call]
+                   (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+                   (is (:receipt (call :allow-programs {:command (c/id) :enabled true})))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running true})))
+                   (is (= [:completed ["count 1"]] (ask host call (shell count-up) (shell "machine sh -c 'sleep 777 >/dev/null 2>&1 &'"))))))
+           (stop!) (serve!)
+           (open (fn [{:keys [owner] :as host} call]
+                   (is (= [:completed ["count 2" "sleep 777"]] (ask host call (shell count-up) (shell "machine ps ax"))))
+                   (is (< 0 (get-in (ops/invoke! host owner :workspace {:room c/room}) [:memory-use :program-files :held])))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running false})))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :keep_running true})))))
+           (stop!) (serve!)
+           (open (fn [host call]
+                   (is (= [:completed ["count 1"]] (ask host call (shell count-up))) "what the owner ended does not come back"))))))
+      (finally (stop!)))))

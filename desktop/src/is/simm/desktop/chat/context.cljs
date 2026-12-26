@@ -66,7 +66,8 @@
                           "")))))]
     (el/div {}
       (line "Server memory" (:heap memory-use) "let go of data it no longer needs")
-      (line "Memory of programs" (:programs memory-use) "end programs it no longer needs"))))
+      (line "Memory of programs" (:programs memory-use) "end programs it no longer needs")
+      (line "Programs on disk" (:program-files memory-use) "end programs and delete files it no longer needs"))))
 
 (defn view [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [memory? (= :memory (layout/kind pane))

@@ -466,6 +466,7 @@
           w (workspace! endpoint (context/separate? turn))]
       (swap! proposals assoc id nil)
       (try
+        (when-not (context/separate? turn) (programs/go-on! host w endpoint))
         (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (try (assoc plan :revision
@@ -494,7 +495,7 @@
                   (harness/abandon-automatic! control id))
                 ;; Like its files and its REPL session, what it left running is there for the next Run.
                 (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
-                  (programs/hand-over! id w))
+                  (programs/hand-over! host id w endpoint))
                 (let [reply (merge (outcome result (get @proposals id))
                                    {:presented presented :workspace (str (:workspace/id w))}
                                    (submit! host w turn result seed))]
@@ -558,13 +559,14 @@
         (when-not (or finishing? (entitled? host (get-in @state [:turns run])))
           (cancel! control active))))))
 
-(defn retire! [{:keys [models control state]} agent]
+(defn retire! [{:keys [models control state] :as host} agent]
   (when models
     (when-let [a (get-in @state [:roster agent])]
       (when-not (:active a)
         (participant/retire! control (:listeners models) (:actor a))
         ;; a paused or removed assignment's session and unadopted files end
-        (run! ws/discard! (ws/workspaces control (:actor a)))))))
+        (run! ws/discard! (ws/workspaces control (:actor a)))
+        (programs/forget-saved! host (:actor a))))))
 
 (defn close! [{:keys [models state control]}]
   (when models

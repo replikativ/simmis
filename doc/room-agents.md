@@ -268,8 +268,10 @@ also that there is no network: programs reach each other, and nothing outside.
 
 All programs of a room share one [limit of memory](desktop.md#limit-the-server-memory-of-a-room).
 Files that they write outside the Memory count for it. At the limit, a program
-that needs more is ended, and the agent is told. Programs end when the owner
-turns this off, when an admin stops programs and when the server restarts.
+that needs more is ended, and the agent is told. Programs go on after a restart of
+the server, from where the last finished Run left them. They end when the owner turns
+this off, when an admin stops programs, and with the workspace of the agent. After an
+update of the server they may have to be started again.
 
 These programs run in [gVisor](https://gvisor.dev), which keeps them further from
 the server than bubblewrap does: they talk to a kernel of their own. An admin

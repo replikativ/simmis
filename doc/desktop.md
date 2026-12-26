@@ -256,7 +256,8 @@ it and are not counted.
 Where a room [keeps its programs running](room-agents.md#keep-programs-running),
 those have a limit of their own, set in the same places. It is 1 GB unless the
 server says otherwise. The operating system counts and enforces it, so these
-figures are exact.
+figures are exact. **Room context** also shows what copies of these programs take on
+disk.
 
 ## Keep a business book
 
@@ -313,8 +314,16 @@ The user must also be allowed to create sandboxes. Distributions that restrict
 user namespaces with AppArmor, such as Ubuntu, need a profile for `runsc`.
 
 `:account-memory` in bytes and `:account-cpus` change what the programs of a room
-get, 1 GB and two processors. The store holds copies of running programs. Nothing
-in it needs a backup, and nothing limits its size yet.
+get, 1 GB and two processors. The store holds copies of running programs, so that
+they go on after a restart. `:account-disk` limits what those of a room may take there,
+10 GB by itself. At the limit the room starts no other program until some have ended.
+
+Programs hold in memory what they work on, so protect the store like the profile. It
+needs no backup. To keep the programs of rooms when the disk is lost, let `:archive`
+name a [konserve](https://github.com/replikativ/konserve) store, for example a directory
+elsewhere or, with `konserve-s3` on the classpath, S3. They go on only with the same
+gVisor and the same system: after an update of the server's programs they may start
+again, and the agent is told.
 
 ### Back up and restore an instance
 

@@ -17,7 +17,8 @@
             [dvergr.intake.jail :as jail]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.memory-fs :as memory-fs]
-            [is.simm.desktop.organization :as organization])
+            [is.simm.desktop.organization :as organization]
+            [org.replikativ.spindel.core :as sp])
   (:import [java.io File IOException]))
 
 (def ^:private kits
@@ -37,10 +38,14 @@
      :run        (fn [world]), the `:run` of Dvergr's settings (`jail/register!`)
      :session    (fn [world]), what its programs stand at now, a value
      :continue!  (fn [world session]), lets those of a world go on from there
+     :save!      (fn [world name]), keeps what they stand at for after a restart
+     :load!      (fn [world name]), lets those of a world go on from there, if there is anything
+     :forget!    (fn [name]), gives that up
      :end!       (fn [world]), ends the programs of its room and forks
      :memory     bytes that they may hold in a room without a limit
 
-   and provides the capacity `:programs` (`dvergr.room.capacity`)."
+   and provides the capacities `:programs` and `:program-files`, what they hold in memory
+   and on disk (`dvergr.room.capacity`)."
   [k]
   (reset! keeper k)
   nil)
@@ -88,10 +93,34 @@
   []
   (:memory @keeper))
 
+(defn- place
+  "The name that the programs in the workspace of an agent are saved as."
+  [{:keys [room-id]} endpoint]
+  (str room-id "_" (name endpoint)))
+
+(defn forget-saved!
+  "The next workspace of this agent starts without programs."
+  [host endpoint]
+  (when-let [{:keys [forget!]} @keeper] (forget! (place host endpoint)))
+  nil)
+
 (defn end!
   "End what the programs of an open room left running."
-  [{:keys [control]}]
-  (when-let [{:keys [end!]} @keeper] (end! (:ctx control)))
+  [{:keys [control state] :as host}]
+  (when-let [{:keys [end!]} @keeper]
+    (end! (:ctx control))
+    (run! #(forget-saved! host (:actor %)) (vals (:roster @state))))
+  nil)
+
+(defn go-on!
+  "Let the programs of the last workspace of this agent go on in `workspace`, once, when the
+   server was restarted since."
+  [host workspace endpoint]
+  (when-let [{:keys [load!]} (when (kept? host) @keeper)]
+    (let [world (:ctx (ws/room-of workspace))]
+      (when-not (sp/get-in-world world [::went-on])
+        (sp/update-in-world! world [::went-on] (constantly true))
+        (load! world (place host endpoint)))))
   nil)
 
 (defn note
@@ -101,7 +130,7 @@
     (str "In the shell you also have " (str/join ", and " (map (comp :note kits) names)) ". "
          "Change into the directory of the project first, under /memories/<id>: a program sees only that Memory. "
          (if (kept? host)
-           (str "They run in a machine of this workspace. What you start with & keeps running there, for your next commands and after this answer, until the server restarts. "
+           (str "They run in a machine of this workspace. What you start with & keeps running there, for your next commands and after this answer. "
                 "machine <command> runs any other program there, such as machine ps, machine kill or machine cat for files outside of the project: your other shell commands do not see the machine. "
                 "All programs of the room share its memory. End what you no longer need. ")
            "Each program is over when its command ends. ")
@@ -134,10 +163,14 @@
   (atom {}))
 
 (defn hand-over!
-  "Let the programs of a finished Run go on in the `workspace` that took in its files."
-  [run workspace]
+  "Let the programs of a finished Run go on in the `workspace` that took in its files, also
+   after a restart."
+  [host run workspace endpoint]
   (when-let [session (get @sessions run)]
-    (when-let [{:keys [continue!]} @keeper] (continue! (:ctx (ws/room-of workspace)) session)))
+    (when-let [{:keys [continue! save!]} @keeper]
+      (let [world (:ctx (ws/room-of workspace))]
+        (continue! world session)
+        (save! world (place host endpoint)))))
   nil)
 
 (defn forget! [run] (run! #(swap! % dissoc run) [runs sessions]) nil)
