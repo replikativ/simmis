@@ -58,10 +58,10 @@
 (defn- memory-use [{{:keys [held limit level]} :memory-use}]
   (when limit
     (el/p {:class "room-memory"}
-      (str "Code of agents uses " held " of " limit " MB of memory here."
+      (str "Server memory: " held " of " limit " MB"
            (case level
-             :low " It is running low."
-             :full " It is full. Code that needs more is stopped until something is let go."
+             :low " · running low"
+             :full " · full. Ask an agent to let go of data it no longer needs, or an admin to raise the limit."
              "")))))
 
 (defn view [{:keys [workspace pane context? directory] :as state} dispatch!]

@@ -289,11 +289,10 @@
             (library/citation state info (:id root) (:text root) dispatch!))))]))
 
 (defn- memory-notice
-  "Said to everyone in the room, because their agents stop."
+  "Said to everyone in the room, because code of their agents is stopped."
   [{{:keys [limit]} :memory-use}]
   (el/p {:class "room-notice" :role "status"}
-    (str "Agents here have used up the " limit " MB of memory this room may use. Code that needs more is stopped. "
-         "Ask an agent to let go of data it no longer needs, or an admin to raise the limit.")))
+    (str "This room has used up its server memory (" limit " MB). Agents cannot run larger code until some is free.")))
 
 (defn view [{:keys [workspace pane composer] :as state} dispatch!]
   (el/component

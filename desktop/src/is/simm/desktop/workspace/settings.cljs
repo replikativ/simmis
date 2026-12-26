@@ -88,9 +88,9 @@
   [{:keys [workspace waiting admin?]} {:keys [id]} dispatch!]
   (when-let [{:keys [held limit own?]} (and admin? (:memory-use workspace))]
     (el/div {:class "room-limit"}
-      (el/h3 {} "Memory")
-      (el/p {} (str "Code of agents uses " held " of " limit " MB of the server's memory here. At the limit it is stopped until it lets go of something."))
-      (megabytes {:label "Memory of this room" :value limit :waiting waiting}
+      (el/h3 {} "Server memory")
+      (el/p {} (str "Code of agents uses " held " of " limit " MB here. At the limit it is stopped until it lets go of data."))
+      (megabytes {:label "Server memory of this room" :value limit :waiting waiting}
                  #(dispatch! [:act {:op :set-room-memory :room id :megabytes %}]))
       (when own?
         (el/button {:class "thread-action" :disabled (boolean waiting)
@@ -98,10 +98,10 @@
 
 (defn- each-room-memory [{:keys [room-memory waiting]} dispatch!]
   (el/div {}
-    (el/h3 {} "Memory of a room")
+    (el/h3 {} "Server memory of a room")
     (el/p {} (str "The code that agents run in a room may use " (if room-memory (str room-memory " MB") "a quarter") " of the server's memory. "
                   "You can set another limit in the settings of a room you are in."))
-    (megabytes {:label "Memory of each room" :value room-memory :waiting waiting}
+    (megabytes {:label "Server memory of each room" :value room-memory :waiting waiting}
                #(dispatch! [:act {:op :set-room-memory :megabytes %}]))
     (when room-memory
       (el/button {:class "thread-action" :disabled (boolean waiting)

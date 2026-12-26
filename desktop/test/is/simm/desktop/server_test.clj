@@ -169,6 +169,9 @@
         (is (:receipt (command :revoke-token {:token (:id receipt)})))
         (is (= 401 (first (fetch! port git token))))))))
 
+(deftest whole-numbers-of-json-can-be-stored
+  (is (= [Long Long] (map class (vals (json/read-value "{\"microdollars\":64,\"megabytes\":5000000000}" server/mapper))))))
+
 (deftest what-an-mcp-call-may-hold
   (let [call (fn [name] (mcp/slow? {:method "tools/call" :params {:name name}}))]
     (is (call "simmis_read-proposal"))
