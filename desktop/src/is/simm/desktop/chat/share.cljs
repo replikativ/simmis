@@ -210,7 +210,7 @@
                     (when (mine?) (swap! state dissoc :share))))))))
 
 (defn bar [{:keys [share]} dispatch!]
-  (when-let [{:keys [step title narration? listening? sent note problem notice stop!]} share]
+  (when-let [{:keys [step room id title narration? listening? sent note problem notice stop!]} share]
     (el/section {:class (str "share-bar" (when (= :asking step) " asking")) :aria-label "Screen sharing"}
       (case step
         (:asking :starting)
@@ -233,11 +233,14 @@
             (el/strong {} (case step :live (str "Sharing your screen with " title)
                                 :ending "Finishing" "Not sharing"))
             (when (= :live step)
-              (str (when listening? " · writing down what is said")
-                   " · " sent (if (= 1 sent) " picture" " pictures")))
+              (when listening? " · writing down what is said"))
             (when (and (= :ending step) listening?) " · writing down the last words"))
           (when (and note (= :live step)) (el/span {} note))
           (when-let [trouble (or notice (when (= :live step) problem))] (el/span {:role "alert"} trouble))
+          (when (= :live step)
+            (el/button {:class "desk-action" :title "See the pictures taken so far" :disabled (zero? sent)
+                        :on-click #(dispatch! [:screen-pictures {:room room :share id}])}
+              (str sent (if (= 1 sent) " picture" " pictures"))))
           (when (= :live step) (el/button {:class "desk-action" :on-click stop!} "Stop sharing"))
           (when (= :over step) (el/button {:class "desk-action" :on-click #(dispatch! [:unshare-screen])} "Close")))))))
 
@@ -254,7 +257,7 @@
                         :else ""))
       (when transcript (el/button {:class "thread-action" :on-click thread!} "View transcript"))
       (when (and mine? (not cleared?))
-        (act "Look through" [:screen-pictures {:room room :share id}]))
+        (el/button {:class "desk-action" :on-click #(dispatch! [:screen-pictures {:room room :share id}])} "See pictures"))
       (when (and mine? end (not cleared?))
         (act "Delete pictures" [:clear-screen {:room room :share id}])))))
 

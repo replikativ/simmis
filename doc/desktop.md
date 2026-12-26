@@ -146,8 +146,8 @@ on the screen changed, at most every 20 seconds, and keeps the video to itself.
 No model looks at the pictures by itself. An assistant does when a request is
 about your screen, and its model provider then receives that picture.
 
-Only you can look through the pictures of your share, on its card, and delete
-them. Other people of the room see the card, and what an assistant says about
+Only you can see the pictures of your share, with **See pictures** on its card, and
+delete them. Other people of the room see the card, and what an assistant says about
 your screen. A share keeps its last 500 pictures, in `screens` in the instance's
 folder and in no Memory. It ends with **Stop sharing**, the browser's own button,
 signing out, losing the room, a restart of Simmis, or two and a half minutes

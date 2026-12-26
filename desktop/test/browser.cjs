@@ -216,7 +216,7 @@ async function sharedScreen(page, button) {
   await button('Share screen').click();
   await bar.locator('input').check();
   await button('Choose what to share').click();
-  await bar.getByText(/· 1 picture$/).waitFor();
+  await bar.getByRole('button',{name:'1 picture',exact:true}).waitFor();
   await bar.getByText(/Only the sound of the tab/).waitFor();
   const card = page.locator('.meeting-card').filter({hasText:/shar(ed|ing) their screen/});
   await card.getByText(/is sharing their screen/).waitFor();
@@ -229,7 +229,7 @@ async function sharedScreen(page, button) {
   await said.locator('summary').click();
   await said.getByText(/Please check the second line of the invoice/).waitFor();
   await button('Open room').click();
-  await card.getByRole('button',{name:'Look through'}).click();
+  await card.getByRole('button',{name:'See pictures'}).click();
   const viewer = page.locator('.picture-viewer');
   await viewer.locator('img').waitFor();
   await viewer.getByRole('button',{name:'Close'}).click();
