@@ -532,7 +532,7 @@
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files} (:op cmd)))
+        digest (hasch/uuid (if (or cut (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files :run-action} (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]

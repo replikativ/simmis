@@ -1,6 +1,7 @@
 (ns is.simm.desktop.memory.library
   "A file editor belongs to one pane and one admitted Memory path."
-  (:require [is.simm.desktop.memory.transfer :as transfer]
+  (:require [is.simm.desktop.memory.actions :as page-actions]
+            [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.ui.controls :refer [jump]]
             [is.simm.desktop.ui.icons :as icons]
             [clojure.string :as str]
@@ -269,7 +270,7 @@
                     note? (when (session/changed? note) note)
                     :else editing)
         stale? (and draft (not= revision (:basis draft)))
-        locked? (boolean (or draft waiting (:refreshing? files) (:form-draft editor) (:entity editor) (:sheet editor)))
+        locked? (boolean (or draft waiting (:action editor) (:refreshing? files) (:form-draft editor) (:entity editor) (:sheet editor)))
         suggest? (and md? (not selected)
                       (not (some #(and (= (:id %) (layout/room pane)) (:personal? %)) directory)) (= "propose" (session/permission directory pane))
                       (some #{"simmis_propose-file"} actions)
@@ -342,6 +343,8 @@
             (el/div {:class "document-properties"}
               (collections/page-types document editor select! open! write! (boolean (or readonly? (not md?)))
                                       (boolean (or waiting (session/changed? (:draft editor)))) (:refreshing? files))
+              (when-not (or readonly? (:entity editor))
+                (page-actions/bar document editor select! open! write! (boolean (or waiting (:refreshing? files) (session/changed? (:draft editor))))))
               (forms/table document editor select! open! locked?)
               (forms/view document readonly? (boolean waiting) save! (:form-draft editor)
                           #(select! (assoc editor :form-draft %)) open! (layout/route pane))))
@@ -490,6 +493,7 @@
             (el/div {:class "file-editor"}
               (when (and document (= :image (media/kind path)))
                 (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!))
+              (when document (page-actions/about (:action document)))
               (notebook/code-file state dispatch! code executable? save!))
             note?
             (el/div {:class "file-editor"}
@@ -565,9 +569,13 @@
               (if (and (:source? editor) (:record-source document))
                 (source/view {:id (layout/route pane) :path path :value (:record-source document)
                               :label "Record Markdown" :read-only? true})
-                (collections/view document editor select! open! write! readonly? waiting wiki)))
+                (el/div {}
+                  (when-not (or readonly? (:entity editor))
+                    (page-actions/bar document editor select! open! write! (boolean (or waiting (:refreshing? files)))))
+                  (collections/view document editor select! open! write! readonly? waiting wiki))))
             document
             (el/div {:class "file-editor"}
+              (page-actions/about (:action document))
               (properties)
               (if (:source? editor)
                 (source/view {:id (layout/route pane) :path path :value (:text document)

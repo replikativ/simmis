@@ -18,7 +18,7 @@
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :create-token :revoke-token}))
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal :convert-types})
-(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection
+(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
 (def max-base64 (* 4 (quot (+ max-bytes 2) 3)))
@@ -151,6 +151,9 @@
    :save-entity ["Give a Markdown page types and properties, or save the record Entities/<uuid>.md. Text is JSON containing roles (names of types), values (field UUID to string or string array, references use the IDs of pages, files their paths, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Without body an ordinary page keeps its text. Get fields from Schema/managed.edn." :admin
                  (assoc collection-command :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
+   :run-action ["Run an action of this Memory, a file named *.action.clj, on its records as they are now. Text is JSON with a value for each input: page IDs, dates as YYYY-MM-DD, decimals as 12.50, true or false. Basis is the revision in which you read the action, and today your date. Returns the sentence for what was done. Undo it with arrange-files, kind undo and the revision of the receipt." :admin
+                (assoc collection-command :action (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 65536) :today (assoc text-field :maxLength 10))
+                [:memory :generation :action :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
                      (assoc collection-command :as-type text-field :property text-field :equals text-field)
                      [:memory :generation :path :command :basis :as-type]]

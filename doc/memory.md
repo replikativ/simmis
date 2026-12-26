@@ -373,6 +373,52 @@ the pages an ordinary header. Links are repaired. A value that no longer fits
 its type becomes text at the end of its page, and the proposal says where.
 Nothing changes until somebody accepts it.
 
+## Actions
+
+An action is something people can do with typed pages, such as lending a tool. It
+is a file whose name ends in `.action.clj`, for example `Actions/lend.action.clj`:
+
+```clojure
+(def action
+  {:title  "Lend a tool"
+   :button "Lend"
+   :on     :tool                       ; offered on every page with this type
+   :inputs [[:tool :tool] [:to :member] [:until :date]]
+   :says   "Lend {tool} to {to} until {until}"
+   :said   "Lent {tool} to {to} until {until}"})
+
+(defn problem [{:keys [today rows]} {:keys [tool until]}]
+  (cond (some (complement :returned) (rows :loan {:tool tool})) "It is already on loan."
+        (neg? (compare until today)) "The return date has passed."))
+
+(defn changes [{:keys [today]} {:keys [tool to until]}]
+  [[:create :loan {:tool tool :to to :from today :until until}]])
+```
+
+Everybody who can edit the Memory finds a button **Lend** on the page of each tool.
+The page itself is already filled in. When it is done, Simmis shows the sentence with
+**Undo**. The history of the Memory keeps the sentence, the action and its inputs.
+Undo refuses if somebody changed the same files since.
+
+| Part | Meaning |
+|---|---|
+| `:on` | A type, or a list of types |
+| `:inputs` | Names with a type, a kind (`:text :integer :decimal :date :boolean :file`) or a list of choices. Add `:optional` if it can be left out. |
+| `problem` | Optional. Returns why it cannot be done, or `nil`. |
+| `changes` | Returns `[:create type properties]` and `[:set page properties]`. `nil` empties a property. |
+
+Both functions get what they may read: `today`, `(row page)` and `(rows type)` or
+`(rows type {property value})`. Properties have their short names. If two types of a
+page use the same one, write `:customer/status`.
+
+The functions only compute. They reach no files, network or chance, and have one
+second. Simmis checks what they return against the types and saves all of it or
+nothing. If an action does not work, its file says why.
+
+The agents of a room cannot run actions yet. A program that you connect over
+[MCP](mcp.md) can, with `simmis_run-action`, since it acts for you.
+[examples/actions](../examples/actions) has lending and returning.
+
 ## Model customers and matters
 
 A record is a page that is nothing but typed. Its file is

@@ -1351,6 +1351,23 @@ async function collaboration(page, restored) {
   await page.locator('.page-types').getByText('1.50',{exact:true}).waitFor();
   const steps = call('wiki',{...ref,'as-type':'work-step'}).rows;
   assert.deepEqual(steps.map(r=>[r.path,r.title]),[['Procedures/Welcome.md','Welcome']]);
+  // A file of the Memory says what people can do with such pages.
+  const rules = `(def action {:title "Book time" :button "Book" :on :work-step
+    :inputs [[:step :work-step] [:hours :decimal]] :says "Book {hours} h on {step}" :said "Booked {hours} h on {step}"})
+(defn problem [_ {:keys [hours]}] (when-not (pos? hours) "Book at least some time."))
+(defn changes [{:keys [row]} {:keys [step hours]}] [[:set step {:hours (+ hours (:hours (row step)))}]])`;
+  assert.ok(call('save-file',{...ref,command:uuid(),basis:call('files',ref).head,path:'Actions/book.action.clj',text:rules}).receipt);
+  const hours = value => page.locator('.page-types').getByText(value,{exact:true}).waitFor();
+  await click('Book');
+  await page.getByLabel('Hours',{exact:true}).fill('0');
+  await click('Book');
+  await page.getByText('Book at least some time.',{exact:true}).waitFor();
+  await page.getByLabel('Hours',{exact:true}).fill('2.25');
+  await click('Book');
+  await page.getByText('Booked 2.25 h on Welcome',{exact:true}).waitFor();
+  await hours('3.75');
+  await page.locator('.undo-change').getByRole('button',{name:'Undo',exact:true}).click();
+  await hours('1.50');
   await click('All files');
   await click('Types');
   await click('Customer');
@@ -1416,7 +1433,7 @@ async function collaboration(page, restored) {
   await link(title+' · Research studio').waitFor({state:'detached'});
   assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
   const remaining = call('files',ref).files;
-  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,10);
+  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,11);
   assert.equal(remaining.filter(f => f.path === 'Forecast.docx').length,1);
   console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
   await link('Research studio').click();

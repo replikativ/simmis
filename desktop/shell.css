@@ -422,6 +422,8 @@
 .collection-grid td span + span::before {content:", ";}
 .collection-card { padding:12px 4px; line-height:1.5; }
 .page-types { gap:4px; margin-bottom:12px; }
+.page-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+.action-form { margin-bottom:16px; }
 .page-types .collection-card { padding:0; gap:8px; }
 /* Most pages have no type. The offer must not compete with their text. */
 .page-types > button { justify-self:start; padding:2px 0; border:0; background:none; color:var(--mono-text-secondary); font-size:13px; }

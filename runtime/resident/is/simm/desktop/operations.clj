@@ -21,6 +21,7 @@
             [is.simm.desktop.coverage :as coverage]
             [is.simm.desktop.rollup :as rollup]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.actions :as actions]
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.models :as models]
@@ -522,19 +523,24 @@
                  (cond
                    (:download cmd) {:document (files/download snapshot request)}
                    (:grid cmd) {:document (files/grid snapshot request)}
-                   (collections/managed? path) (collections/browse snapshot request)
-                   (:compact cmd) {:document (files/compact-document snapshot request)}
-                   :else (block-editor/browse snapshot request)))
+                   (:compact cmd) (if (collections/managed? path)
+                                    (collections/browse snapshot request)
+                                    {:document (files/compact-document snapshot request)})
+                   :else (cond->> (if (collections/managed? path)
+                                    (collections/browse snapshot request)
+                                    (block-editor/browse snapshot request))
+                           (nil? revision) (actions/offer snapshot))))
         :file-receipt {:recorded (or (files/receipt conn actor command) (books/recorded? conn actor command))}
         :book-report (books/read-report conn (access/people host) cmd)
         (:create-book :post-entry :reverse-entry)
         (let [reply (books/command! conn actor cmd)]
           ((:notify! host))
           reply)
-        (:edit-block :arrange-files :save-file :save-entity :install-crm :install-evidence :extend-crm :save-collection)
+        (:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection)
         (let [result (case op
                        :edit-block (block-editor/write! conn actor cmd)
                        :arrange-files (arrange/write! conn actor cmd)
+                       :run-action (actions/run! conn actor cmd)
                        :save-file (files/save! conn actor (dissoc cmd :op))
                        (collections/write! conn actor cmd))]
           ((:notify! host))
@@ -611,7 +617,7 @@
               :search (find-visible host actor cmd)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:git-status :git-sync) (git-operation! host actor cmd)
-              (:file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection
+              (:file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :run-action :save-collection
                              :book-report :create-book :post-entry :reverse-entry) (file-operation! host actor cmd)
               :execution (let [result (notebook/lookup host actor (:command cmd))
                                row (draft/projection (:file-conn host) actor (:execution result))]
@@ -689,7 +695,9 @@
                       {:receipt {:command (:command cmd) :proposal (archive/proposal-of (get-in result [:receipt :submission]))
                                  :memory (get-in result [:receipt :submission :memory])}}
                       result)))))))
-      (catch Exception e {:error (or (:reason (ex-data e)) :unavailable)}))))
+      (catch Exception e
+        (let [{:keys [reason problem]} (ex-data e)]
+          (cond-> {:error (or reason :unavailable)} problem (assoc :problem problem)))))))
 
 (defn- cited-file [host actor room destination uri]
   ;; Local operator delegation may select an attached file. Provider
