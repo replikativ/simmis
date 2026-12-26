@@ -93,6 +93,27 @@
           (post "/logout" token {})
           (is (= 404 (first (fetch t))) "it ends with the session"))))))
 
+(deftest browsers-keep-public-code
+  (with-server
+    (fn [_ port]
+      (let [fetch (fn [path & headers]
+                    (let [builder (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port path)))]
+                      (doseq [[k v] (partition 2 headers)] (.header builder k v))
+                      (.send ^HttpClient @client (.build builder) (HttpResponse$BodyHandlers/ofByteArray))))
+            header (fn [reply k] (.orElse (.firstValue (.headers reply) k) nil))
+            raw (java.nio.file.Files/readAllBytes (.toPath (io/file "shell.css")))
+            plain (fetch "/shell.css") small (fetch "/shell.css" "Accept-Encoding" "gzip, br") tag (header plain "ETag")]
+        (is (= "no-cache" (header plain "Cache-Control")) "kept, but asked about each time")
+        (is (java.util.Arrays/equals raw ^bytes (.body plain)))
+        (is (nil? (header plain "Content-Encoding")))
+        (is (= "gzip" (header small "Content-Encoding")))
+        (is (java.util.Arrays/equals raw (.readAllBytes (java.util.zip.GZIPInputStream. (io/input-stream (.body small))))))
+        (let [again (fetch "/shell.css" "If-None-Match" tag)]
+          (is (= [304 0] [(.statusCode again) (alength ^bytes (.body again))])))
+        (is (= 200 (.statusCode (fetch "/shell.css" "If-None-Match" "W/\"older\""))))
+        (is (= "no-store" (header (fetch "/") "Cache-Control")) "the page itself can hold a token")
+        (is (some? (header (fetch "/view.html" "If-None-Match" (header (fetch "/view.html") "ETag")) "Content-Security-Policy")))))))
+
 (deftest people-over-http
   (with-server
     (fn [post _]

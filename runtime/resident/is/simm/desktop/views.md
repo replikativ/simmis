@@ -43,7 +43,7 @@ Work in small steps: write the file, call this tool with its `path`, fix what it
 ## Data
 
 - `(def title "Offers")` is what the page is called: one text without quotation marks in it. Otherwise it gets the words of its file name.
-- `sources` names what the view shows, relative to the folder of the view. A folder gives its notes, as a vector of maps. The head of a note (`key: value` lines between `---`) gives the keys, its text is `:body`, its path `:file`. A `NAME.world.clj` gives what the `view` of its rules gives, as it runs, ten times per second (see simmis_world).
+- `sources` names what the view shows, relative to the folder of the view. A folder gives its notes, as a vector of maps. The head of a note (`key: value` lines between `---`) gives the keys, its text is `:body`, its path `:file`. A `NAME.world.clj` gives what the `view` of its rules gives, as it runs, about four times per second (see simmis_world). A scene gets all ten.
 - `(view {...})` gets one map: a key for each source, `:me`, the name of who looks, `:today`, such as "2026-12-25", and with a world also `:past`, a vector of `{:second :metrics}`. A source is nil until it has arrived. `view` runs again whenever something changes, so it must be fast and only describe.
 - What somebody is typing or has selected goes in a `(def x (atom ...))`. It belongs to one person and is gone when they leave. What should last is a record.
 

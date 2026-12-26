@@ -76,6 +76,7 @@
         ended (atom false) sources (atom {}) links (atom []) scenes (atom {}) last-frame (atom nil) round (atom 0)
         ;; What a person did, to tell from what the code does by itself.
         touched (atom 0) heads (atom {}) past (atom []) sent (atom 0) saves (atom 0) day (atom (today)) queue (atom #queue []) texts (atom {})
+        coming (atom {}) went (atom 0) timer (atom nil) ; what a world sent and the page has not got yet
         channel (js/MessageChannel.) port (.-port1 channel)
         world (sp/world) state (atom {}) shown (sp/signal world {})
         show! (fn [k v] (when-not (or @ended (= v (get @state k))) (sp/write! shown (swap! state assoc k v))))
@@ -86,6 +87,16 @@
                                     (sp/write! shown (reset! state (assoc now :entries (entered/settle entries (:tree now) seen (js/Date.now)))))
                                     (when tree (ready! true)))))
         input! (fn [input] (.postMessage port #js {:type "show" :input (clj->js input)}))
+        gesture? #(< (- (js/performance.now) @touched) 1500)
+        ;; Nobody reads figures ten times a second, and to draw a page takes longer
+        ;; than a scene has. At once only after somebody did something.
+        soon! (fn [input]
+                (swap! coming merge input)
+                (let [send! (fn [] (when-let [input (and (not @ended) (not-empty @coming))]
+                                     (reset! coming {}) (reset! went (js/performance.now)) (input! input)))
+                      wait (- (if (gesture?) 0 250) (- (js/performance.now) @went))]
+                  (cond (<= wait 0) (send!)
+                        (not @timer) (reset! timer (js/setTimeout #(do (reset! timer nil) (send!)) wait)))))
         time! (fn [op & [value]] (doseq [l @links] ((:act! l) op value)))
         ;; The slider follows the pointer until the world has answered.
         look! (fn [v] (show! :time (assoc (:time @state) :looking v)) (time! "look" v))
@@ -119,7 +130,7 @@
                      (let [second (quot (.-tick f) (.-hz f))]
                        (when (not= second (:second (peek @past)))
                          (swap! past #(vec (take-last 300 (conj (if (> (or (:second (peek %)) 0) second) [] %) {:second second :metrics (js->clj (.. f -state -metrics))}))))))
-                     (input! {k (.-state f) :past @past})))
+                     (soon! {k (.-state f) :past @past})))
         start! (fn [found]
                  (reset! sources found)
                  (doseq [[k v] found]
@@ -127,7 +138,6 @@
                      (swap! links conj (scene/link! token (assoc memory :path (str folder v)) viewer {:receive! (partial receive! k) :problem! #(show! :problem %)}))
                      (records! k (str folder v))))
                  (input! {:today (today)}))
-        gesture? #(< (- (js/performance.now) @touched) 1500)
         event! (fn [handler & [value entered]]
                  (swap! sent inc) (reset! saves 0)
                  (when (some? entered)

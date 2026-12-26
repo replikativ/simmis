@@ -28,10 +28,14 @@
             [is.simm.desktop.sync.excerpt :as excerpt]
             [jsonista.core :as json])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+           [java.io ByteArrayOutputStream File]
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files]
-           [java.util.concurrent Executors]))
+           [java.security MessageDigest]
+           [java.util Base64]
+           [java.util.concurrent Executors]
+           [java.util.zip GZIPOutputStream]))
 
 (defn- asset [uri]
   (case uri
@@ -105,6 +109,43 @@
     (.set headers "Cache-Control" "no-store")
     (.sendResponseHeaders exchange status (alength body))
     (.write (.getResponseBody exchange) body)))
+
+(def ^:private packed "What `pack` made of a file, by path." (atom {}))
+
+(defn- pack
+  "A public file as it is sent, with a name for this content."
+  [^File file mime]
+  (let [path (.getPath file) version [(.lastModified file) (.length file)] found (get @packed path)]
+    (if (= version (:version found))
+      found
+      (let [body (Files/readAllBytes (.toPath file))
+            digest (.digest (MessageDigest/getInstance "SHA-256") body)
+            small (when (and (re-find #"javascript|text/|json|svg" mime) (< 1000 (alength body)))
+                    (let [out (ByteArrayOutputStream.)]
+                      (with-open [zip (GZIPOutputStream. out)] (.write zip body))
+                      (.toByteArray out)))
+            made {:version version :body body :small small
+                  :tag (str "W/\"" (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) digest) "\"")}]
+        (swap! packed assoc path made)
+        made))))
+
+(defn- respond-file!
+  "Browsers may keep public code, and the compiled form of it, but ask each time
+   whether it is still the newest. Nothing here depends on who asks."
+  [^HttpExchange exchange mime file]
+  (let [{:keys [^bytes body ^bytes small tag]} (pack file mime)
+        asked (.getRequestHeaders exchange)
+        headers (.getResponseHeaders exchange)
+        zip? (and small (str/includes? (or (.getFirst asked "Accept-Encoding") "") "gzip"))]
+    (doseq [[k v] {"Content-Type" mime "X-Content-Type-Options" "nosniff" "Cache-Control" "no-cache"
+                   "ETag" tag "Vary" "Accept-Encoding"}]
+      (.set headers k v))
+    (if (= tag (.getFirst asked "If-None-Match"))
+      (.sendResponseHeaders exchange 304 -1)
+      (let [^bytes sent (if zip? small body)]
+        (when zip? (.set headers "Content-Encoding" "gzip"))
+        (.sendResponseHeaders exchange 200 (alength sent))
+        (.write (.getResponseBody exchange) sent)))))
 
 (def mapper (json/object-mapper {:decode-key-fn true}))
 
@@ -401,13 +442,15 @@
           (let [file (io/file path)]
             (doseq [[name value] (policies uri)] (.set (.getResponseHeaders exchange) name value))
             (if (.isFile file)
-              (if (and (= uri "/") (:dev-login host) (= origin (str "http://" local)))
+              (cond
+                (and (= uri "/") (:dev-login host) (= origin (str "http://" local)))
                 (respond! exchange 200 mime
                           (.getBytes (str/replace-first (slurp file :encoding "UTF-8") "<head>"
                                                         (str "<head><meta name=\"dev-login\" content=\""
                                                              (:token (:dev-login host)) "\">"))
                                      StandardCharsets/UTF_8))
-                (respond! exchange 200 mime (Files/readAllBytes (.toPath file))))
+                (= uri "/") (respond! exchange 200 mime (Files/readAllBytes (.toPath file)))
+                :else (respond-file! exchange mime file))
               (reply! exchange 404 {})))
           (reply! exchange 404 {}))
         (and (= method "POST") (= uri "/narration") (:narrate host)
