@@ -175,7 +175,7 @@
     (is (not= pane (layout/focused (layout/reconcile l [{:id "team" :memories [{:id "notes" :generation 4}]}]))))))
 
 (deftest examples-are-optional
-  (is (= [:feed :inbox :proposals :history :accounting] layout/perspectives))
+  (is (= [:feed :inbox :issues :proposals :history :accounting] layout/perspectives))
   (doseq [tab [:intake :campaigns :research :simulations]]
     (is (= (layout/initial) (layout/from-url (layout/initial) (name tab))))
     (is (= (layout/initial) (layout/restore {:columns [{:tabs [tab]}]})))))
@@ -207,6 +207,7 @@
     (is (= switched (layout/restore switched)))
     (is (= [room a] (layout/showing (layout/step switched [:close b]))))
     (is (= opened (layout/step opened [:discuss b studio])))
+    (is (= [:issues a] (layout/showing (run [:open :issues] [:discuss a :issues]))))
     (is (= [room a] (layout/showing (run [:open a] [:open room] [:discuss a room]))))))
 
 (deftest draft-screens

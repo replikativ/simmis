@@ -67,6 +67,22 @@ Creating a room under another one doesn't share either of them.
 Taking access away can't retract messages, exported files or data already sent
 to a provider.
 
+## Issues
+
+An issue is something a room has to solve. Choose **Make it an issue** on a
+message, or **Add an issue** under **Issues**, which shows the issues of every
+room you can read, on a board or as a list. In the room the issue is a card, and
+its thread is the discussion.
+
+- One person or assistant is responsible. Others can help. A date is optional.
+- Whoever is responsible says **It is solved**. Whoever raised the issue then
+  agrees or says what is missing. If that is the same person, it is done at once.
+- Only people close issues. An issue an assistant is responsible for is closed by
+  the person who raised it. Once that person has left the room, its owner decides.
+- Everyone who can post in the room can raise and change its issues.
+
+Being responsible does not yet start an assistant. Ask it in the thread.
+
 ## Room calls
 
 If your operator has enabled Jitsi, choose the camera icon **Join room
