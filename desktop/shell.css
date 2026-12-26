@@ -1046,7 +1046,13 @@
 .file-tree > .marked-files { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; margin: 6px 0 0; border: 1px solid var(--mono-border); border-radius: 6px; background: var(--mono-bg-overlay); }
 .file-tree > .marked-files > button { width: auto; }
 .message-deleted { color:var(--mono-text-secondary); font-style:italic; }
-.message-editor textarea { width:100%; box-sizing:border-box; }
+.message-editor textarea {
+  display:block; width:100%; box-sizing:border-box; margin:6px 0 8px; padding:10px 12px; resize:vertical; outline:none;
+  font:inherit; line-height:1.5; color:inherit; background:var(--mono-bg-base);
+  border:1px solid var(--mono-border); border-radius:8px;
+}
+.message-editor textarea:focus { border-color:var(--mono-text-secondary); }
+.meeting-card > span + .desk-action { margin-left:10px; }
 .hidden-files ul { list-style:none; margin:8px 0 0; padding:0; }
 .hidden-files li { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:6px 0; }
 .hidden-files small { display:block; color:var(--mono-text-secondary); }
