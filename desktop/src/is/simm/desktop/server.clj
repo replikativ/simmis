@@ -24,7 +24,8 @@
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.sync.excerpt :as excerpt]
             [jsonista.core :as json])
-  (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+  (:import [com.fasterxml.jackson.databind DeserializationFeature ObjectMapper]
+           [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files]
@@ -58,7 +59,9 @@
     (.sendResponseHeaders exchange status (alength body))
     (.write (.getResponseBody exchange) body)))
 
-(def mapper (json/object-mapper {:decode-key-fn true}))
+(def mapper
+  ;; Whole numbers as in EDN. The database refuses a 32 bit one for a long.
+  (.enable ^ObjectMapper (json/object-mapper {:decode-key-fn true}) DeserializationFeature/USE_LONG_FOR_INTS))
 
 (defn- json? [^HttpExchange exchange]
   (= "application/json" (.getFirst (.getRequestHeaders exchange) "Content-Type")))

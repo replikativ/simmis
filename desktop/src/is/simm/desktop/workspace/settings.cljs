@@ -70,6 +70,43 @@
 
 (declare dollars amount)
 
+(defn- megabytes
+  "A form for an amount of memory."
+  [{:keys [label value waiting]} submit!]
+  (el/form {:class "file-toolbar" :key (str label value)
+            :on-submit (fn [e]
+                         (.preventDefault e)
+                         (let [n (js/parseInt (.get (js/FormData. (.-currentTarget e)) "megabytes"))]
+                           (when-not (js/isNaN n) (submit! n))))}
+    (el/input {:name "megabytes" :type "number" :step 1 :min 64 :max 1048576 :required true :aria-label (str label " in megabytes")
+               :ref (fn [^js node] (when (and node value) (set! (.-defaultValue node) value)))})
+    (el/button {:type "submit" :disabled (boolean waiting)} "Set limit")))
+
+(defn- room-memory
+  "How much of the server's memory agents may use here. Everyone shares the
+   server, so admins decide."
+  [{:keys [workspace waiting admin?]} {:keys [id]} dispatch!]
+  (when-let [{:keys [held limit own?]} (and admin? (:memory-use workspace))]
+    (el/div {:class "room-limit"}
+      (el/h3 {} "Server memory")
+      (el/p {} (str "Code of agents uses " held " of " limit " MB here. At the limit it is stopped until it lets go of data."))
+      (megabytes {:label "Server memory of this room" :value limit :waiting waiting}
+                 #(dispatch! [:act {:op :set-room-memory :room id :megabytes %}]))
+      (when own?
+        (el/button {:class "thread-action" :disabled (boolean waiting)
+                    :on-click #(dispatch! [:act {:op :set-room-memory :room id}])} "Same as every room")))))
+
+(defn- each-room-memory [{:keys [room-memory waiting]} dispatch!]
+  (el/div {}
+    (el/h3 {} "Server memory of a room")
+    (el/p {} (str "The code that agents run in a room may use " (if room-memory (str room-memory " MB") "a quarter") " of the server's memory. "
+                  "You can set another limit in the settings of a room you are in."))
+    (megabytes {:label "Server memory of each room" :value room-memory :waiting waiting}
+               #(dispatch! [:act {:op :set-room-memory :megabytes %}]))
+    (when room-memory
+      (el/button {:class "thread-action" :disabled (boolean waiting)
+                  :on-click #(dispatch! [:act {:op :set-room-memory}])} "Use a quarter"))))
+
 (defn- room-limit
   "What agents may spend here in a month. Only the owner's workspace has it."
   [{:keys [workspace waiting]} {:keys [id]} dispatch!]
@@ -135,6 +172,7 @@
         (rename dispatch! waiting :rename-room "Room name" info)))
     (when manage-room? (room-limit state info dispatch!))
     (when manage-room? (room-programs state info dispatch!))
+    (room-memory state info dispatch!)
     (members state info dispatch!)))
 
 (defn- invitation-link [people {:keys [person token]} dispatch!]
@@ -250,6 +288,7 @@
     (el/p {} "Everyone gets a private room with an assistant that nobody else can open, admins included.")
     (default-model state dispatch!)
     (company-programs state dispatch!)
+    (each-room-memory state dispatch!)
     (company-credit credit waiting dispatch!)))
 
 (defn- my-credit [{:keys [allowance used own available held rooms]}]

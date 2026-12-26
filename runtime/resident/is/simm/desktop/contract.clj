@@ -12,7 +12,7 @@
 (defn object [properties required]
   {:type "object" :properties properties :required required :additionalProperties false})
 
-(def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs})
+(def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs :set-room-memory})
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
@@ -112,6 +112,8 @@
                    [:command]]
    :set-default-model ["Set the model that rooms created from now on start with, or off. Existing rooms keep theirs. Owners change it in their room. Agents can send what they read to the provider at the owner's cost." :manage-people
                        {:command id-field :route text-field} [:command :route]]
+   :set-room-memory ["Limit how much of the server's memory the code of agents may keep, in megabytes: in one room, or without a room in each. Without an amount one room follows the others, and all follow the default, a quarter of the server's memory." :manage-people
+                     {:command id-field :room id-field :megabytes {:type "integer" :minimum 64 :maximum 1048576}} [:command]]
    :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. Programs share the server's kernel. Allow this only if you trust everyone here." :manage-people
                     {:command id-field :enabled {:type "boolean"}} [:command :enabled]]
    :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin

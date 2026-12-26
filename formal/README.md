@@ -58,6 +58,8 @@ model excludes data already disclosed, confidentiality of packets, policy
 derivation, durable transactions, simultaneous writers, gap repair, liveness,
 memory bounds and physical I/O. Dispatch counts admissions, not external
 successes. Compute costs are outside the business dispatch counter.
+[Memory limits](../doc/contracts.md#money-and-memory) rest on estimates of the
+JVM and are tested, not proved.
 
 These are independent interface models. There is no composed theorem about the
 three implementations. Dvergr's

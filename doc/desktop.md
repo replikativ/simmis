@@ -236,6 +236,23 @@ Admins add credit and set allowances under **People**, for everyone or for
 one person. They see how much of an allowance somebody used, not in which
 rooms. **Personal settings** shows each person their own spending by room.
 
+## Limit the server memory of a room
+
+The code that agents run in a room uses the server's memory. Unlike money it
+is not spent: it comes back when the code lets go of its data. A room may use
+a quarter of the server's memory (its Java heap) unless an admin sets another
+limit, under **People** for every room, or in the **Room settings** of a room
+they are in for that one. Threads, copies of the room and hired agents count
+for the room they belong to.
+
+This has nothing to do with the Memories that hold files.
+
+**Room context** shows what a room uses. An agent is told from 80 % of the
+limit on. At the limit, its code is stopped when it needs more, and the room
+says so. The figures are estimates, a few percent off, and may still include
+data that was let go of a moment ago. Programs such as Python
+run outside the server's memory and are not counted.
+
 ## Keep a business book
 
 The owner of a Memory can start one double-entry book in it under

@@ -32,6 +32,7 @@
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.notebook :as notebook]
             [dvergr.agent.run :as run]
+            [dvergr.room.capacity :as capacity]
             [dvergr.room.delivery :as delivery]
             [dvergr.scheduler.core :as scheduler]
             [dvergr.room.ownership :as own]
@@ -196,6 +197,19 @@
                :preferred (get-in host [:models :preferences persona]))
       (dissoc a :instructions))))
 
+(defn- limit-memory!
+  "Give the open room of this desk the limit that the organization says."
+  [{:keys [organization control room-id]}]
+  (let [{:keys [each own]} (organization/room-memory @organization (access/id room-id))]
+    (capacity/set-limits! control {:heap (some-> (or own each) (* 1048576))})))
+
+(defn- memory-use
+  "What the code of agents keeps in memory here, in megabytes, and the limit."
+  [{:keys [organization control room-id]}]
+  (when-let [{:keys [held limit level]} (:heap (capacity/status control))]
+    {:held (quot held 1048576) :limit (quot limit 1048576) :level level
+     :own? (some? (:own (organization/room-memory @organization (access/id room-id))))}))
+
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
     (cond-> (assoc (merge (conversation/window host args) (select-keys s [:checklist]))
@@ -209,7 +223,8 @@
                    :recent (->> (vals (:receipts s)) (remove #(#{:monitor-tick :observation-result} (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
       (:admin? args) (assoc :automations (automations host))
-      true (merge (when-let [view (turn/view host (:actor args))] {:models view}))
+      true (merge (when-let [view (turn/view host (:actor args))] {:models view})
+                  (when-let [use (memory-use host)] {:memory-use use}))
       (and (:admin? args) (:execution args))
       (assoc :selected-execution (draft/projection (:file-conn host) (:actor args)
                                                    (:execution (notebook/lookup host (:actor args) (:execution args)))))
@@ -332,7 +347,7 @@
                                                          (not (organization/can? db id :manage-people :organization))
                                                          (filter #{(organization/room-model db)}))))
       (organization/can? db id :manage-people :organization)
-      (assoc :organization {:people people :credit (credit/overview db) :routes routes} :system {:template template}))))
+      (assoc :organization {:people people :credit (credit/overview db) :routes routes :room-memory (organization/each-room-memory db)} :system {:template template}))))
 
 (defn- describe [host actor]
   (let [view (directory-view host actor)
@@ -1032,6 +1047,9 @@
         (case op
           :create-room (open-room! host id)
           :add-person (open-room! host (organization/home @organization id))
+          :set-room-memory (run! limit-memory! (if-let [room (:room args)]
+                                                 (keep (:lookup host) [room])
+                                                 (vals ((:desks host)))))
           nil)
         (finally (notify!)))
       (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}
@@ -1226,6 +1244,7 @@
               host (assoc desk :guide guide :control control
                           :models models :state state :notify! notify!)]
           (try
+            (limit-memory! host)
             (when-let [live (:live-call @state)]
               (call-event! host live :finished {}))
             (turn/recover! host)
