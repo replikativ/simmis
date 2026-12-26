@@ -14,6 +14,7 @@
    can propose nonsense, but not write it."
   (:refer-clojure :exclude [run!])
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [datahike.api :as d]
             [hasch.core :as hasch]
             [is.simm.desktop.collections :as coll]
@@ -23,6 +24,7 @@
             [is.simm.schema.managed :as m]
             [is.simm.schema.value :as value]
             [geschichte.repo :as repo]
+            [jsonista.core :as json]
             [sci.core :as sci])
   (:import [java.time LocalDate ZoneOffset]
            [java.time.format DateTimeFormatter]
@@ -275,36 +277,95 @@
   (check (action-path? path) :invalid)
   (check (files/source snapshot path basis) :missing))
 
+(defn- explained
+  "Call `f`, and say in words why the types refuse what an action writes."
+  [f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo e
+         (case (:reason (ex-data e))
+           :required (refuse "The action leaves out " (subs (str (:at (ex-data e))) 1) ", which is required.")
+           (:invalid-value :orphaned-value) (refuse "What the action would write does not fit its types.")
+           (throw e)))))
+
+(defn- prepared
+  "What an action does on this state of the Memory: the new files, the sentences
+   about it, and a digest of all that somebody agrees to."
+  [{:keys [types today] :as world} rules {:keys [command text]}]
+  (let [{:keys [title button inputs says said problem changes]} (load-action rules types)
+        values (parsed world inputs (forms/parse-json text))
+        context (context world)
+        _ (when-let [why (problem context values)] (refuse why))
+        changes (changes context values)
+        docs (edits world command changes)
+        says (sentence world inputs values says)]
+    {:title title :button button :says says :said (sentence world inputs values said) :docs docs :values values
+     :rules (str (hasch/uuid rules))
+     ;; A date that the rules take from the day it is done may be a later one.
+     :digest (str (hasch/uuid [rules says (walk/postwalk #(if (= today %) ::today %) (mapv #(vec (take 3 %)) changes))]))}))
+
+(defn- page-named
+  "The ID of the page of a type that `s` names, by its path or a title that no
+   other page of the type has."
+  [{:keys [snapshot db basis definition plan]} target s]
+  (or (when-let [text (files/source snapshot s basis)] (some-> (m/page-record definition s text) first str))
+      (let [found (for [entity (coll/members db (get-in definition [:ids (keyword target)]))
+                        :let [{:keys [id title]} (coll/summary entity plan db)] :when (= s title)] id)]
+        (when (= 1 (count (take 2 found))) (first found)))))
+
+(defn prepare
+  "What an action would do now, in a sentence. Nothing is written. An agent
+   knows pages by path or title. The request keeps their IDs."
+  [conn {:keys [action today text] :as cmd}]
+  (let [{:keys [types] :as world} (world conn today)
+        rules (source world action)
+        {:keys [inputs]} (load-action rules types)
+        raw (forms/parse-json text)
+        _ (check (map? raw) :invalid)
+        text (json/write-value-as-string
+              (reduce (fn [raw {:keys [id target]}]
+                        (let [x (get raw id)]
+                          (if (and target (string? x) (not (str/blank? x)) (nil? (parse-uuid x)))
+                            (assoc raw id (or (page-named world target x) x)) raw)))
+                      raw inputs))
+        {:keys [docs] :as found} (prepared world rules (assoc cmd :text text))]
+    (explained #(vec (m/changes (:db world) docs)))
+    (assoc (select-keys found [:title :button :says :rules :digest]) :today (:today world) :text text)))
+
+(defn done
+  "What a command has done, whoever gave it, or nil."
+  [conn command]
+  (when-let [{:file-save/keys [revision]} (d/entity @conn [:file-save/id (parse-uuid command)])]
+    {:revision (str revision)
+     :said (first (str/split-lines (:geschichte.commit/message (repo/commit-by-id conn revision))))}))
+
 (defn run!
   "Do it now. The rules see the Memory as it is, and the commit is refused if
    what they return does not fit the types. `:basis` is the revision that the
-   person saw: if the rules are different since, nothing happens."
-  [conn actor {:keys [command basis action text today] :as cmd}]
-  (locking conn
-    (if-let [{:file-save/keys [revision]} (d/entity @conn [:file-save/id (parse-uuid command)])]
-      ;; Asked again. The digest of the receipt decides whether it is the same request.
-      (assoc (files/publish-changes! conn actor cmd nil (constantly nil))
-             :said (first (str/split-lines (:geschichte.commit/message (repo/commit-by-id conn revision)))))
-      (let [{:keys [snapshot types] :as world} (world conn today)
-            rules (source world action)
-            _ (check (= rules (when-not (= "empty" basis) (files/source snapshot action basis))) :stale)
-            {:keys [inputs said problem changes]} (load-action rules types)
-            values (parsed world inputs (forms/parse-json text))
-            context (context world)
-            _ (when-let [why (problem context values)] (refuse why))
-            docs (edits world command (changes context values))
-            message (str (sentence world inputs values said)
-                         ;; Later the same step can be taken again elsewhere.
-                         "\n\nAction: " action "\nInputs: " (binding [*print-length* nil *print-level* nil *print-namespace-maps* false]
-                                                              (pr-str (into (sorted-map) values))))]
-        (try
-          (assoc (files/publish-changes! conn actor cmd message (fn [_] [docs (constantly nil)]) (:basis world))
-                 :said (first (str/split-lines message)))
-          (catch clojure.lang.ExceptionInfo e
-            (case (:reason (ex-data e))
-              :required (refuse "The action leaves out " (subs (str (:at (ex-data e))) 1) ", which is required.")
-              (:invalid-value :orphaned-value) (refuse "What the action would write does not fit its types.")
-              (throw e))))))))
+   person saw: if the rules are different since, nothing happens. With `agreed`,
+   the digest of what they saw, nothing happens if anything is different.
+   `asked-by` names the agent that asked for it."
+  ([conn actor cmd] (run! conn actor cmd nil))
+  ([conn actor {:keys [command basis action today] :as cmd} {:keys [agreed asked-by]}]
+   (locking conn
+     (if-let [{:keys [said]} (done conn command)]
+       ;; Asked again. The digest of the receipt decides whether it is the same request.
+       (assoc (files/publish-changes! conn actor cmd nil (constantly nil)) :said said)
+       (let [{:keys [snapshot] :as world} (world conn today)
+             rules (source world action)
+             _ (when-not agreed
+                 (check (= rules (when-not (= "empty" basis) (files/source snapshot action basis))) :stale))
+             {:keys [said docs values digest] :as found} (prepared world rules cmd)
+             _ (when-not (or (nil? agreed) (= agreed digest))
+                 (throw (ex-info "changed" {:reason :changed :offer (assoc (select-keys found [:title :button :says :rules :digest])
+                                                                          :today (:today world))})))
+             message (str said
+                          ;; Later the same step can be taken again elsewhere.
+                          "\n\nAction: " action "\nInputs: " (binding [*print-length* nil *print-level* nil *print-namespace-maps* false]
+                                                               (pr-str (into (sorted-map) values)))
+                          (when asked-by (str "\nAsked by: " asked-by)))]
+         (assoc (explained #(files/publish-changes! conn actor (assoc cmd :basis (or basis (:basis world))) message
+                                                             (fn [_] [docs (constantly nil)]) (:basis world)))
+                :said said))))))
 
 ;; Offering them
 
@@ -312,18 +373,22 @@
   (when-not (= "empty" basis)
     (take 100 (sort (filter action-path? (keys (repo/tree-at snapshot (parse-uuid basis))))))))
 
+(defn- options
+  "The pages of a type that an input can link to, by title."
+  [{:keys [db definition plan]} target]
+  (->> (coll/members db (get-in definition [:ids (keyword target)]))
+       (map #(coll/summary % plan db)) (take 1000)
+       (sort-by (comp str/lower-case :title)) (take max-options) vec))
+
 (defn offered
   "The actions for the typed page `id`, with what each input can link to. An
    action that cannot be read is told about at its own file."
   [conn id]
   (when-let [found (when id (seq (paths conn (files/head conn))))]
-    (let [{:keys [snapshot db basis definition plan types]} (world conn nil)
+    (let [{:keys [snapshot db basis definition plan types] :as world} (world conn nil)
           entity (d/entity db [:simmis.row/id id])
           mine (into #{} (keep (into {} (map (fn [[k id]] [id k])) (:ids definition))) (:simmis.row/type entity))
-          options (memoize (fn [target]
-                             (->> (coll/members db (get-in definition [:ids (keyword target)]))
-                                  (map #(select-keys (coll/summary % plan db) [:id :title])) (take 1000)
-                                  (sort-by (comp str/lower-case :title)) (take max-options) vec)))]
+          options (memoize (partial options world))]
       (vec (for [path found
                  :let [{:keys [title button on inputs]}
                        (try (load-action (files/source snapshot path basis) types)
@@ -333,10 +398,25 @@
              {:path path :title title :button button
               :inputs (mapv (fn [{:keys [target] :as input}]
                               (cond-> input
-                                target (assoc :targets (options target))
+                                target (assoc :targets (mapv #(select-keys % [:id :title]) (options target)))
                                 (= input here) (assoc :value (str id)
                                                       :targets [(select-keys (coll/summary entity plan db) [:id :title])])))
                             inputs)})))))
+
+(defn catalog
+  "What an agent can ask for: every action of the Memory, or one of them with
+   the pages that its inputs can link to."
+  [conn action]
+  (let [{:keys [snapshot basis types today] :as world} (world conn nil)]
+    {:today today
+     :actions (vec (for [path (if action [action] (paths snapshot basis))]
+                     (try (let [{:keys [title on inputs says]} (load-action (source world path) types)]
+                            {:action path :title title :on (vec (sort (map name on))) :says says
+                             :inputs (mapv (fn [{:keys [target] :as input}]
+                                             (cond-> (dissoc input :label) (and action target) (assoc :pages (mapv #(select-keys % [:title :path]) (options world target)))))
+                                           inputs)})
+                          (catch clojure.lang.ExceptionInfo e
+                            (if-let [problem (:problem (ex-data e))] {:action path :problem problem} (throw e))))))}))
 
 (defn described
   "What the file of an action says to people, or why it does not work."

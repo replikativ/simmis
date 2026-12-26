@@ -40,6 +40,8 @@
                        :raise-issue "raised an issue"
                        :change-issue "changed an issue"
                        :settle-issue "moved an issue forward"
+                       :answer-request "decided about an action"
+                       :withdraw-permission "asks again before an action"
                        "updated the room"))))
             (reverse recent)))))
 

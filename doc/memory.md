@@ -415,9 +415,28 @@ The functions only compute. They reach no files, network or chance, and have one
 second. Simmis checks what they return against the types and saves all of it or
 nothing. If an action does not work, its file says why.
 
-The agents of a room cannot run actions yet. A program that you connect over
-[MCP](mcp.md) can, with `simmis_run-action`, since it acts for you.
-[examples/actions](../examples/actions) has lending and returning.
+### Actions in chat
+
+Write "@mira Ana takes the drill until the 5th" in a room that has this Memory. The
+agent looks for a fitting action, fills in its inputs and asks for it. Nothing has
+happened yet. Under its answer the room sees the sentence and the buttons:
+
+- **Lend** does it, and the card then says who did it and offers **Undo**. This needs
+  the right to edit the Memory.
+- **Not now** declines it.
+- **Don't ask again…** does it and allows this action in this room from now on. Only
+  the owner of the room sees it. Agents there then do it for everybody who may ask
+  them. The history names the agent as the author.
+
+The sentence comes from the action, not from the agent. If the result would be
+different when you press the button, nothing happens and the card shows the new sentence.
+
+You are asked again when the file of the action changes, or when the room gets another
+owner. To end it earlier, open the settings of the room and select **Ask again** under
+**Done without asking**.
+
+A program that you connect over [MCP](mcp.md) acts for you and runs actions directly,
+with `simmis_run-action`. [examples/actions](../examples/actions) has lending and returning.
 
 ## Model customers and matters
 

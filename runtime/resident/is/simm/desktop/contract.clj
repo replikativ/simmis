@@ -222,6 +222,11 @@
    :settle-issue ["Say that an issue is solved, as whoever is responsible. The person who raised it then agrees or reopens it. If that is you, it is done at once. Use the issue’s version as basis." :contribute
                   {:command id-field :issue id-field :basis {:type "integer" :minimum 1} :note (assoc text-field :maxLength 1000)
                    :answer {:type "string" :enum ["solved" "agreed" "reopened"]}} [:command :issue :basis :answer]]
+   :answer-request ["Decide about an action that an agent asks for under its answer, by the id in requests. Do it, no declines it, undo takes back what was done, and always does it and allows this action in this room without asking, until its file changes. That is for the owner of the room. Needs the right to edit the Memory. Today is your date." :contribute
+                    {:command id-field :request id-field :today (assoc text-field :maxLength 10) :answer {:type "string" :enum ["do" "no" "undo" "always"]}}
+                    [:command :request :answer]]
+   :withdraw-permission ["Ask again before an action that is allowed in this room. See allowed in the workspace." :admin
+                         {:command id-field :memory text-field :action (assoc text-field :maxLength 512)} [:command :memory :action]]
    :calendar ["UTC year, month or day containing date (YYYY-MM-DD, defaults to today). Page public messages with after. Supply native memory and generation for published journal summaries." :read
               {:date text-field :level {:type "string" :enum ["year" "month" "day"]}
                :after id-field :memory text-field :generation {:type "integer" :minimum 1}} []]
@@ -292,7 +297,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

@@ -615,6 +615,14 @@
 
 /* The same review link appears in chat, Inbox and the room and Memory menus. */
 .nav-count { margin-inline-start:auto; font-size:12px; }
+.action-cards { display:grid; gap:6px; margin-block:6px; }
+.action-card { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; padding:10px 12px; border:1px solid var(--mono-border); border-radius:9px; font-size:14px; }
+.action-says { flex:1 1 220px; min-width:0; overflow-wrap:anywhere; }
+.action-says small { display:block; margin-top:3px; font-size:12px; color:var(--mono-text-secondary); }
+.action-says small:empty { display:none; }
+.action-answers { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.action-card:is(.declined,.undone) .action-says > span { color:var(--mono-text-secondary); text-decoration:line-through; }
+.allowed-actions { display:grid; gap:4px; margin-top:12px; }
 .proposal-heading, .proposal-link { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .proposal-heading { flex-wrap:wrap; }
 .proposal-heading span, .proposal-link small, .proposal-status { font-size:12px; color:var(--mono-text-secondary); }

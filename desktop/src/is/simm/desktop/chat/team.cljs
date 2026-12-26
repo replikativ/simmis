@@ -3,6 +3,7 @@
             [is.simm.desktop.chat.activity :as activity-panel]
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.model-panel :as models]
+            [is.simm.desktop.chat.requests :as requests]
             [is.simm.desktop.chat.steps :as steps]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.issues.board :as issues]
@@ -205,7 +206,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind call transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue] asked :requests evidence :guide-activity}]
                     (let [cards (by-message id)]
                     (el/div {:key id :data-message id :class (str "message-row" (when evidence " assistant-message") (when (= id (:anchor workspace)) " anchored"))}
                       (el/span {:class "message-avatar" :tabindex 0 :aria-label author
@@ -242,6 +243,7 @@
                           (= :automation author-kind) (el/p {:class "schedule-post"} text)
                           :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) (links (:run model-run)))))
                         (when issue (issues/room-card state dispatch! issue))
+                        (requests/view state dispatch! asked)
                         (mapv #(reviews/card dispatch! %) cards)
                         (when (and discussion (not root))
                           (discussion-link pane dispatch! id discussion))

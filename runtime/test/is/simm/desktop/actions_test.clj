@@ -20,40 +20,41 @@
 (defn- example [name]
   (slurp (first (filter #(.exists (io/file %)) (map #(str % "examples/actions/" name) ["" "../"])))))
 
-(defn- with-shed
-  "A Memory with two tools, a member and the example actions."
-  [f]
+(defn shed!
+  "Give a Memory two tools, a member and the example actions."
+  [conn memory]
+  (let [command #(hash-map :command (str (random-uuid)) :memory memory :generation 1 :basis (files/head conn))
+        write! #(coll/write! conn "ana" (merge (command) {:path schema} %))
+        save! #(files/save! conn "ana" (merge (command) {:path %1 :text %2}))
+        domain #(get-in (coll/browse conn (merge {:path schema} %)) [:document :domain])]
+    (doseq [[property kind as-type more]
+            [["person" "type"] ["name" "text" "person"] ["member" "type" "person"] ["tool" "type"] ["price" "decimal" "tool"]
+             ["power-tool" "type" "tool"] ["tags" "text" "tool"] ["loan" "type"] ["tool" "ref" "loan" {:target "tool"}]
+             ["to" "ref" "loan" {:target "member"}] ["from" "date" "loan"] ["until" "date" "loan"] ["returned" "date" "loan"]]]
+      (write! (merge {:op :extend-crm :property property :kind kind} (when as-type {:as-type as-type}) more)))
+    (let [ids (into {} (map (juxt :key :id)) (:fields (domain {})))
+          page! (fn [path roles values]
+                  (save! path "Kept in the shed.\n")
+                  (write! {:op :save-entity :path path :text (json/write-value-as-string {:roles roles :values (update-keys values ids)})})
+                  (get-in (block/browse conn {:path path}) [:document :typed :record :id]))
+          drill (page! "Tools/Drill.md" ["power-tool"] {"tool/price" "4.50"})
+          ladder (page! "Tools/Ladder.md" ["tool"] {})
+          ana (page! "People/Ana.md" ["member"] {"person/name" "Ana"})]
+      (save! "Actions/lend.action.clj" (example "lend.action.clj"))
+      (save! "Actions/return.action.clj" (example "return.action.clj"))
+      {:conn conn :command command :save! save! :ids ids :drill drill :ladder ladder :ana ana
+       :run! (fn [action inputs & [more]]
+               (try (actions/run! conn "ana" (merge (command) {:op :run-action :action (str "Actions/" action ".action.clj")
+                                                               :text (json/write-value-as-string inputs) :today (str today)} more))
+                    (catch clojure.lang.ExceptionInfo e (or (:problem (ex-data e)) (:reason (ex-data e)) (throw e)))))
+       :rows #(mapv (fn [row] (update-vals (update-keys (:cells row) (into {} (map (fn [[k id]] [id k])) ids))
+                                           (partial mapv (fn [v] (or (:title v) v)))))
+                    (get-in (domain {:as-type %}) [:table :rows]))})))
+
+(defn- with-shed [f]
   (let [root (.toFile (Files/createTempDirectory "actions" (make-array FileAttribute 0)))]
     (try
-      (files/with-store root c/memory
-        (fn [conn]
-          (let [command #(hash-map :command (str (random-uuid)) :memory c/memory :generation 1 :basis (files/head conn))
-                write! #(coll/write! conn "ana" (merge (command) {:path schema} %))
-                save! #(files/save! conn "ana" (merge (command) {:path %1 :text %2}))
-                domain #(get-in (coll/browse conn (merge {:path schema} %)) [:document :domain])]
-            (doseq [[property kind as-type more]
-                    [["person" "type"] ["name" "text" "person"] ["member" "type" "person"] ["tool" "type"] ["price" "decimal" "tool"]
-                     ["power-tool" "type" "tool"] ["tags" "text" "tool"] ["loan" "type"] ["tool" "ref" "loan" {:target "tool"}]
-                     ["to" "ref" "loan" {:target "member"}] ["from" "date" "loan"] ["until" "date" "loan"] ["returned" "date" "loan"]]]
-              (write! (merge {:op :extend-crm :property property :kind kind} (when as-type {:as-type as-type}) more)))
-            (let [ids (into {} (map (juxt :key :id)) (:fields (domain {})))
-                  page! (fn [path roles values]
-                          (save! path "Kept in the shed.\n")
-                          (write! {:op :save-entity :path path :text (json/write-value-as-string {:roles roles :values (update-keys values ids)})})
-                          (get-in (block/browse conn {:path path}) [:document :typed :record :id]))
-                  drill (page! "Tools/Drill.md" ["power-tool"] {"tool/price" "4.50"})
-                  ladder (page! "Tools/Ladder.md" ["tool"] {})
-                  ana (page! "People/Ana.md" ["member"] {"person/name" "Ana"})]
-              (save! "Actions/lend.action.clj" (example "lend.action.clj"))
-              (save! "Actions/return.action.clj" (example "return.action.clj"))
-              (f {:conn conn :command command :save! save! :ids ids :drill drill :ladder ladder :ana ana
-                  :run! (fn [action inputs & [more]]
-                          (try (actions/run! conn "ana" (merge (command) {:op :run-action :action (str "Actions/" action ".action.clj")
-                                                                          :text (json/write-value-as-string inputs) :today (str today)} more))
-                               (catch clojure.lang.ExceptionInfo e (or (:problem (ex-data e)) (:reason (ex-data e)) (throw e)))))
-                  :rows #(mapv (fn [row] (update-vals (update-keys (:cells row) (into {} (map (fn [[k id]] [id k])) ids))
-                                                      (partial mapv (fn [v] (or (:title v) v)))))
-                               (get-in (domain {:as-type %}) [:table :rows]))})))))
+      (files/with-store root c/memory #(f (shed! % c/memory)))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
 (deftest lending-a-tool

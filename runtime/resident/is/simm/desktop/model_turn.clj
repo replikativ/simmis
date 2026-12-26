@@ -23,6 +23,7 @@
             [is.simm.desktop.coverage :as coverage]
             [is.simm.desktop.rollup :as rollup]
             [is.simm.desktop.rehearsal :as rehearsal]
+            [is.simm.desktop.requests :as requests]
             [is.simm.desktop.research :as research]
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.agents :as agents]
@@ -124,6 +125,7 @@
                 (agents/change (dissoc s :pending-route) (assoc pending :position position))
                 s)
             {:keys [submitted]} (archive/upgrade result)
+            s (requests/admit s run (:asked result))
             s (if (seq submitted) s
                 (reduce #(update %1 :wiki-runs dissoc (:id %2)) s (get-in s [:turns run :maintenance :posts])))]
         (reduce (fn [state {:keys [workspace memory] :as submission}]
@@ -132,7 +134,7 @@
                       ;; The next Run in this workspace goes on from here.
                       (cond-> workspace (assoc-in [:submitted [workspace memory]] submission))))
                 (update-in s [:turns run] merge
-                           (cond-> (dissoc result :submitted :workspace-proposals :workspace-proposal)
+                           (cond-> (dissoc result :asked :submitted :workspace-proposals :workspace-proposal)
                              (seq submitted) (assoc :reviews (into [] (comp (map :proposal) (distinct)) submitted))))
                 submitted))
       :model-published
@@ -319,6 +321,7 @@
 (defn install! []
   (rehearsal/install!)
   (tools/register! suggestion-tool)
+  (tools/register! requests/tool)
   (tools/register! proposal-tool))
 
 (defn- usage [{:keys [run/metrics]}]
@@ -465,6 +468,7 @@
           presented (context/presented (into [system] conversation))
           w (workspace! endpoint (context/separate? turn))]
       (swap! proposals assoc id nil)
+      (requests/open! id)
       (try
         (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
@@ -494,7 +498,10 @@
                   (harness/abandon-automatic! control id))
                 (let [reply (merge (outcome result (get @proposals id))
                                    {:presented presented :workspace (str (:workspace/id w))}
-                                   (submit! host w turn result seed))]
+                                   (submit! host w turn result seed))
+                      asked (requests/of-run id)
+                      reply (cond-> reply
+                              (and (seq asked) (= :completed (:status reply)) (not (:silent? reply))) (assoc :asked asked))]
                   (if (and (:maintenance turn) (= :completed (:status reply)))
                     (assoc reply :silent? (boolean (and (:wiki-cursor turn)
                                                         (not (:submitted reply))
@@ -511,6 +518,7 @@
             (throw e)))
         (finally
           (swap! proposals dissoc id)
+          (requests/forget! id)
           (programs/forget! id)
           (when (context/separate? turn)
             (try (ws/discard! w)
@@ -539,7 +547,9 @@
                      ;; recovery under the next desk owner before another hire.
                      (reset! (:blocked? models) true)
                      (throw failure))
-                   (finally (reset! active nil) (notify!)))))))))
+                   (finally (reset! active nil) (notify!))))
+               ;; Outside the lock of the room, as it commits to a Memory.
+               (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run)))))))
 
 (defn- cancel! [control {:keys [stop? run]}]
   (reset! stop? true)
