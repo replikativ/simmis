@@ -2433,6 +2433,13 @@ async function creditAndBooks(page) {
       }
     });
   });
+  // An exception of a compiled build reaches pageerror as its class alone.
+  await context.addInitScript(() => {
+    const tell = x => console.log('PAGE EXCEPTION '+String(x)+'\n'+(x?.stack || ''));
+    addEventListener('error', e => tell(e.error));
+    addEventListener('unhandledrejection', e => tell(e.reason));
+  });
+  context.on('page', p => p.on('console', m => m.text().startsWith('PAGE EXCEPTION') && console.error(m.text().slice(0,2000))));
   context.setDefaultTimeout(20000);
   await context.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort());
   const page = await context.newPage();
