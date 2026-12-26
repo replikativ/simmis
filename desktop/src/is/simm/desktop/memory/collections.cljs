@@ -180,34 +180,37 @@
 (defn- choices [text]
   (vec (distinct (remove str/blank? (map str/trim (str/split (or text "") #","))))))
 
-(defn- customize [roles role revision kind choose! save!]
-  (el/details {:class "room-source"}
-    (el/summary {} (str "Customize " (str/capitalize role)))
-    (el/p {} (case kind
-               "role" (str "The new type has all properties of " (str/capitalize role) " and can add its own.")
-               "choice" "Separate the choices with commas. To add choices to a property, enter its key again."
-               "New properties are optional. Types that build on this one have them too."))
-    (el/form {:class "file-toolbar"
-              :on-submit (fn [e]
-                           (.preventDefault e)
-                           (let [data (js/FormData. (.-currentTarget e))]
-                             (save! (cond-> {:op :extend-crm :path schema-path :basis revision
-                                             :as-type role :kind kind :property (.get data "key")}
-                                      (= kind "choice") (assoc :choices (choices (.get data "choices")))
-                                      (= kind "ref") (assoc :target (.get data "target"))))))}
-      (el/element :select {:key "kind" :aria-label "Kind of property" :name "kind" :on-input #(choose! (.. % -target -value))}
-        (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= v kind)} label)) additions))
-      (el/input {:key "key" :name "key" :aria-label "Property or type key"
-                 :placeholder (if (= kind "role") "e.g. subscriber" "e.g. preferred-language")
-                 :required true :maxlength 64 :pattern "[a-z][a-z0-9\\-]{0,63}"})
-      (when (= kind "choice")
-        (el/input {:key "choices" :name "choices" :aria-label "Choices" :placeholder "e.g. New, In review, Closed"
-                   :required true :maxlength 2000}))
-      (when (= kind "ref")
-        (el/element :select {:key "target" :name "target" :aria-label "Type of the linked record" :required true}
-          (el/element :option {:value ""} "Type of the linked record")
-          (mapv (fn [{:keys [id label]}] (el/element :option {:key id :value id} label)) roles)))
-      (el/button {:key "add" :type "submit"} (if (= kind "role") "Add type" "Add property")))))
+(defn- customize [roles role revision chosen choose! save!]
+  (let [kind (or chosen "text")]
+    (el/details {:key "customize" :class "room-source" :open (some? chosen)}
+      (el/summary {} (str "Customize " (str/capitalize role)))
+      (el/p {} (case kind
+                 "role" (str "The new type has all properties of " (str/capitalize role) " and can add its own.")
+                 "choice" "Separate the choices with commas. To add choices to a property, enter its key again."
+                 "New properties are optional. Types that build on this one have them too."))
+      (el/form {:key revision :class "file-toolbar"
+                :on-submit (fn [e]
+                             (.preventDefault e)
+                             (let [data (js/FormData. (.-currentTarget e))]
+                               ;; The section is still open when the next property comes.
+                               (choose! kind)
+                               (save! (cond-> {:op :extend-crm :path schema-path :basis revision
+                                               :as-type role :kind kind :property (.get data "key")}
+                                        (= kind "choice") (assoc :choices (choices (.get data "choices")))
+                                        (= kind "ref") (assoc :target (.get data "target"))))))}
+        (el/element :select {:key "kind" :aria-label "Kind of property" :name "kind" :on-input #(choose! (.. % -target -value))}
+          (mapv (fn [[v label]] (el/element :option {:key v :value v :selected (= v kind)} label)) additions))
+        (el/input {:key "key" :name "key" :aria-label "Property or type key"
+                   :placeholder (if (= kind "role") "e.g. subscriber" "e.g. preferred-language")
+                   :required true :maxlength 64 :pattern "[a-z][a-z0-9\\-]{0,63}"})
+        (when (= kind "choice")
+          (el/input {:key "choices" :name "choices" :aria-label "Choices" :placeholder "e.g. New, In review, Closed"
+                     :required true :maxlength 2000}))
+        (when (= kind "ref")
+          (el/element :select {:key "target" :name "target" :aria-label "Type of the linked record" :required true}
+            (el/element :option {:value ""} "Type of the linked record")
+            (mapv (fn [{:keys [id label]}] (el/element :option {:key id :value id} label)) roles)))
+        (el/button {:key "add" :type "submit"} (if (= kind "role") "Add type" "Add property"))))))
 
 (defn view [{:keys [domain revision path]} editor select! open! save! readonly? waiting wiki]
   (let [{:keys [record table]} domain
@@ -224,7 +227,7 @@
                                                              :roles [(:role table)] :body ""}) :basis revision))}
             (if record "Edit record" "New record"))))
       (when (and writable? (= schema-path path) table (not draft))
-        (customize (:roles domain) (:role table) revision (:addition editor "text")
+        (customize (:roles domain) (:role table) revision (:addition editor)
                    #(select! (assoc editor :addition %)) save!))
       (when stale? (el/p {:role "alert"} "Memory changed. Preserve your edits before reloading."))
       (cond draft (edit-record domain draft update! save! #(select! (dissoc editor :entity))

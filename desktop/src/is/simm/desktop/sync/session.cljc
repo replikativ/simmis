@@ -104,7 +104,8 @@
       (and (nil? error) origin (= :propose-file (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})
-      (and (nil? error) origin (file-writes (:op cmd))
+      ;; Someone who adds a property to a type often adds the next one there too.
+      (and (nil? error) origin (file-writes (:op cmd)) (not= :extend-crm (:op cmd))
            (not (get-in q [:submitted-editor :draft :id]))
            (or (not (contains? q :submitted-editor))
                (= (:submitted-editor q) (get-in q [:editors origin])))
