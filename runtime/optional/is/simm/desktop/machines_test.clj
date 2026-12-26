@@ -1,5 +1,5 @@
 (ns is.simm.desktop.machines-test
-  "Rooms that keep their programs running, on real gVisor machines. Needs the machines
+  "Rooms that keep their programs running, on real gVisor machines. Needs the Ableger
    library, and SIMMIS_MACHINES as the server takes it. See doc/desktop.md."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
@@ -9,7 +9,7 @@
             [is.simm.desktop.model-turn-test :as t]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.programs :as programs]
-            [machines.dvergr :as machines]))
+            [ableger.dvergr :as ableger]))
 
 (def ^:private server
   "import http.server, idna
@@ -23,7 +23,7 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
 ")
 
 (deftest an-agent-keeps-a-server-running
-  (let [{:keys [close!] :as keeper} (machines/open! (edn/read-string (System/getenv "SIMMIS_MACHINES")))]
+  (let [{:keys [close!] :as keeper} (ableger/open! (edn/read-string (System/getenv "SIMMIS_MACHINES")))]
     (programs/keep-in! keeper)
     (try
       (#'t/with-composite

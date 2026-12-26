@@ -405,12 +405,12 @@
 
 (defn- keep-programs!
   "Let rooms keep their programs running in gVisor, if SIMMIS_MACHINES has what
-   `machines.dvergr/open!` takes. Answers with what ends that."
+   `ableger.dvergr/open!` takes. Answers with what ends that."
   []
   (if-let [options (setting "SIMMIS_MACHINES" #(and (map? %) (every? string? (map % [:runsc :store :cgroup])))
                             "a map with the paths :runsc, :store and :cgroup")]
-    (let [open! (or (try (requiring-resolve 'machines.dvergr/open!) (catch java.io.FileNotFoundException _))
-                    (throw (ex-info "SIMMIS_MACHINES needs the machines library, see the alias :machines" {})))
+    (let [open! (or (try (requiring-resolve 'ableger.dvergr/open!) (catch java.io.FileNotFoundException _))
+                    (throw (ex-info "SIMMIS_MACHINES needs the Ableger library, see the alias :machines" {})))
           {:keys [close!] :as keeper} (open! options)]
       (programs/keep-in! keeper)
       (fn [] (programs/keep-in! nil) (close!)))
