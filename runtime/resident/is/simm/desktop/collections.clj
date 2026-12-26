@@ -201,8 +201,8 @@
   ;; Historical table pagination relies on ordered AVET seek. Keep the
   ;; reconstruction oracle there until temporal seeks pass the page test.
   (cond (= rev (files/head snapshot)) @snapshot
-        record? (ensure! (kg/at @snapshot rev) :unavailable)
-        :else (:db (m/reconstruct snapshot rev))))
+        record? (m/visible snapshot rev (ensure! (kg/at @snapshot rev) :unavailable) false)
+        :else (m/visible snapshot rev (:db (m/reconstruct snapshot rev)) true)))
 
 (defn incoming [db pages definition plan id]
   (let [e (ensure! (d/entity db [:simmis.row/id id]) :missing)]

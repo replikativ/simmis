@@ -5,10 +5,14 @@
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
             [is.simm.desktop.arrange :as arrange]
+            [is.simm.desktop.block-editor :as block]
             [is.simm.desktop.branches :as branches]
+            [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.meaning :as meaning]
+            [is.simm.desktop.wiki :as wiki]
+            [jsonista.core :as json]
             [geschichte.repo :as repo])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -144,3 +148,44 @@
            (is (= :limit (do! "hide" "Private/A.md" "Private/B.md"))))
          (is (= [] (hidden/listing conn)))
          (is (:revision (do! "hide" "Private"))))))))
+
+(deftest what-a-page-with-types-said
+  (with-memory
+    (fn [open]
+      (open
+       (fn [{:keys [conn write! do!]}]
+         (let [schema "Schema/managed.edn"
+               type! #(coll/write! conn "owner" (merge {:command (id) :memory memory :generation 1 :basis (files/head conn) :path schema} %))
+               domain (fn [revision type] (get-in (coll/browse conn {:path schema :revision revision :as-type type}) [:document :domain]))
+               field (fn [key] (some #(when (= key (:key %)) (:id %)) (:fields (domain nil "person"))))]
+           (write! "People/Ada.md" "Hers.\n") (write! "People/Bob.md" "His.\n") (write! "Boats/Tern.md" "Blue.\n")
+           (type! {:op :extend-crm :property "person" :kind "type"})
+           (type! {:op :extend-crm :property "boat" :kind "type"})
+           (type! {:op :extend-crm :property "salary" :kind "text" :as-type "person"})
+           (type! {:op :extend-crm :property "owner" :kind "ref" :as-type "boat" :target "person"})
+           (let [salary (field "person/salary") owner (field "boat/owner")
+                 page! (fn [path type values]
+                         (type! {:op :save-entity :path path :text (json/write-value-as-string {:roles [type] :values values})}))
+                 _ (page! "People/Ada.md" "person" {salary "zebra"})
+                 _ (page! "People/Bob.md" "person" {salary "12"})
+                 people #(into {} (map (juxt :path :id)) (get-in (domain nil "person") [:table :rows]))
+                 _ (page! "Boats/Tern.md" "boat" {owner ((people) "People/Ada.md")})
+                 old (files/head conn)
+                 reads (fn []
+                         {:form (why #(block/browse conn {:path "People/Ada.md" :revision old}))
+                          :page (why #(wiki/query conn {:path "People/Ada.md" :revision old}))
+                          :rows (why #(wiki/query conn {:as-type "person" :revision old}))
+                          :table (domain old "person")
+                          :boats (domain old "boat")
+                          :boat (get-in (block/browse conn {:path "Boats/Tern.md" :revision old}) [:document :typed])})]
+             (is (every? #(secret? (% (reads))) [:form :page :rows :table]))
+             (is (str/includes? (pr-str (:boats (reads))) "People/Ada.md"))
+             (page! "Boats/Tern.md" "boat" {})
+             (is (:revision (do! "hide" "People/Ada.md")))
+             (let [found (reads)]
+               (is (= [:missing :missing] [(:form found) (:page found)]))
+               (is (not (re-find #"zebra|People/Ada" (pr-str found))))
+               (is (= ["People/Bob.md"] (map :path (get-in found [:table :table :rows]))))
+               (is (= ["Boats/Tern.md"] (map :path (get-in found [:boats :table :rows]))) "what referred to it stays")
+               (is (= {owner []} (get-in found [:boats :table :rows 0 :cells])))
+               (is (some? (:record (:boat found))))))))))))
