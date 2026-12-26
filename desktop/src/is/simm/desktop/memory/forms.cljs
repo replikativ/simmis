@@ -7,14 +7,6 @@
 (defn- source [data]
   (str "```json\n" (js/JSON.stringify (clj->js data) nil 2) "\n```\n"))
 
-(defn example []
-  {:path "Types/matter.md"
-   :text (source {:title "Matter"
-                  :fields [{:id "client" :type "text" :label "Client" :required true}
-                           {:id "stage" :type "choice" :label "Stage" :required true
-                            :choices ["New" "In review" "Closed"]}
-                           {:id "notes" :type "text" :label "Notes"}]})})
-
 (defn shown
   "A value as people read it."
   [type value]
@@ -105,50 +97,6 @@
               (cond assigning? "Apply properties" (some? body) "Save properties" record "Save record" :else "Create record")))
           (when draft (el/button {:type "button" :disabled (boolean busy?) :on-click #(edit! nil)}
                          "Discard form changes")))))))
-
-(defn new-type [paths revision save!]
-  (el/details {:class "property-designer"}
-    (el/summary {} "New type")
-    (el/form {:class "property-form"
-              :on-submit (fn [e]
-                           (.preventDefault e)
-                           (let [data (js/FormData. (.-currentTarget e))
-                                 path (str "Types/" (.get data "id") ".md")]
-                             (if (paths path)
-                               (js/alert "This type already exists.")
-                               (save! {:path path :basis revision
-                                       :text (source {:title (.get data "title")
-                                                      :fields [{:id "name" :type "text" :label "Name" :required true}]})}))))}
-      (el/input {:name "title" :aria-label "Type name" :placeholder "Project" :required true :maxlength 100})
-      (el/input {:name "id" :aria-label "Type key" :placeholder "project" :pattern "[a-z][a-z0-9-]{0,63}" :required true})
-      (el/button {:type "submit"} "Create type"))))
-
-(defn add-property [document save!]
-  (let [{:keys [schema fields title]} (:form document)]
-    (el/details {:class "property-designer" :key (str schema (:revision document))}
-      (el/summary {} "+ Add property")
-      (el/form {:class "property-form"
-                :on-submit (fn [e]
-                             (.preventDefault e)
-                             (let [data (js/FormData. (.-currentTarget e))
-                                   kind (.get data "kind")
-                                   target (.get data "target")
-                                   property (cond-> {:id (.get data "key") :label (.get data "label")
-                                                     :type kind :many (.has data "many")}
-                                              (= kind "choice") (assoc :choices (mapv str/trim (str/split (.get data "choices") #",")))
-                                              (and (= kind "ref") (seq target)) (assoc :target target))]
-                               (save! {:path schema :basis (:revision document)
-                                       :text (source {:title title :fields (conj fields property)})})))}
-        (el/input {:name "label" :aria-label "Property label" :placeholder "Due date" :maxlength 100 :required true})
-        (el/input {:name "key" :aria-label "Property key" :placeholder "due-date" :pattern "[a-z][a-z0-9-]{0,63}" :required true})
-        (el/element :select {:name "kind" :aria-label "Property kind"}
-          (mapv (fn [[id label]] (el/element :option {:key id :value id} label))
-                [["text" "Text"] ["integer" "Integer"] ["date" "Date"] ["boolean" "Yes / no"]
-                 ["choice" "Choice"] ["ref" "Page or record"]]))
-        (el/input {:name "choices" :aria-label "Choices" :placeholder "Choices, comma separated"})
-        (el/input {:name "target" :aria-label "Target type" :placeholder "Optional target · Types/project.md"})
-        (el/label {} (el/input {:name "many" :type "checkbox"}) " Allow multiple values")
-        (el/button {:type "submit"} "Add property")))))
 
 (defn table [document editor select! open! locked?]
   (when-let [{:keys [rows next]} (:table document)]

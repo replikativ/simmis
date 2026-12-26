@@ -340,56 +340,6 @@ Saving never evaluates code. Expect a bar chart and 12. To reuse the
 value, open **Document context → Personal REPL** and evaluate
 `(simmis.report/table ["Queue" "Cases"] queue)`.
 
-## Add fields to existing notes
-
-A Memory is the scope of a project vocabulary. A type is a versioned
-`Types/<key>.md` file. A property is identified by the type path and its
-field key. Labels are for display. A page can carry one type and keep its
-Markdown body. The type's table includes those pages and standalone
-`Records/<uuid>.md` records together.
-
-### Try it
-
-1. Open the title of a writable Memory. Choose **New type**. Enter
-   **Project** with the key `project`. The initial property is **Name**.
-2. Open **+ Add property** on the type tab. Add **Due date** with key
-   `due` and kind **Date**. Add **Related notes** with key `related`,
-   kind **Page or record** and **Allow multiple values**. Leave the
-   target type empty to accept any page in this Memory.
-3. Open a Markdown note, select `Types/project.md` under **Page type**,
-   supply a name and select another existing note as a related page.
-   Choose **Apply properties**. The text below the properties stays intact.
-4. Open the target note's **Document context** and follow the incoming
-   property. Return to the type tab to filter the table by a property, open
-   a related note or create a standalone record using the same fields.
-
-### Authoring and querying
-
-The type source is one fenced JSON object. This example defines a reusable
-relationship to another Project.
-
-```json
-{"title":"Project","fields":[
-  {"id":"name","label":"Name","type":"text","required":true},
-  {"id":"depends-on","label":"Dependencies","type":"ref",
-   "target":"Types/project.md","many":true},
-  {"id":"done","label":"Complete","type":"boolean"}
-]}
-```
-
-A page begins with a `simmis` fence containing a JSON object with
-`schema`, `schema-revision` and `values`. The body follows its closing
-fence. Standalone records use the same object in a JSON fence without a
-body. Preserve the exact values and source of unrelated fields on edit.
-Use JSON booleans, safe integers, ISO dates, text, enumerated choices or
-exact Memory-relative file paths. A many-valued field takes an ordered
-array of up to 64 distinct values. A reference can require a target type.
-Only the host validates definitions, references, source edits and revisions.
-
-Use [MCP](mcp.md) to open a type through `simmis_files` and query rows
-with `property` and `equals`. Read a page with `as-type` to preview an
-assignment before saving.
-
 ## Give pages types
 
 A type says what a page is about, and which properties it has. Open any
@@ -407,6 +357,21 @@ page again.
 
 **All files → Types** lists pages by type. Types and their properties are in
 `Schema/managed.edn`.
+
+A property holds text, a whole or decimal number, a date, yes or no, a choice,
+a link to a page of some type, or any file of the Memory, such as a scanned
+receipt. The file has to exist. While a page names it, it cannot be deleted,
+and if it moves, the page follows.
+
+### Convert earlier types
+
+Types used to be files in `Types/`, with records in `Records/` and pages that
+begin with a `simmis` block. If a Memory still has them, open **All files →
+Schemas** and choose **Convert earlier types**. This opens a proposal which
+turns them into types of the schema, moves the records to `Entities/` and gives
+the pages an ordinary header. Links are repaired. A value that no longer fits
+its type becomes text at the end of its page, and the proposal says where.
+Nothing changes until somebody accepts it.
 
 ## Model customers and matters
 

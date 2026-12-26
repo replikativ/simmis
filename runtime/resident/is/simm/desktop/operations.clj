@@ -1153,6 +1153,7 @@
       (case op
         :read-proposal (git-server/read! host actor args)
         :decide-proposal (git-server/decide! host actor args)
+        :convert-types (git-server/convert! host actor args)
         (:wiki-note :propose-file) (suggest! host actor op args)))
     (catch Exception e
       (or (some->> (:reason (ex-data e)) (hash-map :error))

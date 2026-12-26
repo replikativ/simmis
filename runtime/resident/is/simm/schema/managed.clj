@@ -36,13 +36,16 @@
 (defn- key? [k]
   (and (keyword? k) (re-matches #"[a-z][a-z0-9-]{0,63}" (name k))))
 
+(def max-types 32)
+(def max-properties 128)
+
 (defn validate! [{:keys [objects attrs homs requires attr-types equations] :as s}]
   ;; Restrict this pilot to the vocabulary understood by both bindings.
   (check (and (= #{:name :objects :requires :attrs :homs :attr-types :equations} (set (keys s)))
-              (simple-keyword? (:name s)) (vector? objects) (<= 1 (count objects) 32)
+              (simple-keyword? (:name s)) (vector? objects) (<= 1 (count objects) max-types)
               (every? #(and (simple-keyword? %) (key? %)) objects)
               (map? requires) (every? set? (vals requires))
-              (vector? attrs) (vector? homs) (<= (+ (count attrs) (count homs)) 128)
+              (vector? attrs) (vector? homs) (<= (+ (count attrs) (count homs)) max-properties)
               (= [] equations) (vector? attr-types) (every? value/kinds attr-types))
          :invalid)
   (doseq [{:keys [name required label] :as field} (concat attrs homs)]
@@ -61,6 +64,17 @@
   (check (and (= (names-of schema) (set (keys ids)))
               (every? uuid? (vals ids)) (apply distinct? (vals ids))) :invalid-identity)
   (crm/plan schema #(keyword "simmis.property" (str "p-" (ids %)))))
+
+(defn submitted-definition
+  "The definition in a file that somebody may have written by hand."
+  [text]
+  (let [definition (try (edn/read-string text) (catch RuntimeException _) (catch StackOverflowError _))]
+    (check (and (map? definition) (= #{:schema :ids} (set (keys definition)))
+                (map? (:schema definition)) (map? (:ids definition))) :invalid)
+    (try (compile-definition definition)
+         (catch clojure.lang.ExceptionInfo e (throw e))
+         (catch RuntimeException _ (check false :invalid)))
+    definition))
 
 (defn- contracts [{:keys [ids]} {:keys [fields memberships]}]
   (into (into {} (for [[t types] memberships] [(ids t) [:type (set (map ids types))]]))
@@ -362,7 +376,7 @@
          basis (head snapshot)
          prior (read-definition snapshot basis)
          definition (if (contains? docs path)
-                      (do (check (docs path) :managed) (edn/read-string (docs path)))
+                      (do (check (docs path) :managed) (submitted-definition (docs path)))
                       prior)
          named (fn [path f]
                  (try (f) (catch clojure.lang.ExceptionInfo e

@@ -205,7 +205,7 @@
   [text]
   (-> (str/lower-case text) (str/replace #"[^a-z0-9]+" "-") (str/replace #"^[^a-z]+|-+$" "")))
 
-(defn- new-type [revision label create!]
+(defn new-type [revision label create!]
   (el/form {:key (str "new-type-" revision) :class "file-toolbar"
             :on-submit (fn [e]
                          (.preventDefault e)
@@ -271,7 +271,8 @@
                           (fn [key cmd] (update! (update draft :roles (comp vec distinct conj) key)) (save! cmd)))))
             (when-let [role (when-not busy? (last (filter (set (map :id roles)) (:roles draft))))]
               (customize roles role revision (:addition editor) #(select! (assoc editor :addition %)) save!)))
-          record (summary-card typed open!)
+          ;; The heading of the page need not say what a name property does.
+          record (summary-card (update typed :record dissoc :title) open!)
           :else nil)
         (when-not (or draft readonly?)
           (el/button {:disabled busy?

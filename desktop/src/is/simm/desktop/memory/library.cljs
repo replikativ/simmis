@@ -342,17 +342,6 @@
             (el/div {:class "document-properties"}
               (collections/page-types document editor select! open! write! (boolean (or readonly? (not md?)))
                                       (boolean (or waiting (session/changed? (:draft editor)))) (:refreshing? files))
-              (when (and (not readonly?) (seq (:types document)))
-                (el/details {:class "property-designer"}
-                  (el/summary {} "Assign properties")
-                  (el/element :select {:aria-label "Page type" :disabled locked?
-                                       :on-input (fn [e] (let [v (.. e -target -value)]
-                                                            (select! (if (seq v) (assoc editor :as-type v)
-                                                                         (dissoc editor :as-type)))))}
-                    (el/element :option {:value "" :selected (nil? (:as-type editor))} "Assign a type…")
-                    (mapv #(el/element :option {:key % :value % :selected (= % (:as-type editor))} %) (:types document)))))
-              (when (and (:table document) (not readonly?) (not locked?))
-                (forms/add-property document save!))
               (forms/table document editor select! open! locked?)
               (forms/view document readonly? (boolean waiting) save! (:form-draft editor)
                           #(select! (assoc editor :form-draft %)) open! (layout/route pane))))
@@ -451,9 +440,15 @@
             (el/summary {} "Schemas")
             (when-not (paths collections/schema-path)
               (el/button {:on-click #(write! {:op :install-crm :basis revision :path collections/schema-path})} "Set up CRM"))
-            (when-not (paths "Types/matter.md")
-              (el/button {:on-click #(edit! (assoc (forms/example) :new? true :basis revision))} "New form template"))
-            (forms/new-type paths revision save!)))
+            (collections/new-type revision "New type" (fn [_ cmd] (write! cmd)))
+            (let [earlier (count (filter #(re-matches #"Types/[^/]+\.md" %) paths))
+                  open (some #(when (and (= :open (:status %)) (str/starts-with? (:branch %) "convert-types")) %) proposals)]
+              (cond
+                (zero? earlier) nil
+                open (jump dispatch! (layout/proposal-tab memory (:id open)) "Review the converted types")
+                :else (el/button {:title "Propose to turn the files in Types/ into types that any page can have"
+                                  :on-click #(dispatch! [:act {:op :convert-types :memory memory} pane])}
+                        (str "Convert " earlier (if (= 1 earlier) " earlier type" " earlier types")))))))
         (when (and (not addressed?) ready? (not readonly?))
           (el/button {:disabled locked? :on-click #(edit! {:path "" :text "" :basis revision :new? true})}
                      "New file"))
@@ -479,7 +474,7 @@
       (when (and error (some editor [:as-type :property :after-path]))
         (el/button {:on-click #(select! {})} "Reset property view"))
       (when-let [{:keys [memory proposal]} (:submitted editor)]
-        (el/p {:role "status"} "Submitted for review. The published note is unchanged. "
+        (el/p {:role "status"} "Submitted for review. Nothing changes until it is accepted. "
           (jump dispatch! (layout/proposal-tab memory proposal) "Open proposal")))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))

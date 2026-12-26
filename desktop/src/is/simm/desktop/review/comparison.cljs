@@ -115,7 +115,8 @@
                               :else (str value))))
                         values defined)))
               rows)))
-    (el/p {} "Schema revisions shown under each column. Check source for body changes.")))
+    (when (some some? pins)
+      (el/p {} "Schema revisions shown under each column. Check source for body changes."))))
 
 (defn view
   "One changed file. `main` says what the Memory has now, if that matters.

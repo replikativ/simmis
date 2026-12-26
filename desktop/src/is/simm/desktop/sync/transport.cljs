@@ -8,7 +8,7 @@
         timer (js/setTimeout #(.abort abort)
                              ;; Merging a whole imported history takes a while, and
                              ;; a large file gets a second more for every 100 KB.
-                             (+ (if (#{:read-proposal :decide-proposal} (:op data)) 300000 30000)
+                             (+ (if (#{:read-proposal :decide-proposal :convert-types} (:op data)) 300000 30000)
                                 (quot (count body) 100)))]
     (-> (js/fetch path
                   #js {:method "POST" :body body :signal (.-signal abort)

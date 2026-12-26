@@ -3,6 +3,7 @@
    Ranges are zero-based, half-open. No workspace or interpreter access."
   (:require [clojure.edn :as edn]
             [clojure.set :as set]
+            [clojure.string :as str]
             [geschichte.diff :as diff]
             [is.simm.desktop.collections :as collections]
             [is.simm.schema.managed :as managed]
@@ -76,7 +77,8 @@
 (defn- record [path text source]
   (when text
     (try
-      (forms/project path text :pinned source)
+      ;; A type is a file like any other, and holds no values.
+      (let [form (forms/project path text :pinned source)] (when (:record form) form))
       (catch clojure.lang.ExceptionInfo _ ::unavailable))))
 
 (defn- managed-record [source revision path text]
@@ -130,6 +132,31 @@
                        :values values :changed? (not (apply = values))}))
                   ids)})))))
 
+(defn- vocabulary
+  "What a schema says about each type and property, in words, by its key."
+  [text]
+  (if text
+    (let [{:keys [schema] :as definition} (managed/submitted-definition text)
+          words #(str/join ", " (remove nil? %))]
+      (into (into (sorted-map) (for [t (:objects schema)]
+                                 [(name t) (words ["type" (when-let [parents (seq (get-in schema [:requires t]))]
+                                                            (str "builds on " (str/join " and " (sort (map name parents)))))])]))
+            (for [{:keys [key kind target choices many required]} (collections/fields definition (managed/compile-definition definition))]
+              [key (words [(if target (str "link to " target) kind) (when choices (str/join " / " choices))
+                           (when many "several") (when required "required")])])))
+    {}))
+
+(defn- types
+  "The types and properties that a new version of the schema changes."
+  [{:keys [before after]} {:keys [state text]}]
+  (let [[a b :as sides] (mapv vocabulary [before after])
+        versions [a (case state :base a :submitted b :changed (vocabulary text) {}) b]
+        rows (for [k (sort (distinct (mapcat keys sides))) :let [values (mapv #(get % k) versions)]
+                   :when (not= (a k) (b k))]
+               {:id k :label k :type (if (str/includes? k "/") "property" "type") :values values
+                :defined (mapv some? values) :changed? true})]
+    {:schema managed/path :title "Types and properties" :pins [nil nil nil] :rows (vec rows)}))
+
 (defn review-file
   "Use the archived pair and the same main snapshot as the source view.
    Never resolve reference targets or run adoption while rendering."
@@ -139,4 +166,8 @@
                      (try (fields source note (get-in main [:files path]) (:basis main) (:revision main))
                           (catch Exception _ {:unavailable? true})))]
       (assoc delta :properties table)
-      delta)))
+      (cond-> delta
+        (= managed/path path)
+        (merge (try {:properties (types note (get-in main [:files path]))}
+                    ;; Why it cannot be accepted is told elsewhere.
+                    (catch clojure.lang.ExceptionInfo _ nil)))))))

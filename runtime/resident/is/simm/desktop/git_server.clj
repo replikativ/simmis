@@ -15,6 +15,7 @@
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.comparison :as comparison]
             [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.convert :as convert]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.maintenance :as maintenance]
@@ -67,6 +68,8 @@
                           :invalid-value " holds a value or reference that its type does not allow."
                           " is not a valid record of its type."))
            :referenced (str (listed paths) " is still used by " (listed by) ".")
+           (:migration-required :alias-rebound)
+           "it changes or removes a type or property that this Memory has. A schema can only grow."
            :special (str (listed paths) " is a symbolic link or submodule. Only ordinary files are possible.")
            :limit (if (seq paths) (str (listed paths) " is too large.") "it changes too many files at once.")
            :invalid (if (seq paths) (str (listed paths) " has a name or contents that a Memory does not accept.")
@@ -393,6 +396,23 @@
                                                     (:memories (organization/directory @(:organization host) (access/id actor))))
                                               (:space row))))
                  (merge (when enter? (people-and-agents desk actor thread row))))}))))))
+
+(defn convert!
+  "Propose to turn the earlier types of a Memory into types of its schema."
+  [{:keys [fence branches file-conn notify!] :as host} actor {:keys [command memory]}]
+  (let [may! #(require! (access/memory-can? host actor :propose memory) :denied)
+        _ (may!)
+        {:keys [id event] :as made}
+        (or (branches/row branches memory command) ; it was asked before
+            (let [conn (file-conn memory)]
+              (propose! host actor memory (assoc (convert/plan conn) :id (parse-uuid command) :branch "convert-types"
+                                                 :author (files/author conn actor)))))]
+    (locking fence
+      (may!)
+      (when (= :opened event)
+        (tell-room! host memory made [event 1] (str (person host actor) " opened this proposal."))))
+    (notify!)
+    {:receipt {:command command :memory memory :proposal id}}))
 
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen."

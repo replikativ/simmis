@@ -51,3 +51,26 @@
     (is (= [false false true] (get-in (props {:state :base}) [:rows 0 :values])))
     (is (:unavailable? (props {:state :unavailable})))
     (is (:unavailable? (props {:state :changed :text "Untyped"})))))
+
+(deftest changes-to-types-in-words
+  (let [text (fn [objects requires attrs homs]
+               (let [names (concat objects (map :name attrs) (map :name homs))]
+                 (pr-str {:schema {:name :Memory :objects objects :requires requires :attrs attrs :homs homs :equations []
+                                   :attr-types (vec (distinct (map :codom attrs)))}
+                          :ids (into {} (map (fn [k] [k (java.util.UUID/nameUUIDFromBytes (.getBytes (str k)))])) names)})))
+        price {:name :tool/price :dom :tool :codom :Decimal}
+        state {:name :tool/state :dom :tool :codom :String :choices ["In" "Out"]}
+        before (text [:tool] {} [price state] [])
+        after (text [:tool :saw :loan] {:saw #{:tool}} [price (update state :choices conj "Lost")]
+                    [{:name :loan/tools :dom :loan :codom :tool :required true :cardinality :many}])
+        rows (fn [main before after]
+               (mapv (juxt :label :values)
+                     (get-in (c/review-file nil {:files {"Schema/managed.edn" main}} {:path "Schema/managed.edn" :before before :after after})
+                             [:properties :rows])))]
+    (is (= [["loan" [nil nil "type"]] ["loan/tools" [nil nil "link to tool, several, required"]]
+            ["saw" [nil nil "type, builds on tool"]]
+            ["tool/state" ["choice, In / Out" "choice, In / Out" "choice, In / Out / Lost"]]]
+           (rows {:state :base} before after)))
+    (is (= [["tool" [nil nil "type"]] ["tool/price" [nil nil "decimal"]] ["tool/state" [nil nil "choice, In / Out"]]]
+           (rows {:state :base} nil before)))
+    (is (empty? (rows {:state :base} before "{")))))

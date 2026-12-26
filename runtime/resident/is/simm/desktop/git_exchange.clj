@@ -207,8 +207,8 @@
                                (files/check-path! path)
                                (when bytes (files/binary-bytes path bytes))
                                (typed/check-kind! path before text (some? bytes))
-                               ;; Lines of two records do not make a third one.
-                               (check (or (= content (:content (get (:tree other) path))) (not (typed/typed? path text)))
+                               ;; Lines of two records or schemas do not make a third one.
+                               (check (or (= content (:content (get (:tree other) path))) (not (or (typed/typed? path text) (typed/definition? path))))
                                       :conflict {:paths [path]})
                                (when-not (files/binary? path) [path {:before before :after text :content content}]))
                              (catch clojure.lang.ExceptionInfo e
