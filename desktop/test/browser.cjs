@@ -413,7 +413,7 @@ async function listeningTest(page) {
   }
   await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
   await input.fill('Local detail');
-  await page.getByRole('button',{name:'Post only',exact:true}).click();
+  await page.getByRole('button',{name:'Post message',exact:true}).click();
   await page.locator('[data-message]').getByText('Local detail',{exact:true}).waitFor();
   await input.fill('Friday deadline');
   await page.getByRole('button',{name:'Post message',exact:true}).click();
@@ -428,7 +428,7 @@ async function listeningTest(page) {
   const given=result.models.runs[0].context['excerpt-ids'];
   for (const text of ['Local detail','Friday deadline']) assert.ok(given.includes(result.chat.find(m=>m.text===text).id));
   assert.equal(result.models.runs[0].context['compact?'],true);
-  console.log('Room listening, post only, direct rehearsal and evidence receipt passed');
+  console.log('Room reading, direct rehearsal and evidence receipt passed');
 }
 
 async function attachedRooms(page) {
@@ -1068,6 +1068,21 @@ async function issues(page) {
   await page.goto(before);
   await page.getByLabel('Team message').waitFor();
   console.log('Issues from a post and from the board, with their discussion, passed');
+}
+
+async function typingWhileRedrawn(page) {
+  // Anything that changes on the page redraws the box with the draft of that
+  // moment, and more letters arrive before the drawing is done.
+  const input = page.getByLabel('Team message');
+  const text = 'Every letter of this line stays where it was typed. '.repeat(4);
+  await input.fill('');
+  await page.evaluate(() => { window.redraws = setInterval(() => window.dispatchEvent(new PopStateEvent('popstate')), 7); });
+  await input.press('Control+End');
+  await page.keyboard.type(text, {delay:3});
+  await page.evaluate(() => clearInterval(window.redraws));
+  assert.equal(await input.inputValue(), text);
+  await input.fill('');
+  console.log('Typing on while the box is redrawn passed');
 }
 
 async function pastedPicture(page) {
@@ -2448,6 +2463,7 @@ async function creditAndBooks(page) {
       await listeningTest(page);
       await wikiActivity(page);
       await pastedPicture(page);
+      await typingWhileRedrawn(page);
       await issues(page);
       await roomCall(page);
       assert.deepEqual(errors, []);

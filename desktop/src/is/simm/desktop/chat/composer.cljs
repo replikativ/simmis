@@ -187,10 +187,9 @@
                             (str "Message " (str/join ", " (map :name (filter #(and (:active %) (= "always" (:policy %))) agents))) "…")
                             :else "Message the room · @ to mention")
          ;; Chat is native between semantic changes. A controlled :value
-         ;; would restore the last published string after every input.
-         :on-commit (fn [^js box]
-                      (when (not= text (.-value box)) (set! (.-value box) text))
-                      nil)
+         ;; would restore the last published string after every input. What
+         ;; was typed since this view was made is newer than its text.
+         :on-commit (fn [^js box] (dispatch! [:show-draft pane box]) nil)
          :on-paste (fn [event]
                      (when-let [files (transfer/pasted event)]
                        (.preventDefault event)

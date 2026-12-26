@@ -314,6 +314,8 @@
                 :upload (upload! x y)
                 :act (when-not (get-in @state [:enquiries :upload]) (act! x y (or z (fn [_] nil))))
                 ;; Text may be newer than the last visible change of controls.
+                :show-draft (let [text (or (get-in @state [:enquiries :drafts x :text]) "")]
+                              (when (not= text (.-value ^js y)) (set! (.-value ^js y) text)))
                 :send-chat (when-let [text (get-in @state [:enquiries :drafts y :text])]
                              (act! (assoc x :text text) y))
                 :run-draft
