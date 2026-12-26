@@ -2,7 +2,6 @@
   "Share a screen with one room. The browser keeps the video. It sends a picture
    when something changed and, if asked to, what is heard, to be written down."
   (:require [cljs.reader :as edn]
-            [clojure.string :as str]
             [is.simm.desktop.chat.sampling :as sampling]
             [org.replikativ.spindel.dom.elements :as el]))
 
@@ -94,8 +93,9 @@
     (when abandon! (abandon!))))
 
 (defn- carry!
-  "Send pictures and speech of `screen` until it ends."
-  [state token id screen sound]
+  "Send pictures and speech of `screen` until it ends. `close!` gives back all
+   that the browser let us use, the microphone too."
+  [state token id screen sound close!]
   (let [current? #(= id (get-in @state [:share :id]))
         patch! (fn [m] (when (current?) (swap! state update :share merge m)))
         video (doto (js/document.createElement "video") (-> .-srcObject (set! screen)) (-> .-muted (set! true)))
@@ -140,7 +140,8 @@
         still! (ticker tick!)
         release! (fn []
                    (still!)
-                   (doseq [stream (remove nil? [screen sound]) track (array-seq (.getTracks stream))] (.stop track)))]
+                   (when sound (doseq [track (array-seq (.getTracks sound))] (.stop track)))
+                   (close!))]
     (vreset! stop!
              (fn []
                (when-not @over?
@@ -196,9 +197,8 @@
                                                                         :note (cond (not listen?) nil
                                                                                       (empty? heard) "No sound is shared, so nothing is written down."
                                                                                       (nil? mic) "The microphone is off. Only the sound of the tab is written down."))))
-                                                     (let [{:keys [abandon!] :as running} (carry! state token share screen (when (seq heard) (mixed context heard)))]
-                                                       (swap! state update :share merge running
-                                                              {:abandon! (fn [] (abandon!) (close!))})))
+                                                     (swap! state update :share merge
+                                                            (carry! state token share screen (when (seq heard) (mixed context heard)) close!)))
                                                  share (do (close!) (control! token {:share share :event "stop"}))
                                                  :else (do (close!)
                                                            (when (mine?)

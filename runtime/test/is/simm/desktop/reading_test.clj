@@ -85,6 +85,14 @@
                   (is (not-any? #(str/includes? % "555 0199") (stored)))
                   (ask! sam "Anything else?")
                   (is (str/includes? (last-task) "My number is with Kim"))))
+              (testing "the same question, asked once more, stays"
+                (let [text "Which day suits everybody for the visit?"
+                      [one two] [(:trigger (ask! sam text)) (:trigger (ask! sam text))]
+                      asked (fn [] (into {} (keep #(when (= :ask-model (:op %)) [(:trigger %) (:text %)]))
+                                         (map (comp edn/read-string :v) (d/datoms @(:conn ((:lookup host) room)) :aevt :desk/event))))]
+                  (is (= [text text] (map (asked) [one two])))
+                  (do! host sam :change-message {:room room :message one :delete true})
+                  (is (= [conversation/deleted text] (map (asked) [one two])))))
               (testing "turned off, it knows only its own exchanges"
                 (change! sam {:listen false})
                 (ask! sam "First")

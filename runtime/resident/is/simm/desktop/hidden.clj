@@ -118,19 +118,22 @@
     (map (fn [[id db]] (repo/tree-at (atom db) id)) found)))
 
 (defn plan
-  "Hide everything that was ever called one of `paths`, and what was the same
-   under a name that is gone. Returns the `:facts`, and in `:copies` the current
-   files that have the same content and stay."
+  "Hide everything that was ever called one of `paths` or was ever in a folder
+   of that name, and what was the same under a name that is gone. Returns the
+   `:facts`, and in `:copies` the current files that have the same content and
+   stay."
   [conn paths actor]
-  (let [paths (set paths)
+  (let [asked (set paths)
         all (into #{} (comp cat (map (fn [[path {:keys [content size]}]] [path content size]))) (trees conn))
+        paths (into asked (comp (map first) (filter (fn [path] (some #(str/starts-with? path (str % "/")) asked)))) all)
         ;; Every empty file is the same.
         contents (into #{} (keep (fn [[path content size]] (when (and (paths path) (pos? size)) content))) all)
         now (into {} (map (fn [[path e]] [path (:content e)])) (repo/tree-at conn nil))
         stays? (fn [path content] (and (not (paths path)) (= content (now path))))
         rows (for [[path content] all :when (or (paths path) (and (contents content) (not (stays? path content))))] [path content])
         at (java.util.Date.)]
-    (check (every? (into #{} (map first) rows) paths) :missing)
+    (doseq [path asked]
+      (check (some (fn [[known]] (or (= known path) (str/starts-with? known (str path "/")))) rows) :missing))
     {:copies (vec (sort (for [[path content] now :when (and (contents content) (stays? path content))] path)))
      :facts (mapv (fn [[path content]] {:hidden/key (str content ":" path) :hidden/path path :hidden/content content
                                         :hidden/by actor :hidden/at at}) rows)}))

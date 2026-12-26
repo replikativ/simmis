@@ -62,3 +62,17 @@
               (conversation/change {:message "a" :actor "sam" :at 2}))]
     (is (= {:text "new question" :answer conversation/deleted :response "a"} (get-in s [:turns "r"])))
     (is (= {"q" {:at 1 :by "kim"} "a" {:at 2 :by "sam" :deleted? true}} (:changed s)))))
+
+(deftest only-the-message-itself-is-forgotten
+  (let [text "What does the hall cost?" now "Never mind" forget #(conversation/forget-in-row % "q1" "r1" text now)]
+    (is (= {:op :ask-model :trigger "q1" :run "r9" :text now :intent {:text now}}
+           (forget {:op :ask-model :trigger "q1" :run "r9" :text text :intent {:text text}})))
+    (is (= {:op :model-result :run "r1" :result {:answer now}} (forget {:op :model-result :run "r1" :result {:answer text}})))
+    (is (= {:maintenance {:posts [{:id "q1" :text now} {:id "q2" :text text}]}}
+           (forget {:maintenance {:posts [{:id "q1" :text text} {:id "q2" :text text}]}})))
+    (testing "a batch is asked by the last of its sources"
+      (is (= {:trigger "q1" :maintenance {:posts [{:id "q2" :text text} {:id "q1" :text now}]}}
+             (forget {:trigger "q1" :maintenance {:posts [{:id "q2" :text text} {:id "q1" :text text}]}}))))
+    (doseq [other [{:op :ask-model :trigger "q2" :run "r2" :text text :intent {:text text}}
+                   {:op :model-result :run "r2" :result {:answer text}}]]
+      (is (= other (forget other)) "somebody else said the same"))))
