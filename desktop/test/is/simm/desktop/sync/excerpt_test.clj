@@ -17,6 +17,10 @@
     (is (= "Title" (:title (read! {}))))
     (is (= "Body\nMore" (:detail (read! {}))))
     (is (= "Body" (:detail (read! {:block "b"}))))
+    (let [id "00000000-0000-4000-8000-000000000001" text (str "- Drill\n- Saw ^" id "\n  - Blade\n")]
+      (is (= "Saw\n  - Blade"
+             (:detail (e/read-target (constantly {:document (assoc doc :text text :sections [{:from 0 :to (count text) :groups [] :items [{:from 2 :to 8} {:from 10 :to (count text) :id id}]}])})
+                                     (assoc location :block id))))))
     (is (= "More" (:detail (read! {:fragment "More"}))))
     (is (= {:error :unavailable} (read! {:block "other"})))
     (is (= {:error :unavailable} (read! {:fragment "other"})))

@@ -185,7 +185,7 @@
 (defn page [state dispatch! wiki body-start {:keys [text units sections] :as document} edit! & [active]]
   ;; Keep exact original boundaries throughout an edit, including after a
   ;; save moves the head. Only the active region contributes new bytes.
-  (let [prose (fn [from to]
+  (let [prose (fn [wiki from to]
                 (let [raw (subs text from to)
                       start (+ from (count (re-find #"^(?:\r?\n)+" raw)))
                       end (max start (- to (count (re-find #"(?:\r?\n)+$" raw))))
@@ -200,7 +200,9 @@
                       (if (= start (:at active)) ((:editor active) nil) (markdown/view part wiki))))))]
     (let [cells (into {} (map (juxt :offset identity)) units)
           {:keys [select-block! jump selection]} state
-          target (or (:offset jump) (some #(when (some #{(:id jump)} (:groups %)) (:from %)) sections))]
+          target (or (:offset jump) (some #(when (some #{(:id jump)} (:groups %)) (:from %)) sections))
+          ;; An item is found inside its list.
+          wiki (cond-> wiki (and jump (not target)) (assoc :jump jump))]
       (el/div {:class "notebook-page" :ref follow-block!}
         (mapv
          (fn [{:keys [from to groups kind] :as section}]
@@ -209,17 +211,18 @@
                                           (some #{(:id selection)} groups)
                                           (= from (:from selection))))
                  title (cond id "Block details" (#{:BulletList :OrderedList} kind) "List actions"
+                             (= :Heading kind) "Section actions"
                              :else "Block actions")]
              (el/div {:key from :class (str "note-section" (when chosen? " chosen"))
                       :data-jump (when (= from target) (:token jump))}
-               (when (and select-block! (or id (not= :Heading kind)))
+               (when select-block!
                  (el/button {:class "block-handle" :aria-label title :title title
                              :on-click #(select-block! (assoc section :id id))}
                    (if id "◆" "⠿")))
                (if-let [unit (cells from)]
                  (cell state dispatch! document unit
                        (when edit! #(edit-code! edit! document body-start unit %)) active)
-                 (prose from to)))))
+                 (prose wiki from to)))))
          (filterv #(>= (:from %) body-start) sections))))))
 
 (defn edit-bar
