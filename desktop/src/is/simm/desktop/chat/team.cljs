@@ -3,6 +3,7 @@
             [is.simm.desktop.chat.activity :as activity-panel]
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.model-panel :as models]
+            [is.simm.desktop.chat.requests :as requests]
             [is.simm.desktop.chat.share :as share]
             [is.simm.desktop.chat.steps :as steps]
             [is.simm.desktop.chat.tried :as tried]
@@ -226,7 +227,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue may edited deleted] evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue may edited deleted] asked :requests evidence :guide-activity}]
                     (let [cards (by-message id)
                           editing! #(dispatch! [:editor pane (assoc (:editor state) :message %)])
                           change! #(do (editing! nil)
@@ -271,6 +272,7 @@
                           (= :automation author-kind) (el/p {:class "schedule-post"} text)
                           :else (el/div {:class "message-body" :ref timeline/measure-body!} (markdown/view (library/message-body info text) (links (:run model-run)))))
                         (when issue (issues/room-card state dispatch! issue))
+                        (requests/view state dispatch! asked)
                         (mapv #(reviews/card dispatch! %) cards)
                         (mapv #(tried/card dispatch! info %) (:tried model-run))
                         (when (and discussion (not root))

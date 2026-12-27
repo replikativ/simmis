@@ -22,7 +22,9 @@
             [is.simm.desktop.coverage :as coverage]
             [is.simm.desktop.rollup :as rollup]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.actions :as actions]
             [is.simm.desktop.participant :as participant]
+            [is.simm.desktop.requests :as requests]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.models :as models]
             [is.simm.desktop.conversation :as conversation]
@@ -69,6 +71,7 @@
     (case op
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
       (:raise-issue :change-issue :settle-issue) (issues/project s row)
+      (:answer-request :request-changed :withdraw-permission) (requests/project s row)
       :change-message (conversation/change s row)
       :refresh-workspace (assoc-in s [:roster (:agent row) :session] command)
       :set-room-model (cond-> (assoc (room-model s row) :model-version position)
@@ -245,7 +248,7 @@
                              :active (:guide-enabled s) :operations []}] (map (partial assignment-view host s (:admin? args)) (agents/visible s)))
                    :recent (->> (vals (:receipts s)) (remove #(#{:monitor-tick :observation-result} (:op %))) (sort-by :position)
                                 (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
-      (:admin? args) (assoc :automations (automations host))
+      (:admin? args) (assoc :automations (automations host) :allowed (requests/permissions host))
       true (merge (when-let [view (turn/view host (:actor args))] {:models view})
                   (when-let [use (memory-use host)] {:memory-use use}))
       (and (:admin? args) (:execution args))
@@ -551,23 +554,28 @@
                  (cond
                    (:download cmd) {:document (files/download snapshot request)}
                    (:grid cmd) {:document (files/grid snapshot request)}
-                   (collections/managed? path) (collections/browse snapshot request)
-                   (:compact cmd) {:document (files/compact-document snapshot request)}
+                   (:compact cmd) (if (collections/managed? path)
+                                    (collections/browse snapshot request)
+                                    {:document (files/compact-document snapshot request)})
                    :else
-                   (let [found (block-editor/browse snapshot request) people (access/people host)]
-                     (cond-> found
-                       (and (not (:unchanged? found)) (access/memory-can? host actor :hide memory))
-                       (assoc :hidden (mapv #(update % :by people) (hidden/listing conn)))))))
+                   (let [managed? (collections/managed? path)
+                         found (if managed? (collections/browse snapshot request) (block-editor/browse snapshot request))
+                         people (access/people host)]
+                     (cond->> (cond-> found
+                                (and (not managed?) (not (:unchanged? found)) (access/memory-can? host actor :hide memory))
+                                (assoc :hidden (mapv #(update % :by people) (hidden/listing conn))))
+                       (nil? revision) (actions/offer snapshot)))))
         :file-receipt {:recorded (or (files/receipt conn actor command) (books/recorded? conn actor command))}
         :book-report (books/read-report conn (access/people host) cmd)
         (:create-book :post-entry :reverse-entry)
         (let [reply (books/command! conn actor cmd)]
           ((:notify! host))
           reply)
-        (:edit-block :arrange-files :save-file :save-entity :install-crm :install-evidence :extend-crm :save-collection)
+        (:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection)
         (let [result (case op
                        :edit-block (block-editor/write! conn actor cmd)
                        :arrange-files (arrange/write! conn actor cmd)
+                       :run-action (actions/run! conn actor cmd)
                        :save-file (files/save! conn actor (dissoc cmd :op))
                        (collections/write! conn actor cmd))]
           ((:notify! host))
@@ -710,7 +718,7 @@
               :search (find-visible host actor cmd)
               :preview-markdown (files/preview (:path cmd) (:text cmd))
               (:git-status :git-sync) (git-operation! host actor cmd)
-              (:file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :save-collection
+              (:file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :run-action :save-collection
                              :book-report :create-book :post-entry :reverse-entry) (file-operation! host actor cmd)
               :execution (let [result (notebook/lookup host actor (:command cmd))
                                row (draft/projection (:file-conn host) actor (:execution result))]
@@ -748,6 +756,8 @@
               (:ask-model :steer-model :stop-model)
               (do (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (turn/command! host actor cmd))
+              :answer-request (requests/answer! host fold actor cmd)
+              :withdraw-permission (requests/withdraw! host fold actor cmd)
               :message-history (conversation/history host cmd)
               :wiki-history (coverage/page @(:state host) (:node cmd))
               :run-history (turn/history host cmd)
@@ -788,7 +798,9 @@
                       {:receipt {:command (:command cmd) :proposal (archive/proposal-of (get-in result [:receipt :submission]))
                                  :memory (get-in result [:receipt :submission :memory])}}
                       result)))))))
-      (catch Exception e {:error (or (:reason (ex-data e)) :unavailable)}))))
+      (catch Exception e
+        (let [{:keys [reason problem]} (ex-data e)]
+          (cond-> {:error (or reason :unavailable)} problem (assoc :problem problem)))))))
 
 (defn- cited-file [host actor room destination uri]
   ;; Local operator delegation may select an attached file. Provider
@@ -845,6 +857,7 @@
   (case op
     (:query-description :query-view) (memory-query/published conn op input)
     :code (meaning/answer conn input)
+    :action (if (:text input) (actions/prepare conn input) (actions/catalog conn (:action input)))
     :wiki (if (:kind input)
             (wiki/preview conn input)
             (wiki/query conn (assoc input :as-type (:as_type input) :after-path after_path)))
@@ -950,9 +963,15 @@
                         (require! (or (nil? basis) (nil? (:revision input)) (= basis (:revision input))) :stale)
                         [(if (= op :query-view)
                            (memory/recheck! catalog scope (:grant input))
-                           (memory/admit catalog scope room [memory :main] :read))
+                           (memory/admit catalog scope room [memory :main] (if (and (= op :action) (:text input)) :propose :read)))
                          basis]))]
-                (if (= op :book-report)
+                (case op
+                  :action
+                  (let [found (memory-read ((:file-conn host) memory) op input)]
+                    (cond-> found
+                      (:text input) (assoc :generation (:generation grant)
+                                           :allowed? (requests/allowed? (room-host host room) (merge input found)))))
+                  :book-report
                   (do (require! (contract/valid? (contract/object (assoc contract/book-fields :memory contract/text-field) [:memory]) input) :invalid)
                       (books/read-report ((:file-conn host) memory) (access/people host) input))
                   (memory-read ((:file-conn host) memory) op
@@ -1220,6 +1239,16 @@
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
 
+(declare invoke!)
+
+(defn- do-allowed!
+  "Do what a Run asked for, as far as the owner allowed it before. What is
+   refused stays a question to the people in the room."
+  [host room run]
+  (when-let [{:keys [owner] :as desk} (room-host host room)]
+    (doseq [{:keys [id] :as request} (requests/waiting desk run) :when (requests/allowed? desk request)]
+      (invoke! (assoc host ::allowed true) owner :answer-request {:room room :request id :answer "do" :command (str (random-uuid))}))))
+
 (defn- invoke-room! [host actor op args]
   ;; The fence orders every admission with changes to the organization. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
@@ -1259,7 +1288,14 @@
                                                        (approved-summary host actor s item))))
                                :propose! (partial git-server/propose! host)
                                :proposal-files (partial branches/files-of (:branches host))
-                               :workspace! (partial agent-workspace host room))
+                               :workspace! (partial agent-workspace host room)
+                               :do-allowed! (partial do-allowed! host room))
+                        (= :answer-request op)
+                        (assoc :allowed? (::allowed host)
+                               :edit-memory (fn [memory generation]
+                                              (let [{:keys [catalog scope]} (directory-view host actor)]
+                                                (require! (= generation (:generation (memory/admit catalog scope room [memory :main] :decide))) :stale)
+                                                ((:file-conn host) memory))))
                         (#{:post :ask-model :model-context} op)
                         (assoc :proposal #(git-server/in-room host actor room %)
                                :discuss! #(git-server/discuss! host (git-server/in-room host actor room %)))

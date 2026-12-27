@@ -201,7 +201,7 @@
                             :submitted-draft (if waiting (get-in @state [:enquiries :submitted-draft])
                                                (get-in @state [:enquiries :drafts pane :draft-id]))
                             :submitted-editor (if waiting (get-in @state [:enquiries :submitted-editor])
-                                                 (get-in @state [:enquiries :editors pane])) :issue nil :recovered nil)
+                                                 (get-in @state [:enquiries :editors pane])) :issue nil :problem nil :recovered nil)
                       ((:send! transport) token cmd
                        (fn [{:keys [error] :as reply}]
                          (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing :parent
@@ -209,7 +209,7 @@
                                                           :migration-required :invalid-id :invalid-field :invalid-identity
                                                           :decided :merged :managed :record :referenced :special :last-admin :joined :not-joined :room-limit :no-credit :room-spent
                                                           :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access
-                                                          :links :unchanged :changed-since} error)))]
+                                                          :links :unchanged :changed-since :action-refused} error)))]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)

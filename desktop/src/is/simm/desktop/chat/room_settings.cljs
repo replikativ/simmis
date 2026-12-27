@@ -5,6 +5,7 @@
             [is.simm.desktop.workspace.settings :as settings]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.chat.model-panel :as models]
+            [is.simm.desktop.chat.requests :as requests]
             [is.simm.desktop.workspace.navigation :as navigation]
             [clojure.string :as str]
             [is.simm.desktop.ui.routes :as routes]
@@ -219,6 +220,7 @@
           (guide-controls state dispatch!)
           (checklist state dispatch!)
           (assignment-controls state dispatch!)
+          (requests/permissions state dispatch!)
           (when-let [model (:models workspace)]
             (let [monitor (get-in workspace [:automations :monitor])
                   candidates (filter #(and (:active %) (= "contextual" (:policy %)) (not (:override %)))

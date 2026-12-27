@@ -500,10 +500,10 @@
 (defn- publish [db plan row additions]
   (into (conj (repo/prepared-commit-tx db plan) row) additions))
 
-(defn- prepare! [conn actor message writes]
+(defn- prepare! [conn author message writes]
   ;; This store owns the working tree and index. Whatever an interrupted
   ;; preparation has left in them is undone, also on an unborn branch.
-  (try (repo/prepare-files conn writes {:author (author conn actor) :message message :discard-changes? true})
+  (try (repo/prepare-files conn writes {:author author :message message :discard-changes? true})
        (catch clojure.lang.ExceptionInfo e
          (check (not= :geschichte.tree/path-conflict (:type (ex-data e))) :conflict)
          (throw e))))
@@ -516,7 +516,7 @@
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files} (:op cmd)))
+        digest (hasch/uuid (if (or cut (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files :run-action} (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
@@ -543,7 +543,8 @@
                         message (if cut (str "Adopt Memory revision " (:revision cut))
                                     (or message (str "Save " path)))
                         readers (meaning/index! conn)
-                        plan (prepare! conn actor message writes)
+                        ;; Somebody else can have made what this person answers for.
+                        plan (prepare! conn (or (::author (meta cmd)) (author conn actor)) message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
                         row (cond-> {:file-save/id id :file-save/actor actor
                                      :file-save/digest digest :file-save/revision target}

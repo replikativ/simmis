@@ -1,0 +1,194 @@
+(ns is.simm.desktop.requests
+  "Actions that agents ask for. An agent of a room never runs one itself. What
+   it asks for appears under its answer, in the words of the action and with its
+   button, and happens when somebody who may edit the Memory presses it. The
+   owner of the room can allow an action there without being asked. The journal of
+   the room keeps who asked, who answered and what is allowed."
+  (:require [clojure.string :as str]
+            [clojure.walk :as walk]
+            [hasch.core :as hasch]
+            [is.simm.desktop.access :as access]
+            [is.simm.desktop.actions :as actions]
+            [is.simm.desktop.arrange :as arrange]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.memory-tools :as memory-tools]
+            [is.simm.rooms.journal :as journal]
+            [jsonista.core :as json]))
+
+(def ^:private max-requests "For one answer." 16)
+
+(defn- check [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+;; What live Runs have asked for so far. It counts once the Run has answered.
+
+(defonce ^:private asked (atom {}))
+
+(defn open! [run] (swap! asked assoc run []))
+(defn forget! [run] (swap! asked dissoc run))
+(defn of-run [run] (get @asked run))
+
+(defn- ask! [run {:keys [id] :as request}]
+  (let [add (fn [rows] (cond (some #(= id (:id %)) rows) rows
+                             (< (count rows) max-requests) (conj rows request)
+                             :else rows))
+        rows (get (swap! asked #(cond-> % (contains? % run) (update run add))) run)]
+    (boolean (some #(= id (:id %)) rows))))
+
+(def tool
+  {:name "simmis_action"
+   :description (str "Actions change the typed records of an attached Memory, such as lending a tool. With memory alone, list "
+                     "the actions there. Add action, the path of one, to also see the pages its inputs can link to. Add inputs to "
+                     "ask for it: a value for each input by its id, the path of a page for links, dates as YYYY-MM-DD, decimals as \"12.50\". "
+                     "People see the sentence of the action under your answer and decide with its button, unless they allowed "
+                     "it before. Prefer an action to editing the files of records. Returns EDN.")
+   :effect :reads
+   :parameters {:type "object"
+                :properties {:memory {:type "string" :description "Memory id from the room's catalog."}
+                             :action {:type "string"} :inputs {:type "object"}}
+                :required ["memory"]}
+   :authorize memory-tools/authorize
+   :execute
+   (fn [input {:keys [run-id] :as ctx}]
+     (try
+       (let [{:keys [memory action inputs]} (walk/keywordize-keys input)
+             read (memory-tools/reader ctx)]
+         (if-not inputs
+           {:type :success :content (pr-str (read :action {:memory memory :action action}))}
+           (let [_ (check (and (string? action) (map? inputs)) :invalid)
+                 request {:memory memory :action action}
+                 {:keys [says text allowed?] :as found} (read :action (assoc request :command (str run-id) :text (json/write-value-as-string inputs)))
+                 request (assoc request :id (str (hasch/uuid [::request run-id memory action (json/read-value text)])))
+                 again? (some #(= (:id request) (:id %)) (of-run run-id))]
+             (check (ask! run-id (merge request (dissoc found :allowed?))) :limit)
+             ;; Not every provider shows a model what it has called before.
+             {:type :success
+              :content (pr-str {:asked says :inputs inputs
+                                :next (str (when again? "You have asked for this before in this answer, and once is enough. ")
+                                           (if allowed? "People here allowed this. It is done as soon as you answer."
+                                               "People see this sentence with a button under your answer. It has not happened yet, so don't say that it has.")
+                                           " Ask for what else is needed, or write your answer now.")})})))
+       (catch clojure.lang.ExceptionInfo e
+         (let [{:keys [problem reason]} (ex-data e)]
+           {:type :error :error (or problem (str "Action refused: " (name (or reason :invalid))))}))))})
+
+;; The journal
+
+(defn admit
+  "Keep what a Run asked for, with its answer."
+  [s run requests]
+  (reduce (fn [s {:keys [id] :as request}]
+            (-> s (assoc-in [:requests id] (assoc request :run run :status :open))
+                (update-in [:turns run :requests] (fnil conj []) id)))
+          s requests))
+
+(defn project [s {:keys [op request outcome offer allow memory action]}]
+  (case op
+    :request-changed (update-in s [:requests request] merge offer)
+    :answer-request (let [{:keys [memory action] :as row} (get-in s [:requests request])]
+                      (cond-> (assoc-in s [:requests request] (merge row outcome))
+                        allow (assoc-in [:allowed [memory action]] allow)))
+    :withdraw-permission (update s :allowed dissoc [memory action])))
+
+(defn allowed?
+  "Whether an action needs no answer in this room. That ends when its file
+   changes, or when somebody else owns the room."
+  [{:keys [state] :as desk} {:keys [memory action rules]}]
+  (let [permission (get-in @state [:allowed [memory action]])]
+    (boolean (and permission (= rules (:rules permission)) (= (:by permission) (access/owner desk))))))
+
+(defn waiting
+  "What an answered Run asked for and nobody has decided yet."
+  [{:keys [state]} run]
+  (let [s @state {:keys [requests published?]} (get-in s [:turns run])]
+    (when published? (filter #(= :open (:status %)) (map (:requests s) requests)))))
+
+(defn- agent-of [s {:keys [run]}] (get-in s [:turns run]))
+
+(defn- run-action!
+  "Do what was shown, once. The room keeps a changed offer and asks again."
+  [{:keys [state allowed?] :as host} fold conn actor {:keys [id digest] :as row} today]
+  (let [{:keys [handle agent]} (agent-of @state row)
+        name (str/replace (or handle "agent") #"^@" "")
+        cmd (cond-> (assoc (select-keys row [:memory :action :text :today]) :op :run-action :command id)
+              today (assoc :today today)
+              allowed? (with-meta {::files/author (str name " <" agent "@agents.simmis.invalid>")}))]
+    ;; An answer that was interrupted has already done it.
+    (or (actions/done conn id)
+        (try
+          (let [{:keys [said receipt]} (actions/run! conn actor cmd {:agreed digest :asked-by (str "@" name)})]
+            {:said said :revision (:revision receipt)})
+          (catch clojure.lang.ExceptionInfo e
+            (when-let [offer (:offer (ex-data e))]
+              (journal/record! host fold {:op :request-changed :request id :offer offer})
+              (throw (ex-info "changed" {:reason :action-refused
+                                         :problem "Something about this is different now. Look at it again, then press the button once more."})))
+            (throw e))))))
+
+(defn answer!
+  "Do it, decline it, take it back, or do it and allow it here from now on.
+   `edit-memory` returns the Memory if this person may edit it."
+  [{:keys [state edit-memory notify! allowed?] :as host} fold actor {:keys [command request answer today]}]
+  (let [s @state
+        prior (get-in s [:receipts command])
+        {:keys [status memory generation revision rules title] :as row} (get-in s [:requests request])
+        intent {:op :answer-request :command command :actor actor :request request :answer answer}]
+    (if prior
+      (do (check (= intent (select-keys prior (keys intent))) :conflict)
+          (journal/acknowledge-duplicate! host)
+          {:receipt intent})
+      (let [_ (check row :missing)
+            _ (check (= status (if (= "undo" answer) :done :open)) :decided)
+            _ (when (= "always" answer) (check (access/can? host actor :admin) :denied))
+            conn (edit-memory memory generation)]
+        (try
+          (let [outcome (case answer
+                          "no" {:status :declined}
+                          "undo" (do (arrange/write! conn actor {:op :arrange-files :kind "undo" :revision revision :basis revision
+                                                                 :command (str (hasch/uuid [::undo request]))})
+                                     {:status :undone})
+                          ("do" "always") (assoc (run-action! host fold conn actor row today) :status :done))
+                at (System/currentTimeMillis)]
+            (journal/record! host fold (cond-> (assoc intent :outcome (cond-> (assoc outcome :by actor :at at) allowed? (assoc :allowed? true)))
+                                         (= "always" answer) (assoc :allow {:rules rules :title title :by actor :at at})))
+            {:receipt intent})
+          (finally (notify!)))))))
+
+(defn withdraw!
+  "Ask again before this action from now on."
+  [{:keys [state notify!] :as host} fold actor {:keys [command memory action]}]
+  (let [intent {:op :withdraw-permission :command command :actor actor :memory memory :action action}
+        prior (get-in @state [:receipts command])]
+    (if prior
+      (check (= intent (dissoc prior :position)) :conflict)
+      (do (check (get-in @state [:allowed [memory action]]) :missing)
+          (journal/record! host fold intent)
+          (notify!)))
+    {:receipt intent}))
+
+;; Showing them
+
+(defn view
+  "What a Run asked for, as the room sees it."
+  [{:keys [people]} s run]
+  (when-let [ids (seq (get-in s [:turns run :requests]))]
+    (mapv (fn [id]
+            (let [{:keys [by] :as row} (get-in s [:requests id])]
+              (cond-> (select-keys row [:id :memory :generation :action :title :button :says :said :status :at :allowed?])
+                by (assoc :by (get people by "Somebody")))))
+          ids)))
+
+(defn permissions
+  "The actions that agents here need not ask for."
+  [{:keys [state] :as desk}]
+  (vec (for [[[memory action] {:keys [title by]}] (sort-by key (:allowed @state)) :when (= by (access/owner desk))]
+         {:memory memory :action action :title title})))
+
+(defn note
+  "What became of the requests of an earlier answer, for the agent."
+  [s run]
+  (when-let [rows (seq (map (:requests s) (get-in s [:turns run :requests])))]
+    (str "\n\n[Actions asked for with this answer: "
+         (str/join "; " (for [{:keys [says status]} rows]
+                          (str (pr-str says) " " (case status :open "is not decided yet" :done "was done" :declined "was declined" :undone "was done and then undone"))))
+         "]")))
