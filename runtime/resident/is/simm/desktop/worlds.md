@@ -1,10 +1,10 @@
 # Writing a world
 
-A world is two files beside each other in a Memory, such as `Worlds/pond.world.clj` and `Worlds/pond.scene.js`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same simulation live, can pause it, look back, and try something in a copy to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures, so do not draw those again.
+A world is two files beside each other in a Memory, such as `Worlds/pond.model.clj` and `Worlds/pond.scene.js`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same simulation live, can pause it, look back, and try something in a copy to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures, so do not draw those again.
 
 Work in small steps: write rules, call this tool, fix, then add the scene, call it again with a `question`, and fix what the picture shows.
 
-## Rules: `NAME.world.clj`
+## Rules: `NAME.model.clj`
 
 Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `clojure.set` and `clojure.math` exist. No Java, files or network.
 

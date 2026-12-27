@@ -1,5 +1,5 @@
 (ns is.simm.desktop.memory.scene
-  "Experiment. A `*.scene.js` file runs beside its `*.world.clj` in a frame
+  "Experiment. A `*.scene.js` file runs beside its `*.model.clj` in a frame
    without an origin. This side owns the connection, so the scene never sees a
    token, and speaks for the person who is signed in. The bar changes with
    every tick and belongs to one frame, so it lives outside the page's state."
@@ -14,8 +14,8 @@
             [superv.async :refer [S]]))
 
 (defn scene? [path] (boolean (some-> path (str/ends-with? ".scene.js"))))
-(defn part? "A file of a world. Only the world runs it." [path] (or (scene? path) (boolean (some-> path (str/ends-with? ".world.clj")))))
-(defn- rules-of [path] (str/replace path #"\.scene\.js$" ".world.clj"))
+(defn part? "A file of a world. Only the world runs it." [path] (or (scene? path) (boolean (some-> path (str/ends-with? ".model.clj")))))
+(defn- rules-of [path] (str/replace path #"\.scene\.js$" ".model.clj"))
 
 (defn copy-of "The copy of the simulation that the fragment of a link names." [fragment] (some->> fragment (re-matches #"copy-(\d{1,4})") second parse-long))
 

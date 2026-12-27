@@ -1,7 +1,7 @@
 (ns is.simm.desktop.worlds
   "Experiment. Shared worlds that people and agents write as files of a Memory.
 
-   `town.world.clj` holds the rules, `town.scene.js` beside it draws them. The
+   `town.model.clj` holds the rules, `town.scene.js` beside it draws them. The
    rules are three pure functions, evaluated in an interpreter without host
    access:
 

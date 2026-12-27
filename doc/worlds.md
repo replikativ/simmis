@@ -3,7 +3,7 @@
 This is an experiment. A world is a simulation or a game that several people
 watch and change together. It consists of two files in a Memory:
 
-* `town.world.clj` holds the rules in Clojure: how it starts, what happens in each
+* `town.model.clj` holds the rules in Clojure: how it starts, what happens in each
   step and what is shown.
 * `town.scene.js` beside it draws that in 3D with [three.js](https://threejs.org/)
   and passes on what people do.
@@ -11,7 +11,7 @@ watch and change together. It consists of two files in a Memory:
 Open the `.scene.js` file to join. **Source** shows its text and **Scene** what comes
 of it, also before you save. Everybody in the room who has it open sees the same
 simulation. It moves while somebody watches. For an example copy
-[town.world.clj](../examples/worlds/town.world.clj) and
+[town.model.clj](../examples/worlds/town.model.clj) and
 [town.scene.js](../examples/worlds/town.scene.js) into a folder of a Memory.
 
 | Control | Effect |

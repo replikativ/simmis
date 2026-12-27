@@ -107,14 +107,14 @@
         inputs (inputs-of input)
         from (point (:from input) "from must be three numbers in JSON, such as [20, 15, 30]")
         at (point (:at input) "at must be three numbers in JSON, such as [0, 0, 0]")
-        [_ base] (when (string? path) (re-matches #"(.+)\.(?:world\.clj|scene\.js)" path))]
+        [_ base] (when (string? path) (re-matches #"(.+)\.(?:model\.clj|scene\.js)" path))]
     (if (nil? path)
       {:type :success :content @guide}
       (do
-        (check base "path must end in .world.clj or .scene.js")
+        (check base "path must end in .model.clj or .scene.js")
         (check (or (nil? seconds) (and (number? seconds) (<= 1 seconds 600))) "seconds must be from 1 to 600")
-        (let [rules (text-of ctx (str base ".world.clj")) code (text-of ctx (str base ".scene.js"))
-              _ (check rules (str "There is no file " base ".world.clj"))
+        (let [rules (text-of ctx (str base ".model.clj")) code (text-of ctx (str base ".scene.js"))
+              _ (check rules (str "There is no file " base ".model.clj"))
               {:keys [frames] :as ran} (worlds/trial rules {:seconds (or seconds 20) :inputs inputs})
               {:keys [png scene]} (cond (nil? code) {:scene {:problems [(str "There is no file " base ".scene.js")]}}
                                         (empty? frames) {:scene {:problems ["Not drawn, because the rules gave nothing to show."]}}
@@ -126,7 +126,7 @@
 
 (def tool
   {:name "simmis_world"
-   :description (str "Try a simulation or game that you write as two files of a Memory: NAME.world.clj with its rules in Clojure and "
+   :description (str "Try a simulation or game that you write as two files of a Memory: NAME.model.clj with its rules in Clojure and "
                      "NAME.scene.js beside it with its 3D scene in three.js. People open the scene as a live, shared world. "
                      "Call it without path first to read how to write them. With path it runs your draft for some simulated seconds "
                      "without anybody watching, draws the last moment and returns errors with their line, key figures over time, "
@@ -137,7 +137,7 @@
              (if (str/blank? (or question (get input "question"))) :reads
                  {:effect :model/call :resource {:model "vision"}}))
    :parameters {:type "object"
-                :properties {:path {:type "string" :description "The .world.clj or .scene.js file, as for read_file."}
+                :properties {:path {:type "string" :description "The .model.clj or .scene.js file, as for read_file."}
                              :seconds {:type "number" :description "Simulated seconds, 20 when omitted, at most 600."}
                              :inputs {:type "string" :maxLength 20000
                                       :description (str "What people do meanwhile, as JSON: when in seconds, and the value that the scene sends. "
@@ -187,9 +187,9 @@
   (let [{:keys [path title seconds from copy]} input
         inputs (inputs-of input)
         _ (check (string? path) "path is missing")
-        [_ memory file] (re-matches #"/memories/([a-z0-9-]{1,64})/(.+)\.(?:world\.clj|scene\.js)" (absolute ctx path))
-        rules (str file ".world.clj")]
-    (check memory "path must be a .world.clj or .scene.js file of a Memory, under /memories/<id>")
+        [_ memory file] (re-matches #"/memories/([a-z0-9-]{1,64})/(.+)\.(?:model\.clj|scene\.js)" (absolute ctx path))
+        rules (str file ".model.clj")]
+    (check memory "path must be a .model.clj or .scene.js file of a Memory, under /memories/<id>")
     (check (and (string? title) (<= 1 (count (str/trim title)) 60)) "title must say in up to 60 characters what you try")
     (check (and (number? seconds) (<= 1 seconds 3600)) "seconds must be from 1 to 3600")
     (check (seq inputs) (str "Without inputs nothing is different. " inputs-shape))
@@ -229,7 +229,7 @@
    ;; It writes nothing of a Memory, and nobody is moved to the copy.
    :effect :reads
    :parameters {:type "object"
-                :properties {:path {:type "string" :description "The .world.clj or .scene.js file, as for read_file."}
+                :properties {:path {:type "string" :description "The .model.clj or .scene.js file, as for read_file."}
                              :title {:type "string" :maxLength 60 :description "What you try, as people should read it, such as Third boat."}
                              :inputs {:type "string" :maxLength 20000
                                       :description (str "What happens in the copy, as JSON: when in seconds from its beginning, and the value as the scene would send it. "
