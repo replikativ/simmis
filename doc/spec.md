@@ -88,6 +88,10 @@ added there.
 * **R7** A link names a place and gives no access. `layout_test/shared-links-never-follow-a-new-grant`
 * **R8** A hidden file is hidden in every version, for everybody, and leaves on no way.
   `hidden_test/hidden-everywhere-until-shown`
+* **R9** What agents keep and what a room records of them can quote every Memory that they used. The
+  records are open to who may read all of those, and to the owner for the time that the room was theirs. When
+  a room changes hands, its agents start with a fresh workspace.
+  `asking_test/what-an-agent-keeps-is-not-for-everyone`, `asking_test/a-new-owner-starts-with-fresh-agents`
 
 ## Changes
 
@@ -199,8 +203,8 @@ is called a simulation in Simmis becomes a use of these.
   `live_test/rooms-and-rules-have-simulations-of-their-own`
 * **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
-  is the same for the same seed, step and name. **Gap:** `clojure.math/random` is not refused. No test:
-  `worlds/interpreter`
+  is the same for the same seed, step and name.
+  `worlds_test/rules-know-no-chance-of-their-own`
 * **S6** "With" and "without" a change begin from the same state and have the same luck.
   `worlds_test/what-somebody-tries-is-kept-as-a-copy`
 
@@ -246,7 +250,6 @@ What is in the last column goes. Until then, nothing new is built on it.
 
 * How people see agents that act inside a simulation. Until that is decided, simulated rooms with clocks of
   their own (`simulation.room`, `network`, `coupled`) are for programs in Clojure and have no screen.
-* What an agent keeps of a Memory that was detached since, when its room gets a new owner.
 * Who may say that somebody is affected and can object (D5), and how a refusal is shown.
 * How a room stops following another one (N4), and what happens to its limits then.
 * Whether people can vote, and pass on their vote. If so, that would never change rights by itself.
