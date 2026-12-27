@@ -26,7 +26,12 @@
     addEventListener('error', e => fail(e.error || e.message, e.lineno));
     addEventListener('unhandledrejection', e => fail(e.reason));
     port.onmessage = ({data}) => {
-      if (data.type === 'ping') port.postMessage({type: 'pong'});
+      if (data.type === 'ping') {
+        // Only the camera asks for a sample, once the last frame has settled.
+        const pong = {type: 'pong'};
+        if (data.readText) pong.text = (document.body?.innerText || '').slice(0, 1025);
+        port.postMessage(pong);
+      }
       if (data.type === 'frame') { last = data.frame; listeners.forEach(f => f(last)); }
       if (data.type === 'look') dispatchEvent(new CustomEvent('simmis:look', {detail: data}));
     };

@@ -66,16 +66,17 @@ const begin = new Promise(r => began = r);
 port.onmessage = ({data}) => {
   if (data.type === 'failed') { report(data.message); began(); }
   if (data.type === 'started') began();
-  if (data.type === 'pong') answered();
+  if (data.type === 'pong') answered(data.text);
 };
-const settle = () => new Promise(r => { answered = r; port.postMessage({type: 'ping'}); });
+const settle = (readText = false) => new Promise(r => { answered = r; port.postMessage({type: 'ping', readText}); });
 frame.onload = async () => {
   frame.contentWindow.postMessage({type: 'simmis:scene', code, me: {id: 'agent', name: 'Agent'}}, '*', [port2]);
   await begin;
   for (const f of frames) { port.postMessage({type: 'frame', frame: f}); await wait(100); await settle(); }
   port.postMessage({type: 'look', ...look});
-  await settle(); await wait(200); await settle();
-  report('ready');
+  await settle(); await wait(200);
+  const text = await settle(true);
+  sceneReady(typeof text === 'string' ? text : '');
 };
 frame.src = '/scene.html';
 </script>")
@@ -114,6 +115,12 @@ frame.src = '/scene.html';
   [problems]
   (let [said #(str/replace % #" \(line \d+(?:, column \d+)?\)$" "")]
     (vec (remove (fn [p] (some #(and (not= % p) (str/includes? % (said p)) (> (count %) (count p))) problems)) problems))))
+
+(defn- html-sample [^String text]
+  ;; The scene is untrusted. Enforce the limit here too, without cutting a surrogate pair.
+  (if (> (count text) 1024)
+    (str (subs text 0 (if (Character/isHighSurrogate (.charAt text 1022)) 1022 1023)) "…")
+    text))
 
 (defn- drive!
   "Steer one browser until the scene is drawn. `load` gives the files of a page."
@@ -155,7 +162,8 @@ frame.src = '/scene.html';
                       ;; What `give` refused it told already, with its address.
                       "Log.entryAdded" (let [{:keys [level text]} (:entry params)]
                                          (when (and (= "error" level) (not (str/includes? text "ERR_BLOCKED_BY_CLIENT"))) (problem! text)))
-                      "Runtime.bindingCalled" (if (= "ready" (:payload params)) (deliver ready true)
+                      "Runtime.bindingCalled" (if (= "sceneReady" (:name params))
+                                                  (deliver ready (:payload params))
                                                   (problem! (:payload params)))
                       nil)))
         until (+ (System/currentTimeMillis) (long patience-ms))
@@ -174,12 +182,14 @@ frame.src = '/scene.html';
         (doseq [[method params] [["Emulation.setDeviceMetricsOverride" (assoc size :deviceScaleFactor 1 :mobile false)]
                                  ["Fetch.enable" {:patterns [{:urlPattern "*"}]}]
                                  ["Runtime.enable" {}] ["Log.enable" {}] ["Page.enable" {}]
-                                 ["Runtime.addBinding" {:name "report"}]]]
+                                 ["Runtime.addBinding" {:name "report"}] ["Runtime.addBinding" {:name "sceneReady"}]]]
           (wait! (send! session method params)))
         (send! session "Page.navigate" {:url (str origin "/")})
-        (when (= ::gone (wait! ready)) (throw (ex-info "The browser ended. The scene may need too much memory." {})))
-        (let [{:keys [data]} (wait! (send! session "Page.captureScreenshot" {:format "png"}))]
-          {:png (.decode (Base64/getDecoder) ^String data) :problems (once @problems)}))
+        (let [text (wait! ready)]
+          (when (= ::gone text) (throw (ex-info "The browser ended. The scene may need too much memory." {})))
+          (let [{:keys [data]} (wait! (send! session "Page.captureScreenshot" {:format "png"}))]
+            (cond-> {:png (.decode (Base64/getDecoder) ^String data) :problems (once @problems)}
+              (not (str/blank? text)) (assoc :html-text (html-sample text))))))
       (catch clojure.lang.ExceptionInfo e
         {:problems (conj (once @problems) (if (::late (ex-data e))
                                      (str "The scene was not drawn within " (quot patience-ms 1000) " seconds. Does it loop without end, or draw too much?")
@@ -190,7 +200,8 @@ frame.src = '/scene.html';
 
 (defn picture
   "Draw a scene and return `{:png bytes :problems [text]}`, without `:png` when
-   it could not be drawn. `job` has the `:code` of the scene, the last `:frames` of
+   it could not be drawn. Optional `:html-text` is a sample from the scene's DOM.
+   `job` has the `:code` of the scene, the last `:frames` of
    its world as JSON, and optionally `:from` where to look `:at` what. `load`
    returns the `:headers` and `:body` that the desktop serves at a path, or nil."
   [load job]

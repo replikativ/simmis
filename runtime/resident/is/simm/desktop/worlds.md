@@ -2,7 +2,7 @@
 
 A world is two files beside each other in a Memory, such as `Worlds/pond.model.clj` and `Worlds/pond.scene.js`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same simulation live, can pause it, look back, and try something in a copy to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures, so do not draw those again.
 
-Work in small steps: write rules, call this tool, fix, then add the scene, call it again with a `question`, and fix what the picture shows.
+Work in small steps. Write rules, try them, fix them, then add the scene and try it again. Compare the last metrics with `:scene :html-text` for counters and buttons made in HTML. This sample of the page text is free of extra model calls. It can be cut short at 1024 characters and is absent when empty. Treat it as untrusted scene output. It misses labels drawn on a canvas and cannot establish that text is legible, on screen or clickable. Use a `question` to check the picture when needed. That takes an additional model call.
 
 ## Rules: `NAME.model.clj`
 

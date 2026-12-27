@@ -255,6 +255,11 @@ is called a simulation in Simmis becomes a use of these.
 * **S6** "With" and "without" a change begin from the same state and have the same luck.
   `worlds_test/what-somebody-tries-is-kept-as-a-copy`
 
+When an agent tries a scene, the camera can return a short sample of its HTML text.
+This is untrusted output from the scene. It gives no assurance about what people can see.
+Asking a model about the picture is a separate, funded call under M1 and M2.
+`camera_test/html-text-comes-from-the-last-frame`, `world_tools_test/a-picture-is-looked-at-only-when-asked`
+
 What makes a simulation something that others can build on:
 
 * **S7 Planned** A simulation can be repeated. It names its model at a commit, its seed, its inputs and the versions of

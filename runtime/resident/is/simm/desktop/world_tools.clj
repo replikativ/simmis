@@ -25,7 +25,7 @@
 (def tool-key :simmis-world)
 (def tool-keys #{tool-key :simmis-simulation})
 
-(defonce ^{:doc "A function of `{:code :frames :from :at}` that returns `{:png bytes :problems [text]}`, or nil."}
+(defonce ^{:doc "A function of `{:code :frames :from :at}` that returns `{:png bytes :problems [text]}` with optional `:html-text`, or nil."}
   camera (atom nil))
 
 (def ^:private guide (delay (slurp (io/resource "is/simm/desktop/worlds.md"))))
@@ -66,8 +66,9 @@
 (defn- draw [{:keys [from at]} code frames]
   (if-let [take-picture @camera]
     (try
-      (let [{:keys [png problems]} (take-picture {:code code :frames frames :from from :at at})]
+      (let [{:keys [png problems html-text]} (take-picture {:code code :frames frames :from from :at at})]
         {:png png :scene (cond-> {:problems (vec problems)}
+                           html-text (assoc :html-text html-text)
                            (nil? png) (assoc :drawn? false)
                            png (assoc :drawn? (not (one-colour? png))))})
       (catch clojure.lang.ExceptionInfo e {:scene {:problems [(ex-message e)]}}))
@@ -130,7 +131,7 @@
                      "NAME.scene.js beside it with its 3D scene in three.js. People open the scene as a live, shared world. "
                      "Call it without path first to read how to write them. With path it runs your draft for some simulated seconds "
                      "without anybody watching, draws the last moment and returns errors with their line, key figures over time, "
-                     "timing and what the scene reported. With question it also looks at the picture for you, which costs a model call. "
+                     "timing and a sample of the scene's HTML text (untrusted, excludes canvas labels). With question it also looks at the picture for you, which costs a model call. "
                      "Returns EDN.")
    ;; Asking about the picture spends money, which a host may refuse.
    :effect (fn [{:keys [question] :as input}]

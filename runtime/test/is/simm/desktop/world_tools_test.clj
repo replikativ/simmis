@@ -135,9 +135,11 @@
   (let [asked (atom [])]
     (with-redefs [vision/describe (fn [_ mime opts] (swap! asked conj [mime (:model opts) (:prompt opts)]) "Twelve ducks.")
                   registry/supports? (fn [_ capability] (= :vision capability))]
-      (with-tool (fn [_] {:png (png true)})
+      (with-tool (fn [_] {:png (png true) :html-text "Feed ducks"})
         (fn [attempt! _]
-          (is (nil? (:seen (:scene (attempt! {:path "pond.model.clj" :seconds 2})))))
+          (let [scene (:scene (attempt! {:path "pond.model.clj" :seconds 2}))]
+            (is (= "Feed ducks" (:html-text scene)))
+            (is (nil? (:seen scene))))
           (is (empty? @asked))
           (is (= "Twelve ducks." (:seen (:scene (attempt! {:path "pond.model.clj" :seconds 2 :question "How many ducks?"})))))
           (let [[[mime model prompt]] @asked]
