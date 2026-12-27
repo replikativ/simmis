@@ -32,7 +32,7 @@
 | Connect an external agent to a running desktop | [MCP](mcp.md) |
 | Run Clojure code in a room and supply its effects | [Room programs](room-programs.md) |
 | Automate recurring work and understand what survives a restart | [Workflows](workflows.md) |
-| Compare policies or simulate a business decision | [Experiments](experiments.md) |
+| Compare ways of working of agents and rooms from Clojure | [Experiments](experiments.md) |
 | Integrate another client and handle changes in access | [Application contracts](contracts.md) |
 
 See [Contributing](../CONTRIBUTING.md) for the development environment and tests.
