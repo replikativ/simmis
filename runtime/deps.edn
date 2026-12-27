@@ -8,27 +8,25 @@
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
-        org.replikativ/dvergr {:mvn/version "0.2.449" :exclusions [org.replikativ/geschichte]}
-        org.replikativ/datahike {:mvn/version "0.8.2050"}
-        org.replikativ/geschichte {:mvn/version "0.1.90" :exclusions [org.replikativ/datahike]}
-        org.replikativ/lesart {:mvn/version "0.1.6"}
-        ;; Datahike 0.8.2050 needs it. Dvergr still asks for an older one.
-        org.replikativ/scriptum {:mvn/version "0.1.34"}
+        org.replikativ/dvergr {:mvn/version "0.2.450" :exclusions [org.replikativ/geschichte]}
+        org.replikativ/datahike {:mvn/version "0.8.2074"}
+        org.replikativ/geschichte {:mvn/version "0.1.98" :exclusions [org.replikativ/datahike]}
+        org.replikativ/lesart {:mvn/version "0.1.8"}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}
         is.simm/sheet {:local/root "../sheet"}
         org.replikativ/katzen {:mvn/version "0.1.12"}
-        org.replikativ/foerster {:mvn/version "0.2.169"}
+        org.replikativ/foerster {:mvn/version "0.2.171"}
         org.replikativ/sci {:mvn/version "0.15.60-replikativ.7"}}
  :aliases {:distributed-test {:extra-paths ["optional"]
                               :extra-deps {org.replikativ/spindel-distributed {:local/root "../../spindel-distributed"}}
                               :main-opts ["-m" "is.simm.desktop.distributed-test"]}
-           ;; Programs that keep running, in gVisor. The library is not released yet.
-           :machines {:extra-deps {org.replikativ/ableger-dvergr {:git/url "https://github.com/replikativ/ableger.git" :git/sha "4ce2319d87ff3c71fd220f9a12c03eb54487553f" :deps/root "dvergr"}}}
+           ;; Programs that keep running, in gVisor.
+           :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.38"}}}
            :machines-test {:extra-paths ["optional"]}
            :local-katzen {:override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}
            :raster-test {:extra-paths ["optional"]
-                         :extra-deps {org.replikativ/foerster-raster {:mvn/version "0.1.15"}}
+                         :extra-deps {org.replikativ/foerster-raster {:mvn/version "0.1.16"}}
                          :jvm-opts ["--enable-preview" "--enable-native-access=ALL-UNNAMED" "--add-modules=jdk.incubator.vector"
                                     "-Xss8m" "-XX:ReservedCodeCacheSize=512m" "-Xmx3g"]}
            :test {:extra-paths ["test"]
