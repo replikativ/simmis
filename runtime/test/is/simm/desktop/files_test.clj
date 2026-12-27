@@ -266,17 +266,19 @@
            (is (= [path] (files/backlinks c original "Home.md")))))))))
 
 (deftest a-page-is-a-tree-of-blocks
-  (let [marked (random-uuid) listed (random-uuid)
+  (let [marked (random-uuid) listed (random-uuid) item (random-uuid)
         text (str "---\ntags: [work]\ncssclass: wide\n---\n# Order\n\nIntro ^intro\n\nMarked [[Home]] ^" marked
-                  "\n\n## Lines\n\n- Drill\n  - Battery [[Stock]]\n- [ ] Call\n\n<!-- simmis:block " listed
+                  "\n\n## Lines\n\n- Drill ^" item "\n  - Battery [[Stock]]\n- [ ] Call\n\n<!-- simmis:block " listed
                   " -->\n\n- Saw\n\n<!-- /simmis:block -->\n\n| a |\n|---|\n| 1 |\n\n# Notes\n\nLast\n")
         repository (random-uuid)
         read! #(kg/project repository "Order.md" % (random-uuid))
         rows (read! text)
         by-id (into {} (map (juxt :kg/id identity)) rows)
         words #(re-find #"[A-Za-z]+" (subs text (:kg/from %)))
-        parent (fn [word] (let [{:kg/keys [parent]} (first (filter #(and (:kg/parent %) (= word (words %))) rows))
-                                up (by-id parent)]
+        parent (fn [word] (let [{:kg/keys [parent]} (first (filter #(and (:kg/parent %) (not= :group (:kg/kind %)) (= word (words %))) rows))
+                                ;; An identity is a block of its own around what it names.
+                                up (some #(when (not= :group (:kg/kind %)) %)
+                                         (iterate (comp by-id :kg/parent) (by-id parent)))]
                             (if (:kg/page up) :page (words up))))]
     (testing "a heading holds what follows, and a list item what is indented below it"
       (is (= {"Order" :page "Intro" "Order" "Lines" "Order" "Drill" "Lines" "Battery" "Drill" "Call" "Lines"
@@ -286,10 +288,10 @@
       (is (= {"Home" "Marked" "Stock" "Battery"}
              (into {} (for [r rows :when (:kg/target r)] [(:kg/target r) (words (by-id (:kg/source r)))])))))
     (testing "only what is written in the text keeps its identity"
-      (is (= #{marked listed} (set (keep #(when (:kg/explicit %) (:kg/id %)) rows))))
+      (is (= #{marked listed item} (set (keep #(when (:kg/explicit %) (:kg/id %)) rows))))
       (let [after (into #{} (map :kg/id) (read! (str "\n" (subs text (str/index-of text "# Order")))))
             page (some #(when (:kg/page %) (:kg/id %)) rows)]
-        (is (= #{page marked listed} (set (filter after (keys by-id)))))))
+        (is (= #{page marked listed item} (set (filter after (keys by-id)))))))
     (testing "the same text gives the same tree"
       (is (= (map #(dissoc % :kg/content) rows) (map #(dissoc % :kg/content) (read! text)))))))
 
@@ -364,6 +366,63 @@
              (is (not (.contains (:text (read! "A.md")) group)))
              (is (.contains (:text (read! "B.md")) "Prose."))
              (is (= :conflict (result #(apply! (assoc move :destination "A.md"))))))))))))
+
+(deftest items-and-sections-are-blocks
+  (rehearsal
+   (fn [root]
+     (files/with-store root c/other-memory
+       (fn [c]
+         (let [write! #(files/save! c "editor" (edit (files/head c) %1 %2))
+               text #(:text (files/document c {:path %}))
+               act! #(result (fn [] (:receipt (block/write! c "editor" (merge {:command (id) :basis (files/head c) :path "Order.md" :op :edit-block} %)))))
+               known #(set (map (comp str :id) (:groups (outline/parse (text %)))))
+               mark! (fn [words]
+                       (let [before (known "Order.md")]
+                         (is (:revision (act! {:kind "promote" :position (str/index-of (text "Order.md") words)})) words)
+                         (first (remove before (known "Order.md")))))
+               file-of #(get-in (files/knowledge c {:identity %}) [:root :file])
+               original "# Order\n\n1. first\n2. second\n\n## Lines\n\n- Drill\n  - Battery\n\n    Charged.\n- Saw\n\n### Notes\n\nLate.\n\n## Next\n\nEnd.\n"
+               _ (write! "Order.md" original)
+               _ (write! "Stock.md" "# Stock\n\n* Hammer\n")
+               battery (mark! "Battery")
+               saw (mark! "Saw")
+               section (mark! "## Lines")]
+           (testing "only the identities were added"
+             (is (= (str/replace original #"\s+" "")
+                    (-> (text "Order.md") (str/replace #" \^[0-9a-f-]{36}|<!--.*?-->" "") (str/replace #"\s+" "")))))
+           (testing "a section ends where the next one of its level begins"
+             (let [{:keys [from to]} (outline/group (outline/parse (text "Order.md")) (parse-uuid section))
+                   part (subs (text "Order.md") from to)]
+               (is (str/includes? part "Late."))
+               (is (not (str/includes? part "Next")))))
+           (is (= :invalid (act! {:kind "promote" :position (str/index-of (text "Order.md") "Saw")})) "it has one already")
+           (testing "an item takes what is below it along, and the links to it follow"
+             (write! "Link.md" (str "[[Order#^" battery "|the battery]] and [[Order#Notes]]"))
+             (is (:revision (act! {:kind "move" :identity battery :destination "Stock.md"})))
+             (is (= (str "# Stock\n\n* Hammer\n* Battery ^" battery "\n\n  Charged.\n") (text "Stock.md")))
+             (is (= "Stock.md" (file-of battery)))
+             (is (= (str "[[Stock.md#^" battery "|the battery]] and [[Order#Notes]]") (text "Link.md"))))
+           (testing "before another item it becomes one of that list"
+             (is (:revision (act! {:path "Stock.md" :kind "move" :identity battery :destination "Order.md" :before saw})))
+             (is (str/includes? (text "Order.md") (str "- Drill\n- Battery ^" battery "\n\n  Charged.\n- Saw ^" saw "\n")))
+             (is (= "# Stock\n\n* Hammer\n" (text "Stock.md"))))
+           (testing "a list has items of one kind, and no sections"
+             (let [first-item (mark! "first")]
+               (is (= :invalid (act! {:kind "move" :identity saw :destination "Order.md" :before first-item})))
+               (is (= :invalid (act! {:kind "move" :identity section :destination "Order.md" :before first-item})))))
+           (testing "a section moves unless a link goes by the name of a heading in it"
+             (is (= :invalid (act! {:kind "move" :identity section :destination "Stock.md"})))
+             (write! "Link.md" (str "[[Order#^" saw "]]"))
+             (is (:revision (act! {:kind "move" :identity section :destination "Stock.md"})))
+             (is (= ["Stock.md" "Stock.md" "Stock.md"] (map file-of [section saw battery])))
+             (is (= (str "[[Stock.md#^" saw "]]") (text "Link.md")))
+             (is (str/ends-with? (text "Order.md") "## Next\n\nEnd.\n")))
+           (testing "an item with an identity can be edited away like other text"
+             (let [now (text "Stock.md")
+                   gone (str/replace now (re-pattern (str "- Saw \\^" saw "\n")) "")]
+               (is (not= now gone))
+               (is (:receipt (files/save! c "editor" (assoc (edit (files/head c) "Stock.md" gone) :inline true))))
+               (is (nil? (get-in (files/browse c {:path "Link.md"}) [:document :destinations (str "wiki:Stock.md#^" saw)])))))))))))
 
 (deftest hidden-boundaries-and-nested-transfers
   (let [outer (random-uuid) inner (random-uuid)
@@ -463,6 +522,7 @@
          (let [write! #(files/save! c "editor" (edit (files/head c) %1 %2))
                block (id)]
            (write! "Other.md" "Different ^sample")
+           (write! "Links.md" "[[Note#^sample]] [[Note#Heading]]")
            (doseq [body ["See [[#^sample]]" "Local ^sample" "# Heading" "[read](relative.md)"]]
              (write! "Note.md" (str "Here ^sample\n\n<!-- simmis:block " block " -->\n\n"
                                     body "\n\n<!-- /simmis:block -->\n"))

@@ -57,6 +57,11 @@
         (.-text token))
       (el/span {:class "unresolved-link" :title (str "Unresolved · " target)} (.-text token)))))
 
+(defn- without-identity
+  "The text without what names its paragraph or list item for links."
+  [text]
+  (str/replace text #"[ \t]+\^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}[ \t]*$" ""))
+
 (defn view [source & [wiki]]
   (letfn [(nodes [tokens depth]
             (vec (map-indexed (fn [i token]
@@ -96,11 +101,14 @@
                         "list" (if (< depth 24)
                                  (el/element (if (.-ordered token) :ol :ul) {}
                                              (nodes (.-items token) (inc depth))) text)
-                        "list_item" (el/element :li {}
+                        "list_item" (el/element :li {:data-jump (when-let [{:keys [id] at :token} (:jump wiki)]
+                                                                (when (some-> (first (.-tokens token)) .-raw str/trimr
+                                                                              (str/ends-with? (str " ^" id)))
+                                                                  at))}
                                       (when (.-task token)
                                         (el/input {:type "checkbox" :disabled true :checked (boolean (.-checked token))}))
                                       (children))
-                        "text" (if (.-tokens token) (el/span {} (children)) text)
+                        "text" (if (.-tokens token) (el/span {} (children)) (without-identity text))
                         (.-raw token))))
                   tokens)))]
     (try

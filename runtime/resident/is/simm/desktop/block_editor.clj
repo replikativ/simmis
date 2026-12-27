@@ -2,7 +2,6 @@
   "Give a part of a page an identity, and move it with the links to it."
   (:require [clojure.string :as str]
             [lesart.markdown.syntax :as md]
-            [is.simm.documents.blocks :as blocks]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.knowledge :as kg]
@@ -63,18 +62,17 @@
   [snapshot basis path src id destination before]
   (plain-path! destination)
   (let [same? (= path destination)
-        subtree (check (some #(when (= id (:id %)) %) (:groups src)))
+        moved (outline/group src id)
+        within? #(<= (:from moved) % (dec (:to moved)))
         _ (when-not same?
             ;; The base of relative links and the scope of local anchors
             ;; would change. Refuse rather than silently changing meaning.
-            (doseq [{:keys [kind from target]} (md/link-references src)
-                    :when (<= (:from subtree) from (dec (:to subtree)))]
+            (doseq [{:keys [kind from target]} (md/link-references src) :when (within? from)]
               (check (and (not= :link kind) (not (str/blank? target)))))
-            (doseq [group (tree-seq (comp seq :children) :children subtree)
-                    node (:syntax group)]
-              (check (not (or (:heading-level node)
-                              (blocks/paragraph-anchor (:source src) node))))))
-        ids (map :id (tree-seq (comp seq :children) :children subtree))
+            ;; Links to a heading or a named paragraph go by its name on this page.
+            (let [names (for [{:kg/keys [anchor from]} (kg/anchors @snapshot path) :when (within? from)] anchor)]
+              (check (empty? (mapcat #(kg/anchor-links @snapshot % names) [path destination])))))
+        ids (outline/inside src moved)
         inbound (when-not same? (kg/inbound @snapshot path ids))
         load! #(if (= path %) src (ordinary snapshot basis %))
         updates (into {} (for [[p edges] (group-by :kg/file inbound)]

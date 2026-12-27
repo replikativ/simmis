@@ -174,7 +174,7 @@
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 262144 :minLength 0)}
                       [:path :text]]
-   :edit-block ["Promote a section by UTF-16 position to a block with an identity, or move identity to destination (optional before UUID). Supply the observed Memory basis." :admin
+   :edit-block ["With kind promote give the part of a page at UTF-16 position an identity: the paragraph, table or list that begins there, with a heading its section, or else the list item around it. With move take identity to destination, to its end or before another UUID. Links to it follow. Supply the observed Memory basis." :admin
                 (assoc collection-command :kind {:type "string" :enum ["promote" "move"]}
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field)

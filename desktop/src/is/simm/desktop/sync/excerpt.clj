@@ -26,14 +26,15 @@
                            (str/join " · " (map :text (take 3 (:rows office))))
                            (str size " bytes"))}
     text
-    (let [start (cond block (:from (first (filter #(some #{block} (:groups %)) sections)))
-                      fragment (get fragments fragment)
-                      :else (or body-from 0))]
-      (when start
+    (if-let [item (some #(when (and block (= block (:id %))) %) (mapcat :items sections))]
+      {:title path :detail (str/replace (subs text (:from item) (:to item)) #"(?m)[ \t]+\^[0-9a-f-]{36}[ \t]*$" "")}
+      (when-let [start (cond block (:from (first (filter #(some #{block} (:groups %)) sections)))
+                             fragment (get fragments fragment)
+                             :else (or body-from 0))]
         (let [body (if sections
                      (str/join "\n" (for [{:keys [from to groups]} sections
-                                         :when (and (>= from start) (or (nil? block) (some #{block} groups)))]
-                                     (subs text from to)))
+                                          :when (and (>= from start) (or (nil? block) (some #{block} groups)))]
+                                      (subs text from to)))
                      (subs text start))
               [_ heading rest] (re-matches #"(?s)^#+ +([^\r\n]+)\r?\n?(.*)" (str/trim body))]
           {:title (or heading path) :detail (or rest body)})))))

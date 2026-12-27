@@ -1,9 +1,10 @@
 (ns is.simm.documents.blocks
   "Reversible semantic grouping over an exact Markdown syntax view.
 
-   Experimental, inert and source-preserving. Explicit block comments delimit
-   Simmis groups independently of Markdown lists/headings. Unmarked syntax is
-   provisional, not an assertion of stable identity or legacy HTML migration."
+   Inert and source-preserving. A paragraph and a list item carry their identity
+   as ` ^uuid` after their own text, anything else between two comments. Unmarked
+   syntax is provisional, not an assertion of stable identity. The table in
+   doc/spec.md says how text and blocks correspond."
   (:require [clojure.string :as str]
             [hasch.core :as hasch]))
 
@@ -37,6 +38,32 @@
     (when id
       {:id id :identity-status :explicit :portable? true :from from :to to
        :syntax [(assoc node :to end)] :children []})))
+
+(def lists #{:BulletList :OrderedList})
+(def ^:private list-items #{:BulletListItem :OrderedListItem :TaskListItem})
+
+(defn own-text
+  "The paragraph with which a list item begins, if it does."
+  [{:keys [kind children]}]
+  (when (list-items kind) (some-> (first children) (#(when (= :Paragraph (:kind %)) %)))))
+
+(defn anchor
+  "What a paragraph or a list item is called in links, see `paragraph-anchor`."
+  [source node]
+  (paragraph-anchor source (or (own-text node) node)))
+
+(defn item-block
+  "A list item as a block, if it has an identity."
+  [source {:keys [from to] :as node}]
+  (when-let [id (and (own-text node) (:id (anchor source node)))]
+    {:id id :identity-status :explicit :item? true :from from :to to
+     :syntax [node] :children []}))
+
+(defn items
+  "All items of a list, each before the ones below it."
+  [node]
+  (when (lists (:kind node))
+    (mapcat #(cons % (mapcat items (:children %))) (:children node))))
 
 (defn- plain-block [document-id revision node]
   {:id (hasch/uuid [:provisional-block document-id revision (:from node) (:to node)])
@@ -95,7 +122,8 @@
                    (update state :stack append-block (plain-block document-id revision node)))))))
          initial nodes)
         blocks (:children (first stack))
-        all-blocks (mapcat #(tree-seq (comp seq :children) :children %) blocks)
+        all-blocks (->> (mapcat #(tree-seq (comp seq :children) :children %) blocks)
+                        (mapcat #(cons % (keep (partial item-block source) (mapcat items (:syntax %))))))
         duplicates (->> all-blocks (map :id) frequencies
                         (keep (fn [[id n]] (when (> n 1) id))) set)
         diagnostics (into diagnostics
@@ -104,4 +132,5 @@
                                   (for [block all-blocks :when (contains? duplicates (:id block))]
                                     {:kind :duplicate-block-id :from (:from block) :to (:to block)})))]
     {:profile profile :revision revision :blocks blocks
+     :groups (filterv #(= :explicit (:identity-status %)) all-blocks)
      :status (if (seq diagnostics) :invalid :ready) :diagnostics diagnostics}))

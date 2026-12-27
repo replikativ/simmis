@@ -6,18 +6,25 @@
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn view [{:keys [pane files editor waiting directory actions]} dispatch!]
-  (when-let [{:keys [id from groups basis destination before] :as block} (:block editor)]
+  (when-let [{:keys [from groups items item basis destination before] :as block} (:block editor)]
     (let [{:keys [path sections]} (:document files)
+          ;; Of a list one can choose an item, otherwise it is the whole list.
+          chosen (some #(when (= item (:from %)) %) items)
+          id (if chosen (:id chosen) (:id block))
           select! #(dispatch! [:editor pane %])
           edit! #(select! (assoc editor :block %))
           busy? (boolean (or waiting (:refreshing? files) (session/changed? (:draft editor)) (not= basis (:revision files))))
           send! #(dispatch! [:act (merge (session/file-request directory pane)
                                           {:op :edit-block :path path :basis basis} %) pane])
           link (str "[[" path "#^" id "|block]]")
-          targets (distinct (mapcat :groups (remove #(some #{id} (:groups %)) sections)))
-          excerpt (fn [target]
-                    (let [{:keys [from to]} (some #(when (some #{target} (:groups %)) %) sections)]
-                      (str/trim (subs (:text (:document files)) from (min (+ from 44) to)))))]
+          targets (if chosen
+                    (remove #(< (dec (:from chosen)) (:from %) (:to chosen)) (filter :id (mapcat :items sections)))
+                    (vals (reduce (fn [m {:keys [groups] :as section}]
+                                    (reduce #(if (or (= id %2) (contains? %1 %2)) %1 (assoc %1 %2 (assoc section :id %2))) m groups))
+                                  {} (remove #(some #{id} (:groups %)) sections))))
+          excerpt (fn [{:keys [from to]}]
+                    (-> (subs (:text (:document files)) from to) str/split-lines first
+                        (str/replace #"[ \t]+\^[0-9a-f-]{36}$" "") (as-> line (subs line 0 (min 44 (count line))))))]
       (el/div {:class "memory-links block-panel"}
         (el/div {:class "file-toolbar"}
           (el/strong {} (if id "Block" "Selection"))
@@ -25,7 +32,14 @@
                       :on-click #(select! (dissoc editor :block))} "×"))
         (when (and (:revision files) (not= basis (:revision files)))
           (el/p {:role "alert"} "This selection is from an earlier revision. Select the block again."))
-        (when (> (count groups) 1)
+        (when (seq items)
+          (el/element :select {:aria-label "Part of the list"
+                               :on-input #(edit! (-> (dissoc block :before)
+                                                     (assoc :item (parse-long (.. % -target -value)))))}
+            (el/element :option {:value "" :selected (nil? chosen)} "The whole list")
+            (mapv (fn [{:keys [from] :as entry}]
+                    (el/element :option {:key from :value from :selected (= from item)} (excerpt entry))) items)))
+        (when (and (not chosen) (> (count groups) 1))
           (mapv (fn [i group]
                   (el/button {:key group :aria-pressed (= group id)
                               :on-click #(edit! (assoc block :id group))}
@@ -45,10 +59,11 @@
               "Cite revision")))
         (when (and path (not (:revision editor)) (session/writable? directory pane) (some #{"simmis_edit-block"} actions))
           (if-not id
-            (el/button {:disabled busy? :on-click #(send! {:kind "promote" :position from})}
-              (if (#{:BulletList :OrderedList} (:kind block)) "Make list a block" "Make block"))
+            (el/button {:disabled busy? :on-click #(send! {:kind "promote" :position (if chosen item from)})}
+              (cond chosen "Make item a block" (seq items) "Make list a block"
+                    (= :Heading (:kind block)) "Make section a block" :else "Make block"))
             (el/div {:class "memory-links"}
-              (when (and (not= :Heading (:kind block))
+              (when (and (not chosen) (not= :Heading (:kind block))
                          (> (count (filter #(some #{id} (:groups %)) sections)) 1))
                 (el/button {:disabled busy? :on-click #(send! {:kind "promote" :position from})}
                   "Make nested block"))
@@ -62,8 +77,8 @@
                                        :on-input #(edit! (assoc block :before (.. % -target -value)))}
                     (el/element :option {:value ""} "End of document")
                     (mapv (fn [target]
-                            (el/element :option {:key target :value target :selected (= before target)}
-                              (str "Before “" (excerpt target) "”"))) (remove #{id} targets))))
+                            (el/element :option {:key (:id target) :value (:id target) :selected (= before (:id target))}
+                              (str "Before “" (excerpt target) "”"))) targets)))
                 (el/button {:disabled (boolean (or busy? (str/blank? (or destination path))))
                             :on-click #(send! (cond-> {:kind "move" :identity id :destination (or destination path)}
                                                 (seq before) (assoc :before before)))}

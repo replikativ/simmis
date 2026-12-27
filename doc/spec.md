@@ -104,10 +104,10 @@ file would be exported from, so every part of the tree has a place in the text:
 | In the text | In the tree | What gives it an identity |
 |---|---|---|
 | The page | The outermost block | `simmis-id` in its header, otherwise its path |
-| A heading | A block that holds what follows, up to the next heading of its level | **Gap:** nothing |
+| A heading | A block that holds what follows, up to the next heading of its level | The comments `<!-- simmis:block uuid -->` and `<!-- /simmis:block -->` around the whole section |
 | A paragraph | A block | ` ^uuid` at its end, a block reference as in Obsidian |
-| A list item | A block that holds the items indented below it | **Gap:** nothing |
-| A whole list, a table, code | Its items, or one block | The comments `<!-- simmis:block uuid -->` and `<!-- /simmis:block -->` around it |
+| A list item | A block that holds the items indented below it | ` ^uuid` at the end of its own text |
+| A whole list, a table, code | Its items, or one block | The same comments around it |
 | `[[Page#^uuid]]` | A link from the innermost block around it | |
 | The header | The types and properties of the page | |
 
@@ -119,14 +119,15 @@ file would be exported from, so every part of the tree has a place in the text:
 * **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
   exactly as it was. `files_test/structural-edits`
 * **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
-  block is known only by its place in one version of the page. `files_test/structural-edits`
+  block is known only by its place in one version of the page. `files_test/items-and-sections-are-blocks`
 * **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
   earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
 * **B6** An identity is there once in a Memory. Text that repeats it is refused.
   `files_test/indexed-outline-and-durable-addresses`. **Planned:** what is copied in the editor of Simmis gets an
   identity of its own.
-* **B7 Planned** Every block with an identity can have types and properties. It is then the same kind of record as a
-  page: in tables, as the target of references and for actions. There is no second kind of typed data.
+* **B7 Planned** What stands for itself, such as a customer or a tool, is a page. A part of it, such as a line of an
+  order, can be a block with types and properties. It is then the same kind of record as a page: in tables,
+  as the target of references and for actions. There is no second kind of typed data.
 * **B8 Planned** The properties of a block stand at the block, as text that people can read. So
   they go with it when it is moved, in every editor.
 
@@ -285,6 +286,8 @@ What is in the last column goes. Until then, nothing new is built on it.
 
 ## Open
 
+* Where people and agents see that a block can have types (B7), so that it does not confuse them. This is
+  settled together with how agents work on a wiki, and until then no screen or tool offers it.
 * How the properties of a block are written (B8). `key:: value` is what Logseq and the Dataview plugin of Obsidian
   read. It has to survive that a type or property gets another name, as the header of a page does.
 * What happens to a record in a page that others refer to, when somebody deletes its text (B7). Deleting a page like that is refused.
