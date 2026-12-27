@@ -146,7 +146,7 @@
     (is (not (unsaved? {:draft {:text "a" :saved "a"}})))
     (is (unsaved? {:draft {:text "b" :saved "a"}}))
     (is (unsaved? {:draft {:text "" :new? true}}))
-    (is (unsaved? {:form-draft {:values {}}}))))
+    (is (unsaved? {:entity {:values {}}}))))
 
 (deftest a-note-is-edited-where-it-is-read
   (let [open (fn [draft text revision] (session/note-draft {:draft draft} (when text {:text text}) revision))

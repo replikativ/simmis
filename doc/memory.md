@@ -381,16 +381,6 @@ a link to a page of some type, or any file of the Memory, such as a scanned
 receipt. The file has to exist. While a page names it, it cannot be deleted,
 and if it moves, the page follows.
 
-### Convert earlier types
-
-Types used to be files in `Types/`, with records in `Records/` and pages that
-begin with a `simmis` block. If a Memory still has them, open **All files →
-Schemas** and choose **Convert earlier types**. This opens a proposal which
-turns them into types of the schema, moves the records to `Entities/` and gives
-the pages an ordinary header. Links are repaired. A value that no longer fits
-its type becomes text at the end of its page, and the proposal says where.
-Nothing changes until somebody accepts it.
-
 ## Model customers and matters
 
 A record is a page that is nothing but typed. Its file is

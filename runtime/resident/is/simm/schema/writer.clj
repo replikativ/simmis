@@ -4,7 +4,6 @@
    scoped operations. What a commit does to the rows follows from its files,
    see `managed/changes`."
   (:require [is.simm.desktop.files :as files]
-            [is.simm.desktop.forms :as forms]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.managed :as managed]
             [lesart.markdown.syntax :as md]))
@@ -22,7 +21,6 @@
         record (cond-> record
                  (not (contains? record :body)) (assoc :body (subs (or prior "") (or (:to page) 0))))]
     (check definition :no-schema)
-    (check (not (forms/page? prior)) :conflict)
     (files/commit-source!
      conn actor (assoc cmd :text (managed/page-text definition path prior
                                                     (managed/page-id path prior command) record)))))

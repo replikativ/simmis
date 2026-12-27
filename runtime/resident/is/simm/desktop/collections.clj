@@ -14,12 +14,26 @@
             [is.simm.schema.managed :as m]
             [is.simm.schema.value :as value]
             [is.simm.schema.writer :as writer]
-            [is.simm.desktop.forms :as forms])
-  (:import [java.nio.charset StandardCharsets]))
+            [jsonista.core :as json])
+  (:import [com.fasterxml.jackson.core JsonParser$Feature]
+           [com.fasterxml.jackson.databind DeserializationFeature]
+           [java.nio.charset StandardCharsets]))
 
 (defn- ensure! [value reason]
   (when-not value (throw (ex-info (name reason) {:reason reason})))
   value)
+
+(def ^:private mapper
+  (doto (json/object-mapper)
+    (.configure JsonParser$Feature/STRICT_DUPLICATE_DETECTION true)
+    (.configure DeserializationFeature/FAIL_ON_TRAILING_TOKENS true)))
+
+(defn parse-json
+  "Exactly one JSON value, without repeated keys."
+  [text]
+  (ensure! text :invalid)
+  (try (json/read-value text mapper)
+       (catch Exception _ (ensure! false :invalid))))
 
 (defn- uuid [x]
   (ensure! (and (string? x) (= x (str (parse-uuid x))) (parse-uuid x)) :invalid))
@@ -31,7 +45,7 @@
   "Whether an ordinary page can be kept there, which can have types."
   [path]
   (boolean (and (string? path) (kg/markdown? path)
-                (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)))))
+                (not (m/reserved? path)))))
 
 (defn managed? [path]
   (and path (or (= path m/path) (m/record-id path) (collection? path))))
@@ -163,7 +177,7 @@
     (cond-> model
       (some #(and (= "file" (:kind %)) (applicable (:role %))) fields)
       (assoc :files (->> (keys (repo/tree-at snapshot (parse-uuid rev)))
-                         (remove #(re-find #"^(Entities|Collections|Schema)/" %))
+                         (remove m/reserved?)
                          (filter #(or (nil? needle) (str/includes? (str/lower-case %) needle)))
                          sort (take 100) vec)))))
 
@@ -309,7 +323,7 @@
                         [(uuid k) (if many (do (ensure! (vector? v) :invalid) (mapv parse v)) (parse v))]))}))
 
 (defn parse-record [definition text]
-  (decode-record definition (forms/parse-json text)))
+  (decode-record definition (parse-json text)))
 
 (def ^:private no-types
   {:schema {:name :Memory :objects [] :requires {} :attrs [] :homs [] :attr-types [] :equations []} :ids {}})
@@ -368,7 +382,7 @@
           ((:install! ops) command
            {:basis basis :definition (extend-definition (or prior no-types) cmd)}))
       :save-entity
-      (let [payload (forms/parse-json text)
+      (let [payload (parse-json text)
             _ (ensure! (or (m/record-id path) (page-path? path)) :invalid)
             keep? (not (contains? payload "body"))
             _ (ensure! (or (not keep?) (not (m/record-id path))) :invalid)

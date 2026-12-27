@@ -1362,42 +1362,6 @@ sys.stdout.buffer.write(out.getvalue())`]);
   console.log('Office import, preview, access and exact download passed');
 }
 
-// Files in Types/ were types once. A proposal moves them into the schema.
-async function convertTypes(page, call, ref, title) {
-  const uuid = require('node:crypto').randomUUID;
-  const click = name => page.getByRole('button',{name,exact:true}).first().click();
-  const save = (path,text) => {
-    const basis = call('files',ref).head;
-    assert.ok(call('save-file',{...ref,command:uuid(),basis,path,text}).receipt,path);
-    return call('files',ref).head;
-  };
-  const type = (path,title,fields) => save(path,'```json\n'+JSON.stringify({title,fields})+'\n```\n');
-  type('Types/matter.md','Matter',[{id:'client',label:'Client',type:'text',required:true},
-    {id:'stage',label:'Stage',type:'choice',choices:['New','In review','Closed']}]);
-  const pin = type('Types/project.md','Project',[{id:'name',label:'Name',type:'text',required:true},
-    {id:'related',label:'Related note',type:'ref'}]);
-  const values = (type,values) => JSON.stringify({schema:`Types/${type}.md`,'schema-revision':pin,values});
-  save(`Records/${uuid()}.md`,'```json\n'+values('matter',{client:'Priya Example',stage:'In review'})+'\n```\n');
-  save('Notes.md','```simmis\n'+values('project',{name:'Initial contact',related:'Procedures/Welcome.md'})+'\n```\nCall back tomorrow.');
-  await click('All files');
-  await page.locator('.file-browser summary').filter({hasText:/^Schemas$/}).click();
-  await click('Convert 2 earlier types');
-  await page.getByText('Submitted for review.').waitFor({timeout:60000});
-  assert.ok(call('files',ref).files.some(f=>f.path==='Types/project.md'),'nothing changes before somebody accepts');
-  await page.getByRole('link',{name:'Open proposal',exact:true}).click();
-  await page.getByRole('heading',{name:'Convert 2 earlier types'}).waitFor();
-  await page.getByRole('button',{name:'Accept',exact:true}).click({timeout:60000});
-  await page.getByRole('button',{name:'Accept',exact:true}).waitFor({state:'detached',timeout:60000});
-  assert.deepEqual(call('wiki',{...ref,'as-type':'project'}).rows.map(r=>[r.path,r.title]),[['Notes.md','Initial contact']]);
-  assert.deepEqual(call('wiki',{...ref,'as-type':'matter-2'}).rows.map(r=>r.title),['Priya Example']);
-  assert.ok(!call('files',ref).files.some(f=>/^(Types|Records)\//.test(f.path)));
-  await page.getByRole('link',{name:title,exact:true}).click();
-  await page.locator('.file-tree').getByRole('button',{name:'Notes.md',exact:true}).click();
-  await page.locator('.page-types').getByText('Initial contact',{exact:true}).waitFor();
-  await page.locator('.page-types').getByRole('button',{name:'Welcome.md',exact:true}).waitFor();
-  console.log('Earlier types, a record and a page became part of the schema through one proposal');
-}
-
 async function collaboration(page, restored) {
   const uuid = require('node:crypto').randomUUID;
   const call = (name,args={}) => mcp([[name,args]],true)[0];
@@ -1420,10 +1384,8 @@ async function collaboration(page, restored) {
     const {files} = call('files',ref);
     assert.ok(files.some(f => f.path === 'Forecast.docx'));
     assert.equal(call('files',{...ref,path:'Forecast.docx'}).document.office.rows[0].text,'Juniper shop forecast updated');
-    assert.ok(!files.some(f => /^(Types|Records)\//.test(f.path)));
-    assert.deepEqual(call('wiki',{...ref,'as-type':'matter-2'}).rows.map(r=>r.title),['Priya Example']);
-    assert.deepEqual(call('wiki',{...ref,'as-type':'project'}).rows.map(r=>[r.path,r.title]),[['Notes.md','Initial contact']]);
     assert.equal(call('files',{...ref,path:'Collections/Active clients.edn'}).document.domain.table.rows[0].title,'Elena Example');
+    assert.deepEqual(call('wiki',{...ref,'as-type':'work-step'}).rows.map(r=>[r.path,r.title]),[['Procedures/Welcome.md','Welcome']]);
     await page.locator('.file-tree').getByRole('button',{name:'Welcome.md',exact:true}).click();
     await page.locator('.reading-view .wiki-link').filter({hasText:'Team notes'}).waitFor();
     assert.equal(call('workspace',{room:STUDIO}).chat.filter(m=>m.text.includes('Research plan')).length,1);
@@ -1535,7 +1497,6 @@ async function collaboration(page, restored) {
   assert.equal(call('files',{...ref,path:person}).document.incoming[0].field,'Client');
   assert.equal(mcp([['files',{...ref,path:person}]])[0].error,'denied');
   console.log('Managed CRM record, saved customer table, linked matter and MCP evidence passed');
-  await convertTypes(page, call, ref, title);
   const attach = mode => call('link-memory',{command:uuid(),memory:id,destination:STUDIO,
       mode});
   assert.ok(attach('attach').receipt);
@@ -1556,7 +1517,7 @@ async function collaboration(page, restored) {
   const [note] = await Promise.all([page.waitForEvent('download'),
     page.getByRole('button',{name:'Download Notes.md',exact:true}).first().click()]);
   const savedNote = call('files',{...via,path:'Notes.md'}).document.text;
-  assert.match(savedNote,/^---\n[\s\S]*project.name: "Initial contact"[\s\S]*Call back tomorrow\.$/);
+  assert.match(savedNote,/Call back tomorrow\.$/);
   assert.equal(fs.readFileSync(await note.path(),'utf8'),savedNote);
   await citation.hover();
   await page.locator('.directory .related-resource').first().waitFor();
@@ -1570,7 +1531,7 @@ async function collaboration(page, restored) {
   await link(title+' · Research studio').waitFor({state:'detached'});
   assert.equal(call('files',{...via,'if-head':put.receipt.revision}).error,'denied');
   const remaining = call('files',ref).files;
-  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,10);
+  assert.equal(remaining.filter(f => f.path !== 'Forecast.docx').length,9);
   assert.equal(remaining.filter(f => f.path === 'Forecast.docx').length,1);
   console.log('Standalone ownership, typed forms, Markdown history, wiki and read-only mounts passed');
   await link('Research studio').click();

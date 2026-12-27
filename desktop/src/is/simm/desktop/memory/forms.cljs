@@ -1,11 +1,7 @@
 (ns is.simm.desktop.memory.forms
-  "Only the host can validate a form. Schema labels, options and values are
-   always plain text. Both schemas and records use the normal file command."
-  (:require [clojure.string :as str]
-            [org.replikativ.spindel.dom.elements :as el]))
-
-(defn- source [data]
-  (str "```json\n" (js/JSON.stringify (clj->js data) nil 2) "\n```\n"))
+  "Inputs for the kinds of properties. Only the host can validate a value.
+   Labels, options and values are always plain text."
+  (:require [org.replikativ.spindel.dom.elements :as el]))
 
 (defn shown
   "A value as people read it."
@@ -55,81 +51,3 @@
             (range) rows)
       (when (and many (not disabled?) (< (count rows) 64))
         (el/button {:type "button" :on-click #(change! id (conj rows ""))} (str "+ Add " label))))))
-
-(defn- typed-values [fields values]
-  (into {}
-        (keep (fn [{:keys [id type many]}]
-                (let [raw (get values id)
-                      xs (remove #(or (nil? %) (= "" %)) (if many raw [raw]))
-                      convert #(case type "boolean" (= "true" (str %)) "integer" (js/Number %) %)]
-                  (when (seq xs) [id (if many (mapv convert xs) (convert (first xs)))]))))
-        fields))
-
-(defn view [document read-only? busy? save! draft edit! open! pane-id]
-  (when-let [{:keys [title fields values schema schema-revision stale? record body assigning?]} (:form document)]
-    (let [basis (or (:basis draft) (:revision document))
-          stale? (or stale? (not= basis (:revision document)))
-          fields (or (:fields draft) fields)
-          disabled? (boolean (or read-only? busy? stale?))
-          values (or (:values draft) values)
-          candidates (str "targets-" (js/encodeURIComponent pane-id))
-          change! (fn [id value] (edit! {:basis basis :fields fields :values (assoc values id value)}))
-          submit! (fn [e]
-                    (.preventDefault e)
-                    (when-not disabled?
-                      (let [data {:schema schema :schema-revision schema-revision
-                                  :values (typed-values fields values)}]
-                        (save! {:path (or record (str "Records/" (random-uuid) ".md"))
-                                :basis basis
-                                :text (if (some? body)
-                                        (str "```simmis\n" (js/JSON.stringify (clj->js data)) "\n```\n" body)
-                                        (source data))}))))]
-      (el/form {:class "property-form" :on-submit submit!}
-        (el/strong {} (if record title (str "New " title)))
-        (when (seq (:candidates document))
-          (el/element :datalist {:id candidates}
-            (mapv #(el/element :option {:key % :value %}) (:candidates document))))
-        (mapv #(property-input % values disabled? change! candidates open!) fields)
-        (when stale? (el/p {:role "alert"} "The type or Memory changed. Review the current revision."))
-        (el/div {:class "file-toolbar"}
-          (when-not read-only?
-            (el/button {:type "submit" :disabled disabled?}
-              (cond assigning? "Apply properties" (some? body) "Save properties" record "Save record" :else "Create record")))
-          (when draft (el/button {:type "button" :disabled (boolean busy?) :on-click #(edit! nil)}
-                         "Discard form changes")))))))
-
-(defn table [document editor select! open! locked?]
-  (when-let [{:keys [rows next]} (:table document)]
-    (let [fields (get-in document [:form :fields])
-          request! #(select! (merge (dissoc editor :property :equals :after-path) %))]
-      (el/div {:class "property-table"}
-        (el/strong {} "Pages and records")
-        (el/form {:class "file-toolbar"
-                  :on-submit (fn [e]
-                               (.preventDefault e)
-                               (let [data (js/FormData. (.-currentTarget e))]
-                                 (request! {:property (.get data "property") :equals (.get data "equals")})))}
-          (el/element :select {:name "property" :aria-label "Filter property"}
-            (mapv (fn [{:keys [id label]}] (el/element :option {:key id :value id :selected (= id (:property editor))} label)) fields))
-          (el/input {:name "equals" :aria-label "Filter value" :placeholder "Exact value" :required true
-                     :value (or (:equals editor) "")})
-          (el/button {:type "submit" :disabled locked?} "Filter")
-          (when (or (:property editor) (:after-path editor))
-            (el/button {:type "button" :disabled locked? :on-click #(request! {})} "Show all")))
-        (if (seq rows)
-          (el/element :table {}
-            (el/element :thead {}
-              (el/element :tr {} (el/element :th {} "File")
-                (mapv #(el/element :th {:key (:id %)} (:label %)) fields)))
-            (el/element :tbody {}
-              (mapv (fn [{:keys [path values incompatible?]}]
-                      (el/element :tr {:key path}
-                        (el/element :td {} (el/button {:on-click #(open! path)} path)
-                          (when incompatible? (el/span {} " Earlier property definition")))
-                        (mapv (fn [{:keys [id type]}]
-                                (el/element :td {:key id}
-                                  (if (= type "ref")
-                                    (mapv (fn [v] (el/button {:key v :on-click #(open! v)} v)) (values id))
-                                    (str/join ", " (values id))))) fields))) rows)))
-          (el/p {} "No matching pages or records."))
-        (when next (el/button {:disabled locked? :on-click #(select! (assoc editor :after-path next))} "Next 100"))))))

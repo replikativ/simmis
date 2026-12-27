@@ -13,7 +13,7 @@
           draft (when (:block? (:entity editor)) (:entity editor))
           select! #(dispatch! [:editor pane %])
           edit! #(select! (assoc editor :block %))
-          busy? (boolean (or waiting (:refreshing? files) (session/changed? (:draft editor)) (:form-draft editor) (not= basis (:revision files))))
+          busy? (boolean (or waiting (:refreshing? files) (session/changed? (:draft editor)) (not= basis (:revision files))))
           send! #(dispatch! [:act (merge (session/file-request directory pane)
                                           {:op :edit-block :path path :basis basis} %) pane])
           link (str "[[" path "#^" id "|block]]")

@@ -44,7 +44,7 @@
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     ;; The next look at the job or the proposal says what became of these.
-    (#{:git-sync :decide-proposal :convert-types} op) nil
+    (#{:git-sync :decide-proposal} op) nil
     (nil? command) cmd
     (or (= op :adopt-draft) (:adoption cmd)) {:op :execution :command command :room room :adoption true}
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
@@ -108,7 +108,7 @@
       (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
       (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
       (assoc :undo (undoable cmd receipt))
-      (and (nil? error) origin (#{:propose-file :convert-types} (:op cmd)) (:proposal receipt)
+      (and (nil? error) origin (= :propose-file (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})
       ;; A page can get a type that was made while its form was open.
@@ -120,8 +120,7 @@
            (not (get-in q [:submitted-editor :draft :id]))
            (or (not (contains? q :submitted-editor))
                (= (:submitted-editor q) (get-in q [:editors origin])))
-           (or (get-in q [:editors origin :form-draft])
-               (nil? (get-in q [:editors origin :draft]))
+           (or (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
       (update :editors dissoc origin)
       ;; The form of a block also closes beside a note that is still open.
@@ -206,8 +205,8 @@
 (defn unsaved?
   "Closing this pane would lose text of a file."
   [q pane]
-  (let [{:keys [draft form-draft entity]} (get-in q [:editors pane])]
-    (boolean (or (changed? draft) form-draft entity))))
+  (let [{:keys [draft entity]} (get-in q [:editors pane])]
+    (boolean (or (changed? draft) entity))))
 
 (defn moved?
   "Someone else changed the file under text that is not saved."

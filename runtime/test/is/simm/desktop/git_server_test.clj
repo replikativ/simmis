@@ -10,9 +10,7 @@
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.operations :as ops]
             [is.simm.schema.managed :as managed]
-            [geschichte.repo :as repo]
-            [datahike.api :as d]
-            [jsonista.core :as json])
+            [datahike.api :as d])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
            [java.util.concurrent Executors]))
@@ -231,8 +229,8 @@
                               [(get-in (proposal! host owner p) [:merge :reason]) (:error (decide host owner p "accepted"))])]
                  (git! root "Ada" "clone" "-q" remote "wc")
                  (testing "typed records"
-                   (commit! wc "Ada" "Edit a type" {"Types/person.md" "managed"})
-                   (is (str/includes? (push "types") "Types/person.md defines what records hold"))
+                   (commit! wc "Ada" "Edit a type" {"Collections/People.edn" "{}"})
+                   (is (str/includes? (push "types") "Collections/People.edn defines what records hold"))
                    (is (= [:managed :managed] (state "types")))
                    (again!))
                  (testing "links out of the Memory"
@@ -264,33 +262,21 @@
                        (is (= :denied (:error (ops/invoke! host eve :read-proposal {:memory memory :proposal (:id p)}))))
                        (is (= :denied (:error (decide host eve p "rejected"))))))))))))))))
 
-(defn- record [type pin values] (str "```json\n{\"schema\":\"" type "\",\"schema-revision\":\"" pin "\",\"values\":" values "}\n```\n"))
-
 (deftest records-in-a-clone
   (c/with-rooms {:owner-name "Ada"}
     (fn [{owner :owner :keys [open root]}]
       (let [memory c/memory wc (io/file root "wc")
-            [task team person matter] (repeatedly random-uuid)
-            path #(str "Records/" % ".md")]
+            [person matter] (repeatedly random-uuid)]
         (open
          (fn [host]
            (let [conn ((:file-conn host) memory)
-                 _ (save! host owner memory "Goal.md" "# Goal\n")
-                 _ (save! host owner memory "Types/team.md" "```json\n{\"title\":\"Team\",\"fields\":[{\"id\":\"name\",\"type\":\"text\",\"label\":\"Name\"}]}\n```\n")
-                 _ (save! host owner memory "Types/task.md" (str "```json\n{\"title\":\"Task\",\"fields\":[{\"id\":\"title\",\"type\":\"text\",\"label\":\"Title\"},"
-                                                                 "{\"id\":\"team\",\"type\":\"ref\",\"label\":\"Team\",\"target\":\"Types/team.md\"},"
-                                                                 "{\"id\":\"goal\",\"type\":\"ref\",\"label\":\"Goal\"}]}\n```\n"))
-                 pin (files/head conn)
-                 _ (collections/write! conn owner {:command (c/id) :basis pin :memory memory :op :install-crm :path managed/path})
+                 _ (collections/write! conn owner {:command (c/id) :basis "empty" :memory memory :op :install-crm :path managed/path})
                  {:keys [ids] :as definition} (managed/read-definition conn (files/head conn))
                  entity (fn [id roles values body]
                           (managed/record-text definition id {:roles (set (map ids roles)) :body body
                                                               :values (update-keys values ids)}))
-                 facts (fn [conn type]
-                         (let [entries (repo/tree-at conn)]
-                           (into #{} (comp (filter #(= (:property/content %) (str (:content (get entries (:property/path %))))))
-                                           (mapcat (juxt :property/text :property/ref)) (remove nil?))
-                                 (d/q '[:find [(pull ?e [*]) ...] :in $ ?t :where [?e :property/type ?t]] @conn type))))]
+                 binding-of (fn [k] (get-in (managed/compile-definition definition) [:bindings k]))
+                 names #(set (d/q '[:find [?v ...] :in $ ?a :where [_ ?a ?v]] @conn (binding-of :party/name)))]
              (with-http (git-server/handler host)
                (fn [port]
                  (let [remote (url port host owner memory (token! host owner))
@@ -306,33 +292,22 @@
                        refused #(let [p (row %)] [(:reason (:merge (proposal! host owner p))) (:error (decide host owner p "accepted"))])]
                    (git! root "Ada" "clone" "-q" remote "wc")
                    (testing "new records that refer to each other"
-                     (push! "add" "Add a task"
-                            {(path task) (record "Types/task.md" pin (str "{\"title\":\"Paint\",\"team\":\"" (path team) "\",\"goal\":\"Goal.md\"}"))
-                             (path team) (record "Types/team.md" pin "{\"name\":\"Blue\"}")
-                             (managed/record-path matter) (entity matter [:matter] {:matter/title "Lease" :matter/client person} "")
+                     (push! "add" "Add a matter"
+                            {(managed/record-path matter) (entity matter [:matter] {:matter/title "Lease" :matter/client person} "")
                              (managed/record-path person) (entity person [:person] {:party/name "Maya"} "Met at the fair.\n")})
-                     (is (empty? (facts conn "Types/task.md")))
+                     (is (empty? (names)))
                      (accept! "add")
-                     (is (contains? (facts conn "Types/task.md") "Paint"))
-                     (is (= person (get-in (d/entity @conn [:simmis.row/id matter])
-                                           [(get-in (managed/compile-definition definition) [:bindings :matter/client]) :simmis.row/id]))))
+                     (is (= #{"Maya"} (names)))
+                     (is (= person (get-in (d/entity @conn [:simmis.row/id matter]) [(binding-of :matter/client) :simmis.row/id]))))
                    (testing "a change replaces what queries find"
-                     (push! "rename" "Rename" {(path task) (record "Types/task.md" pin "{\"title\":\"Paint twice\",\"goal\":\"Goal.md\"}")
-                                               (managed/record-path person) (entity person [:person] {:party/name "Maja"} "Met at the fair.\n")})
+                     (push! "rename" "Rename" {(managed/record-path person) (entity person [:person] {:party/name "Maja"} "Met at the fair.\n")})
                      (accept! "rename")
-                     (is (= #{"Paint twice" "Goal.md"} (facts conn "Types/task.md")))
-                     (is (= #{"Maja"} (set (d/q '[:find [?v ...] :in $ ?a :where [_ ?a ?v]] @conn
-                                                (get-in (managed/compile-definition definition) [:bindings :party/name]))))))
+                     (is (= #{"Maja"} (names))))
                    (testing "what does not fit"
-                     (push! "wrong" "Wrong" {(path (random-uuid)) (record "Types/task.md" pin "{\"team\":\"Goal.md\"}")})
+                     (push! "wrong" "Wrong" {(managed/record-path (random-uuid)) (entity (random-uuid) [:person] {:party/name "Kim"} "")})
                      (is (= [:record :record] (refused "wrong")))
                      (push! "strange" "Strange" {(managed/record-path (random-uuid)) "Just text\n"})
                      (is (= [:record :record] (refused "strange")))
-                     (git! wc "Ada" "checkout" "-q" "-B" "used" "origin/main")
-                     (io/delete-file (io/file wc "Goal.md"))
-                     (commit! wc "Ada" "Remove the goal" {})
-                     (is (str/includes? (git! wc "Ada" "push" "-q" "origin" "used") (str "Goal.md is still used by " (path task))))
-                     (is (= [:referenced :referenced] (refused "used")))
                      (git! wc "Ada" "checkout" "-q" "-B" "gone" "origin/main")
                      (io/delete-file (io/file wc (managed/record-path person)))
                      (commit! wc "Ada" "Remove a person" {})
@@ -343,8 +318,7 @@
                                   (managed/page-text definition "Staff/Kim.md" header (java.util.UUID. 0 7)
                                                      {:roles #{(ids :person)} :values {(ids :party/name) "Kim"} :body text}))
                            text (page "---\nowner: Ada\n---\n" "Rows.\n\n\n\nSails.\n")
-                           names #(set (d/q '[:find [?v ...] :in $ ?a :where [_ ?a ?v]] @conn
-                                            (get-in (managed/compile-definition definition) [:bindings :party/name])))]
+                           boat (random-uuid)]
                        (push! "kim" "Add Kim" {"Staff/Kim.md" text})
                        (accept! "kim")
                        (is (= #{"Kim" "Maja"} (names)))
@@ -356,7 +330,16 @@
                        (accept! "text")
                        (accept! "name")
                        (is (= #{"Kim K." "Maja"} (names)))
-                       (is (str/ends-with? (files/source conn "Staff/Kim.md" (files/head conn)) "Rows.\n\n\n\nSails well.\n"))))
+                       (is (str/ends-with? (files/source conn "Staff/Kim.md" (files/head conn)) "Rows.\n\n\n\nSails well.\n"))
+                       (push! "boat" "Kim's boat" {(managed/record-path boat) (entity boat [:matter] {:matter/title "Boat" :matter/client (java.util.UUID. 0 7)} "")})
+                       (accept! "boat")
+                       (git! wc "Ada" "fetch" "-q")
+                       (git! wc "Ada" "checkout" "-q" "-B" "used" "origin/main")
+                       (io/delete-file (io/file wc "Staff/Kim.md"))
+                       (commit! wc "Ada" "Remove Kim" {})
+                       (is (str/includes? (git! wc "Ada" "push" "-q" "origin" "used")
+                                          (str "Staff/Kim.md is still used by " (managed/record-path boat))))
+                       (is (= [:referenced :referenced] (refused "used")))))
                    (testing "both sides change one record, though not the same line"
                      (push! "ours" "Longer note" {(managed/record-path person) (entity person [:person] {:party/name "Maja"} "Met at the fair.\n\n\n\nAnd again.\n")})
                      (push! "theirs" "Other name" {(managed/record-path person) (entity person [:person] {:party/name "Maia"} "Met at the fair.\n")})
@@ -428,95 +411,29 @@
            (is (= ["Drop the plan" :open] ((juxt :title :status) (first (proposals host owner)))) "it survives a restart")
            (is (= {:state :ready} (:merge (proposal! host owner {:memory memory :id @seen}))))))))))
 
-(deftest earlier-types-become-types-of-the-schema
-  (c/with-rooms {:owner-name "Ada" :peers ["Eve"]}
-    (fn [{owner :owner [eve] :peers :keys [open]}]
-      (let [memory c/memory
-            [paint blue] (repeatedly #(str "Records/" (random-uuid) ".md"))
-            entity #(str/replace % "Records/" "Entities/")]
+(deftest a-branch-can-only-add-to-the-schema
+  (c/with-rooms {:owner-name "Ada"}
+    (fn [{owner :owner :keys [open]}]
+      (let [memory c/memory]
         (open
          (fn [host]
            (let [conn ((:file-conn host) memory)
-                 save! (partial save! host owner memory)
-                 type! (fn [path title fields]
-                         (save! path (str "```json\n" (json/write-value-as-string {:title title :fields fields}) "\n```\n")))
-                 text (fn [id label & [more]] (merge {:id id :label label :type "text"} more))
-                 task [(text "title" "Title" {:required true}) (text "team" "Team" {:type "ref" :target "Types/team.md"})
-                       (text "papers" "Papers" {:type "ref" :many true}) (text "hours" "Hours" {:type "integer"})
-                       (text "done" "Done" {:type "boolean"}) (text "due" "Due on" {:type "date"})
-                       (text "state" "State" {:type "choice" :choices ["Open" "Closed"]})
-                       (text "note" "Note" {:required true})]
-                 convert! #(ops/invoke! host owner :convert-types {:command (c/id) :memory memory})
+                 _ (collections/write! conn owner {:command (c/id) :basis (files/head conn) :memory memory :op :extend-crm
+                                                   :path managed/path :kind "type" :property "task"})
+                 {:keys [schema ids]} (managed/read-definition conn (files/head conn))
                  row (fn [id] (some #(when (= id (:id %)) %) (proposals host owner)))
-                 accept! (fn [reply]
-                           (let [p (row (get-in reply [:receipt :proposal]))]
-                             [(:merge (proposal! host owner p)) (:error (decide host owner p "accepted"))]))
-                 files #(set (keys (repo/tree-at conn)))
-                 domain #(get-in (collections/browse conn (merge {:path managed/path} %)) [:document :domain])
-                 cells (fn [type]
-                         (let [{:keys [columns rows]} (:table (domain {:as-type type}))]
-                           (into {} (for [{:keys [path cells]} rows]
-                                      [path (into {} (for [{:keys [id key]} columns :let [v (cells id)] :when (seq v)]
-                                                       [key (mapv #(or (:path %) %) v)]))]))))]
-             (is (= :missing (:error (convert!))))
-             (save! "Plan.md" (str "See [[" blue "|the team]].\n"))
-             (type! "Types/team.md" "Crew" [(text "name" "Name" {:required true})])
-             (type! "Types/task.md" "Task" task)
-             (let [pin (files/head conn)
-                   values {:title "Paint" :team blue :papers ["Plan.md" paint] :hours 3 :done false :due "2027-02-01" :state "Open" :note "Soon"}]
-               (save! blue (record "Types/team.md" pin "{\"name\":\"Blue\"}"))
-               (save! paint (record "Types/task.md" pin (json/write-value-as-string (dissoc values :papers))))
-               (save! paint (record "Types/task.md" pin (json/write-value-as-string values)))
-               (save! "Notes/Hull.md" (str "```simmis\n" (json/write-value-as-string {:schema "Types/task.md" :schema-revision pin
-                                                                                    :values {:title "Hull" :papers ["Types/team.md"] :hours 12 :state "Closed" :note "Late"}})
-                                           "\n```\n# Hull\n\nFor [[" blue "]].\n")))
-             (testing "a type of the schema with the same name keeps it"
-               (collections/write! conn owner {:command (c/id) :basis (files/head conn) :memory memory :op :extend-crm
-                                               :path managed/path :kind "type" :property "task"}))
-             ;; Choices went away after pages had used them, and so did a property.
-             (type! "Types/task.md" "Task" (-> (vec (butlast task)) (assoc-in [6 :choices] ["Open"])))
-             (testing "somebody without the right, and an edit that comes first"
-               (is (= :denied (:error (ops/invoke! host eve :convert-types {:command (c/id) :memory (str (random-uuid))}))))
-               (let [before (convert!)]
-                 (is (:receipt before))
-                 (is (= before (ops/invoke! host owner :convert-types {:command (get-in before [:receipt :command]) :memory memory})))
-                 (type! "Types/crate.md" "Crate" [(text "name" "Name")])
-                 (type! "Types/team.md" "Crew" [(text "name" "Name" {:required true}) (text "town" "Town")])
-                 (is (= [:conflict :conflict] (let [[merge error] (accept! before)] [(:state merge) error])))
-                 (is (contains? (files) "Types/team.md"))))
-             (let [head (files/head conn) reply (convert!) id (get-in reply [:receipt :proposal])
-                   shown (proposal! host owner (row id))]
-               (is (= "Convert 3 earlier types" (:title shown)))
-               (is (str/includes? (:text shown) (str "end of " (entity paint) ", Notes/Hull.md")) (:text shown))
-               (is (= head (files/head conn)) "nothing has changed yet")
-               (is (= [{:state :ready} nil] (accept! reply))))
-             (is (= #{"Plan.md" "Notes/Hull.md" managed/path (entity paint) (entity blue)} (files)))
-             (is (= ["task" "crate" "task-2" "crew"] (mapv :id (:roles (domain {})))))
-             (is (= {(entity blue) {"crew/name" ["Blue"]}} (cells "crew")))
-             (is (= {(entity paint) {"task-2/title" ["Paint"] "task-2/team" [(entity blue)] "task-2/papers" (sort ["Plan.md" (entity paint)])
-                                     "task-2/hours" ["3"] "task-2/done" ["false"] "task-2/due" ["2027-02-01"] "task-2/state" ["Open"]}
-                     "Notes/Hull.md" {"task-2/title" ["Hull"] "task-2/hours" ["12"]}}
-                    (update-in (cells "task-2") [(entity paint) "task-2/papers"] sort)))
-             (is (str/ends-with? (source host memory "Notes/Hull.md")
-                                 (str "---\n# Hull\n\nFor [[" (entity blue) "]].\n\n- Note: Late\n- Papers: Types/team.md\n- State: Closed\n")))
-             (is (= (str "See [[" (entity blue) "|the team]].\n") (source host memory "Plan.md")))
-             (is (= #{"crew/name" "task-2/title"} (set (map :key (filter :required (:fields (domain {})))))))
-             (is (= "Due on" (some #(when (= "task-2/due" (:key %)) (:label %)) (:fields (domain {})))))
-             (is (= :missing (:error (convert!))))
-             (testing "a branch can add to the schema, but not take from it"
-               (let [{:keys [schema ids]} (managed/read-definition conn (files/head conn))
-                     propose! (fn [branch definition]
-                                (:id (git-server/propose! host owner memory
-                                                          {:from {:revision (files/head conn)} :branch branch :message branch
-                                                           :author (files/author conn owner)
-                                                           :files {managed/path (.getBytes ^String definition "UTF-8")}})))
-                     state (fn [id] [(get-in (proposal! host owner (row id)) [:merge :reason]) (:error (decide host owner (row id) "accepted"))])]
-                 (is (= [nil nil] (state (propose! "more" (pr-str {:schema (update schema :objects conj :boat) :ids (assoc ids :boat (random-uuid))})))))
-                 (is (= "boat" (:id (last (:roles (domain {}))))))
-                 (is (= [:migration-required :migration-required]
-                        (state (propose! "less" (pr-str {:schema schema :ids ids})))))
-                 (doseq [bad ["{" "[]" "{:schema {} :ids {}}" "{:schema {:name 1 :objects 2} :ids 3}" (apply str (repeat 100000 "["))]]
-                   (is (= [:invalid :invalid] (state (propose! "bad" bad))))))))))))))
+                 propose! (fn [branch definition]
+                            (:id (git-server/propose! host owner memory
+                                                      {:from {:revision (files/head conn)} :branch branch :message branch
+                                                       :author (files/author conn owner)
+                                                       :files {managed/path (.getBytes ^String definition "UTF-8")}})))
+                 state (fn [id] [(get-in (proposal! host owner (row id)) [:merge :reason]) (:error (decide host owner (row id) "accepted"))])]
+             (is (= [nil nil] (state (propose! "more" (pr-str {:schema (update schema :objects conj :boat) :ids (assoc ids :boat (random-uuid))})))))
+             (is (= [:task :boat] (get-in (managed/read-definition conn (files/head conn)) [:schema :objects])))
+             (is (= [:migration-required :migration-required]
+                    (state (propose! "less" (pr-str {:schema schema :ids ids})))))
+             (doseq [bad ["{" "[]" "{:schema {} :ids {}}" "{:schema {:name 1 :objects 2} :ids 3}" (apply str (repeat 100000 "["))]]
+               (is (= [:invalid :invalid] (state (propose! "bad" bad))))))))))))
 
 (deftest hidden-files-leave-by-no-clone
   (c/with-rooms {:owner-name "Ada" :peers ["Bob"]}

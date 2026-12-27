@@ -4,7 +4,6 @@
   (:require [clojure.set :as set]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.forms :as forms]
             [is.simm.schema.managed :as m]
             [is.simm.schema.value :as value]
             [jsonista.core :as json]
@@ -91,11 +90,10 @@
         [_ old] (when text-before (m/page-record definition path text-before))
         id (m/page-id path text-before basis)
         ;; A plain page can be given types, and keeps its text.
-        _ (check (and (not (forms/page? text-before))
-                      (case kind "create" (nil? text-before) "patch" (some? text-before) false)) :conflict)
+        _ (check (case kind "create" (nil? text-before) "patch" (some? text-before) false) :conflict)
         prior (cond old (named definition old)
                     text-before {:body (subs text-before (or (:to (md/frontmatter text-before)) 0))})
-        {:strs [roles set clear append body card] :as edit} (forms/parse-json text)
+        {:strs [roles set clear append body card] :as edit} (collections/parse-json text)
         _ (check (and (map? edit) (seq edit)
                       (every? #{"roles" "set" "clear" "append" "body" "card"} (keys edit))
                       (vector? (get edit "card" [])) (every? string? card)
@@ -138,7 +136,7 @@
 (defn preview [conn {:keys [memory revision kind text path] :as request}]
   (let [batch? (= kind "batch")
         edits (if batch?
-                (let [items (forms/parse-json text)]
+                (let [items (collections/parse-json text)]
                   (check (and (nil? path) (vector? items) (<= 1 (count items) 8)) :invalid-batch)
                   (mapv (fn [{:strs [path kind edit] :as item}]
                           (check (and (map? item) (= #{"path" "kind" "edit"} (set (keys item)))
