@@ -1,5 +1,6 @@
 (ns is.simm.desktop.model-turn-test
-  (:require [clojure.edn :as edn]
+  (:require [clojure.java.shell :as shell]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [jsonista.core :as json]
@@ -1452,10 +1453,24 @@
               (is (= "Count twice." (:text (files/document conn {:path "Rules.md"}))) "never the Memory itself")
               (is (= #{owner} (set @asked)) "whatever sender was given"))))))))
 
+(defn- on-this-computer
+  "A keeper for tests, which runs what they wrote themselves without any sandbox."
+  []
+  {:settings (fn [_ _]
+               {:run (fn [{:keys [binds dir env ^java.io.OutputStream out ^java.io.OutputStream err]} argv]
+                       (let [[[root at]] binds
+                             ended (apply shell/sh (concat argv [:dir (str root (subs dir (count at))) :env env]))]
+                         (.write out (.getBytes ^String (:out ended))) (.write err (.getBytes ^String (:err ended)))
+                         (:exit ended)))})
+   :session (constantly nil) :continue! (fn [_ _]) :save! (fn [_ _]) :load! (fn [_ _]) :forget! identity :end! identity :memory 1048576})
+
 (deftest an-agent-fixes-a-python-project-and-shows-that-its-tests-pass
-  (if-not (some #{"python"} (programs/offered))
-    (println "Skipped: this machine has no bubblewrap or no Python")
-    (with-composite
+  (if-not (.canExecute (java.io.File. "/usr/bin/python3"))
+    (println "Skipped: this machine has no Python")
+    (try
+     (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
+     (programs/keep-in! (on-this-computer))
+     (with-composite
       (fn [open agent]
         (open
           (fn [{:keys [organization owner] :as host} call]
@@ -1504,12 +1519,13 @@
                 (is (:receipt (call :allow-programs {:command (uuid) :enabled false})))
                 (reset! results [])
                 (ask "Run the tests again" (shell test-it))
-                (is (not (re-find #"Ran 1 test" (pr-str @results))))))))))))
+                (is (not (re-find #"Ran 1 test" (pr-str @results))))))))))
+     (finally (programs/keep-in! nil) (capacity/provide! :programs nil)))))
 
 (deftest what-a-run-leaves-running-goes-on-in-the-next
   ;; A machine that only counts its commands stands in for a real one (optional/is/simm/desktop/machines_test.clj).
   (let [saved (atom {}) at [::machine] state #(sp/get-in-world % at) set-state! (fn [world n] (sp/update-in-world! world at (constantly n)) n)]
-    (with-redefs [programs/installed (delay ["python"]) programs/in-bubblewrap (delay [])]
+    (with-redefs [programs/installed (delay ["python"])]
       (try
         (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
         (programs/keep-in! {:settings (fn [world {:keys [network]}]

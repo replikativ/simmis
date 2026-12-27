@@ -272,17 +272,14 @@ pytest -q                         # or npm test
   that it contains, and how it ended. What ran before the last edit is not there.
   The agent chose these commands, so read them like any other part of its work.
 
-The server needs Linux with `python3` or `node` in `/usr/bin`. How far programs are kept
-from it depends on how it runs them. With [gVisor](https://gvisor.dev) they talk to a kernel
-of their own; an admin [sets it up](desktop.md#run-programs-in-machines) once. Otherwise they
-run in `bubblewrap`, apart from the server's files but on the same operating system. Allow
-them there only if you trust everyone who has an account.
+The server needs `python3` or `node` in `/usr/bin` and [gVisor](https://gvisor.dev), in which
+programs talk to a kernel of their own and not to the server's. The [container](deploy.md) for
+servers has all of them. Without gVisor agents run no programs.
 
 ### Keep programs running
 
 Some work needs a program that stays, for example a web server that the agent
-tests, or a database with test data. With gVisor, what the agent starts with `&` is there
-for its next command and for its next answer in the same workspace. With `machine ps` or
+tests, or a database with test data. What the agent starts with `&` is there for its next command and for its next answer in the same workspace. With `machine ps` or
 `machine kill` it looks after its programs. `machine` runs any program of the server beside
 them. It belongs to the workspace like its files: a Run works on a copy, and when the Run
 fails, the workspace keeps the programs as they were before. A helper that the agent hires
@@ -294,8 +291,6 @@ that needs more is ended, and the agent is told. Programs go on after a restart 
 the server, from where the last finished Run left them. They end when the owner takes the
 programs from the room, when an admin stops programs, and with the workspace of the agent.
 After an update of the server they may have to be started again.
-
-In bubblewrap a program is over when its command ends.
 
 ### Choose what programs reach
 
@@ -309,7 +304,7 @@ holds at once, also for programs that already run.
 | **Packages, and sites that you name** | Also sites such as `api.example.com`, or `*.example.com` for all below one. |
 | **Any public site** | Every site on the internet, where an admin allows that under **People**. |
 
-The last two need gVisor. Programs connect by https, through the proxy that the usual
+Programs connect by https, through the proxy that the usual
 environment variables name. `pip`, `npm`, `git` and `curl` find it by themselves. Other
 connections, for example to a database elsewhere, do not work. No choice leads to the
 server or to its private network.

@@ -217,7 +217,7 @@
   [{:keys [organization control room-id] :as host}]
   (let [limit (fn [of] (let [{:keys [each own]} (organization/room-memory @organization (access/id room-id) of)]
                          (some-> (or own each) (* 1048576))))]
-    (capacity/set-limits! control (cond-> {:heap (limit :heap)} (programs/kept? host) (assoc :programs (limit :programs))))))
+    (capacity/set-limits! control (cond-> {:heap (limit :heap)} (programs/runs? host) (assoc :programs (limit :programs))))))
 
 (defn- memory-use
   "What agents keep on this server here, in megabytes, and the limit: their code in `:heap`, and
@@ -225,8 +225,8 @@
   [{:keys [organization control room-id] :as host}]
   (let [status (cond-> (capacity/status control)
                  ;; until a first program runs nothing is counted
-                 (programs/kept? host) (update :programs #(or % {:held 0 :limit (programs/default-memory) :level :ok}))
-                 (not (programs/kept? host)) (dissoc :programs :program-files))]
+                 (programs/runs? host) (update :programs #(or % {:held 0 :limit (programs/default-memory) :level :ok}))
+                 (not (programs/runs? host)) (dissoc :programs :program-files))]
     (not-empty
      (into {} (for [[of {:keys [held limit level]}] status]
                 [of {:held (quot held 1048576) :limit (quot limit 1048576) :level level
@@ -371,7 +371,7 @@
                                                          (filter #{(organization/room-model db)}))))
       (organization/can? db id :manage-people :organization)
       (assoc :organization {:people people :credit (credit/overview db) :routes routes :room-memory (organization/each-room-memory db :heap)
-                            :program-memory (when (programs/keeps?)
+                            :program-memory (when (programs/default-memory)
                                               (or (organization/each-room-memory db :programs) (quot (programs/default-memory) 1048576)))} :system {:template template}))))
 
 (defn- describe [host actor]
@@ -1012,7 +1012,7 @@
     (when-let [room (room-of host room-id)]
       (locking (:fence host)
         (if-let [{:keys [run]} (run-principals host room-id run-id)]
-          (let [desk (room-host host room)] {:run run :names (programs/available desk) :kept? (programs/kept? desk) :network #(programs/network desk)})
+          (let [desk (room-host host room)] {:run run :names (programs/available desk) :network #(programs/network desk)})
           {:names []})))))
 
 (defn- visible-screens
@@ -1197,7 +1197,7 @@
                                                  (vals ((:desks host)))))
           (:set-programs :allow-programs)
           (doseq [desk (if-let [room (:room args)] (keep (:lookup host) [room]) (vals ((:desks host))))]
-            (when-not (programs/kept? desk) (programs/end! desk))
+            (when-not (programs/runs? desk) (programs/end! desk))
             (limit-memory! desk))
           nil)
         (finally (notify!)))

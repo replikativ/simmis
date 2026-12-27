@@ -185,32 +185,27 @@
           (when (and (seq programs) (seq networks)) (room-network state info dispatch!)))
         (el/p {} "Agents cannot run Python or Node.js. An admin can allow it under People.")))))
 
-(defn- company-programs [{:keys [waiting] {:keys [offered allowed? any-site? networks]} :programs} dispatch!]
-  (let [names (str/join " and " (map program-names offered))
-        ;; where they run in machines, with a kernel and a way out of their own
-        apart? (some #{"sites"} networks)]
+(defn- company-programs [{:keys [waiting] {:keys [offered allowed? any-site?]} :programs} dispatch!]
+  (let [names (str/join " and " (map program-names offered))]
     (el/div {}
       (el/h3 {} "Programs")
       (cond
         (empty? offered)
-        (el/p {} "This server cannot run Python or Node.js for agents. It needs one of them, and gVisor or bubblewrap.")
+        (el/p {} "This server cannot run Python or Node.js for agents. It needs one of them, and gVisor.")
         allowed?
         (el/div {:key "allowed"}
           (el/p {} (str "Owners can let the agents of a room run " names "."))
-          (when apart?
-            (el/label {:key (str "any" any-site?) :class "settings-check"}
-              (el/input {:type "checkbox" :checked (boolean any-site?) :disabled (boolean waiting)
-                         :on-change #(dispatch! [:act {:op :allow-programs :enabled true :any_site (not any-site?)}])})
-              "Owners can let programs reach any public site"))
+          (el/label {:key (str "any" any-site?) :class "settings-check"}
+            (el/input {:type "checkbox" :checked (boolean any-site?) :disabled (boolean waiting)
+                       :on-change #(dispatch! [:act {:op :allow-programs :enabled true :any_site (not any-site?)}])})
+            "Owners can let programs reach any public site")
           (act dispatch! waiting "Stop programs" "all rooms" "No agent can run a program from then on. The choice of each room is kept."
                {:op :allow-programs :enabled false}))
         :else
         (el/div {:key "off"}
           (el/p {} (str "Agents cannot run programs. If you allow it, each owner can choose " names " for their rooms."))
           (act dispatch! waiting "Allow programs" "all rooms"
-               (str "Programs run on this server, apart from its files and keys"
-                    (if apart? ". Owners choose what they reach outside. " " and without a network, but on the same operating system. ")
-                    "Allow this only if you trust everyone who has an account.")
+               "Programs run on this server in sandboxes, apart from its files and keys. Owners choose what they reach outside."
                {:op :allow-programs :enabled true}))))))
 
 (defn room [{:keys [waiting] :as state} {:keys [title manage-room? personal?] :as info} dispatch!]

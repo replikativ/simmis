@@ -355,15 +355,16 @@ the drafts. The choice holds for this browser. Nobody else sees it.
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 | `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
+| `SIMMIS_HEAP`, `SIMMIS_PROCESSORS` | The Java heap and the processors of the server itself, `3g` and `4`. |
 
 ### Run programs in machines
 
-With gVisor, programs of a room keep running between commands, have a kernel of their own,
-and reach only [what its owner chose](room-agents.md#choose-what-programs-reach). Without it
-they run in bubblewrap, once each and without a network. Prefer machines, and use bubblewrap
-only where you trust everyone who has an account.
+Programs of a room run in gVisor, where they have a kernel of their own, keep running between
+commands and reach only [what the owner of the room chose](room-agents.md#choose-what-programs-reach).
+A server without it runs none. The [container](deploy.md) has all of this set up, and is the way
+that we test. This section is for a server without the container.
 
-This needs Linux, [gVisor](https://gvisor.dev/docs/user_guide/install/), and a
+It needs Linux, [gVisor](https://gvisor.dev/docs/user_guide/install/), and a
 directory of control groups (version 2) that the user of the server may write,
 with the `memory` and `cpu` controllers. Give the server the paths of all three,
 in EDN:
@@ -374,8 +375,8 @@ SIMMIS_MACHINES='{:runsc "/usr/local/bin/runsc"
                   :cgroup "/sys/fs/cgroup/simmis/machines"}'
 ```
 
-The user must also be allowed to create sandboxes. Distributions that restrict
-user namespaces with AppArmor, such as Ubuntu, need a profile for `runsc`.
+The server has to be root, at least in a user namespace of its own that has 65536 users, since
+gVisor cannot continue a sandbox for anybody else.
 
 `:account-memory` in bytes and `:account-cpus` change what the programs of a room
 get, 1 GB and two processors. The store holds copies of running programs, so that

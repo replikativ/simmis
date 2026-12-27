@@ -19,6 +19,7 @@ repl-mcp.log*
 .dvergr/
 config.local.edn
 data/
+/deploy/.env
 .alpha-credentials*
 # konserve store dirs accidentally created in the repo root by REPL sessions
 # (nREPL's cwd is the repo root; a plain :file store keyed by store-id lands here)

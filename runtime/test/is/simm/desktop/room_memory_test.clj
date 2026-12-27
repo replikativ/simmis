@@ -42,7 +42,7 @@
 
 (deftest programs-have-a-limit-of-their-own
   (let [megabyte 1048576 made (atom {}) ended (atom 0)] ; account -> megabytes, as machines would have it
-    (with-redefs [programs/installed (delay ["python"]) programs/in-bubblewrap (delay ["python"])]
+    (with-redefs [programs/installed (delay ["python"])]
       (try
         (capacity/provide! :programs {:usage #(some->> (@made %) (* megabyte) (hash-map :held (* 30 megabyte) :limit))
                                       :set-limit! (fn [account bytes] (swap! made assoc account (quot (or bytes (* 700 megabyte)) megabyte)))
@@ -55,10 +55,9 @@
                      choose! #(do! host sam :set-programs (merge {:room room} %))
                      programs-of #((juxt :held :limit :own?) (use-of host sam room :programs))]
                  (is (:receipt (do! host admin :allow-programs {:enabled true})))
-                 (testing "on a server without machines they hold nothing"
-                   (choose! {:programs ["python"]})
+                 (testing "a server without machines has none"
+                   (is (= :invalid (refused host sam :set-programs {:room room :programs ["python"]})))
                    (is (= [nil nil nil] (programs-of))))
-                 (choose! {:programs []})
                  (programs/keep-in! {:end! (fn [_] (swap! ended inc)) :forget! identity :memory (* 700 megabyte)})
                  (testing "only where the owner wants any"
                    (is (= [nil nil nil] (programs-of)))
@@ -84,7 +83,7 @@
         (finally (programs/keep-in! nil) (capacity/provide! :programs nil))))))
 
 (deftest the-owner-chooses-what-programs-reach
-  (with-redefs [programs/installed (delay ["python"]) programs/in-bubblewrap (delay ["python"])]
+  (with-redefs [programs/installed (delay ["python"])]
     (try
       (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
       (c/with-company
@@ -98,14 +97,12 @@
                (do! host sam :add-member {:room room :person kim})
                (is (= {} (reach)) "nothing without programs")
                (do! host admin :allow-programs {:enabled true})
+               (programs/keep-in! {:end! (fn [_]) :forget! identity :memory 1048576})
                (do! host sam :set-programs {:room room :programs ["python"]})
                (is (= {:packages? true} (reach)) "packages unless they chose")
-               (testing "without machines there is no other way out"
-                 (is (= :invalid (no sam {:reach "sites" :sites ["example.com"]})))
-                 (choose! {:reach "off"})
-                 (is (= {} (reach)))
-                 (is (re-find #"cannot be installed" (programs/note desk))))
-               (programs/keep-in! {:end! (fn [_]) :forget! identity :memory 1048576})
+               (choose! {:reach "off"})
+               (is (= {} (reach)))
+               (is (re-find #"cannot be installed" (programs/note desk)))
                (testing "sites by name"
                  (choose! {:reach "sites" :sites ["example.com" "*.example.org"]})
                  (is (= {:packages? true :hosts #{"example.com" "*.example.org"}} (reach)))

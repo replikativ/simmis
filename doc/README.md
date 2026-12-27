@@ -17,6 +17,13 @@
 | Explore a simulation together in 3D (experiment) | [Worlds](worlds.md) |
 | Compare a change, ask for revisions or decide what to adopt | [Proposals](proposals.md) |
 
+## Run a server
+
+| I want to… | Guide |
+|---|---|
+| Install Simmis with https, and programs for agents | [Server](deploy.md) |
+| Limit memory, back up or restore, choose settings | [Desktop](desktop.md) |
+
 ## Build on Simmis
 
 | I want to… | Guide |

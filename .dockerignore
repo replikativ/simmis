@@ -1,0 +1,7 @@
+# What Git ignores too: state, secrets and what was built on this computer
+**/.*
+**/node_modules
+**/target
+**/data
+**/*.log
+**/*.local.edn
