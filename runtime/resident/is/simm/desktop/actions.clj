@@ -19,7 +19,6 @@
             [hasch.core :as hasch]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.forms :as forms]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.managed :as m]
             [is.simm.schema.value :as value]
@@ -292,7 +291,7 @@
    about it, and a digest of all that somebody agrees to."
   [{:keys [types today] :as world} rules {:keys [command text]}]
   (let [{:keys [title button inputs says said problem changes]} (load-action rules types)
-        values (parsed world inputs (forms/parse-json text))
+        values (parsed world inputs (coll/parse-json text))
         context (context world)
         _ (when-let [why (problem context values)] (refuse why))
         changes (changes context values)
@@ -319,7 +318,7 @@
   (let [{:keys [types] :as world} (world conn today)
         rules (source world action)
         {:keys [inputs]} (load-action rules types)
-        raw (forms/parse-json text)
+        raw (coll/parse-json text)
         _ (check (map? raw) :invalid)
         text (json/write-value-as-string
               (reduce (fn [raw {:keys [id target]}]

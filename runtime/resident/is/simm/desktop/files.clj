@@ -17,12 +17,10 @@
             [is.simm.desktop.package :as package]
             [hasch.core :as hasch]
             [is.simm.desktop.search-index :as finder]
-            [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.outline :as outline]
-            [is.simm.desktop.properties :as properties]
             [is.simm.schema.managed :as managed])
   (:import [java.nio.charset StandardCharsets]))
 
@@ -65,8 +63,6 @@
   (when-not (d/entity @conn [:db/ident :kg/name])
     (check (nil? (repo/head-commit conn)) :unavailable)
     (d/transact conn kg/schema))
-  (when-not (d/entity @conn [:db/ident :property/id])
-    (d/transact conn properties/schema))
   (hidden/install! conn)
   (install-search! conn)
   (code/install! conn)
@@ -292,7 +288,7 @@
 
 (defn binary-path! [path]
   (check-path! path)
-  (check (not (re-find #"^(Entities|Collections|Schema|Types)/" path)) :invalid))
+  (check (not (managed/reserved? path)) :invalid))
 
 (defn binary-bytes [path value]
   (check (bytes? value) :invalid)
@@ -463,32 +459,11 @@
         text (source snapshot path r)]
     (if (nil? text)
       (binary-document snapshot path r)
-      (do
-        (if-let [form (when (kg/markdown? path) (forms/project path text r (partial source snapshot)))]
-          {:path path :revision r :text text :form form :links (if (:body form) (links snapshot r path) [])}
-          (merge {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
-                 (preview path text)))))))
+      (merge {:path path :revision r :text text :links (if (kg/markdown? path) (links snapshot r path) [])}
+             (preview path text)))))
 
-(defn- enrich [snapshot doc cmd]
-  (let [{:keys [revision path form text]} doc
-        entries (hidden/tree-at snapshot (parse-uuid revision))
-        type? (forms/schema-path? path)
-        definition (:as-type cmd)
-        _ (when definition
-            (check (and (not (:binary doc)) (nil? form) (forms/schema-path? definition) (contains? entries definition)) :invalid))
-        shape (if definition
-                (assoc (:form (document snapshot {:revision revision :path definition}))
-                       :body text :record path :assigning? true)
-                form)
-        _ (when (and (or (:property cmd) (:equals cmd)) (not type?)) (check false :invalid))]
-    (cond-> (assoc doc :incoming (properties/incoming @snapshot entries path))
-      (kg/markdown? path)
-      (merge (navigation snapshot revision path))
-      (and (nil? form) (kg/markdown? path)) (assoc :types (vec (take 100 (filter forms/schema-path? (keys entries)))))
-      shape (assoc :form shape)
-      type? (assoc :table (properties/table @snapshot entries shape cmd))
-      (some #(= "ref" (:type %)) (:fields shape))
-      (assoc :candidates (vec (take 100 (remove forms/schema-path? (keys entries))))))))
+(defn- enrich [snapshot {:keys [revision path] :as doc}]
+  (cond-> doc (kg/markdown? path) (merge (navigation snapshot revision path))))
 
 (defn link-targets [links]
   (into #{} (mapcat (fn [link]
@@ -502,14 +477,14 @@
   (let [snapshot (atom @conn)
         current (head snapshot)]
     (check (not (and path (or folder search))) :invalid)
-    (check (or path (not (or focused (:as-type cmd) (:property cmd) (:equals cmd)))) :invalid)
-    (check (or (nil? (:after-path cmd)) folder search (forms/schema-path? path)) :invalid)
+    (check (or path (not focused)) :invalid)
+    (check (or (nil? (:after-path cmd)) folder search) :invalid)
     (if (= (state snapshot) if-head)
       {:unchanged? true}
       (let [tree (tree snapshot revision)
             result (cond
                      (or folder search) (listing tree cmd)
-                     path (let [doc (enrich snapshot (document snapshot cmd) cmd)
+                     path (let [doc (enrich snapshot (document snapshot cmd))
                                 targets (into (link-targets (:links doc)) (keep :path (vals (:destinations doc))))]
                             (cond-> (assoc (merge (history snapshot) tree)
                                            :document doc :backlinks (backlinks snapshot (:revision tree) path))
@@ -657,7 +632,7 @@
 
 (defn save! [conn actor {:keys [path basis] :as cmd}]
   (check-path! path)
-  (check (not (re-find #"^(Entities|Collections|Schema)/" path)) :invalid)
+  (check (not (managed/reserved? path)) :invalid)
   (if-let [edits (:edits cmd)]
     (do (check (and (= :xlsx (office/format-of path))
                     (not-any? #(contains? cmd %) [:text :base64 :inline :correction])) :invalid)
@@ -686,6 +661,4 @@
            (when (:inline cmd)
              (check (kg/markdown? path) :invalid)
              (outline/check-inline! (source snapshot path basis) text))
-           (let [form (when (kg/markdown? path)
-                        (forms/admit! path text basis (fn [p r] (check-path! p) (source snapshot p r))))]
-             (fn [content] (properties/facts content form)))))))))))
+           (constantly [])))))))))

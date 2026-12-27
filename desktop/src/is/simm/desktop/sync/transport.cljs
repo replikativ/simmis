@@ -9,7 +9,7 @@
                              ;; Merging a whole imported history takes a while, and
                              ;; a large file gets a second more for every 100 KB.
                              (+ (cond (= path "/transcribe") 3600000
-                                   (#{:read-proposal :decide-proposal :convert-types} (:op data)) 300000
+                                   (#{:read-proposal :decide-proposal} (:op data)) 300000
                                    :else 30000)
                                 (quot (count body) 100)))]
     (-> (js/fetch path

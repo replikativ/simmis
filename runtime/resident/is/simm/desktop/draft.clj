@@ -4,11 +4,9 @@
    evaluation is archived with it until somebody adopts it."
   (:require [clojure.string :as str]
             [dvergr.discourse :as discourse]
-            [geschichte.repo :as repo]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.wiki :as wiki]
-            [is.simm.desktop.forms :as forms]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.memory-mount :as mount]
@@ -22,10 +20,8 @@
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
-(defn- ordinary! [path text]
-  (check (and (kg/markdown? path)
-              (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path))
-              (not (re-find #"^```simmis(?:\r?\n|$)" text))) :invalid))
+(defn- ordinary! [path]
+  (check (and (kg/markdown? path) (not (managed/reserved? path))) :invalid))
 
 (defn grants [{:keys [current room target]} agent]
   (let [{:keys [catalog scope]} (current agent)]
@@ -44,14 +40,13 @@
            original (sp/with-world world ((:read ops) path))
            _ (check (and (= revision (:revision original))
                          (= digest (str (hasch/uuid (:text original))))) :stale)
-           _ (ordinary! path (:text original))
+           _ (ordinary! path)
            buffer (atom (:text original))
            result (participant/evaluate! child endpoint code
                                          (assoc opts :draft buffer
                                                 :input! #(assoc input :text (:text original))))]
        (if (and (:success result) (not= @buffer (:text original)))
          (locking fence
-           (ordinary! path @buffer)
            (sp/with-world world
              ((:save! ops) {:path path :command command :basis revision :text @buffer}))
            (let [cut (get (ygg/diff (discourse/fork-handle child)) (:sid mounted))]
@@ -70,10 +65,8 @@
   (check (= (:parent cut) (gy/workspace-id (gy/create conn))) :stale)
   (files/publish-adoption!
    conn actor command cut
-   (fn [snapshot]
-     (doseq [[path text] sources]
-       (ordinary! path text)
-       (check (nil? (forms/admit! path text (:basis cut) (partial files/source snapshot))) :invalid))
+   (fn [_]
+     (run! ordinary! (keys sources))
      [sources (constantly [])])))
 
 (defn adopt!
@@ -91,9 +84,7 @@
       (check (<= (alength raw) (long files/max-text-bytes)) :limit)
       (let [text (files/decode raw)]
         (check (and text (not (files/binary? path))) :invalid)
-        (check (if (kg/markdown? path)
-                 (or (managed/record-id path) (not (re-find #"^(Entities|Collections|Schema|Types)/" path)))
-                 (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path))) :invalid)
+        (check (or (managed/record-id path) (not (managed/reserved? path))) :invalid)
         text))))
 
 (defn- heading [text]
@@ -112,16 +103,15 @@
   (check (= basis (files/head conn)) :stale)
   (if (:kind request)
     (edit conn actor request (:text (wiki/prepare conn request)) (str (str/capitalize (:kind request)) " a record"))
-    (let [original (do (ordinary! path text) (note conn basis path))]
+    (let [original (do (ordinary! path) (note conn basis path))]
       (check (and original (not= text original)) :invalid)
-      (ordinary! path original)
       (edit conn actor request text (str "Edit " path)))))
 
 (defn new-note
   "A page for something that somebody said."
   [conn actor command message text]
   (let [path (str "Notes/" message ".md") basis (files/head conn)]
-    (ordinary! path text)
+    (ordinary! path)
     (check (nil? (note conn basis path)) :conflict)
     (edit conn actor {:command command :basis basis :path path} text (or (heading text) "New note"))))
 

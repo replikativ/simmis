@@ -17,7 +17,7 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :create-token :revoke-token}))
-(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal :convert-types})
+(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
@@ -104,8 +104,6 @@
                    {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
                      :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}
                      :effects {:type "boolean"}} [:memory :proposal]]
-   :convert-types ["Propose to turn the earlier types of a Memory, files in Types/, into types of its schema, with all pages and records that have them. Nothing changes until the proposal is accepted." :signed-in
-                   {:command id-field :memory id-field} [:command :memory]]
    :decide-proposal ["Accept, reject or withdraw a proposal. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or for withdrawing to be its author." :signed-in
                      {:command id-field :memory id-field :proposal id-field :tip (assoc text-field :maxLength 40)
                       :decision {:type "string" :enum ["accepted" "rejected" "withdrawn"]}}
@@ -135,7 +133,7 @@
           [:memory :generation :name :question]]
    :file-history ["Page through Memory ancestry without file bodies. Forks are the proposals that it has not taken. Pass older-commits as page. Omit page to return to latest." :read
                   (assoc file-fields :page id-field) [:memory :generation]]
-   :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open a Types file to list entities, optionally filtered by property and equals. Use as-type to preview a page form, focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read
+   :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open Schema/managed.edn with as-type to list the pages of a type, optionally filtered by property and equals. Use focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read
            (assoc file-selector :path text-field :if-head text-field :download {:type "boolean"} :grid {:type "boolean"}
                   :as-type text-field :property text-field :equals text-field
                   :locate id-field :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)

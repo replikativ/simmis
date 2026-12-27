@@ -2,6 +2,8 @@
   (:require [clojure.test :refer [deftest is]]
             [clojure.string :as str]
             [is.simm.desktop.comparison :as c]
+            [is.simm.schema.crm :as crm]
+            [is.simm.schema.managed :as managed]
             [geschichte.diff :as diff]))
 
 (defn- project [before after] (c/project {:path "Note.md" :before before :after after}))
@@ -31,26 +33,24 @@
   (is (= :lines (:format (project nil "<!-- simmis:block malformed -->"))))
   (is (nil? (:blocks (project nil "<!-- simmis:block malformed -->")))))
 
-(deftest pinned-records
-  (let [pin (str (random-uuid))
-        path "Example.md"
-        source (fn [p r]
-                 (is (= ["Types/task.md" pin] [p r]))
-                 "```json\n{\"title\":\"Task\",\"fields\":[{\"id\":\"done\",\"label\":\"Done\",\"type\":\"boolean\"}]}\n```")
-        note (fn [value] (str "```simmis\n{\"schema\":\"Types/task.md\",\"schema-revision\":\"" pin
-                              "\",\"values\":" value "}\n```\nBody"))
-        props (fn [current]
-                (:properties (c/review-file source {:files {path current}}
-                                            {:path path :before (note "{\"done\":false}")
-                                             :after (note "{\"done\":true}")})))]
-    (is (false? (:body-changed? (props {:state :base}))))
-    (is (get-in (c/review-file source {:files {path {:state :base}}}
-                                {:path path :before (note "{}") :after (str (note "{}") " changed")})
-                [:properties :body-changed?]))
-    (is (= [false nil true] (get-in (props {:state :changed :text (note "{}")}) [:rows 0 :values])))
-    (is (= [false false true] (get-in (props {:state :base}) [:rows 0 :values])))
-    (is (:unavailable? (props {:state :unavailable})))
-    (is (:unavailable? (props {:state :changed :text "Untyped"})))))
+(deftest properties-of-a-page
+  (let [definition {:schema crm/schema :ids (zipmap (managed/names-of crm/schema) (repeatedly random-uuid))}
+        id (random-uuid)
+        page (fn [text values]
+               (managed/page-text definition "Maya.md" nil id
+                                  {:roles #{((:ids definition) :person)} :values (update-keys values (:ids definition)) :body text}))
+        review (fn [current before after]
+                 (:properties (c/review-file (constantly (pr-str definition)) {:files {"Maya.md" current}}
+                                             {:path "Maya.md" :before before :after after})))
+        cells (fn [table] (:values (some #(when (= "party/name" (:label %)) %) (:rows table))))
+        [maya maja] (map #(page "Body" {:party/name %}) ["Maya" "Maja"])]
+    (is (= ["Maya" "Maya" "Maja"] (cells (review {:state :base} maya maja))))
+    (is (= ["Maya" "Mia" "Maja"] (cells (review {:state :changed :text (page "" {:party/name "Mia"})} maya maja))))
+    (is (= [nil nil "Maja"] (cells (review {:state :base} "Body" maja))) "a plain page gets a type")
+    (is (false? (:body-changed? (review {:state :base} "Body" maja))))
+    (is (:body-changed? (review {:state :base} maya (page "Other" {:party/name "Maya"}))))
+    (is (nil? (review {:state :base} "Body" "Other")))
+    (is (:unavailable? (review {:state :base} maya (str/replace maja "\"Maja\"" "7"))))))
 
 (deftest changes-to-types-in-words
   (let [text (fn [objects requires attrs homs]

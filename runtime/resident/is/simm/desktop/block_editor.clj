@@ -20,13 +20,11 @@
 
 (defn- plain-path! [path]
   (check (and (string? path) (kg/markdown? path)
-              (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)))))
+              (not (m/reserved? path)))))
 
 (defn- ordinary [snapshot basis path]
   (plain-path! path)
-  (let [{:keys [form text]} (files/document snapshot {:path path :revision basis})]
-    (check (nil? form))
-    (outline/parse text)))
+  (outline/parse (:text (files/document snapshot {:path path :revision basis}))))
 
 (defn- annotation [definition snapshot id text]
   (let [record (coll/parse-record definition text)
@@ -79,8 +77,8 @@
 (defn browse [conn {:keys [block-id] :as cmd}]
   (let [snapshot (atom @conn)
         result (files/browse snapshot cmd)
-        {:keys [sections revision path form]} (:document result)
-        typed (when (and path (not form)) (coll/page-model snapshot revision path cmd))
+        {:keys [sections revision path]} (:document result)
+        typed (when path (coll/page-model snapshot revision path cmd))
         incoming (concat (:incoming typed) (when path (coll/naming-file snapshot revision path)))
         result (cond-> result
                  typed (assoc-in [:document :typed] (dissoc typed :incoming))
@@ -174,6 +172,4 @@
                ;; proposed bytes. Never mutate facts behind an existing cut.
                (check (or existing (empty? facts) (not= updated (:source src))))
                [{path updated} (if existing [] facts)]))]
-       (doseq [[_ source] changes :when source]
-         (check (not (re-find #"^```simmis(?:\r?\n|$)" source))))
        [changes (constantly facts)]))))

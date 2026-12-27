@@ -21,6 +21,12 @@
 
 (def path "Schema/managed.edn")
 
+(defn reserved?
+  "Whether a path is in a folder of Simmis itself: records, saved views and the
+   schema. These change through their own operations, not as ordinary files."
+  [path]
+  (boolean (re-find #"^(Entities|Collections|Schema)/" path)))
+
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
@@ -172,20 +178,14 @@
 
 (defn submitted-record [definition id text]
   ;; Require the same readable aliases as the reviewer's current schema.
-  ;; Historical files may still use retired aliases or the old encoding.
+  ;; Historical files may still use retired aliases.
   (check (string? text) :invalid-record)
   (let [record (checked-record (page/decode definition id text))]
     (check (= text (page/encode definition id record)) :invalid-record)
     record))
 
 (defn parse-record [definition id text]
-  ;; Archived revisions retain their original bytes. Never rewrite on read.
-  (if-let [[_ fields body] (and (string? text)
-                                (re-matches #"(?s)```simmis-record\n(.*?)\n```\n(.*)" text))]
-    (let [data (edn/read-string fields)]
-      (check (and (map? data) (not (contains? data :body)) (= fields (source-text data))) :invalid-record)
-      (checked-record (assoc data :body body)))
-    (checked-record (page/decode definition id text))))
+  (checked-record (page/decode definition id text)))
 
 (defn- typed-page
   "The id and record of a page outside `Entities/` whose header names types of

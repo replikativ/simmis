@@ -8,9 +8,9 @@
             [is.simm.desktop.collections :as collections]
             [is.simm.schema.managed :as managed]
             [is.simm.schema.value :as value]
-            [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
-            [is.simm.desktop.outline :as outline]))
+            [is.simm.desktop.outline :as outline]
+            [lesart.markdown.syntax :as md]))
 
 (defn- ranges [edits]
   ;; Pair adjacent removals and insertions for split presentation.
@@ -74,63 +74,35 @@
                               ;; An invalid outline must never hide the source change.
                               (catch Exception _ nil))))))))
 
-(defn- record [path text source]
-  (when text
-    (try
-      ;; A type is a file like any other, and holds no values.
-      (let [form (forms/project path text :pinned source)] (when (:record form) form))
-      (catch clojure.lang.ExceptionInfo _ ::unavailable))))
-
-(defn- managed-record [source revision path text]
-  (when text
-    (let [definition (edn/read-string (source managed/path revision))
-          names (set/map-invert (:ids definition))
-          plan (managed/compile-definition definition)
-          {:keys [roles values body card] :as row} (managed/parse-record definition (managed/record-id path) text)
-          types (:types (managed/describe-record definition plan (managed/record-id path) row))
+(defn- typed
+  "The properties of one version of a page, or nil if it has no types."
+  [{:keys [ids] :as definition} path text]
+  (when-let [[id {:keys [roles values card] :as record}] (managed/page-record definition path text)]
+    (let [plan (managed/compile-definition definition)
+          names (set/map-invert ids)
+          types (:types (managed/describe-record definition plan id record))
           field-name #(subs (str (names %)) 1)]
-      {:schema managed/path :title "Wiki record" :schema-revision revision :body body
-       :fields (into [{:id "roles" :label "Roles" :type "role" :many true}
+      {:fields (into [{:id "roles" :label "Types" :type "type" :many true}
                       {:id "card" :label "Chat preview" :type "field" :many true}]
-                     (for [{:keys [role id key kind many]} (collections/fields definition plan)
-                           :when (types (keyword role))]
+                     (for [{:keys [role id key kind many]} (collections/fields definition plan) :when (types (keyword role))]
                        {:id id :label key :type kind :many many}))
        :values (into {"roles" (mapv field-name (sort roles)) "card" (mapv field-name card)}
                      (for [[k v] values] [(str k) (if (vector? v) (mapv value/text v) (value/text v))]))})))
 
-(defn- fields [source {:keys [path before after]} {:keys [state text]} basis current]
-  (let [read-row (fn [revision s]
-                   (if (managed/record-id path)
-                     (managed-record source revision path s)
-                     (record path s source)))
-        a (read-row basis before)
-        b (read-row basis after)
-        m (case state :base (read-row current before) :submitted (read-row current after) :absent nil
-                :changed (read-row current text) ::unavailable)
-        versions [a m b]
-        shapes (filter map? versions)
-        shape (first shapes)]
-    (when (or shape (= a ::unavailable) (= b ::unavailable))
-      (if (or (some #{::unavailable} versions)
-              (some #(not= (:schema shape) (:schema %)) shapes)
-              (some #(and (first %) (nil? (second %)))
-                    [[before a] [after b] [(when (= state :changed) text) m]]))
-        {:unavailable? true}
-        (let [contracts (mapv #(into {} (map (juxt :id identity)) (:fields %)) versions)
-              ids (distinct (map :id (mapcat :fields shapes)))]
-          {:schema (:schema shape) :title (:title shape)
-           :pins (mapv :schema-revision versions)
-           :body-changed? (not= (or (:body a) "") (or (:body b) ""))
-           :rows (mapv
-                  (fn [id]
-                    (let [definitions (mapv #(get % id) contracts)
-                          field (first (keep identity definitions))
-                          values (mapv #(get-in % [:values id]) versions)]
-                      {:id id :label (:label field) :type (:type field) :many (:many field)
-                       :contract-changed? (not (apply = (keep identity definitions)))
-                       :defined (mapv some? definitions)
-                       :values values :changed? (not (apply = values))}))
-                  ids)})))))
+(defn- properties
+  "What a new version of a page changes in its properties. The schema only
+   grows, so that of main reads every version."
+  [definition {:keys [path before after]} {:keys [state text]}]
+  (let [[a b :as sides] (mapv #(typed definition path %) [before after])
+        versions [a (case state :base a :submitted b :changed (typed definition path text) nil) b]
+        defined (mapv #(set (map :id (:fields %))) versions)
+        body #(subs (or % "") (or (:to (md/frontmatter (or % ""))) 0))]
+    (when (some some? sides)
+      {:title "Properties" :body-changed? (not= (body before) (body after))
+       :rows (vec (for [{:keys [id] :as field} (distinct (mapcat :fields versions))
+                        :let [values (mapv #(get-in % [:values id]) versions)]]
+                    (assoc field :values values :defined (mapv #(contains? % id) defined)
+                                 :changed? (not (apply = values)))))})))
 
 (defn- vocabulary
   "What a schema says about each type and property, in words, by its key."
@@ -146,7 +118,7 @@
                            (when many "several") (when required "required")])])))
     {}))
 
-(defn- types
+(defn- vocabulary-changes
   "The types and properties that a new version of the schema changes."
   [{:keys [before after]} {:keys [state text]}]
   (let [[a b :as sides] (mapv vocabulary [before after])
@@ -155,19 +127,18 @@
                    :when (not= (a k) (b k))]
                {:id k :label k :type (if (str/includes? k "/") "property" "type") :values values
                 :defined (mapv some? values) :changed? true})]
-    {:schema managed/path :title "Types and properties" :pins [nil nil nil] :rows (vec rows)}))
+    {:title "Types and properties" :rows (vec rows)}))
 
 (defn review-file
   "Use the archived pair and the same main snapshot as the source view.
    Never resolve reference targets or run adoption while rendering."
   [source main {:keys [path] :as note}]
-  (let [delta (project note)]
-    (if-let [table (when (kg/markdown? path)
-                     (try (fields source note (get-in main [:files path]) (:basis main) (:revision main))
-                          (catch Exception _ {:unavailable? true})))]
-      (assoc delta :properties table)
-      (cond-> delta
-        (= managed/path path)
-        (merge (try {:properties (types note (get-in main [:files path]))}
-                    ;; Why it cannot be accepted is told elsewhere.
-                    (catch clojure.lang.ExceptionInfo _ nil)))))))
+  (let [now (get-in main [:files path])
+        table (cond (= managed/path path)
+                    (try (vocabulary-changes note now)
+                         ;; Why it cannot be accepted is told elsewhere.
+                         (catch clojure.lang.ExceptionInfo _ nil))
+                    (kg/markdown? path)
+                    (try (properties (some-> (source managed/path (:revision main)) edn/read-string) note now)
+                         (catch Exception _ {:unavailable? true})))]
+    (cond-> (project note) table (assoc :properties table))))

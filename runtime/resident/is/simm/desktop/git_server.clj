@@ -15,7 +15,6 @@
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.comparison :as comparison]
             [is.simm.desktop.conversation :as conversation]
-            [is.simm.desktop.convert :as convert]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
@@ -64,7 +63,7 @@
            :managed (str (listed paths) " defines what records hold, or is a record that it removes. Change those in Simmis.")
            :record (str (listed paths)
                         (case detail
-                          (:stale :no-schema) " needs a type that this Memory does not have in this form. Merge main into the branch and adapt it."
+                          (:unknown-type :no-schema) " needs a type that this Memory does not have. Merge main into the branch and adapt it."
                           :conflict " would become a record of another type."
                           :invalid-value " holds a value or reference that its type does not allow."
                           " is not a valid record of its type."))
@@ -307,10 +306,9 @@
 (defn- compared
   "The changes of a proposal for people. `main` has what the Memory has now,
    while that matters."
-  [conn {:keys [base status changes]}]
+  [conn {:keys [status changes]}]
   (let [main (atom @conn)
-        head (files/head main)
-        basis (if (some->> base parse-uuid (repo/commit-by-id main)) base head)]
+        head (files/head main)]
     (mapv (fn [{:keys [path before after] :as change}]
             (if-not (contains? change :before)
               change
@@ -321,7 +319,7 @@
                                 (nil? now) {:state :absent}
                                 :else {:state :changed :text now})]
                 (cond-> (assoc change :comparison (comparison/review-file (partial files/source main)
-                                                                          {:files {path state} :basis basis :revision head} change))
+                                                                          {:files {path state} :revision head} change))
                   (= :open status) (assoc :main state)))))
           changes)))
 
@@ -402,23 +400,6 @@
                                                     (:memories (organization/directory @(:organization host) (access/id actor))))
                                               (:space row))))
                  (merge (when enter? (people-and-agents desk actor thread row))))}))))))
-
-(defn convert!
-  "Propose to turn the earlier types of a Memory into types of its schema."
-  [{:keys [fence branches file-conn notify!] :as host} actor {:keys [command memory]}]
-  (let [may! #(require! (access/memory-can? host actor :propose memory) :denied)
-        _ (may!)
-        {:keys [id event] :as made}
-        (or (branches/row branches memory command) ; it was asked before
-            (let [conn (file-conn memory)]
-              (propose! host actor memory (assoc (convert/plan conn) :id (parse-uuid command) :branch "convert-types"
-                                                 :author (files/author conn actor)))))]
-    (locking fence
-      (may!)
-      (when (= :opened event)
-        (tell-room! host memory made [event 1] (str (person host actor) " opened this proposal."))))
-    (notify!)
-    {:receipt {:command command :memory memory :proposal id}}))
 
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen."
