@@ -1244,7 +1244,7 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .scene-bar select { max-width:100%; padding:4px; border:1px solid var(--mono-border); border-radius:5px; color:inherit; background:var(--mono-bg-base); }
 .scene-copy { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; flex-basis:100%; }
 .scene-copy > input { width:18em; max-width:100%; padding:4px 6px; border:1px solid var(--mono-border); border-radius:5px; color:inherit; background:var(--mono-bg-base); }
-.scene-copy > label { display:inline-flex; align-items:center; gap:5px; }
+.scene-copy > label { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; } .scene-copy [type=checkbox] { flex:none; width:auto; margin:0; }
 .scene-fate { opacity:.7; }
 .scene-people, .scene-time { opacity:.7; font-variant-numeric:tabular-nums; }
 .scene-numbers { flex-basis:100%; margin:0; font-variant-numeric:tabular-nums; } .scene-numbers:empty { display:none; }

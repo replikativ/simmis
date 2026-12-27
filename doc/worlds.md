@@ -20,6 +20,7 @@ simulation. It moves while somebody watches. For an example copy
 | Slider and **Live** | Look back up to five minutes. The others stay where they are. |
 | **Try something from here** | Goes on in a copy, from the time you look at. The original stays as it is. |
 | Menu | Goes to the original or one of up to 50 copies, by people or agents. Each moves only while somebody looks at it. |
+| **Keep**, name and **Delete** | Appear in a copy. A copy that nobody opens for 30 days is deleted, unless somebody keeps it. Deleting takes it away from everybody at once and cannot be undone. |
 
 ## What is kept
 
@@ -34,7 +35,9 @@ bring the earlier rules back, you find the earlier simulation again. The same ru
 in another room or Memory are another simulation too.
 
 Simulations live in the folder `simulations` of the server's data, one small
-database each. Nothing deletes them yet.
+database each. They clear themselves while they run and when the last person
+leaves. What people did, the saved states and the originals stay. Nothing deletes
+the simulations of earlier rules yet.
 
 ## Let an agent build one
 

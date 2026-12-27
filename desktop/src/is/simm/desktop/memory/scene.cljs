@@ -93,7 +93,7 @@
         clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
     (letfn
       [(draw! [^js f]
-         (let [exists? (some #(= @meant (.-id %)) (.-branches f))]
+         (let [exists? (or (pos? (.-branch f)) (some #(= @meant (.-id %)) (.-branches f)))]
            (when exists? (reset! meant (.-branch f)))
            (problem! (or @fault (.-failure f) (when-not exists? "This copy was deleted. You see the original."))))
          (set! (.-textContent people)
@@ -198,7 +198,7 @@
       (set! (.-onclick delete)
             #(when-let [^js f @now]
                (when (js/confirm (str "Delete “" (.-value title) "” for everybody? This cannot be undone.")) (act! "delete" (.-branch f)))))
-      (.replaceChildren own title (doto (tag "label") (.append keep " Keep")) fate delete)
+      (.replaceChildren own title (doto (tag "label" nil) (.append keep " Keep")) fate delete)
       (set! (.-hidden own) true)
       (set! (.-onmessage port)
             (fn [e]
