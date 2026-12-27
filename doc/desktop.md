@@ -157,8 +157,8 @@ An assistant does when a request is about your screen: it can look at any second
 of the video, one picture at a time, and its model provider then receives that
 picture. This needs `ffmpeg` on the Simmis host.
 
-Only you can see the video and pictures of your share, with **Watch** on its card,
-and delete them. A slider, the pictures and the lines of what was said lead to any
+Only you can see the video and pictures of your share, and delete them. Its card
+shows the video, which plays when you click it. A slider, the pictures and the lines of what was said lead to any
 moment. Other people of the room see the card, and what an assistant says about
 your screen.
 
@@ -192,7 +192,8 @@ who speaks. This needs `ffmpeg`.
 ### Speech recognition
 
 `scripts/desktop.sh` uses [faster-whisper](../scripts/transcribe.py) when the host's
-Python has it (`pip install faster-whisper`). The first use downloads the model,
+Python has it (`pip install faster-whisper "av<19"`; version 1.2.1 cannot read sound
+with a newer `av`). The first use downloads the model,
 about 145 MB. `DVERGR_WHISPER_PYTHON` names another Python, `DVERGR_WHISPER_MODEL`
 another model, and `DVERGR_WHISPER_SCRIPT` another trusted program. An empty script
 turns it off. Simmis does not offer any of this when `GROQ_API_KEY` or an OpenAI key
