@@ -13,14 +13,8 @@
             [org.replikativ.spindel.core :as sp :include-macros true]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn- title [layout names tab]
-  (or (nav/label names tab) ((layout/names layout) (layout/kind tab))))
-
-(def ^:private draft-hints
-  {:accounting "What you have, what you owe and expect, and the books."
-   :inbox "Where things are not going as you want, and what you can do."
-   :goals "What you want to reach, and whether you will."
-   :relations "Everyone you owe or expect something from."})
+(defn- title [names tab]
+  (or (nav/label names tab) (layout/titles (layout/kind tab))))
 
 (defn- hint [{:keys [directory pending]} tab]
   (let [room (nav/room-info directory (layout/room tab))
@@ -46,18 +40,18 @@
         active? (= tab (cond (= :proposal (layout/kind active)) :proposals
                              (layout/room active) (assoc active 2 0)
                              :else active))]
-    (el/a {:key (layout/route tab) :href (layout/link tab) :aria-label (title layout names tab)
+    (el/a {:key (layout/route tab) :href (layout/link tab) :aria-label (title names tab)
            :class (str "nav-item" (when active? " active"))
            :on-focus #(when peer (dispatch! [:related :pair-focus peer]))
            :on-blur #(when peer (dispatch! [:related :pair-focus nil]))
            :aria-current (when active? "page")
-           :data-peek (preview/tip (title layout names tab) (str (or (when (:draft? layout) (draft-hints tab)) (hint enquiries tab)) "\nShift-click to open alongside"))
+           :data-peek (preview/tip (title names tab) (str (hint enquiries tab) "\nShift-click to open alongside"))
            :on-click (fn [e]
                        (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e))
                          (.preventDefault e)
                          (dispatch! [:layout (if (.-shiftKey e) :alongside :open) tab])))}
-      (icon (if (and (:draft? layout) (= :inbox tab)) :issues (layout/kind tab)))
-      (el/span {} (or caption (title layout names tab)))
+      (icon (layout/kind tab))
+      (el/span {} (or caption (title names tab)))
       (when (and (= tab :proposals) (pos? pending))
         (el/strong {:class "nav-count" :title "Waiting for your review"} (str pending))))))
 
@@ -107,7 +101,7 @@
         (el/div {:class "nav-title"} "Perspectives")
         (let [link (fn [tab & [caption peer]]
                      (destination layout (:enquiries state) dispatch! tab caption peer))]
-          (el/div {} (mapv link (layout/shown (:layout state))) (nav/tree state dispatch! link))))
+          (el/div {} (mapv link layout/perspectives) (nav/tree state dispatch! link))))
       (when (seq notice)
         (el/div {:class "shell-notice" :role "alert"} notice))
       (el/div {:class "shell-account"}
@@ -154,7 +148,7 @@
         (show!)))))
 
 (defn- tab [{:keys [pins columns] :as layout} names i selected slot k dispatch!]
-  (let [label (title layout names k)
+  (let [label (title names k)
         pinned? (contains? pins k)
         pin-label (str (if pinned? "Unpin " "Pin ") label)
         close? (and (next (layout/tabs layout)) (not pinned?))
@@ -224,7 +218,7 @@
   (el/component
     (let [{:keys [tabs selected]} (nth columns i)
           n (count columns)]
-      (el/section {:data-stack (str i) :aria-label (title layout names selected)
+      (el/section {:data-stack (str i) :aria-label (title names selected)
                    :class (str "column" (when (= i focus) " active"))}
         (el/div {:class "tab-bar"}
           (mapv #(tab layout names i selected %1 %2 dispatch!) (range) tabs)
