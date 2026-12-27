@@ -217,7 +217,7 @@
       {:type :success
        :content (pr-str (if failure
                           {:failure failure :kept false}
-                          (assoc made :note "with has your inputs, without has none. Both had the same luck. People see the last figures of both under your answer, and can go on in the copy.")))})))
+                          (assoc made :note "with has your inputs, without has none. Both had the same luck. People see the last figures of both under your answer, and can go on in the copy. It is deleted after 30 days in which nobody opens it, unless somebody keeps it.")))})))
 
 (def room-tool
   {:name "simmis_simulation"

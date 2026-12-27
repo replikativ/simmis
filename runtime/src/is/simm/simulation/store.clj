@@ -43,10 +43,13 @@
          [:save/running? :db.type/boolean]
          [:save/state :db.type/store-ref]
          [:save/parts :db.type/store-ref :db/cardinality :db.cardinality/many]
-         ;; Only in the first branch.
+         ;; Only in the first branch. A deleted copy leaves its id, which links to
+         ;; it may still name.
          [:copy/id :db.type/long :db/unique :db.unique/identity]
          [:copy/branch :db.type/keyword]
-         [:copy/about :db.type/string]]))
+         [:copy/about :db.type/string]
+         [:copy/used :db.type/instant]
+         [:copy/kept? :db.type/boolean]]))
 
 ;; States
 
@@ -165,6 +168,21 @@
 
 (defn about [conn] (some-> (d/q '[:find ?a . :where [_ :simulation/about ?a]] @conn) edn/read-string))
 
+(defn copies
+  "The copies of a simulation: `{:id :branch :used :kept?}` and what `copy!` was told."
+  [conn]
+  (->> (d/q '[:find [(pull ?e [*]) ...] :where [?e :copy/branch]] @conn)
+       (map (fn [{:copy/keys [id branch about used kept?]}]
+              (assoc (edn/read-string about) :id id :branch branch :used used :kept? (boolean kept?))))
+       (sort-by :id)
+       vec))
+
+(defn- tidy!
+  "Remove branches that no copy names, which a crash can leave."
+  [conn]
+  (doseq [branch (remove (into #{:db} (map :branch) (copies conn)) (versioning/branches conn))]
+    (versioning/delete-branch! conn branch)))
+
 (defn open!
   "Connect to the simulation `id` in the folder `path`, or in memory without one.
    A new one begins with the state that `begin` gives. `facts` say what it is of."
@@ -173,23 +191,16 @@
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
       (try
-        (when-not (d/entity @conn [:db/ident :copy/about]) (d/transact conn schema))
+        (when-let [new (seq (remove #(d/entity @conn [:db/ident (:db/ident %)]) schema))] (d/transact conn (vec new)))
         ;; It exists once it says what it is, after its first state.
         (when-not (about conn)
           (save! conn {:tick 0 :state (begin)})
           (d/transact conn [{:simulation/id id :simulation/about (pr-str facts)}]))
+        (tidy! conn)
         conn
         (catch Throwable e (d/release conn) (throw e))))))
 
 (defn close! [conn] (d/release conn))
-
-(defn copies
-  "The copies of a simulation: `{:id :branch}` and what `copy!` was told."
-  [conn]
-  (->> (d/q '[:find ?id ?branch ?about :where [?e :copy/id ?id] [?e :copy/branch ?branch] [?e :copy/about ?about]] @conn)
-       (map (fn [[id branch about]] (assoc (edn/read-string about) :id id :branch branch)))
-       (sort-by :id)
-       vec))
 
 (defn open-copy! [conn branch]
   (d/connect (assoc (:config @conn) :branch branch)))
@@ -202,7 +213,7 @@
   ;; Two at once would give out the same id.
   (locking main
     (let [branch (keyword (str "copy-" (random-uuid)))
-          id (inc (reduce max 0 (map :id (copies main))))]
+          id (inc (reduce max 0 (d/q '[:find [?id ...] :where [_ :copy/id ?id]] @main)))]
       (versioning/branch! conn (get-in @conn [:config :branch] :db) branch)
       (let [new (open-copy! main branch)]
         (try
@@ -214,9 +225,30 @@
             (when (seq later) (d/transact new (mapv #(vector :db/retractEntity %) later))))
           (let [packed (save! new {:tick tick :state state})]
             ;; Without this row nobody finds the branch, so it comes last.
-            (d/transact main [{:copy/id id :copy/branch branch :copy/about (pr-str facts)}])
+            (d/transact main [{:copy/id id :copy/branch branch :copy/about (pr-str facts) :copy/used (java.util.Date.)}])
             (merge packed facts {:id id :branch branch :conn new}))
           (catch Throwable e (d/release new) (throw e)))))))
+
+(defn change-copy!
+  "Note that a copy was `:used` at a moment, whether it is `:kept?`, or other
+   `:facts` instead of those that `copy!` was told."
+  [main id {:keys [used kept? facts]}]
+  (d/transact main [(cond-> {:db/id [:copy/id id]}
+                      used (assoc :copy/used used)
+                      (some? kept?) (assoc :copy/kept? kept?)
+                      facts (assoc :copy/about (pr-str facts)))]))
+
+(defn delete-copy!
+  "Forget a copy for good. Close it first. Its id is not given out again."
+  [main {:keys [id branch]}]
+  (d/transact main (mapv #(vector :db/retract [:copy/id id] %) [:copy/branch :copy/about :copy/used :copy/kept?]))
+  (versioning/delete-branch! main branch))
+
+(defn collect!
+  "Give back the space of deleted copies and of earlier versions of the index,
+   which every transaction leaves. Others may write meanwhile."
+  [main]
+  (count @(d/gc-storage main (java.util.Date.))))
 
 (defn resume
   "The last tick that is known to have happened, or `until`. `advance` gives the
