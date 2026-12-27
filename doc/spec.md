@@ -41,7 +41,8 @@ a simulation. These four principles keep the whole simple:
 
 | Word | Meaning |
 |---|---|
-| Instance | One running Simmis with its people, rooms and admins. The guides call these people its organization. |
+| Instance | One running Simmis with its people, rooms and admins |
+| Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned files, with one owner. Rooms can attach it. |
 | Proposal | A branch of a Memory that waits for a decision. One accepts or rejects it. |
@@ -135,19 +136,24 @@ added there.
   such as [EACL](https://github.com/theronic/eacl) can take over the first behind `can?`, once
   rules need more than members and owners.
 
-## Rooms in rooms
+## Rooms that follow rooms
 
-* **N1** Placing a room under another one only groups them. It gives no access in either
-  direction. Whoever cannot read the outer room does not see that there is one.
+Rooms are flat: no room is inside another one. A project team has a room of its own, and the company has one that
+the others follow. An organization is such a room together with the rooms that follow it.
+
+* **N1** The sidebar can show a room under another one. This is only for order and gives no access in either
+  direction. Whoever cannot read the upper room does not see that there is one.
   `organization_test/names-grouping-and-defaults`
-* **N2 Planned** An organization, a department or a working group is a room, with other rooms in
-  it. The outer room can set limits for the inner ones. An inner room can be stricter, never looser.
-* **N3 Planned** The outer room cannot read the inner ones. An inner room can allow that, and
-  everybody in it sees that it did.
-* **N4 Planned** Both owners have to agree before a room belongs to another one in this sense.
-  Rooms that are only grouped today do not become part of anything by themselves.
-* **N5** Dvergr has rooms in rooms too, such as the copies in which agents work, and there an agent
-  may act on the rooms below its own. Simmis never passes on the grouping of N1 as that. No test.
+* **N2 Planned** A room can follow the rules of another one (D5), such as a limit for spending. It can be
+  stricter, never looser. If it follows several, the strictest holds.
+* **N3 Planned** Following gives no access. The followed room sees the name of a room and whom to ask, if that room
+  wants to be found, and none of its content.
+* **N4 Planned** Both owners agree before a room follows another one. Placing it there in the sidebar (N1) does
+  not mean that.
+* **N5** Dvergr has rooms in rooms, such as the copies in which agents work, and there an agent
+  may act on the rooms below its own. Simmis never passes on the order of N1 as that. No test.
+* **N6 Planned** A room can offer a Memory to the rooms that follow it, to read or to propose. Their owners
+  attach it, and the owner of the Memory need not be a member there.
 
 ## Agents
 
@@ -241,10 +247,8 @@ What is in the last column goes. Until then, nothing new is built on it.
   their own (`simulation.room`, `network`, `coupled`) are for programs in Clojure and have no screen.
 * What an agent keeps of a Memory that was detached since, when its room gets a new owner.
 * Who may say that somebody is affected and can object (D5), and how a refusal is shown.
-* What people in an inner room see of limits (N2) if they cannot read the outer room (N1).
-* How a room leaves another one (N4), and what happens to the limits then.
+* How a room stops following another one (N4), and what happens to its limits then.
 * Whether people can vote, and pass on their vote. If so, that would never change rights by itself.
-* The word *organization*: today it means the whole instance, in N2 a room.
 * Who counts as one person, when rooms of several instances decide together.
 
 ## Proofs
