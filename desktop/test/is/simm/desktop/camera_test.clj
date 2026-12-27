@@ -1,5 +1,6 @@
 (ns is.simm.desktop.camera-test
-  "Needs bubblewrap and Chrome, or SIMMIS_BROWSER. Without them there is nothing to test."
+  "Needs bubblewrap and Chrome, or SIMMIS_BROWSER. Without them there is nothing to
+   test, which only fails where SIMMIS_NEEDS_CAMERA is set."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [is.simm.desktop.camera :as camera]
@@ -42,3 +43,11 @@
                                            "    fetch(url).then(() => console.error('REACHED ' + url), () => {});"))]
       (is (seq problems))
       (is (not-any? #(str/starts-with? % "REACHED") problems)))))
+
+(deftest there-is-a-camera-where-one-is-needed
+  (when (System/getenv "SIMMIS_NEEDS_CAMERA") (is (camera/available?))))
+
+(defn -main []
+  (let [{:keys [fail error]} (clojure.test/run-tests 'is.simm.desktop.camera-test)]
+    (shutdown-agents)
+    (System/exit (if (zero? (+ fail error)) 0 1))))

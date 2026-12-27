@@ -95,16 +95,22 @@
       (throw (ex-info "A saved state is damaged" {:type ::damaged :id id})))
     (boring/decode bytes)))
 
+(defn write!
+  "Keep a state that was packed. What it was packed with as `known` must be on
+   this disk already, because only its new `:blobs` are written."
+  [conn {:keys [tick running?] :or {running? true}} {:keys [root parts blobs] :as packed}]
+  ;; No collection may run between the parts and the transaction that names them.
+  (guard/with-unreferenced-writes (get-in (:config @conn) [:store :id])
+    (write-blobs! (:store @conn) blobs)
+    (d/transact conn [(cond-> {:save/tick tick :save/running? running? :save/state root}
+                        (seq parts) (assoc :save/parts parts))]))
+  packed)
+
 (defn save!
-  "Keep the state at a tick. Gives what `pack` gives. Go on with its `:state`."
-  [conn {:keys [tick state running? known] :or {running? true}}]
-  (let [{:keys [root parts blobs] :as packed} (pack state known)]
-    ;; No collection may run between the parts and the transaction that names them.
-    (guard/with-unreferenced-writes (get-in (:config @conn) [:store :id])
-      (write-blobs! (:store @conn) blobs)
-      (d/transact conn [(cond-> {:save/tick tick :save/running? running? :save/state root}
-                          (seq parts) (assoc :save/parts parts))]))
-    packed))
+  "Keep the state at a tick. Gives what `pack` gives. Go on with its `:state`,
+   and with its `:known`, which is on the disk from now on."
+  [conn {:keys [state known] :as at}]
+  (write! conn at (pack state known)))
 
 (defn- saved
   "The last saved state up to `tick`."
@@ -215,11 +221,12 @@
 (defn resume
   "The last tick that is known to have happened, or `until`. `advance` gives the
    state after a tick from the tick, the state before and the values of its acts.
-   Gives `:tick`, `:state`, `:running?`, `:known` and all states since the saved
-   one in `:past`. If the rules fail on the way it stops there, with a `:failure`."
+   Gives `:tick`, `:state`, `:running?`, what is `:known` to be on the disk and
+   all states since the saved one in `:past`. If the rules fail on the way it stops there, with a `:failure`."
   ([conn advance] (resume conn advance nil))
   ([conn advance until]
    (let [{:keys [tick state running? known]} (saved conn (or until Long/MAX_VALUE))
+         saved known
          todo (group-by :tick (acts conn tick (or until Long/MAX_VALUE)))
          end (or until (reduce max tick (keys todo)))]
      (loop [tick tick state state known known past [state]]
@@ -231,7 +238,7 @@
                     (catch Throwable e {:failure e})))]
          (if (and after (not failure))
            (recur next (:state after) (:known after) (conj past (:state after)))
-           {:tick tick :state state :known known :past past :failure failure
+           {:tick tick :state state :known saved :past past :failure failure
             :running? (and (not failure) (or running? (pos? (count todo))))}))))))
 
 (defn same? "Whether two states would be stored as the same bytes." [a b]

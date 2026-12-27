@@ -112,3 +112,24 @@
         (let [{:keys [tick failure running?]} (store/resume conn (fn [t s a] (if (= t 7) (throw (ex-info "No" {})) (advance t s a))))]
           (is (= [6 "No" false] [tick (ex-message failure) running?])))
         (store/close! conn)))))
+
+(deftest what-became-large-is-on-the-disk
+  (with-simulation
+    (fn [open]
+      (let [conn (open)
+            {:keys [state known]} (store/resume conn advance)
+            grown (store/pack (assoc state :report (vec (range 3000))) known)]
+        (testing "also when it was packed before it is written"
+          (store/write! conn {:tick store/every} grown)
+          (store/close! conn)
+          (let [conn (open) {:keys [tick state]} (store/resume conn advance)]
+            (is (= [store/every 3000] [tick (count (:report state))]))
+            (testing "and after a replay past a tick where nothing could be saved"
+              (store/record! conn (* 2 store/every) [{:value "a" :actor "ada"}])
+              (let [step (fn [tick state acts] (cond-> (advance tick state acts) (= tick (* 2 store/every)) (assoc :second (vec (range 4000)))))
+                    {:keys [tick state known]} (store/resume conn step)]
+                (store/save! conn {:tick tick :state state :known known})
+                (store/close! conn)
+                (let [conn (open)]
+                  (is (= 4000 (count (:second (:state (store/resume conn step))))))
+                  (store/close! conn))))))))))
