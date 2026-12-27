@@ -1,4 +1,4 @@
-// Draws town.world.clj. The rules decide everything, this only shows it.
+// Draws town.model.clj. The rules decide everything, this only shows it.
 import {stage, label, follow} from 'simmis/scene';
 
 export default function town(world) {

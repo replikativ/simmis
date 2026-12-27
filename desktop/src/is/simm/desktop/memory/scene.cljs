@@ -1,5 +1,5 @@
 (ns is.simm.desktop.memory.scene
-  "Experiment. A `*.scene.js` file runs beside its `*.world.clj` in a frame
+  "Experiment. A `*.scene.js` file runs beside its `*.model.clj` in a frame
    without an origin. This side owns the connection, so the scene never sees a
    token, and speaks for the person who is signed in. The bar changes with
    every tick and belongs to one frame, so it lives outside the page's state."
@@ -14,14 +14,18 @@
             [superv.async :refer [S]]))
 
 (defn scene? [path] (boolean (some-> path (str/ends-with? ".scene.js"))))
-(defn part? "A file of a world. Only the world runs it." [path] (or (scene? path) (boolean (some-> path (str/ends-with? ".world.clj")))))
-(defn- rules-of [path] (str/replace path #"\.scene\.js$" ".world.clj"))
+(defn part? "A file of a world. Only the world runs it." [path] (or (scene? path) (boolean (some-> path (str/ends-with? ".model.clj")))))
+(defn- rules-of [path] (str/replace path #"\.scene\.js$" ".model.clj"))
 
-(defn view "The scene that `text` describes, saved or not." [{:keys [path text]} target dispatch!]
+(defn copy-of "The copy of the simulation that the fragment of a link names." [fragment] (some->> fragment (re-matches #"copy-(\d{1,4})") second parse-long))
+
+(defn view
+  "The scene that `text` describes, saved or not. `target` can name the `:copy` to begin with."
+  [{:keys [path text]} {:keys [copy] :as target} dispatch!]
   (el/div {:class "scene-view"}
     (el/div {:class "scene-bar"})
     (el/element :iframe
-      {:key (str path (hash text)) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
+      {:key (str path (hash text) copy) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
        :title (str "Scene · " (last (str/split path #"/")))
        :on-load (fn [event]
                   (let [frame (.-currentTarget event)]
@@ -57,11 +61,11 @@
 
 (defn show!
   "Start the scene and keep it connected to its world until the frame goes."
-  [^js frame token {:keys [path] :as target} code me]
+  [^js frame token {:keys [path copy] :as target} code me]
   (let [channel (js/MessageChannel.)
         port (.-port1 channel)
         viewer (str (random-uuid))
-        file (assoc target :path (rules-of path))
+        file (-> target (dissoc :copy) (assoc :path (rules-of path)))
         bar (.querySelector (.-parentElement frame) ".scene-bar")
         link (atom nil) ended (atom false)
         ;; Each try to connect has a number, so that nothing late from an earlier one counts.
@@ -69,7 +73,9 @@
         ;; The slider follows the pointer, not the answers to it.
         looking (atom nil)
         people (tag "span" nil "scene-people")
-        run (tag "button" "Pause") slider (tag "input" nil)
+        ;; The simulation and the copies in which somebody tried something.
+        which (tag "select" nil) shown (atom nil)
+        run (tag "button" "Pause") slider (tag "input" nil) fork (tag "button" "Try something from here")
         time (tag "span" nil "scene-time") live (tag "button" "Live")
         numbers (tag "p" nil "scene-numbers") issue (tag "p" nil "scene-issue")
         ;; What is wrong with the scene stays until it is replaced. The rules report with every tick.
@@ -83,10 +89,23 @@
         clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
     (letfn
       [(draw! [^js f]
-         (problem! (or @fault (when (.-failure f) (str "The rules stopped: " (.-failure f)))))
+         (problem! (or @fault (.-failure f)))
          (set! (.-textContent people)
                (let [names (distinct (map #(.-name %) (.-viewers f)))]
                  (str (count (.-viewers f)) " here · " (str/join ", " (take 4 names)))))
+         ;; An open menu would close if its entries were replaced with every tick.
+         (let [entries (mapv (fn [^js b] [(str (.-id b)) (if-let [^js from (.-from b)]
+                                                           (str (.-name b) (when (.-by b) (str " by " (.-by b))) ", from " (clock (.-tick from)))
+                                                           (.-name b))])
+                             (.-branches f))]
+           (when (not= entries @shown)
+             (reset! shown entries)
+             (apply js-invoke which "replaceChildren"
+                    (for [[id text] entries] (let [o (tag "option" text)] (set! (.-value o) id) o))))
+           (set! (.-hidden which) (< (count entries) 2))
+           (when-not (= which (.-activeElement js/document)) (set! (.-value which) (str (.-branch f)))))
+         (set! (.-disabled fork) (.-full f))
+         (set! (.-title fork) (if (.-full f) "There are too many copies." "Go on in a copy. The others stay where they are."))
          (set! (.-textContent run) (if (.-running f) "Pause" "Continue"))
          (set! (.-min slider) (.-first f))
          (set! (.-max slider) (.-last f))
@@ -129,7 +148,7 @@
                                          (reset! link (connect! address ticket #(when (current?) (receive! %))
                                                                 #(when (current?)
                                                                    (problem! @fault)
-                                                                   (when before (act! "show" (.-branch before))))
+                                                                   (when-let [branch (if before (.-branch before) copy)] (act! "show" branch)))
                                                                 #(when (current?) (reset! link nil) (again!))))))))
                             (when (current?)
                               (reset! heard this)
@@ -149,11 +168,15 @@
            :else (.postMessage port #js {:type "ping"})))]
       (set! (.-type slider) "range")
       (.setAttribute slider "aria-label" "Look back")
+      (.setAttribute which "aria-label" "Copy")
+      (set! (.-hidden which) true)
       (set! (.-hidden issue) true)
       (set! (.-onclick run) #(act! "run" (not (some-> @now .-running))))
       (set! (.-oninput slider) #(do (reset! looking true) (act! "look" (js/parseInt (.-value slider)))))
       (set! (.-onchange slider) #(reset! looking nil))
       (set! (.-onclick live) #(do (reset! looking nil) (act! "look" nil)))
+      (set! (.-onclick fork) #(do (reset! looking nil) (act! "fork")))
+      (set! (.-onchange which) #(do (reset! looking nil) (act! "show" (js/parseInt (.-value which))) (.blur which)))
       (set! (.-onmessage port)
             (fn [e]
               (let [^js m (.-data e)]
@@ -164,7 +187,7 @@
                   "presence" (act! "presence" (.-value m))
                   "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
                   nil))))
-      (.replaceChildren bar people run slider time live numbers issue)
+      (.replaceChildren bar people which run slider time live fork numbers issue)
       (reset! beat (js/setInterval pulse! 2000))
       ;; The frame announced itself before its load event, so start at once.
       (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code code :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])

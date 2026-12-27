@@ -362,7 +362,8 @@
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
       (not (and (map? file) (string? viewer) (<= 8 (count viewer) 64))) (reply! exchange 400 {:error :invalid})
       (not (source)) (reply! exchange 404 {})
-      :else (if-let [ticket (live/ticket! @live ((juxt :memory :generation :path) file)
+      ;; Each room has its own simulation of the same rules.
+      :else (if-let [ticket (live/ticket! @live ((juxt :room :memory :generation :path) file)
                                           {:viewer viewer :actor (:actor (active host token)) :source source})]
               (reply! exchange 200 ticket)
               (reply! exchange 409 {})))))
@@ -469,7 +470,8 @@
           ;; Opens when somebody first runs a scene.
           live (delay (live/open! (or (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)
                                       (inc (.getPort (.getAddress server))))
-                                  (System/getenv "SIMMIS_LIVE_URL")))
+                                  (System/getenv "SIMMIS_LIVE_URL")
+                                  (:worlds host)))
           host (assoc host :live live)]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
       (.setExecutor server executor)

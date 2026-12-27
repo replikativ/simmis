@@ -3,24 +3,38 @@
 This is an experiment. A world is a simulation or a game that several people
 watch and change together. It consists of two files in a Memory:
 
-* `town.world.clj` holds the rules in Clojure: how it starts, what happens in each
+* `town.model.clj` holds the rules in Clojure: how it starts, what happens in each
   step and what is shown.
 * `town.scene.js` beside it draws that in 3D with [three.js](https://threejs.org/)
   and passes on what people do.
 
 Open the `.scene.js` file to join. **Source** shows its text and **Scene** what comes
-of it, also before you save. Everybody who has it open sees the same
-world. It runs while somebody watches. For an example copy
-[town.world.clj](../examples/worlds/town.world.clj) and
+of it, also before you save. Everybody in the room who has it open sees the same
+simulation. It moves while somebody watches. For an example copy
+[town.model.clj](../examples/worlds/town.model.clj) and
 [town.scene.js](../examples/worlds/town.scene.js) into a folder of a Memory.
 
 | Control | Effect |
 |---|---|
-| **Pause** | Stops the world for everybody. |
+| **Pause** | Stops the simulation for everybody who sees it. |
 | Slider and **Live** | Look back up to five minutes. The others stay where they are. |
+| **Try something from here** | Goes on in a copy, from the time you look at. The original stays as it is. |
+| Menu | Goes to the original or one of up to 50 copies, by people or agents. Each moves only while somebody looks at it. |
 
-If you save new rules, the world starts anew. **It is not kept**: what happened
-ends when the server restarts or the rules change.
+## What is kept
+
+A simulation goes on where it was, also after the server restarts. Everything that
+people do is on disk before anybody sees what comes of it, and the state is saved
+once a minute and when the last person leaves. If the server is killed, the
+simulation goes on from the last thing somebody did, or from the last saved state if
+that is later. After that you can only look back as far as the last saved state.
+
+Rules decide everything else, so other rules begin another simulation. If you
+bring the earlier rules back, you find the earlier simulation again. The same rules
+in another room or Memory are another simulation too.
+
+Simulations live in the folder `simulations` of the server's data, one small
+database each. Nothing deletes them yet.
 
 ## Let an agent build one
 
@@ -31,6 +45,19 @@ proposal and tries them with `simmis_world` first. The tool runs the draft for s
 simulated seconds without an audience. It reports errors with their line, key
 figures over time and how long a step takes, and takes a picture of the scene.
 The agent can ask its model what the picture shows, which costs a model call.
+
+## Ask what would happen
+
+Ask an agent about a simulation that the room already has, for example “What would
+change if the north bridge were closed for five minutes?”. With `simmis_simulation`
+it goes on in a copy and also runs the same time without the change, with the same
+luck. Under its answer you see the last figures of both and can open the copy, which
+also stands in the menu above the scene. Nobody else is moved, and the original stays
+as it is.
+
+The agent can change only what the rules take as an input. For anything else it has
+to propose other rules. Both figures come from one run at one moment, so a small
+difference can be chance.
 
 A world that runs is not a model that is right. Look for the assumptions in the
 rules file, compare its figures with what you measured, and ask for a source of

@@ -1,10 +1,10 @@
 # Writing a world
 
-A world is two files beside each other in a Memory, such as `Worlds/pond.world.clj` and `Worlds/pond.scene.js`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same world live, can pause it, look back and branch it to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures of each branch, so do not draw those again.
+A world is two files beside each other in a Memory, such as `Worlds/pond.model.clj` and `Worlds/pond.scene.js`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same simulation live, can pause it, look back, and try something in a copy to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures, so do not draw those again.
 
 Work in small steps: write rules, call this tool, fix, then add the scene, call it again with a `question`, and fix what the picture shows.
 
-## Rules: `NAME.world.clj`
+## Rules: `NAME.model.clj`
 
 Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `clojure.set` and `clojure.math` exist. No Java, files or network.
 
@@ -44,9 +44,12 @@ Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `cloju
 
 - `(init {:keys [random]})` gives the first state.
 - `(step state inputs {:keys [dt tick random]})` gives the next one. It runs ten times per simulated second, `dt` is 0.1. `inputs` are the maps that scenes sent since the last step, each with `:by`, the name of the person. Their keys are keywords, their values are JSON. Check them, anybody can send anything.
-- `(view state)` gives what the scene gets, as plain data that JSON can carry. Send only what is drawn and round long numbers: it goes to everybody ten times per second. `:metrics`, a map from short names to values, is shown for each branch. Choose the few figures that answer the question the world is about.
-- `(random key)` gives a number from 0 to 1, always the same for the same key and tick. Use a different key for each decision, such as `[:turn id]`. `rand` and `shuffle` do not exist, so that a run can be repeated and branches meet the same luck.
+- `(view state)` gives what the scene gets, as plain data that JSON can carry. Send only what is drawn and round long numbers: it goes to everybody ten times per second. `:metrics`, a map from short names to values, is shown above the scene and compared between copies. Choose the few figures that answer the question the world is about.
+- `(random key)` gives a number from 0 to 1, always the same for the same key and tick. Use a different key for each decision, such as `[:turn id]`. `rand` and `shuffle` do not exist, so that a run can be repeated and copies meet the same luck.
 - A step should take less than 20 ms. Keep state in the map that you return, never in atoms.
+- The simulation is saved and goes on after a restart, so the state must be plain data: maps, vectors, sets, lists, text, numbers, keywords, `true`, `false` and `nil`. Functions belong in the rules. Give large things that never change, such as a street map, a key of their own in the outermost map. They are then stored only once.
+- Each room has a simulation of its own. Other rules begin another one, and the earlier rules find theirs again.
+- Make what people may want to change an input, such as the number of boats, also if the scene has no button for it. Then anybody can try it in a copy, and `simmis_simulation` can compare it with how it is.
 - Name each assumption as a `def` with a docstring that gives the unit and the source. Say so if you made a number up.
 
 ## Scene: `NAME.scene.js`

@@ -1,7 +1,7 @@
 (ns is.simm.desktop.worlds
   "Experiment. Shared worlds that people and agents write as files of a Memory.
 
-   `town.world.clj` holds the rules, `town.scene.js` beside it draws them. The
+   `town.model.clj` holds the rules, `town.scene.js` beside it draws them. The
    rules are three pure functions, evaluated in an interpreter without host
    access:
 
@@ -11,30 +11,41 @@
 
    `inputs` are what people did since the last tick, each with `:by`. `random`
    takes any key and always gives the same number in [0, 1) for the same seed,
-   tick and key. Branches of a world therefore meet the same luck, and differ
-   only by what was changed in them.
+   tick and key. Copies of a simulation therefore meet the same luck, and differ
+   only by what was done in them.
 
-   The host owns the clock. It runs only while somebody watches. A state is an
-   immutable value, so a branch or a look back copies nothing.
+   The host owns the clock. A simulation, and each copy of it, moves only while
+   somebody looks at it. What people do is on disk before anybody sees what comes
+   of it (`is.simm.simulation.store`), so it goes on where it was, whatever ends
+   the server. The state is a value: to copy it or look back costs nothing.
 
    This namespace knows no network. Each viewer looks at one branch, now or at
    an earlier tick, and `show!` hands every viewer the frame of what they look
-   at after each tick. A frame is complete, so a viewer may miss any of them."
-  (:require [is.simm.simulation.dynamics :as dynamics]
-            [clojure.math]
+   at after each tick. A frame is complete, so a viewer may miss any of them.
+
+   One thread moves a world and is the only one that changes its branches. Others
+   leave what they want in it: an input, or an `:order` that takes the disk."
+  (:require [clojure.math]
+            [hasch.core :as hasch]
+            [is.simm.simulation.dynamics :as dynamics]
+            [is.simm.simulation.store :as store]
             [jsonista.core :as json]
+            [org.replikativ.foerster.random :as random]
             [sci.core :as sci])
-  (:import [java.util SplittableRandom]))
+  (:import [java.util.concurrent ConcurrentHashMap]
+           [java.util.concurrent.locks ReentrantLock]))
 
 (def hz 10)
 (def ^:private dt (/ 1.0 hz))
 (def ^:private kept "Ticks one can look back, five minutes." (* 300 hz))
-(def ^:private max-branches 8)
+(def ^:private max-copies 50)
 (def ^:private max-inputs 64)
 (def ^:private step-ms "A slower step stops the world." 1000)
 
-(defn- luck [seed tick]
-  (fn [k] (.nextDouble (SplittableRandom. (hash [seed tick k])))))
+(defn- luck
+  "The generator of Foerster, which draws the same in a browser."
+  [seed tick]
+  (fn [k] (random/next-double! (random/generator [seed tick k]))))
 
 (def ^:private math
   "Called directly. `Math/sqrt` in the interpreter would use reflection."
@@ -71,46 +82,117 @@
   {:initial {:world nil} :derived [] :inputs [:inputs :clock]
    :schedules [{:every 1 :write :world :reads [:world :inputs :clock] :rule :step}]})
 
+(defn- state-of [tick world] (assoc (dynamics/initial transition) :tick tick :cells {:world world}))
+(defn- world-of [state] (get-in state [:cells :world]))
+
 (defn- start [{:keys [init]} seed]
-  (assoc-in (dynamics/initial transition) [:cells :world] (init {:random (luck seed 0)})))
+  (state-of 0 (init {:random (luck seed 0)})))
 
 (defn- advance [{:keys [step]} seed state inputs]
   (let [t (inc (:tick state))]
     (dynamics/step transition {:step step} state
                    {:inputs inputs :clock {:tick t :dt dt :random (luck seed t)}})))
 
-(defn- new-branch [id name state & {:as origin}]
-  (merge {:id id :name name :state state :past [state] :inputs [] :seen {} :running? true} origin))
+(defn- root [e] (last (take-while some? (iterate ex-cause e))))
+(defn- reason [^Throwable e] (or (ex-message e) (.getSimpleName (class e))))
+
+;; Branches. Those that nobody looks at are only an entry without a `:state`.
+
+(defn- entry [{:keys [id name from by branch]}] {:id id :name name :from from :by by :branch branch})
+
+(defn- load-branch
+  "Bring a branch back from the disk, up to the last thing done in it."
+  [{:keys [main rules seed]} {:keys [branch] :as b}]
+  (let [conn (if branch (store/open-copy! main branch) main)]
+    (try
+      (let [{:keys [tick state running? known past failure]}
+            (store/resume conn (fn [tick world inputs] (world-of (advance rules seed (state-of (dec tick) world) inputs))))
+            begins (- tick (dec (count past)))]
+        (assoc b :conn conn :state (state-of tick state) :known known :saved [tick running?]
+               :past (into [] (map-indexed (fn [i world] (state-of (+ begins i) world))) past)
+               :inputs [] :seen {} :running? running?
+               :failure (some->> failure reason (str "The rules stopped: "))))
+      (catch Throwable e
+        (when branch (store/close! conn))
+        (throw e)))))
+
+(defn- settle!
+  "Save a branch that nobody looks at any more, and forget its state. Only a
+   person pauses it for longer: after a failure it tries again when it is back."
+  [{:keys [branch conn state known running? failure saved] :as b}]
+  (try
+    (let [running? (or running? (some? failure))]
+      (when (not= saved [(:tick state) running?])
+        (store/save! conn {:tick (:tick state) :state (world-of state) :known known :running? running?})))
+    ;; What was done is safe. It only takes longer to come back.
+    (catch Throwable e (binding [*out* *err*] (println "A simulation could not be saved:" (reason e))))
+    (finally (when branch (store/close! conn))))
+  (entry b))
+
+(defn- open-world
+  "What `join!` begins with when nobody has it open. The rules and the place name
+   a simulation, so other rules make another one and the old ones find the old
+   one again."
+  [{:keys [folder]} key text]
+  (let [seed 7
+        rules (interpreter text)
+        id (hasch/uuid [::simulation key text])
+        main (store/open! {:id id :path (when folder (str folder "/" id))}
+                          {:of key :seed seed :rules text}
+                          #(world-of (start rules seed)))]
+    (try
+      (let [world {:text text :seed seed :rules rules :main main :viewers {}}]
+        (assoc world :branches
+               (into (sorted-map 0 (load-branch world (entry {:id 0 :name "Original"}))) (map (juxt :id entry)) (store/copies main))))
+      (catch Throwable e (store/close! main) (throw e)))))
 
 (defn- remember [past state]
   (let [past (conj past state)]
     ;; Cut rarely, so that most ticks only append.
     (if (> (count past) (* 2 kept)) (into [] (subvec past (- (count past) kept))) past)))
 
-(defn- tick-branch [rules seed {:keys [state inputs] :as b}]
-  (try
-    (let [next (advance rules seed state (mapv :value inputs))]
-      (assoc b :state next :past (remember (:past b) next) :inputs []
-             :seen (reduce (fn [seen {:keys [viewer n]}] (update seen viewer (fnil max 0) n)) (:seen b) inputs)))
-    (catch Throwable e
-      (assoc b :running? false :failure (or (ex-message e) (str (class e)))))))
+(defn- seen [b inputs]
+  (update b :seen #(reduce (fn [seen {:keys [viewer n]}] (update seen viewer (fnil max 0) n)) % inputs)))
 
-(defn- open-world [text]
-  (let [seed 7
-        rules (interpreter text)]
-    {:text text :seed seed :rules rules
-     :branches (sorted-map 0 (new-branch 0 "Main" (start rules seed)))
-     :viewers {}}))
+(defn- tick-branch
+  "One tick further. If the rules fail with what people did, that is forgotten.
+   So a simulation never meets again what stopped it."
+  [{:keys [rules seed]} {:keys [conn state inputs known] :as b}]
+  (let [go! #(advance rules seed state (mapv :value inputs))
+        next (try (try (go!)
+                       ;; Perhaps only this computer was busy.
+                       (catch clojure.lang.ExceptionInfo e (if (= ::slow (:type (ex-data (root e)))) (go!) (throw e))))
+                  (catch Throwable e {:failed (reason e)}))
+        stop #(assoc % :running? false :failure %2)
+        kept (when (and (seq inputs) (not (:failed next)))
+               (try (store/record! conn (:tick next) inputs) nil
+                    (catch Throwable e (str "What you did could not be saved. " (reason e)))))]
+    (cond
+      (:failed next) (-> (stop b (str "The rules stopped: " (:failed next))) (seen inputs) (assoc :taken (count inputs)))
+      kept (assoc (stop b kept) :taken 0)
+      :else
+      (let [b (-> b (seen inputs) (assoc :taken (count inputs)))
+            go (fn [b state] (assoc b :state state :past (remember (:past b) state)))]
+        (if (pos? (mod (:tick next) store/every))
+          (go b next)
+          ;; Go on with the state as it will be read, even if the disk is full.
+          (try
+            (let [{:keys [state] :as packed} (store/pack (world-of next) known)
+                  b (go (assoc b :known (:known packed)) (state-of (:tick next) state))]
+              (try (store/save! conn {:tick (:tick next) :state state :known (:known packed)})
+                   (assoc b :saved [(:tick next) true])
+                   (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))
+            (catch Throwable e (stop (go b next) (reason e)))))))))
 
 (defn- looking-at
   "The branch and tick a viewer sees. Without a tick they follow the present."
   [{:keys [branches]} {:keys [branch look]}]
   (let [branch (if (contains? branches branch) branch 0)
         past (get-in branches [branch :past])]
-    [branch (when look (min (max look (:tick (first past))) (:tick (peek past))))]))
+    [branch (when (and look (seq past)) (min (max look (:tick (first past))) (:tick (peek past))))]))
 
 (defn- together
-  "Pure functions, side by side."
+  "Side by side."
   [fs]
   (mapv deref (mapv (fn [f] (let [p (promise)]
                               (Thread/startVirtualThread #(deliver p (f)))
@@ -120,26 +202,27 @@
 (defn- viewed
   "What the rules show of a state, or why they cannot."
   [{:keys [view]} state]
-  (try {:state (view (get-in state [:cells :world]))}
+  (try {:state (view (world-of state))}
        ;; Also a stack overflow, which is no Exception.
-       (catch Throwable e {:failure (or (ex-message e) (str (class e)))})))
+       (catch Throwable e {:failure (str "The rules cannot show this: " (reason e))})))
 
 (defn- frame [{:keys [branches viewers]} views [id look] {:keys [state failure]}]
   (let [{:keys [past running? name seen] :as b} (get branches id)]
     {:branch id :name name :tick (or look (get-in b [:state :tick])) :hz hz
      :running running? :failure (or (:failure b) failure)
      :live (nil? look) :first (:tick (first past)) :last (:tick (peek past))
-     ;; Up to which number the inputs of each viewer were taken.
+     ;; Up to which number the inputs of each viewer were taken, and are on disk.
      :seen seen
-     :full (>= (count branches) max-branches)
-     :branches (mapv (fn [[id b]] {:id id :name (:name b) :tick (get-in b [:state :tick]) :from (:from b)
-                                   :metrics (get-in views [id :state :metrics])})
+     :full (>= (dec (count branches)) max-copies)
+     :branches (mapv (fn [[id b]] (cond-> {:id id :name (:name b) :from (:from b) :by (:by b)}
+                                    (:state b) (assoc :tick (get-in b [:state :tick]) :metrics (get-in views [id :state :metrics]))))
                      branches)
      :viewers (mapv (fn [[k v]] {:id k :name (:name v) :at (:at v) :branch (first (looking-at {:branches branches} v))}) viewers)
      :state state}))
 
 (defn- show-all! [{:keys [rules branches viewers] :as world} show!]
-  (let [views (zipmap (keys branches) (together (for [b (vals branches)] #(viewed rules (:state b)))))
+  (let [open (filter :state (vals branches))
+        views (zipmap (map :id open) (together (for [b open] #(viewed rules (:state b)))))
         groups (group-by #(looking-at world (val %)) viewers)
         earlier (filter second (keys groups))
         views' (into (into {} (map (fn [[id v]] [[id nil] v])) views)
@@ -147,117 +230,228 @@
                              (together (for [[id look] earlier
                                              :let [past (get-in branches [id :past])]]
                                          #(viewed rules (nth past (- look (:tick (first past)))))))))]
-    (doseq [[at viewers] groups]
-      (show! (mapv key viewers) (frame world views at (views' at))))))
+    (doseq [[[id :as at] viewers] groups]
+      (show! (mapv key viewers)
+             (if (get-in branches [id :state])
+               (frame world views at (views' at))
+               {:failure (or (get-in branches [id :failure]) "This simulation opens …")})))))
 
-(defn- merge-tick
-  "The moved branches, with what arrived while they moved. A branch that was
-   stopped meanwhile stays where it was."
-  [now before moved]
-  (into (sorted-map)
-        (map (fn [[id b]]
-               (let [m (get moved id) old (get before id)]
-                 [id (if (and m (:running? b) (identical? (:state b) (:state old)))
-                       (assoc m :inputs (vec (drop (count (:inputs old)) (:inputs b))))
-                       b)])))
-        now))
+(defn- copy-for
+  "The branch that a viewer ordered, from what they look at."
+  [{:keys [main branches viewers] :as world} viewer]
+  (let [[id look] (looking-at world (get viewers viewer))
+        {:keys [conn past state] :as b} (get branches id)
+        past (if look (subvec past 0 (inc (- look (:tick (first past))))) past)
+        {:keys [tick] :as from} (or (peek past) state)
+        by (get-in viewers [viewer :name])
+        name (str "Copy " (inc (reduce max 0 (keys branches))))
+        copy (store/copy! main conn {:tick tick :state (world-of from) :facts {:name name :by by :from {:branch id :tick tick}}})
+        state (state-of tick (:state copy))]
+    (merge (entry copy)
+           {:conn (:conn copy) :known (:known copy) :saved [tick true] :running? true :failure nil
+            :state state :past (conj (pop past) state)
+            ;; What was done before this and waits for the next tick belongs to both.
+            :inputs (if look [] (:inputs b)) :seen (:seen b)})))
+
+(defn- serve-orders! [worlds key]
+  (doseq [[viewer {:keys [order]}] (get-in @worlds [key :viewers]) :when order]
+    (let [world (get @worlds key)
+          [from] (looking-at world (get-in world [:viewers viewer]))
+          copy (when (and (<= (count (:branches world)) max-copies) (get-in world [:branches from :state]))
+                 (try (copy-for world viewer)
+                      (catch Throwable e {:issue (str "A copy could not be made. " (reason e))})))]
+      (swap! worlds update key
+             (fn [w]
+               (cond-> w
+                 (get-in w [:viewers viewer]) (update-in [:viewers viewer] dissoc :order)
+                 (:issue copy) (assoc-in [:branches from :failure] (:issue copy))
+                 (:conn copy) (assoc-in [:branches (:id copy)] copy)
+                 (and (:conn copy) (get-in w [:viewers viewer])) (update-in [:viewers viewer] #(-> % (assoc :branch (:id copy)) (dissoc :look)))))))))
+
+(defn- attend!
+  "Load the branches that somebody looks at, and settle the others once they took
+   what was done in them."
+  [worlds key]
+  (let [{:keys [branches viewers] :as world} (get @worlds key)
+        wanted (into #{} (map #(first (looking-at world %))) (vals viewers))
+        changed (together
+                 (for [[id b] branches
+                       :let [f (cond (and (wanted id) (not (:state b)) (not (:failure b)))
+                                     #(try (load-branch world b) (catch Throwable e (assoc b :failure (reason e))))
+                                     (and (:state b) (not (wanted id)) (empty? (:inputs b))) #(settle! b)
+                                     ;; Look at it again later to try again.
+                                     (and (:failure b) (not (:state b)) (not (wanted id))) #(entry b))]
+                       :when f]
+                   (fn [] [id (f)])))]
+    ;; Inputs only come to branches that somebody looks at, and none is loaded here.
+    (when (seq changed) (swap! worlds update-in [key :branches] into changed))))
+
+(defn- moved
+  "A branch after a tick, with what arrived meanwhile."
+  [now {:keys [taken] :as after}]
+  (if after
+    (-> (dissoc after :taken)
+        (assoc :inputs (vec (drop taken (:inputs now)))
+               :running? (and (:running? now) (:running? after))
+               :seen (merge-with max (:seen now) (:seen after))))
+    now))
+
+(defn- close-world! [{:keys [main branches]}]
+  (try (dorun (together (for [b (vals branches) :when (:state b)] #(settle! b))))
+       (finally (store/close! main))))
+
+(defn- lock-of ^ReentrantLock [{:keys [^ConcurrentHashMap locks]} key]
+  (.computeIfAbsent locks key (reify java.util.function.Function (apply [_ _] (ReentrantLock.)))))
 
 (defn- pump!
-  "One thread moves all branches of a world until the last viewer left. It is
-   also the only one that shows frames, which keeps them in order."
-  [worlds key show!]
+  "Move a world until the last viewer left or somebody asks it to stop. Only this
+   thread shows frames, which keeps them in order."
+  [{:keys [worlds] :as service} key done show!]
   (Thread/startVirtualThread
    (fn []
-     (loop [due (System/nanoTime)]
-       (let [world (get (swap! worlds update key #(cond-> % (empty? (:viewers %)) (dissoc :pumping?))) key)]
-         (when (:pumping? world)
-           (let [{:keys [rules seed branches]} world
-                 moved (into {} (together (for [[id b] branches :when (:running? b)] (fn [] [id (tick-branch rules seed b)]))))
-                 now (get (swap! worlds update key
-                                 #(cond-> % (= (:rules %) rules) (update :branches merge-tick branches moved)))
-                          key)
-                 _ (show-all! now show!)
-                 due (+ due (long (/ 1e9 hz)))
-                 at (System/nanoTime)]
-             (when (> due at) (Thread/sleep (long (quot (- due at) 1000000))))
-             ;; After a stall go on from here instead of catching up.
-             (recur (max due (- at (long 1e9)))))))))))
+     (try
+       (loop [due (System/nanoTime)]
+         (let [{:keys [viewers stop? branches]} (get @worlds key)
+               lock (lock-of service key)
+               ended? (cond
+                        stop? true
+                        (seq viewers) false
+                        ;; The last thing somebody did before they left.
+                        (some #(and (:running? %) (seq (:inputs %))) (vals branches)) false
+                        ;; Whoever joins holds the lock, and may wait for this thread.
+                        (.tryLock lock)
+                        (try (let [{:keys [viewers] :as world} (get @worlds key)]
+                               (when (empty? viewers)
+                                 (close-world! world)
+                                 (swap! worlds dissoc key)
+                                 true))
+                             (finally (.unlock lock))))]
+           (when-not ended?
+             (serve-orders! worlds key)
+             (attend! worlds key)
+             (let [{:keys [branches] :as world} (get @worlds key)
+                   after (into {} (together (for [[id b] branches :when (and (:state b) (:running? b))] (fn [] [id (tick-branch world b)]))))
+                   now (get (swap! worlds update-in [key :branches]
+                                   (fn [now] (into (sorted-map) (map (fn [[id b]] [id (moved b (get after id))])) now)))
+                            key)
+                   _ (show-all! now show!)
+                   due (+ due (long (/ 1e9 hz)))
+                   at (System/nanoTime)]
+               (when (> due at) (Thread/sleep (long (quot (- due at) 1000000))))
+               ;; After a stall go on from here instead of catching up.
+               (recur (max due (- at (long 1e9))))))))
+       (catch Throwable e (binding [*out* *err*] (println "A simulation stopped:" (reason e))))
+       (finally
+         ;; Whoever joins next starts another thread.
+         (swap! worlds #(cond-> % (identical? done (get-in % [key :done])) (update key dissoc :done)))
+         (deliver done true))))))
+
+(defn service
+  "Everything that runs. Simulations are kept in `folder`, or in memory without it."
+  [folder]
+  {:worlds (atom {}) :locks (ConcurrentHashMap.) :closed? (atom false) :folder folder})
+
+(defn- stop! [worlds key]
+  (when-let [{:keys [done]} (get (swap! worlds update key #(cond-> % % (assoc :stop? true))) key)]
+    @done))
+
+(defn close!
+  "Save and end everything. Nobody can join any more."
+  [{:keys [worlds ^ConcurrentHashMap locks closed?] :as service}]
+  (reset! closed? true)
+  ;; Whoever still joins has made its lock before it looked at `closed?`.
+  (doseq [key (vec (.keySet locks))]
+    (let [lock (lock-of service key)]
+      (.lock lock)
+      (try (stop! worlds key)
+           (some-> (get @worlds key) close-world!)
+           (swap! worlds dissoc key)
+           (finally (.unlock lock))))))
 
 (defn join!
-  "Watch a world, which starts it. Changed rules start it anew. `viewer` is an
-   id, `person` has a `:name` and an `:actor` nobody can choose for themselves.
-   `show!` gets the ids of viewers and the frame they see."
-  [worlds key text viewer {:keys [actor name]} show!]
-  (let [current (get @worlds key)
-        fresh (when-not (= text (:text current)) (open-world text))
-        [old new] (swap-vals! worlds update key
-                              (fn [w]
-                                (let [w (if (= text (:text w)) w (merge fresh (select-keys w [:viewers :pumping?])))]
-                                  (if (= actor (get-in w [:viewers viewer :actor] actor))
-                                    (-> w (update-in [:viewers viewer] #(merge {:branch 0} % {:name name :actor actor}))
-                                        (assoc :pumping? true))
-                                    w))))]
-    (when (and (get-in new [key :pumping?]) (not (get-in old [key :pumping?]))) (pump! worlds key show!))
-    (= actor (get-in new [key :viewers viewer :actor]))))
+  "Watch a world, which makes it move. With other rules it is another simulation,
+   to which everybody goes. `viewer` is an id, `person` has a `:name` and an
+   `:actor` nobody can choose for themselves. `show!` gets the ids of viewers and
+   the frame they see."
+  [{:keys [worlds closed?] :as service} key text viewer {:keys [actor name]} show!]
+  (let [lock (lock-of service key)]
+    (.lock lock)
+    (try
+      (when @closed? (throw (ex-info "The server is closing" {:type ::closed})))
+      (when-not (= text (:text (get @worlds key)))
+        ;; If the new rules fail, the others stay where they are.
+        (let [fresh (open-world service key text)
+              _ (stop! worlds key)
+              [old] (swap-vals! worlds update key
+                                (fn [w] (assoc fresh :viewers (update-vals (:viewers w) #(select-keys % [:name :actor :at])))))]
+          (some-> (get old key) close-world!)))
+      (let [new (swap! worlds update key
+                       (fn [w]
+                         (cond-> w
+                           (= actor (get-in w [:viewers viewer :actor] actor))
+                           (update-in [:viewers viewer] #(merge {:branch 0} % {:name name :actor actor})))))]
+        (when-not (get-in new [key :done])
+          (let [done (promise)]
+            (swap! worlds assoc-in [key :done] done)
+            (pump! service key done show!)))
+        (= actor (get-in new [key :viewers viewer :actor])))
+      (finally (.unlock lock)))))
 
-(defn leave! [worlds key viewer]
-  (swap! worlds update key #(cond-> % % (update :viewers dissoc viewer)))
+(defn leave! [{:keys [worlds]} key viewer]
+  (swap! worlds #(cond-> % (contains? % key) (update-in [key :viewers] dissoc viewer)))
   nil)
 
-(defn- fork [{:keys [branches] :as w} viewer branch look]
-  (let [b (get branches branch) id (inc (apply max (keys branches)))
-        past (cond-> (:past b) look (subvec 0 (inc (- look (:tick (first (:past b)))))))
-        state (peek past)]
-    (if (>= (count branches) max-branches)
-      w
-      (-> w
-          (assoc-in [:branches id]
-                    (assoc (new-branch id (str "Branch " id) state :from {:branch branch :tick (:tick state)})
-                           ;; What was done before this and waits for the next tick belongs to both.
-                           :past past :inputs (if look [] (:inputs b)) :seen (:seen b)))
-          (update-in [:viewers viewer] #(-> % (assoc :branch id) (dissoc :look)))))))
-
 (defn- input [w viewer branch {:keys [value n]}]
-  (update-in w [:branches branch]
-             #(if (< (count (:inputs %)) max-inputs)
-                (update % :inputs conj {:viewer viewer :n n :value (assoc value :by (get-in w [:viewers viewer :name]))})
-                (assoc-in % [:seen viewer] n))))
+  (let [{:keys [name actor]} (get-in w [:viewers viewer])]
+    (update-in w [:branches branch]
+               #(if (< (count (:inputs %)) max-inputs)
+                  (update % :inputs conj {:viewer viewer :n n :actor actor :value (assoc value :by name)})
+                  (assoc-in % [:seen viewer] n)))))
 
 (defn act!
   "Something a viewer did where they look. Acts of one viewer must come in
-   order: an input after a branch goes to that branch. False means that the
-   next tick must take inputs first, so do the same again then. A branch that
-   stands still keeps the first ones and ignores the rest."
-  [worlds key viewer {:keys [op value n] :as act}]
+   order: an input after a copy goes to that copy. False means that the next
+   tick must come first, so do the same again then. A branch that stands still
+   keeps the first ones and ignores the rest."
+  [{:keys [worlds]} key viewer {:keys [op value n]}]
   (let [accepted (volatile! true)]
-    (swap! worlds update key
-           (fn [w]
+    (swap! worlds
+           (fn [all]
              (vreset! accepted true)
-             (if-let [v (get-in w [:viewers viewer])]
-               (let [[branch look] (looking-at w v)
-                     {:keys [inputs running?]} (get-in w [:branches branch])]
-                 (case op
-                   :input (cond
-                            (not (and (map? value) (int? n))) w
-                            (and running? (>= (count inputs) max-inputs)) (do (vreset! accepted false) w)
-                            :else (input w viewer branch act))
-                   :presence (assoc-in w [:viewers viewer :at] value)
-                   :look (update-in w [:viewers viewer] #(if (int? value) (assoc % :look value) (dissoc % :look)))
-                   :show (update-in w [:viewers viewer] #(-> % (assoc :branch value) (dissoc :look)))
-                   :run (update-in w [:branches branch] #(cond-> (assoc % :running? (boolean value)) value (dissoc :failure)))
-                   :fork (fork w viewer branch look)
-                   w))
-               w)))
+             (let [w (get all key) v (get-in w [:viewers viewer])]
+               (if-not v
+                 all
+                 (let [[branch look] (looking-at w v)
+                       {:keys [inputs running? state failure]} (get-in w [:branches branch])
+                       wait (fn [] (vreset! accepted false) w)]
+                   (assoc all key
+                          (cond
+                            (:order v) (wait)
+                            ;; It is still on its way from the disk.
+                            (and (not state) (not failure) (#{:input :look :run :fork} op)) (wait)
+                            :else
+                            (case op
+                              :input (cond
+                                       (or (not state) (not (and (map? value) (int? n)))) w
+                                       (and running? (>= (count inputs) max-inputs)) (wait)
+                                       :else (input w viewer branch {:value value :n n}))
+                              :presence (assoc-in w [:viewers viewer :at] value)
+                              :look (update-in w [:viewers viewer] #(if (int? value) (assoc % :look value) (dissoc % :look)))
+                              :show (update-in w [:viewers viewer] #(-> % (assoc :branch value) (dissoc :look)))
+                              :run (cond-> w
+                                     state (update-in [:branches branch] #(cond-> (assoc % :running? (boolean value)) value (dissoc :failure))))
+                              :fork (cond-> w (and state (<= (count (:branches w)) max-copies)) (assoc-in [:viewers viewer :order] :copy))
+                              w))))))))
     @accepted))
 
-;; Trying a world without anybody watching
+;; Trying a world, or something in it, without anybody watching
 
 (def ^:private trial-ms "What a trial may take altogether." 20000)
 
 (defn- failure [phase tick ^Throwable e]
   (let [{:keys [line column]} (ex-data e)
         names (when line (into [] (comp (keep :name) (distinct) (take 6)) (sci/stacktrace e)))]
-    (cond-> {:in phase :message (let [root (last (take-while some? (iterate ex-cause e)))]
+    (cond-> {:in phase :message (let [root (root e)]
                                   (or (ex-message e) (ex-message root) (.getSimpleName (class root))))}
       tick (assoc :second (/ tick (double hz)))
       line (assoc :line line :column column)
@@ -297,8 +491,8 @@
         found (volatile! {:frames [] :metrics []})
         shown (fn [{:keys [view]} state]
                 (vreset! phase :view)
-                (view (get-in state [:cells :world])))
-        world (fn [state seen] {:branches (sorted-map 0 (assoc (new-branch 0 "Main" state) :seen {"agent" seen}))
+                (view (world-of state)))
+        world (fn [state seen] {:branches (sorted-map 0 {:id 0 :name "Original" :state state :past [state] :running? true :seen {"agent" seen}})
                                 :viewers {"agent" {:name "Agent" :branch 0}}})
         ran
         (try
@@ -311,7 +505,9 @@
                     last? (>= tick ticks)
                     late? (> (System/currentTimeMillis) until)]
                 (when (or last? late? (zero? (mod tick every)) (> tick (- ticks 3)))
-                  (let [view (shown rules state)
+                  (let [_ (vreset! phase :save)
+                        _ (store/pack (world-of state))
+                        view (shown rules state)
                         _ (when-not (plain? view)
                             (throw (ex-info "view must give plain data: maps, vectors, text, finite numbers, true, false or nil" {})))
                         text (json/write-value-as-string (frame (world state seen) {0 {:state view}} [0 nil] {:state view}))]
@@ -339,3 +535,95 @@
           ;; Also a stack overflow, which is no Exception.
           (catch Throwable e {:failure (failure @phase @at e)}))]
     (merge {:repeatable? true} @found ran)))
+
+;; Trying something in a simulation that people have
+
+(defn- with-world
+  "Call `f` with a world as it runs, or as it was left. Nobody joins or closes it
+   meanwhile, so be quick."
+  [{:keys [worlds closed?] :as service} key text f]
+  (let [lock (lock-of service key)]
+    (.lock lock)
+    (try
+      (when @closed? (throw (ex-info "The server is closing" {:type ::closed})))
+      (let [running (get @worlds key)]
+        (if (= text (:text running))
+          (f running)
+          (let [world (open-world service key text)]
+            (try (f world) (finally (close-world! world))))))
+      (finally (.unlock lock)))))
+
+(defn- with-branch
+  "Call `f` with a branch of a world and its state, looked at or not."
+  [world id f]
+  (let [b (or (get-in world [:branches id]) (throw (ex-info (str "There is no copy " id) {:type ::missing})))]
+    (if (:state b)
+      (f b)
+      (let [{:keys [branch conn] :as b} (load-branch world b)]
+        (try (f b) (finally (when branch (store/close! conn))))))))
+
+(defn- run-on
+  "Go on for some ticks as fast as it goes, exactly as a simulation would.
+   `inputs` are values by tick. Gives the end and the `:figures` on the way."
+  [{:keys [rules seed]} {:keys [tick state]} inputs ticks until]
+  (let [end (+ tick ticks) every (max 1 (quot ticks 6))
+        at (volatile! tick) phase (volatile! :step)
+        figures (fn [t world]
+                  (vreset! phase :view)
+                  (let [metrics (:metrics ((:view rules) world))]
+                    (vreset! phase :step)
+                    (when (map? metrics) (assoc (into {} (take 12) metrics) :second (/ (- t tick) (double hz))))))]
+    (try
+      (loop [t tick world state known nil found [(figures tick state)]]
+        (if (= t end)
+          {:tick t :state world :known known :figures (into [] (remove nil?) found)}
+          (let [next (inc t)
+                _ (vreset! at (- t tick))
+                _ (when (> (System/currentTimeMillis) (long until))
+                    (throw (ex-info (str "Stopped after " (quot trial-ms 1000) " s of computing. Try fewer seconds.") {})))
+                world (world-of (advance rules seed (state-of t world) (get inputs next)))
+                {world :state known :known} (if (zero? (mod next store/every)) (store/pack world known) {:state world :known known})]
+            (recur next world known
+                   (cond-> found (or (= next end) (zero? (mod (- next tick) every))) (conj (figures next world)))))))
+      (catch Throwable e {:failure (failure @phase @at e)}))))
+
+(defn try!
+  "Run a simulation on with `inputs`, `{:at second :value input}`, and keep that
+   as a copy with a `:title`. Also runs it on without them, from the same moment
+   and with the same luck. Begins now, or at its `:start?`, in the `:copy` with
+   this id if there is one. Gives the `:id` of the copy and the figures `:with` and
+   `:without`, or a `:failure`, which keeps no copy. The original stays where it is."
+  [service key text {:keys [title name actor copy start? seconds inputs] :or {copy 0}}]
+  (let [until (+ (System/currentTimeMillis) (long trial-ms))
+        ticks (long (* hz seconds))
+        {:keys [tick state] :as world}
+        (with-world service key text
+          (fn [{:keys [rules seed] :as world}]
+            (when (>= (count (:branches world)) (inc max-copies))
+              (throw (ex-info (str "There are " max-copies " copies already, which is as many as one can have.") {:type ::full})))
+            (with-branch world (if start? 0 copy)
+              (fn [{:keys [state]}]
+                (let [state (if start? (start rules seed) state)]
+                  ;; Go on from the state as the copy will have it.
+                  {:rules rules :seed seed :tick (:tick state) :state (:state (store/pack (world-of state)))})))))
+        inputs (group-by #(+ tick (min ticks (max 1 (inc (long (* hz (double (:at %)))))))) inputs)
+        given (update-vals inputs (fn [all] (mapv #(assoc (:value %) :by name) all)))
+        [with without] (together [#(run-on world world given ticks until)
+                                  #(run-on world world nil ticks until)])]
+    (if-let [failure (or (:failure with) (:failure without))]
+      {:failure failure}
+      (with-world service key text
+        (fn [{:keys [main] :as world}]
+          (with-branch world (if start? 0 copy)
+            (fn [{:keys [conn]}]
+              (let [made (store/copy! main conn {:tick tick :state state
+                                                 :facts {:name title :by name :from {:branch (if start? 0 copy) :tick tick}}})]
+                (try
+                  (doseq [[tick values] (sort-by clojure.core/key given)]
+                    (store/record! (:conn made) tick (map (fn [value] {:value value :actor actor}) values)))
+                  (store/save! (:conn made) (select-keys with [:tick :state :known]))
+                  (finally (store/close! (:conn made))))
+                (swap! (:worlds service)
+                       #(cond-> % (= text (get-in % [key :text])) (assoc-in [key :branches (:id made)] (entry made))))
+                {:id (:id made) :from (/ tick (double hz)) :seconds (/ ticks (double hz))
+                 :with (:figures with) :without (:figures without)}))))))))

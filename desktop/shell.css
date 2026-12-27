@@ -617,6 +617,11 @@
 }
 .proposal-link:hover, .proposal-menu > summary:hover { background:var(--mono-bg-overlay); }
 .proposal-link small { display:block; margin-top:3px; }
+.tried { margin-block:6px; padding:10px 12px; border:1px solid var(--mono-border); border-radius:9px; font-size:13px; max-width:34rem; }
+.tried small { color:var(--mono-text-secondary); }
+.tried table { width:100%; margin-block:8px; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.tried th { font-weight:400; color:var(--mono-text-secondary); text-align:start; padding:2px 0; }
+.tried :is(td, thead th) { text-align:end; padding:2px 0 2px 16px; }
 .proposal-status { flex:none; }
 .pending-review .proposal-status { color:inherit; font-weight:600; }
 .proposal-list summary, .proposal-menu summary, .document-history summary { cursor:pointer; font-size:13px; }
@@ -1225,6 +1230,7 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .scene-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:13px; }
 .scene-bar [hidden] { display:none; }
 .scene-bar > input[type=range] { flex:1 1 120px; min-width:80px; }
+.scene-bar select { max-width:100%; padding:4px; border:1px solid var(--mono-border); border-radius:5px; color:inherit; background:var(--mono-bg-base); }
 .scene-people, .scene-time { opacity:.7; font-variant-numeric:tabular-nums; }
 .scene-numbers { flex-basis:100%; margin:0; font-variant-numeric:tabular-nums; } .scene-numbers:empty { display:none; }
 /* What a file shows, or its text */
