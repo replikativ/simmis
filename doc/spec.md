@@ -240,7 +240,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Types | `Schema/managed.edn` | Properties of blocks |
 | Moving files and their links | `arrange` | Renaming in `block_editor` |
 | Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. Simulated rooms stay, see [Open](#open). |
-| State in the browser | `/observe`, and Kabel for a running simulation | The directory replica |
+| State in the browser | `/observe`, and Kabel for a running simulation | |
 
 ## Open
 
