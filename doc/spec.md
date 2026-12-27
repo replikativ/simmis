@@ -281,7 +281,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |
-| Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. Simulated rooms stay, see [Open](#open). |
+| Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 
 ## Open

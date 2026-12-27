@@ -1118,22 +1118,24 @@ async function issues(page) {
   const row = page.locator('.message-row').filter({hasText:'The printer jams'}).last();
   await row.hover();
   await row.getByRole('button',{name:'Make it an issue',exact:true}).click();
-  await row.locator('.env-room-card').waitFor();
+  await row.locator('.issue-in-room').waitFor();
   await page.getByRole('link',{name:'Issues',exact:true}).click();
-  const card = title => page.locator('.env-card').filter({hasText:title});
+  const card = title => page.locator('.issue-card').filter({hasText:title});
   await button('Add an issue').click();
   await page.getByLabel('Issue',{exact:true}).fill('Renew the contract');
   await button('Add').click();
   await card('Renew the contract').waitFor();
+  const tops = await page.locator('.issue-column').evaluateAll(columns => columns.map(column => column.getBoundingClientRect().top));
+  assert.ok(tops.length>1 && new Set(tops).size===1,'the columns of the board stand side by side');
   await card('The printer jams').click();
   await page.getByLabel('Responsible').selectOption({index:1});
   await page.getByText('Working on it',{exact:true}).waitFor();
   await button('Discuss it in the room').click();
   await page.locator('.thread-root').getByText('The printer jams').waitFor();
   await button('It is solved').first().click();
-  await page.locator('.env-issue .env-state.good').waitFor();
+  await page.locator('.issue-page .issue-stage.good').waitFor();
   await button('All issues').click();
-  await page.locator('.env-column[aria-label="Done"]').getByText('The printer jams').waitFor();
+  await page.locator('.issue-column[aria-label="Done"]').getByText('The printer jams').waitFor();
   await page.getByRole('button',{name:/^Close Thread/}).click();
   await page.goto(before);
   await page.getByLabel('Team message').waitFor();
@@ -2400,25 +2402,6 @@ async function team(context, page, button, restored) {
 }
 
 // Company books and the credit that pays for agents, as an admin uses them.
-async function draftScreens(page) {
-  const nav = name => page.getByRole('link',{name,exact:true});
-  await nav('Inbox').waitFor();
-  assert.equal(await nav('Goals').count(),0);
-  await page.locator('.shell-actor').click();
-  await page.getByRole('button',{name:'Try the draft',exact:true}).click();
-  for (const name of ['Goals','Relations','Resources','Timelines','Issues']) {
-    await nav(name).click();
-    await page.locator('.env').getByRole('heading',{name,exact:true}).waitFor();
-    await page.locator('.env').getByText('Draft with a made-up company.',{exact:false}).waitFor();
-  }
-  await page.locator('.shell-actor').click();
-  await page.getByRole('button',{name:'Turn draft off',exact:true}).click();
-  await nav('Goals').waitFor({state:'detached'});
-  await nav('Inbox').click();
-  await page.locator('.activity-view').getByRole('heading',{name:'Inbox',exact:true}).waitFor();
-  console.log('Draft screens are off until somebody tries them');
-}
-
 async function creditAndBooks(page) {
   const button = name => page.getByRole('button', {name, exact:true}).first();
   const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
@@ -2531,7 +2514,6 @@ async function creditAndBooks(page) {
     await page.getByText('Online', {exact: true}).waitFor();
     console.log('Initial subscription recovered after a disconnect');
     if (process.argv.includes('--composer')) {
-      await draftScreens(page);
       await composerTest(page);
       await listeningTest(page);
       await wikiActivity(page);
