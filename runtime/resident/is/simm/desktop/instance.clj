@@ -13,7 +13,8 @@
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
-            [is.simm.desktop.rooms :as rooms]))
+            [is.simm.desktop.rooms :as rooms]
+            [is.simm.desktop.worlds :as worlds]))
 
 (defn- add-assistant! [host {:keys [id owner home?]} desk]
   (when (and home? (zero? (:agent-version @(:state desk))))
@@ -63,7 +64,8 @@
      (fn [file-conn]
       (branches/with-service file-conn (map str (organization/git-memories @organization))
        (fn [branches]
-        (let [base {:organization organization :fence (Object.) :file-conn file-conn :branches branches
+        (let [base {:worlds (worlds/service (str path "/simulations")) :screens (str (java.io.File. (str path) "screens"))
+                    :organization organization :fence (Object.) :file-conn file-conn :branches branches
                     :routes (turn/offered luna? models)
                     :template (bootstrap/prepare!) :history-pages (atom [])
                     :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}
@@ -73,7 +75,7 @@
                 (binding [turn/*live?* luna? turn/*extra-models* (vec models)
                           turn/*preferences* (or preferences {})]
                   (ops/with-workspace control
-                    {:organization organization :branches branches :file-conn file-conn :room room :drive-wiki! drive! :fence (:fence base)
+                    {:screens (:screens base) :organization organization :branches branches :file-conn file-conn :room room :drive-wiki! drive! :fence (:fence base)
                      :notify! #(run! (comp wake! :actor) (access/members {:organization organization :room-id id}))}
                     (fn [desk]
                       (let [desk (assoc desk :source (bootstrap/ensure! (file-conn memory) id nil))]
@@ -88,4 +90,4 @@
                   (fn []
                     (reset! runtime host)
                     (let [end! (show-memory-levels! (:desks host))]
-                      (try (serve host) (finally (end!) (reset! runtime nil))))))))))))))))
+                      (try (serve host) (finally (end!) (reset! runtime nil) (worlds/close! (:worlds base)))))))))))))))))

@@ -48,8 +48,9 @@
            :ref #(request! dispatch! target %)}))
 
 (defn view
-  "`target` says of which revision, or of which side of a proposal."
-  [{:keys [path revision version side] :as target} dispatch!]
+  "`target` says of which revision, or of which side of a proposal. `write-down!`,
+   if any, turns what is said in it into a page."
+  [{:keys [path revision version side] :as target} dispatch! & [write-down!]]
   (let [k (str revision version side path) name (last (str/split path #"/")) kind (kind path)
         load! #(request! dispatch! target %)]
     (if (= :pdf kind)
@@ -63,6 +64,10 @@
                           :on-click (fn [event] (.toggleAttribute (.-currentTarget event) "data-original") nil)})
           :video (el/element :video {:controls true :preload "metadata" :playsinline true :aria-label name :ref load! :on-error failed!})
           :audio (el/element :audio {:controls true :preload "metadata" :aria-label name :ref load! :on-error failed!}))
+        (when (and write-down! (#{:video :audio} kind))
+          (el/button {:class "desk-action" :title "Make a page of the speech in this file. It is turned into text on this server."
+                      :on-click (fn [_] (write-down!) nil)}
+            "Write down what is said"))
         (el/p {:class "media-failed" :role "alert"} "Your browser cannot open this file. Download it to use another program.")))))
 
 (defn review "A changed file before and after." [target {:keys [path change]} dispatch!]

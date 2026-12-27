@@ -54,9 +54,9 @@ model marked “once” is used for this request only. In the thread, a message 
 begins with the name of an agent, such as `@mira cite the original invoice`,
 also asks for the next version if the composer says **Request changes**.
 
-The agent gets your request, the paths and the thread: its first message and up
-to five recent replies, with up to 480 characters of each. These can include
-messages that were only posted to the room.
+The agent gets your request, the paths, the thread and the
+[latest of the room's conversation](room-agents.md#what-an-assistant-knows-of-the-conversation).
+These can include messages that were only posted to the room.
 
 ## Threads
 

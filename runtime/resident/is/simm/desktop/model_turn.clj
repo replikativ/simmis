@@ -33,6 +33,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
+            [is.simm.desktop.world-tools :as world-tools]
             [is.simm.rooms.journal :as journal]))
 
 (def routes {"rehearsal" "local-rehearsal" "luna" "codex-subscription-luna-6"})
@@ -498,6 +499,7 @@
                   (programs/hand-over! host id w endpoint))
                 (let [reply (merge (outcome result (get @proposals id))
                                    {:presented presented :workspace (str (:workspace/id w))}
+                                   (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
                                    (submit! host w turn result seed))]
                   (if (and (:maintenance turn) (= :completed (:status reply)))
                     (assoc reply :silent? (boolean (and (:wiki-cursor turn)
@@ -516,6 +518,7 @@
         (finally
           (swap! proposals dissoc id)
           (programs/forget! id)
+          (world-tools/forget! id)
           (when (context/separate? turn)
             (try (ws/discard! w)
                  (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :error (ex-message e)}))))
@@ -643,7 +646,6 @@
        host (merge request
                    (when direct
                      (cond-> (direct-context @state a request)
-                       (:listen a) (assoc :scope (:scope (agents/sharing @state)))
                        (:compact a) (assoc :compact true)))
                    (select-keys a (cond-> [:persona :handle] owner? (conj :proposals)))
                    (when-not (or owner? (steps/open-to? host actor)) {:apart? true})

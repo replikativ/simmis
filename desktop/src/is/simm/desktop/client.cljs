@@ -2,10 +2,12 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.media :as media]
+            [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.capture :as capture]
+            [is.simm.desktop.chat.share :as share]
             [is.simm.desktop.workspace.preview :as preview]
             [cljs.reader :as edn]
             [is.simm.desktop.workspace.layout :as layout]
@@ -17,7 +19,9 @@
             [org.replikativ.spindel.dom.browser :as browser]
             [org.replikativ.spindel.dom.render :as render]
             [org.replikativ.spindel.incremental.interval :as iv]
-            [org.replikativ.spindel.dom.elements :as el]))
+            [org.replikativ.spindel.dom.elements :as el]
+            [taoensso.trove :as trove]
+            [taoensso.trove.console :as console]))
 
 (defn- login [{:keys [busy? notice join]} dispatch!]
   (el/div {:class "landing-container"}
@@ -85,6 +89,8 @@
   (when-let [refresh @refresh-view] (refresh)))
 
 (defn init! []
+  ;; Kabel reports every frame otherwise.
+  (trove/set-log-fn! (console/get-log-fn {:min-level :warn}))
   (let [world (sp/world)
         state (atom {})
         projection (sp/signal world {})
@@ -104,6 +110,7 @@
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
                  (capture/discard! state)
+                 (share/discard! state)
                  (when-let [actor (:actor @link)]
                    ;; Drop draft text on expiry. Reconcile an opaque ID only.
                    (when-let [cmd (get-in @state [:enquiries :waiting])]
@@ -146,6 +153,9 @@
                            (when-let [room (get-in @state [:capture :room])]
                              (when-not (nav/room-info (:directory result) room)
                                (capture/discard! state)))
+                           (when-let [room (get-in @state [:share :room])]
+                             (when-not (nav/room-info (:directory result) room)
+                               (share/discard! state)))
                            (when (nil? (:membership-revision @link))
                              (save! js/sessionStorage session-key
                                     (swap! link assoc :membership-revision (:membership-revision result))))
@@ -279,10 +289,20 @@
                   ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :path y)
                    (fn [result] (put! (first (get-in result [:proposal :changes]))))))
                 :logout (do (save! js/sessionStorage signed-out-key true)
+                            (share/discard! state)
                             ((:logout! transport) (:token @link))
                             (clear!))
                 :capture (capture/start! state (:token @link) x y)
                 :discard-capture (capture/discard! state)
+                :ask-share (share/ask! state x)
+                :share-screen (share/start! state (:token @link) x)
+                :unshare-screen (share/discard! state)
+                :screen-pictures (share/look! state (:token @link) (partial (:send! transport) (:token @link)) x)
+                :screen-picture (share/step! state (:token @link) (partial (:send! transport) (:token @link)) x y)
+                :screen-speed (share/speed! state x)
+                :keep-screen (share/keep! state (partial (:send! transport) (:token @link)) x)
+                :close-pictures (share/close! state)
+                :clear-screen (share/clear! state (partial (:send! transport) (:token @link)) x)
                 :meeting (call/join! state (:meeting! transport) (:token @link) x)
                 :leave-call (swap! state dissoc :meeting)
                 :toggle-call (swap! state update-in [:meeting :small?] not)
@@ -301,6 +321,8 @@
                 :upload (upload! x y)
                 :act (when-not (get-in @state [:enquiries :upload]) (act! x y (or z (fn [_] nil))))
                 ;; Text may be newer than the last visible change of controls.
+                :show-draft (let [text (or (get-in @state [:enquiries :drafts x :text]) "")]
+                              (when (not= text (.-value ^js y)) (set! (.-value ^js y) text)))
                 :send-chat (when-let [text (get-in @state [:enquiries :drafts y :text])]
                              (act! (assoc x :text text) y))
                 :run-draft
@@ -323,6 +345,16 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
+                :show-scene (scene/show! y (:token @link) x z (:name @link))
+                :write-down
+                (when-not (get-in @state [:enquiries :upload])
+                  (let [token (:token @link)]
+                    (swap! state update :enquiries assoc :issue nil :upload "Writing down what is said. A long file takes a few minutes.")
+                    ((:write-down! transport) token y
+                     (fn [{:keys [path error]}]
+                       (when (= token (:token @link))
+                         (swap! state update :enquiries #(cond-> (dissoc % :upload) error (assoc :issue error)))
+                         (when (and path (= x (layout/focused (:layout @state)))) (dispatch! [:follow x {:path path}])))))))
                 :show-media (read-file! x #(when % (media/show! y %)))
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)
@@ -461,13 +493,16 @@
                          (el/div {:class "workspace-root"}
                            (sp/await (shell/view s dispatch! marker))
                            (call/view s dispatch!)
-                           (capture/view s dispatch!))
+                           (capture/view s dispatch!)
+                           (share/bar s dispatch!)
+                           (share/viewer s dispatch!))
                          (disconnected s dispatch!)))))
             mount (render/render! (.getElementById js/document "app") root
                                   (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]
                        (swap! state dissoc :meeting)
                        (capture/discard! state)
+                       (share/discard! state)
                        (when-not (.-persisted event)
                          (.removeEventListener js/window "pagehide" dispose!)
                          (.removeEventListener js/window "popstate" popstate)

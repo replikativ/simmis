@@ -21,6 +21,11 @@ fi
 # Admins change it under People. The rehearsal model is free.
 export SIMMIS_START_CREDIT="${SIMMIS_START_CREDIT-100}"
 export SIMMIS_START_ALLOWANCE="${SIMMIS_START_ALLOWANCE-10}"
+# Speech becomes text on this computer when faster-whisper is installed. Set
+# DVERGR_WHISPER_SCRIPT to another program, or to nothing to turn it off.
+if [[ -z ${DVERGR_WHISPER_SCRIPT+set} ]] && "${DVERGR_WHISPER_PYTHON:-python3}" -c 'import importlib.util, sys; sys.exit(not importlib.util.find_spec("faster_whisper"))' 2>/dev/null; then
+  export DVERGR_WHISPER_SCRIPT="$PWD/scripts/transcribe.py"
+fi
 export DVERGR_HOME="$root/home"
 export DVERGR_CONFIG="$PWD/desktop/dvergr.edn"
 if [[ ${1:-} == --repl ]]; then

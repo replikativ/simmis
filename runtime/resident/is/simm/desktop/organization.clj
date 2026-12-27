@@ -153,13 +153,14 @@
   (grants-of db '[[?r :room/id ?id] [?g :grant/room ?r]] id))
 
 (defn- grant-rights
-  "A room's own Memory follows the room: its owner decides, members propose.
+  "A room's own Memory follows the room: its owner decides, also what is hidden
+   from everybody, and members propose.
    Any other attachment gives every member the attached level."
   [g id]
   (let [r (:grant/room g)]
     (when (member? r id)
       (if (= :owner (:grant/permission g))
-        (if (owns? r :room/owner id) (levels :write) (levels :propose))
+        (if (owns? r :room/owner id) (conj (levels :write) :hide) (levels :propose))
         (levels (permission->level (:grant/permission g)))))))
 
 (defn memory-rights
@@ -168,7 +169,7 @@
   (if-not (and (active? db actor) (memory db id))
     #{}
     (into (if (owns? (memory db id) :system/owner actor)
-            (conj (levels :write) :manage)
+            (conj (levels :write) :manage :hide)
             #{})
           (mapcat #(grant-rights % actor))
           (memory-grants db id))))
