@@ -40,7 +40,9 @@ What it proposes is reviewed by the owner as usual. An agent also keeps
 files, and the room keeps the records of its Runs. Both can quote a Memory
 that was detached since. For a person who may not read every Memory used in
 the room so far, the agent therefore works in a fresh workspace and cannot
-query the room's records.
+query the room's records. When the room changes hands, its agents lose their
+workspaces, and the new owner reads the records of earlier Runs under the same
+condition.
 
 **Answers** decides which messages reach an agent in a shared room:
 

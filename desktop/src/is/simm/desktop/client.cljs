@@ -204,12 +204,8 @@
                                                  (get-in @state [:enquiries :editors pane])) :issue nil :problem nil :recovered nil)
                       ((:send! transport) token cmd
                        (fn [{:keys [error] :as reply}]
-                         (let [unknown? (and error (not (#{:invalid :unknown-mention :denied :conflict :stale :paused :busy :limit :missing :parent
-                                                          :invalid-value :invalid-record :required :orphaned-value :invalid-list
-                                                          :migration-required :invalid-id :invalid-field :invalid-identity
-                                                          :decided :merged :managed :record :referenced :special :last-admin :joined :not-joined :room-limit :no-credit :room-spent
-                                                          :invalid-account :invalid-amount :invalid-currency :invalid-date :unbalanced :reversed :private :owner :no-access
-                                                          :links :unchanged :changed-since :action-refused} error)))]
+                         ;; Any other error names why the server refused, so nothing was done.
+                         (let [unknown? (contains? #{:unavailable :signed-out} error)]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)

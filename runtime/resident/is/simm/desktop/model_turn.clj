@@ -276,6 +276,22 @@
     (journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))}))
   (publish! host (get-in @state [:turns id])))
 
+(defn- changed-hands?
+  "Whether a Run worked for an earlier owner of the room."
+  [host turn]
+  (not= (:room-owner turn) (access/owner host)))
+
+(defn- start-afresh!
+  "End what the agents of a room keep: their workspaces, REPL sessions and
+   programs. All of it can quote Memories that only an earlier owner may read,
+   so without this no agent works again."
+  [{:keys [control models] :as host}]
+  (try (programs/end! host)
+       (run! ws/discard! (ws/workspaces control))
+       (catch Exception e
+         (reset! (:blocked? models) true)
+         (log/warn ::workspaces-stay "Agents wait for a restart" {:room (:id control) :error (ex-message e)}))))
+
 (defn recover! [{:keys [state] :as host}]
   ;; The room has already reconciled native orphan Runs and wallet leases.
   ;; Uncertain dispatches must never be retried automatically.
@@ -284,6 +300,9 @@
       (:running :stopping) (result! host id {:status :interrupted :usage-incomplete? true})
       :completed (publish! host turn)
       nil))
+  ;; Programs outlast the server, which may have stopped while the room changed hands.
+  (when-let [last-run (get-in @state [:turns (first (:run-order @state))])]
+    (when (changed-hands? host last-run) (start-afresh! host)))
   ;; The ledger has closed the wallets of Runs that a restart interrupted.
   (allowance/settle! host))
 
@@ -462,7 +481,7 @@
           (notify!)
           (str/join "\n\n" (map :text notes)))))))
 
-(defn- perform! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop?]
+(defn- work! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop? hiring!]
   (let [id (parse-uuid (:run turn))]
     (request! control turn)
     (let [[system & conversation] (context/messages host turn)
@@ -474,12 +493,10 @@
         (when-not (context/separate? turn) (programs/go-on! host w endpoint))
         (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
-                     (try (assoc plan :revision
-                                 (memory-fs/seed! w (:file-conn host) memory #((:proposal-files host) memory review tip %)))
-                          (catch Exception e
-                            (throw (ex-info "Cannot prepare proposal" {::preparation true
-                                                                       :reason (or (:reason (ex-data e)) :unavailable)} e)))))
+                     (assoc plan :revision
+                            (memory-fs/seed! w (:file-conn host) memory #((:proposal-files host) memory review tip %))))
               prompt (context/prompt host w system (:memory-authority turn))
+              _ (hiring!)
               handle (sp/with-world (:ctx control)
                        ;; One journaled identity for admission, the Run and its wallet.
                        (program/hire-prepared-in!
@@ -516,12 +533,6 @@
                                  :answer (if (= :merged (:run/settlement-status result))
                                                          (:answer reply) "Wiki work could not settle. No changes submitted."))
                     reply))))))
-        (catch clojure.lang.ExceptionInfo e
-          ;; The fork failed before a hire. There is no uncertain dispatch
-          ;; to recover and other room Runs can still proceed.
-          (if (::preparation (ex-data e))
-            {:status :failed :reason (:reason (ex-data e))}
-            (throw e)))
         (finally
           (swap! proposals dissoc id)
           (requests/forget! id)
@@ -536,6 +547,18 @@
                (catch Exception e
                  (log/warn ::sweep-deferred "Checkpoint sweep deferred until the next Run"
                            {:room (:id control) :error (ex-message e)}))))))))
+
+(defn- perform!
+  "Do the work of a Run. What goes wrong before the hire is a failure like any
+   other: nothing was sent that needs recovery, and other Runs can go on."
+  [host turn stop?]
+  (let [hiring? (volatile! false)]
+    (try (work! host turn stop? #(vreset! hiring? true))
+         (catch Exception e
+           (when @hiring? (throw e))
+           (log/warn ::not-started "A Run could not start" {:run (:run turn) :error (ex-message e)})
+           ;; `:invalid` would say that the answer was too long.
+           {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason (ex-data e))) :unavailable)}))))
 
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
@@ -554,7 +577,9 @@
                      ;; recovery under the next desk owner before another hire.
                      (reset! (:blocked? models) true)
                      (throw failure))
-                   (finally (reset! active nil) (notify!))))
+                   (finally
+                     (when (changed-hands? host turn) (start-afresh! host))
+                     (reset! active nil) (notify!))))
                ;; Outside the lock of the room, as it commits to a Memory.
                (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run)))))))
 
@@ -571,6 +596,16 @@
       (when-let [{:keys [run finishing?] :as active} @(:active models)]
         (when-not (or finishing? (entitled? host (get-in @state [:turns run])))
           (cancel! control active))))))
+
+(defn change-hands!
+  "The room has a new owner. End the active Run, whoever it is for, as it would
+   go on at the cost of the old one. The agents stay, without what they kept."
+  [{:keys [models state control] :as host}]
+  (when models
+    (locking state
+      (if-let [active @(:active models)]
+        (cancel! control active)
+        (start-afresh! host)))))
 
 (defn retire! [{:keys [models control state] :as host} agent]
   (when models
@@ -618,6 +653,7 @@
                         {:keys [actor agent route message text citation direct] :as request}]
   (let [s @state
         owner? (access/can? host actor :admin)
+        open? (steps/open-to? host actor)
         _ (check (and (access/asks? host actor agent) (or owner? (plain-request? request))) :denied)
         a (agents/effective s (get-in s [:roster agent]))
         request (if (or (:activation request) (:messages request))
@@ -658,7 +694,9 @@
                      (cond-> (direct-context @state a request)
                        (:compact a) (assoc :compact true)))
                    (select-keys a (cond-> [:persona :handle] owner? (conj :proposals)))
-                   (when-not (or owner? (steps/open-to? host actor)) {:apart? true})
+                   (when-not open? {:closed-records? true})
+                   ;; What agents keep began with this owner, see `change-hands!`.
+                   (when-not (or owner? open?) {:apart? true})
                    {:assignment-version (:agent-version @state)
                     :prompt (agents/prompt a) :model (get (:aliases models) route route)
                     :model-spec (or (route-spec models route)
@@ -689,7 +727,7 @@
                 {balance :available :keys [unfunded]} (allowance/funds host)
                 _ (check (nil? unfunded) unfunded)
                 plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
-                row (assoc plan :run (str id) :budget-at-start balance :intent request
+                row (assoc plan :run (str id) :room-owner (access/owner host) :budget-at-start balance :intent request
                            :trigger (or message (when (:wiki-cursor plan)
                                                   (:id (peek (get-in plan [:maintenance :posts]))))
                                         (str (hasch/uuid [::request id])))

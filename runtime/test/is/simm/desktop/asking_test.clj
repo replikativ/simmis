@@ -5,9 +5,11 @@
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.credit :as credit]
+            [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.model-turn-test :as scripted]
-            [is.simm.desktop.operations :as ops]))
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.programs :as programs]))
 
 (defn- view [host actor room] (ops/invoke! host actor :workspace {:room room}))
 (defn- desk [host room] ((:lookup host) room))
@@ -16,6 +18,8 @@
   (when-let [worker (:worker @(get-in (desk host room) [:models :active]))]
     (is (not= :late (deref worker 60000 :late)))))
 (defn- money [host actor] (get-in (ops/invoke! host actor :rooms {}) [:settings :personal :credit]))
+
+(defn- held [host room] (credit/open-holds @(:organization host) (parse-uuid room)))
 
 (defn- with-model [respond f] (#'scripted/with-model* respond f))
 (def ^:private tool-call #'scripted/tool-call)
@@ -167,6 +171,95 @@
               (let [{[file rows] :results} (looked sam)]
                 (is (re-find #"from-notes" file))
                 (is (not (re-find #"unavailable" rows)))))))))))
+
+(deftest a-new-owner-starts-with-fresh-agents
+  ;; As above, but then the room changes hands. What Sam alone may read must
+  ;; not come along with the agent.
+  (with-team
+    (fn [{:keys [host sam kim room ask! request]}]
+      (let [notes (get-in (do! host sam :create-memory {:title "Notes"}) [:receipt :id])
+            link #(do! host sam :link-memory (merge {:destination room :memory notes} %))
+            keep! (fn [actor text]
+                    (with-model (fn [{:keys [step]}]
+                                  (if (zero? step) (tool-call "shell" {:command (str "echo " text " > /private.md")} 0) "Kept."))
+                      #(is (= :completed (:status (ask! actor "Keep this"))))))
+            look (fn [actor]
+                   (let [seen (atom nil)]
+                     (with-model (fn [{:keys [step results system]}]
+                                   (case step
+                                     0 (tool-call "shell" {:command "cat /private.md || echo nothing"} 0)
+                                     1 (tool-call "clojure_eval" {:code "(do (require '[is.simm.room-query :as chat]) (some? (chat/db)))"} 0)
+                                     (do (reset! seen {:file (first results) :rows (second results)
+                                                       :told? (boolean (re-find #"cannot query the records" system))}) "Looked.")))
+                       #(is (= :completed (:status (ask! actor "Look")))))
+                     @seen))
+            hand-over! #(do! host %1 :transfer {:room room :person %2})]
+        (link {:mode "attach" :permission "read"})
+        (keep! sam "from-notes")
+        (link {:mode "detach"})
+        (testing "the next owner gets neither its files nor the old records"
+          (hand-over! sam kim)
+          (is (empty? (:workspaces (:models (view host kim room)))))
+          (let [{:keys [file rows told?]} (look kim)]
+            (is (re-find #"nothing" file))
+            (is (re-find #"unavailable" rows) rows)
+            (is told?)))
+        (testing "from then on it keeps things as for any owner"
+          (keep! kim "from-kim")
+          (is (re-find #"from-kim" (:file (look kim)))))
+        (testing "and whoever gets the room back reads again what was theirs"
+          (hand-over! kim sam)
+          (let [{:keys [file rows told?]} (look sam)]
+            (is (re-find #"nothing" file))
+            (is (not (re-find #"unavailable" rows)) rows)
+            (is (not told?))))
+        (testing "a Run that is active ends, and is not paid by the old owner any longer"
+          (let [asked (promise) resume (promise)]
+            (with-model (fn [_] (deliver asked true) (deref resume 30000 nil) "Done.")
+              (fn []
+                (let [run (get-in (do! host sam :ask-model (request "Compare")) [:receipt :run])]
+                  (is (deref asked 30000 nil))
+                  (hand-over! sam kim)
+                  (deliver resume true)
+                  (finish! host room)
+                  (is (= :cancelled (:status (run-of host room run)))))))
+            (is (empty? (held host room)))
+            (is (empty? (:workspaces (:models (view host kim room)))))))))))
+
+(deftest programs-do-not-outlast-a-handover
+  ;; Programs are saved for the next start of the server, also when it was
+  ;; stopped before it could end them.
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (let [forgotten (atom []) room (atom nil)]
+        (try
+          (open (fn [host]
+                  (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim") agent (c/id)]
+                    (reset! room (c/room! host sam "Launch"))
+                    (do! host sam :add-member {:room @room :person kim})
+                    (do! host sam :set-room-model {:room @room :basis 0 :route "rehearsal"})
+                    (do! host sam :add-agent {:command agent :room @room :basis (:agent-version (view host sam @room))
+                                              :name "Mira" :handle "mira" :persona "researcher" :policy "contextual"})
+                    (with-model (constantly "Here.")
+                      #(do! host sam :ask-model {:room @room :agent agent :text "Look"}))
+                    (finish! host @room)
+                    (programs/keep-in! {:end! identity :forget! #(swap! forgotten conj %)})
+                    (with-redefs [turn/change-hands! (constantly nil)]
+                      (do! host sam :transfer {:room @room :person kim})))))
+          (reset! forgotten [])
+          (open (fn [_] (is (some #(str/starts-with? % @room) @forgotten))))
+          (finally (programs/keep-in! nil)))))))
+
+(deftest what-fails-before-an-agent-starts-stops-nobody-else
+  (with-team
+    (fn [{:keys [host sam room ask!]}]
+      (with-model (constantly "Here.")
+        (fn []
+          (let [{:keys [status]} (with-redefs [memory-fs/catch-up! (fn [& _] (throw (ex-info "The disk is full" {})))]
+                                   (ask! sam "Compare"))]
+            (is (= :failed status))
+            (is (empty? (held host room)) "and costs nothing"))
+          (is (= :completed (:status (ask! sam "Compare")))))))))
 
 (deftest an-agent-may-stay-silent
   (with-team

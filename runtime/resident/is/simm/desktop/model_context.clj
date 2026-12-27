@@ -30,7 +30,8 @@
 (defn separate?
   "Whether a Run works in a workspace of its own that ends with it, not in the
    one its assignment keeps. `:apart?` marks a Run for somebody who may not read
-   everything that one can hold."
+   everything that one can hold, and `:closed-records?` one for somebody who may
+   not read everything in the records of the room."
   [turn]
   (boolean (some turn [:maintenance :review :apart?])))
 
@@ -205,7 +206,7 @@
                   (when (web-search?)
                     " To search the web, in clojure_eval (require '[babashka.http-client :as http] '[cheshire.core :as json] '[env]) and (-> (http/get \"https://api.search.brave.com/res/v1/web/search\" {:headers {\"X-Subscription-Token\" (env/get \"BRAVE_API_KEY\")} :query-params {\"q\" query \"count\" 5}}) :body (json/parse-string true) (get-in [:web :results])), of which each has :title, :url and :description. Each search costs money, so search once and then read the pages you need.")
                   " For public web research use clojure_eval with babashka.http-client and cheshire.core. Project files are not installed namespaces. If a helper is missing, use the built-in client, respecting policy. Cite verified results or explain the failure."
-                  (if (:apart? turn)
+                  (if (:closed-records? turn)
                     " You cannot query the records of this room, because they quote a Memory that the person asking may not read. Say so if you would need them."
                     " In clojure_eval (require '[is.simm.room-query :as chat] '[datahike.api :as d]). (chat/db) opens this room's complete read-only snapshot. Reopen each Run. For the conversation simmis_chat is simpler. In code use (d/q {:query '[:find ?m ?id ?text :in $ % :where (post ?m) [?m :message/id ?id] [?m :message/content ?text]] :args [(chat/db) chat/rules] :order-by '[?m :desc] :limit 12}). Inspect chat/rules for replies, agents and Runs. For full-text search use (require '[dvergr.search.secondary :as ft]) then (ft/search (chat/db) :room/fulltext text). Raw :message/content and full-text hits also include internal traces. Use only relevant data.")
                   (memory-query/guidance catalog)

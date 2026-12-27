@@ -55,7 +55,7 @@
 
 (def ^:private math
   "Called directly. `Math/sqrt` in the interpreter would use reflection."
-  (into {} (for [[name v] (ns-publics 'clojure.math) :when (fn? @v)] [name @v])))
+  (into {} (for [[name v] (dissoc (ns-publics 'clojure.math) 'random) :when (fn? @v)] [name @v])))
 
 (def ^:private chance
   "Would make every run of a world another one."
