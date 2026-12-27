@@ -61,7 +61,7 @@ agents have.
 
 ## Which gVisor
 
-On x86-64 the container has [our fork of gVisor](https://github.com/replikativ/gvisor/blob/layers/LAYERS.md),
+On x86-64 the container has [simVisor](https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md), our fork of gVisor,
 which saves only the memory that programs changed, so keeping and copying them is fast and
 takes less disk. It is experimental. To go back to the official release, build with
 `docker compose -f deploy/compose.yaml build --build-arg GVISOR_BUILD=official` and start again.
