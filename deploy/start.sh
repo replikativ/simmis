@@ -13,5 +13,10 @@ echo "+memory +cpu" >$groups/cgroup.subtree_control
 if awk '$1 == 0 && $2 == 0 { found = 1 } END { exit !found }' /proc/self/uid_map; then
   echo "WARNING: root in this container is root of the computer. See doc/deploy.md to give the container users of its own." >&2
 fi
+if [ -z "${SIMMIS_MACHINES:-}" ]; then
+  # our fork saves only what changed
+  case "$(/opt/gvisor/runsc --version)" in *-layers*) incremental=true ;; *) incremental=false ;; esac
+  export SIMMIS_MACHINES="{:runsc \"/opt/gvisor/runsc\" :store \"/data/machines\" :cgroup \"$groups/machines\" :incremental? $incremental}"
+fi
 cd /simmis
 exec ./scripts/desktop.sh --built

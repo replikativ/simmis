@@ -59,6 +59,14 @@ agents have.
 - **Stop** with `docker compose -f deploy/compose.yaml stop`. It takes up to three minutes while running
   programs are saved.
 
+## Which gVisor
+
+On x86-64 the container has [our fork of gVisor](https://github.com/replikativ/gvisor/blob/layers/LAYERS.md),
+which saves only the memory that programs changed, so keeping and copying them is fast and
+takes less disk. It is experimental. To go back to the official release, build with
+`docker compose -f deploy/compose.yaml build --build-arg GVISOR_BUILD=official` and start again.
+Programs that ran are started anew after such a change. ARM64 always has the official release.
+
 ## What the container may do
 
 | Right | What for |
