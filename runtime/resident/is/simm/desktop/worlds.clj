@@ -179,8 +179,8 @@
           (try
             (let [{:keys [state] :as packed} (store/pack (world-of next) known)
                   b (go (assoc b :known (:known packed)) (state-of (:tick next) state))]
-              (try (store/save! conn {:tick (:tick next) :state state :known (:known packed)})
-                   (assoc b :saved [(:tick next) true])
+              (try (assoc b :known (:known (store/save! conn {:tick (:tick next) :state state :known (:known packed)}))
+                          :saved [(:tick next) true])
                    (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))
             (catch Throwable e (stop (go b next) (reason e)))))))))
 
