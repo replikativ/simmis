@@ -11,6 +11,7 @@
             [is.simm.memory-query :as graph]
             [is.simm.schema.crm :as crm]
             [is.simm.schema.managed :as managed]
+            [is.simm.schema.writer :as writer]
             [jsonista.core :as json])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -61,11 +62,12 @@
                   person {:roles #{(ids :person)} :body "" :values {(ids :party/name) "Maya"}}
                   case-row {:roles #{(ids :matter)} :body ""
                             :values {(ids :matter/title) "Initial" (ids :matter/client) client}}
-                  attr (get-in (managed/compile-definition definition) [:bindings :matter/client])]
+                  attr (get-in (managed/compile-definition definition) [:bindings :matter/client])
+                  changes #(managed/changes @conn (into {} (for [[id row] %] [(managed/record-path id) (managed/record-text definition id row)])))]
               (is (thrown? clojure.lang.ExceptionInfo
-                           (managed/record-changes conn empty-cut {matter case-row})))
+                           (changes {matter case-row})))
               (doseq [rows [(array-map matter case-row client person) (array-map client person matter case-row)]]
-                (let [db (d/db-with @conn (managed/record-changes conn empty-cut rows))]
+                (let [db (d/db-with @conn (changes rows))]
                   (is (= client (get-in (d/entity db [:simmis.row/id matter]) [attr :simmis.row/id]))))))
             (is (= empty-cut (files/head conn)))
             (is (empty? (:rows (wiki/query conn {}))))
@@ -105,7 +107,7 @@
       (files/with-store root c/memory
         (fn [conn]
           (let [cmd #(str (random-uuid))
-                {:keys [install! preview save-record!]} (managed/operations conn "owner" (fn [_ f] (f)))
+                {:keys [install! preview save-record!]} (writer/operations conn "owner" (fn [_ f] (f)))
                 plan (preview crm/schema {})
                 {:keys [ids] :as definition} (:definition plan)
                 id (random-uuid)
@@ -230,7 +232,7 @@
               (is (= #{(str company) (str source)} (set (map :id (:outgoing (read! claim {}))))))
               (is (empty? (:incoming (read! other {}))))
               (is (= iri (get-in (read! claim {}) [:values "alignment/iri"])))
-              (is (= incoming (vec (coll/incoming (:db (managed/reconstruct conn rev)) definition
+              (is (= incoming (vec (coll/incoming (:db (managed/reconstruct conn rev)) (managed/graph conn rev) definition
                                                    (managed/compile-definition definition) company))))
               (adopt (propose (draft/suggestion conn "owner" change)))
               ;; An IRI alone does not select an edition. Reassigning the
