@@ -4,7 +4,8 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
-            [is.simm.desktop.worlds :as worlds])
+            [is.simm.desktop.worlds :as worlds]
+            [is.simm.simulation.store :as store])
   (:import [java.util.concurrent TimeUnit]))
 
 (def ^:private rules
@@ -125,7 +126,7 @@
             (testing "people can go on in it"
               (let [frame (or frame (frame-of service key shop nil))]
                 (is (within 5000 #(= 3 (count (:branches @frame)))))
-                (is (= {:id 1 :name "Third till" :by "mira" :from {:branch 0 :tick 0}} (dissoc (second (:branches @frame)) :tick :metrics)))
+                (is (= {:id 1 :name "Third till" :by "mira" :from {:branch 0 :tick 0}} (dissoc (second (:branches @frame)) :tick :metrics :kept)))
                 (is (= 1 (:tills (:state @frame))) "nobody was moved, and nothing changed for them")
                 (worlds/act! service key "reader" {:op :show :value 1})
                 (is (within 5000 #(= [1 3] ((juxt :branch (comp :tills :state)) @frame))))
@@ -161,3 +162,41 @@
           (is (within 5000 #(= [1 tick] ((juxt :branch :tick) @frame))))
           (is (= longer (:state @frame)))))
       (finally (worlds/close! service)))))
+
+(deftest people-keep-rename-and-delete-copies
+  (let [service (worlds/service (str (java.nio.file.Files/createTempDirectory "simmis-copies-" (make-array java.nio.file.attribute.FileAttribute 0))))
+        key [(random-uuid) :shop] act! (fn [act] (is (within 5000 #(worlds/act! service key "reader" act))))
+        copies #(map (juxt :id :name :kept) (rest (:branches %)))
+        fork! (fn [frame id] (act! {:op :show :value 0}) (act! {:op :fork})
+                (is (within 5000 #(and (= id (:branch @frame)) (:state @frame)))))
+        leave! (fn [] (worlds/leave! service key "reader") (is (within 5000 #(empty? @(:worlds service)))))
+        frame (frame-of service key shop nil)]
+    (try
+      (doseq [id [1 2 3]] (fork! frame id))
+      (act! {:op :rename :value " Two tills "})
+      (act! {:op :keep :value true})
+      (is (within 5000 #(= [[1 "Copy 1" false] [2 "Copy 2" false] [3 "Two tills" true]] (copies @frame))))
+      (testing "only a copy that one looks at"
+        (act! {:op :delete :value 2})
+        (act! {:op :show :value 0})
+        (doseq [act [{:op :delete :value 0} {:op :rename :value "Mine"} {:op :keep :value true}]] (act! act))
+        (act! {:op :show :value 2})
+        (is (within 5000 #(= 2 (:branch @frame))))
+        (is (= ["Original" 3] ((juxt (comp :name first :branches) (comp count copies)) @frame))))
+      (act! {:op :delete :value 2})
+      (is (within 5000 #(= [0 [1 3]] [(:branch @frame) (map :id (rest (:branches @frame)))])) "they see the original")
+      (act! {:op :run :value false})
+      (is (within 5000 #(false? (:running @frame))))
+      (leave!)
+      (testing "and after thirty days only what somebody keeps is left"
+        (let [old (java.util.Date. (- (System/currentTimeMillis) (* 31 24 60 60 1000)))
+              store (first (.listFiles (io/file (:folder service))))
+              main (store/open! {:id (parse-uuid (.getName store)) :path (str store)} nil nil)]
+          (doseq [id [1 3]] (store/change-copy! main id {:used old}))
+          (store/close! main))
+        (let [frame (frame-of service key shop nil)]
+          (is (= [[3 "Two tills" true]] (copies @frame)))
+          (is (false? (:running @frame)) "a pause lasts")
+          (fork! frame 4)))
+      (finally (worlds/close! service)
+               (run! #(io/delete-file % true) (reverse (file-seq (io/file (:folder service)))))))))
