@@ -401,7 +401,6 @@
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
-      (:goals :relations) {}
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
       :proposal (let [{:keys [request data files effects]} (get-in q [:opened pane])]
@@ -452,9 +451,7 @@
                                                        (seq window) (when (= (:request page) (assoc window :room room))
                                                                       (:data page))
                                                        :else
-                                                       (get-in q [:loaded room])))))
-      (#{:feed :inbox :goals :relations :accounting :history} kind)
-      (assoc :environment (get-in q [:editors :environment]) :admin? (some? (get-in q [:settings :organization]))))))
+                                                       (get-in q [:loaded room]))))))))
 
 (defn composer-slots
   "Keep the same signal while a room moves between columns. Reassign only
@@ -509,7 +506,7 @@
                       (cond-> [(reuse {:key (panes/route k) :index i :layout layout
                                        :names (:names enquiries)
                                        :data (assoc (pane-data enquiries k)
-                                                    :theme (:theme layout) :draft? (boolean (:draft? layout))
+                                                    :theme (:theme layout)
                                                     :height (get-in layout [:columns i :height])
                                                     :bottom? (contains? (:bottom layout) k)
                                                     :context? (contains? (:contexts layout) k))})]
