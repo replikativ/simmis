@@ -93,15 +93,16 @@ added there.
 
 * **C1** `Schema/managed.edn` is the only place that defines types. A page can have several. What
   does not fit its types is refused, whoever writes it. `git_server_test/records-in-a-clone`
-* **C2 Planned** An action states in one sentence what it does and computes the changes. The
-  server checks them against the types and makes all of them or none.
-* **C3 Planned** An agent asks before each action, unless the owner of the room allowed that
-  action there. This ends when the action or the owner changes, and never allows more than D2 or
-  D5 do.
+* **C2** An action states in one sentence what it does and computes the changes. The
+  server checks them against the types and makes all of them or none. `actions_test/lending-a-tool`
+* **C3** An agent asks before each action, unless the owner of the room allowed that
+  action there. This ends when the action or the owner changes, and never allows more than D2 does.
+  `requests_test/the-owner-can-allow-an-action-in-a-room`
 * **C4 Planned** What costs money or leaves Simmis always asks, unless a person allowed it with a
   limit, which the server counts.
-* **C5 Planned** A yes holds for what was shown. If the same action would now do something else, it
-  shows that and asks again. This includes the actions of a plan that is accepted later.
+* **C5** A yes holds for what was shown. If the same action would now do something else, it
+  shows that and asks again. `requests_test/an-agent-asks-and-a-person-decides`. **Planned:** the same for the
+  actions of a plan that is accepted later.
 * **C6 Planned** A draft works the same for people and agents. In a draft that a person began, only a
   person proposes.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
