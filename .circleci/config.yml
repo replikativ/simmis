@@ -48,7 +48,7 @@ jobs:
               (require '[is.simm.desktop.contract :as contract])
               (assert (contains? contract/catalog :workspace))
               (doseq [resource [\"is/simm/shop/company.edn\" \"is/simm/examples/funding.clj\"
-                                \"is/simm/intake/room.clj\" \"is/simm/evals/wiki-maintenance/checker.clj\"
+                                \"is/simm/evals/wiki-maintenance/checker.clj\"
                                 \"is/simm/desktop/company.clj\"]]
                 (assert (nil? (clojure.java.io/resource resource)) resource))
               (shutdown-agents) (System/exit 0)"
@@ -57,7 +57,7 @@ jobs:
           command: ./scripts/room-contracts.sh evaluations
           no_output_timeout: 20m
       - run:
-          name: Verify resident programs, replay and synthetic intake
+          name: Verify resident programs and simulated rooms
           command: ./scripts/room-contracts.sh programs
           no_output_timeout: 20m
       - run:
@@ -111,6 +111,10 @@ jobs:
       - run:
           name: Clone, push and review with stock Git
           command: ./scripts/test-desktop.sh --built --git
+          no_output_timeout: 10m
+      - run:
+          name: Install the example companies, use them as an invited person and restore a backup
+          command: ./scripts/test-desktop.sh --built --scenarios
           no_output_timeout: 10m
       - cache-dependencies
 

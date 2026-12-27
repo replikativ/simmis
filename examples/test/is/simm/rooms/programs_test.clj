@@ -5,19 +5,12 @@
             [dvergr.resource.lifecycle :as lifecycle]
             [is.simm.examples.funding :as funding]
             [is.simm.examples.team-host :as team]
-            [is.simm.examples.invoice :as invoice]
-            [is.simm.examples.invoice.review :as review]
             [is.simm.simulation.room-test]
-            [is.simm.simulation :as simulation]
             [org.replikativ.spindel.core :as sp]
-            [is.simm.intake.room-test :as intake]
             [is.simm.rooms.evolution-host :as evolution]
-            [dvergr.room.program :as program]
             [dvergr.room.resident :as resident]
             [is.simm.rooms.team-host :as assignments]
             [is.simm.rooms.host :as rooms]
-            [is.simm.rooms.journal :as journal]
-            [is.simm.rooms.invoice-host :as policy]
             [is.simm.simulation.coupled :as coupled]
             [is.simm.simulation.coupled-test :as basin]
             [is.simm.simulation.history :as history]
@@ -155,210 +148,6 @@
                                   (evolution/evolve! context campaign :add-auditor payer)))
             (is (= 6M (units control payer)))))))))
 
-(deftest invoice-program
-  (intake/funded! {policy/unit 3M}
-    (fn [control run]
-      (invoice/with-demo-company
-       (fn [company]
-         (let [opts {:company company :control control :run run
-                     :authorized? (fn [actor owner _]
-                                    (and (= actor :manager) (= owner (get-in company [:room :id]))))}
-               invalid {:id (random-uuid) :threshold 25000
-                        :source "(ns invoice.policy) (defn requires-approval? [n] (> n 25000))"}
-               older {:id (random-uuid) :threshold 20000}
-               request {:id (random-uuid) :threshold 25000}
-               desk (policy/open! opts)
-               original (invoice/active-policy company)]
-           (try
-             (is (thrown-with-msg? Exception #"already-open" (policy/open! opts)))
-             (is (thrown? Exception (policy/submit! desk (assoc request :decision :adopt))))
-             (doseq [req [invalid older request]] (is (= :accepted (policy/submit! desk req))))
-             (let [failed (policy/step! desk)]
-               (is (= :failed (:route failed)))
-               (is (false? (get-in failed [:checks :at])))
-               (is (thrown? Exception (policy/decide! desk :manager (:id invalid) (:id failed) :adopt)))
-               (is (= :discard (policy/decide! desk :manager (:id invalid) (:id failed) :discard))))
-             ;; Simulate a lost cursor commit after the company and meter saved
-             ;; the second proposal. The restored task must reuse that evidence.
-             (with-redefs [journal/append! (fn [_ _] (throw (ex-info "interrupted" {})))]
-               (is (thrown-with-msg? Exception #"interrupted" (policy/step! desk))))
-             (is (= :saved (:outcome (policy/pending desk))))
-             (is (thrown-with-msg? Exception #"closed" (policy/step! desk)))
-             (is (thrown-with-msg? Exception #"already-open" (policy/open! opts)))
-             (is (= {policy/unit 1M} (r/run-balance control run)))
-             (finally (policy/close! desk)))
-           (is (thrown? Exception (policy/submit! desk request)))
-           (let [restored (policy/open! opts)]
-             (try
-               (is (= :duplicate (policy/submit! restored request)))
-               (is (thrown? Exception (policy/submit! restored (assoc request :threshold 5))))
-               (let [stale (policy/step! restored)
-                     remaining (r/run-balance control run)
-                     pass (policy/step! restored)]
-                 (is (= {policy/unit 1M} remaining))
-                 (is (= :review (:route pass)))
-                 (is (= original (invoice/active-policy company)))
-                 (is (thrown? Exception (policy/decide! restored :agent (:id request) (:id pass) :adopt)))
-                 (is (thrown? Exception (policy/decide! restored :manager (:id request) (:id stale) :adopt)))
-                 (is (= :adopt (policy/decide! restored :manager (:id request) (:id pass) :adopt)))
-                 (is (thrown? Exception (policy/decide! restored :manager (:id older) (:id stale) :adopt)))
-                 (is (= (:id pass) (:revision (invoice/active-policy company))))
-                 (is (false? (invoice/requires-approval? (:source (invoice/active-policy company)) 24999)))
-                 (is (nil? (policy/step! restored)))
-                 (is (empty? (r/run-balance control run))))
-               (finally (policy/close! restored))))))))))
-
-(deftest invoice-owner-joins-the-company-experiment
-  (intake/funded! {policy/unit 2M}
-    (fn [control run]
-      (invoice/with-demo-company
-       (fn [company]
-         (let [opts {:company company :control control :run run :authorized? (constantly false)}
-               first-req {:id (random-uuid) :threshold 10000}
-               next-req {:id (random-uuid) :threshold 20000}
-               entered (promise) cancelled (promise) release (promise) calls (atom 0)
-               desk (policy/open! opts)]
-           (with-redefs [simulation/simulate
-                         (fn [& _]
-                           (swap! calls inc)
-                           (sp/task
-                            (sp/external (fn [finish!]
-                                           (future (deref release 30000 nil) (finish! nil))
-                                           (deliver entered true)
-                                           (fn [] (deliver cancelled true) nil)))))]
-             (try
-               (policy/submit! desk first-req)
-               (let [done (policy/start! desk)]
-                 (is (true? (deref entered 15000 false)))
-                 (let [submission (future (policy/submit! desk next-req))]
-                   (is (= :accepted (deref submission 3000 :timeout))))
-                 (let [closing (future (policy/close! desk))]
-                   (is (true? (deref cancelled 5000 false)))
-                   (is (not (realized? closing)))
-                   (is (not (realized? done)))
-                   (is (thrown-with-msg? Exception #"already-open" (policy/open! opts)))
-                   (is (thrown-with-msg? Exception #"closed" (policy/submit! desk next-req)))
-                   (deliver release true)
-                   (is (nil? (deref closing 10000 :timeout)))
-                   (is (nil? (deref done 1000 :timeout)))))
-               (finally (deliver release true) (policy/close! desk)))
-             (let [restored (policy/open! opts)]
-               (try
-                 (is (= {:id (:id first-req) :outcome :uncertain} (policy/pending restored)))
-                 (let [done (policy/start! restored)]
-                   (is (= ::policy/uncertain (:type (ex-data (deref done 5000 nil))))))
-                 (is (= 1 @calls))
-                 (is (= [first-req next-req] (mapv :request (journal/events restored))))
-                 (is (= {policy/unit 1M} (r/run-balance control run)))
-                 (is (empty? (invoice/pending-ids company)))
-                 (finally (policy/close! restored)))))))))))
-
-(deftest invoice-rebuilds-after-losing-a-committed-result-ack
-  (intake/funded! {policy/unit 2M}
-    (fn [control run]
-      (invoice/with-demo-company
-       (fn [company]
-         (let [opts {:company company :control control :run run :authorized? (constantly false)}
-               request {:id (random-uuid) :threshold 20000}
-               desk (policy/open! opts)
-               append! journal/append!
-               original (invoice/active-policy company)]
-           (try
-             (policy/submit! desk request)
-             (with-redefs [journal/append! (fn [d row]
-                                             (append! d row)
-                                             (throw (ex-info "lost acknowledgement" {})))]
-               (is (thrown-with-msg? Exception #"lost acknowledgement" (policy/step! desk))))
-             (is (thrown-with-msg? Exception #"closed" (policy/start! desk)))
-             (is (thrown-with-msg? Exception #"closed" (policy/submit! desk request)))
-             (finally (policy/close! desk)))
-           (let [restored (policy/open! opts)]
-             (try
-               (is (nil? (policy/pending restored)))
-               (is (nil? (policy/step! restored)))
-               (is (= :duplicate (policy/submit! restored request)))
-               (is (= [:invoice/submit :invoice/result] (mapv :op (journal/events restored))))
-               (is (= 1 (count (invoice/pending-ids company))))
-               (is (= original (invoice/active-policy company)))
-               (is (= {policy/unit 1M} (r/run-balance control run)))
-               (finally (policy/close! restored))))))))))
-
-(deftest invoice-publication-requires-the-current-evidence
-  (intake/funded! {policy/unit 2M}
-    (fn [control run]
-      (invoice/with-demo-company
-       (fn [company]
-         (let [opts {:company company :control control :run run :authorized? (constantly false)}
-               request {:id (random-uuid) :threshold 20000}
-               desk (policy/open! opts)
-               open! program/open!]
-           (try
-             (policy/submit! desk request)
-             ;; Simulate an interpreter returning a changed publication for
-             ;; the same proposal UUID. Acceptance still checks the evidence.
-             (with-redefs [program/open!
-                           (fn [opts]
-                             (open! (update-in opts [:grant :operations :publish :invoke]
-                                               (fn [publish]
-                                                 (fn [input] (assoc (publish input) :scorecard (random-uuid)))))))]
-               (is (thrown-with-msg? Exception #"Mismatched invoice evidence" (policy/step! desk))))
-             (is (= :saved (:outcome (policy/pending desk))))
-             (is (= [:invoice/submit] (mapv :op (journal/events desk))))
-             (let [result (policy/step! desk)]
-               (is (= :review (:route result)))
-               (is (= (:scorecard result) (:scorecard (invoice/proposal company (:id result))))))
-             (is (= {policy/unit 1M} (r/run-balance control run)))
-             (finally (policy/close! desk)))))))))
-
-(deftest invoice-review-serializes-with-replacement
-  (intake/funded! {policy/unit 1M}
-    (fn [control run]
-      (invoice/with-demo-company
-       (fn [company]
-         (let [allowed (atom #{:manager :other})
-               opts {:company company :control control :run run
-                     :authorized? (fn [who _ _] (@allowed who))}
-               request {:id (random-uuid) :threshold 25000}
-               desk (policy/open! opts)
-               replace-opts (assoc opts :replace (get-in desk [:ticket :generation]))
-               decide! review/publish-decision!]
-           (try
-             (policy/submit! desk request)
-             (let [proposal (:id (policy/step! desk))
-                   command (random-uuid)
-                   review! #(policy/decide! % :manager (:id request) proposal :adopt command)]
-               (with-redefs [rooms/source (constantly "changed")]
-                 (is (thrown-with-msg? Exception #"changed-interpreter" (policy/open! replace-opts))))
-               (with-redefs [invoice/coder-source (constantly "changed")]
-                 (is (thrown-with-msg? Exception #"changed-interpreter" (policy/open! replace-opts))))
-               (with-redefs [review/publish-decision! (fn [& args]
-                                                        (swap! allowed disj :manager)
-                                                        (apply decide! args))]
-                 (is (thrown-with-msg? Exception #"denied" (review! desk))))
-               (is (= :pending (:status (invoice/proposal company proposal))))
-               (swap! allowed conj :manager)
-               (with-redefs [review/publish-decision! (fn [& args]
-                                                        (is (thrown-with-msg? Exception #"busy" (policy/open! replace-opts)))
-                                                        (apply decide! args))]
-                 (is (= :adopt (review! desk))))
-               (let [successor (policy/open! replace-opts)]
-                 (try
-                   (is (thrown-with-msg? Exception #"stale" (review! desk)))
-                   (policy/close! desk)
-                   (is (= :adopt (review! successor)))
-                   (is (thrown-with-msg? Exception #"conflict"
-                                         (policy/decide! successor :other (:id request) proposal :adopt command)))
-                   (is (thrown-with-msg? Exception #"conflict"
-                                         (policy/decide! successor :manager (:id request) proposal :discard command)))
-                   (is (thrown-with-msg? Exception #"already decided"
-                                         (policy/decide! successor :other (:id request) proposal :adopt)))
-                   (swap! allowed disj :manager)
-                   (is (thrown-with-msg? Exception #"denied" (review! successor)))
-                   (is (= proposal (:revision (invoice/active-policy company))))
-                   (is (empty? (r/run-balance control run)))
-                   (finally (policy/close! successor)))))
-             (finally (policy/close! desk)))))))))
-
 (deftest missing-capability
   (let [session (resident/open! (assoc (rooms/resident :team (rooms/source :team) {} nil) :initial []))]
     (try
@@ -406,7 +195,5 @@
     (is (empty? @acknowledged))))
 
 (defn -main []
-  (let [result (t/run-tests 'is.simm.rooms.programs-test 'is.simm.intake.room-test
-                            'is.simm.intake.process-test 'is.simm.intake.ui-test
-                            'is.simm.simulation.room-test)]
+  (let [result (t/run-tests 'is.simm.rooms.programs-test 'is.simm.simulation.room-test)]
     (System/exit (if (t/successful? result) 0 1))))
