@@ -79,8 +79,8 @@
       (el/div {:class "run-failure" :role "status"}
         (el/span {} (str handle
                          (case failure
-                           :credit " stopped. The room's owner has no credit left for this work."
-                           :room-limit " stopped. This room has used its monthly limit for agents."
+                           :credit " stopped. There wasn’t enough credit to reserve the next call."
+                           :room-limit " stopped. Reserving the next call would exceed the room’s monthly limit."
                            :too-long " wrote more than one message can hold, so it was not posted."
                            :interrupted " was interrupted by a restart of the server."
                            :cancelled " was stopped."

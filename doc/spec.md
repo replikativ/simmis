@@ -220,6 +220,13 @@ the others follow. An organization is such a room together with the rooms that f
   With Dvergr live messaging, accepted guidance also wakes a coordinator waiting for helpers. The waiting
   flag belongs to this live Run. A recorded step means the host supplied the text, and a reply
   from a helper needs its own evidence. `model_turn_test/supervise-at-the-next-model-step`
+* **A9** A failed revision leaves the preceding proposal and its thread available after restart.
+  The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
+  `model_turn_test/a-failed-revision-keeps-the-last-proposal`
+* **A10 Planned** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
+  to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
+  Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
+  The mounted file review and version check need a Dvergr release.
 
 ## Money
 

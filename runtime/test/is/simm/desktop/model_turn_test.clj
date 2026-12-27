@@ -2695,6 +2695,63 @@
                  (is (:receipt (decide! host c "accepted")))
                  (is (= "# Dependent" (path-main))))))))))
 
+(deftest a-failed-revision-keeps-the-last-proposal
+  (fixture
+   (fn [open request]
+     (let [path "Broadway/Notes.md"
+           saved (atom nil)
+           ask! (fn [host call req]
+                  (let [ack (call :ask-model req) run (get-in ack [:receipt :run])]
+                    (is run (pr-str ack))
+                    (join! host)
+                    (is (= ack (call :ask-model req)))
+                    (turn/receipt host run)))]
+       (open
+        (fn [host call]
+          (with-model (fn [{:keys [step]}]
+                        (if (zero? step)
+                          (tool-call "write_file" {:path path :content "Three choices."} 0)
+                          "Ready for review"))
+            (let [run (ask! host call request)
+                  proposal (proposed host (:run run))]
+              (is (= {path "Three choices."} (texts proposal)))
+              (is (= (:trigger run) (:thread proposal)))
+              (reset! saved proposal)))
+          (let [revision (assoc request :command (uuid) :review (:id @saved) :text "Check the counts")
+                calls (atom 0)]
+            (c/allow! host 4096)
+            (with-model (fn [_]
+                          (swap! calls inc)
+                          (tool-call "write_file" {:path path :content "Unverified draft."} 1))
+              (let [run (ask! host call revision)]
+                (is (= 1 @calls))
+                (is (= [:failed :credit :discarded 1 true]
+                       ((juxt :status :failure :settlement-status :charged :settled?) run)))
+                (is (empty? (:reviews run)))
+                (is (= 4095 (:microdollars (turn/view host (:owner host)))))))
+            (c/allow! host budget))))
+       (open
+        (fn [host call]
+          (let [prior @saved
+                conn ((:file-conn host) c/memory)
+                current (c/proposal host (:owner host) (:id prior))]
+            (is (= (:tip prior) (:tip current)))
+            (is (= {path "Three choices."} (texts current)))
+            (is (= "empty" (files/head conn)))
+            (with-model (fn [{:keys [step results]}]
+                          (case step
+                            0 (tool-call "read_file" {:path path} 0)
+                            1 (do (is (str/includes? (str results) "Three choices."))
+                                  (tool-call "write_file" {:path path :content "Two switched. One was new."} 0))
+                            "Revised"))
+              (let [run (ask! host call (assoc request :command (uuid) :review (:id prior) :text "Try again"))
+                    revision (proposed host (:run run))]
+                (is (= [(:id prior) (:thread prior) 2] ((juxt :id :thread :version) revision)))
+                (is (= :stale (:error (decide! host prior "accepted"))))
+                (is (= "empty" (files/head conn)))
+                (is (:receipt (decide! host revision "accepted")))
+                (is (= "Two switched. One was new." (files/source conn path (files/head conn)))))))))))))
+
 (deftest focused-thread-dispatch
   (fixture
    (fn [open req]

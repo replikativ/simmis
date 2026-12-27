@@ -1,6 +1,6 @@
 # Agent workflows that keep running
 
-Design and acceptance cases for [A1–A8](spec.md#agents). The [review program](../runtime/resident/is/simm/rooms/review.clj)
+Design and acceptance cases for [A1–A10](spec.md#agents). The [review program](../runtime/resident/is/simm/rooms/review.clj)
 runs today from Clojure. The live question protocol is a change to Dvergr under test.
 The desktop still depends on Dvergr 0.2.450. The integration steps below require a release.
 
@@ -125,6 +125,72 @@ levels. All three Runs completed and settled. The supervisor was local to
 the exercise. This tested neither a remote transport nor autonomous changes
 to an active model's code.
 
+## One thread, two decisions
+
+For a Vancouver project, keep a plan in a Memory. Link to a milestone such as
+“Check whether Broadway riders switched routes” by its block identity (B4–B5).
+Give the milestone a room thread. A plan can span many threads and proposals.
+Use [the usual proposal controls](proposals.md#discuss-and-ask-for-changes).
+
+1. Ask the coordinator to compare the same riders in two scenarios. Give a
+   counter read access to the inputs. Let a writer change the analysis in its
+   own fork. A helper that only returns a count can discard its files.
+2. The coordinator reviews the writer's work while both branches exist.
+   It can discard it or merge the reviewed changes **into its own fork**.
+   Resolve the helpers before finishing. Keep their working notes and logs
+   private. The room needs the evidence, unresolved questions and proposal.
+3. A successful Run can produce one proposal per changed Memory. A single
+   proposal from a new request uses the request's thread. Keep the proposal
+   ID and tip with the request, especially if several Memories changed.
+   Each has a separate decision. A thread gives no additional access.
+4. **Comment** discusses the evidence without hiring anyone. **Request changes**
+   asks for another version. **Build on this** could add a map that needs
+   the analysis and can be accepted separately after it. Only a person with
+   D2 rights can accept a version into the shared Memory (D3). A helper's
+   merge and the coordinator's verdict confer no such right.
+
+In the Dvergr change under test, the coordinator can use the following SCI
+forms for a writer that needs no conversation. Here `folder` is the absolute
+mount of the analysis Memory. A conversational helper needs the live message
+loop above instead of waiting inside a tool.
+
+```clojure
+(require '[dvergr.agent :as agent] '[dvergr.room :as room])
+(def h (agent/hire! team :writer {:task brief :access {folder :fork}
+                                  :settlement :review}))
+(def result @(agent/result h))
+;; Continue only on :completed with :run/settlement-status :review.
+(def fork (:run/world result))
+(def reviewed (room/review fork))
+(agent/read-file h (str folder "/Rules.md"))
+;; After checking the diff, pending edits and evidence, choose one.
+(if approved?
+  (room/merge! (agent/room-id) fork (:state reviewed))
+  (room/discard! fork))
+(agent/observe (agent/run-id h))
+```
+
+The optional third argument pins the helper's state. Keep the token from
+**before** inspection. A refusal requires another review. Check the actual
+settlement. Pending mounted edits appear as counts by repository. Inspect
+known paths with the hirer's current grants. If the review cannot account for
+every change, discard or ask for a narrower attempt. This policy belongs to
+the coordinator. A general two-argument merge remains available.
+
+For work that takes days, finish a coherent proposal before commissioning
+expensive checks. If a revision runs out of credit, its own edits disappear.
+The previous proposal is still there after restart (A9). A retained helper
+fork is temporary (Dvergr F6a and F11). A durable draft that a person and
+an agent can both edit is still planned (C6).
+
+For continuous work, let the approved room program below track which
+milestone needs review. Bind the assignment to the proposal ID and tip, input
+versions, scenario, seed and check revision. Supersede the assignment when
+any of those change. Admit a fresh bounded Run for the next authorized
+request. Never replay an uncertain paid call (A2). Propose simulation source
+and reproducible evidence. Alternative simulated histories stay separate
+(S3–S4).
+
 ## Continuous review in the REPL
 
 The [test](../runtime/test/is/simm/rooms/review_test.clj) opens a resident on a
@@ -193,7 +259,7 @@ for each deployment.
 
 ## Landing order
 
-1. Release the Dvergr mount correction and R12 with custody, cancellation,
+1. Release the Dvergr mount correction, F12 and R12 with custody, cancellation,
    timeout, effect and delivery tests. Keep the room bus and Run ledger as
    the only durable message and execution histories.
 2. Pin the release in Simmis. Exercise the subscription coordinator and

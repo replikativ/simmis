@@ -29,11 +29,12 @@
     :room-spent "This room has used its monthly limit for agents. Its owner can raise it in Room settings."
     "The owner of this room has no credit left for agents."))
 
-(defn- summary [{:keys [status handle model charged settled? silent? usage usage-incomplete? accounting execution-status room-limit?]}]
+(defn- summary [{:keys [status handle model charged settled? silent? usage usage-incomplete? accounting execution-status failure]}]
   (str handle " · " model " · " (name status)
        (when (and (= :interrupted status) (= :completed execution-status))
          " · execution completed, answer unavailable")
-       (when (pos? (:refused accounting 0)) (if room-limit? " · stopped at the room's limit" " · stopped, no credit left"))
+       (when (pos? (:refused accounting 0))
+         (if (= failure :room-limit) " · reservation exceeded the room’s limit" " · insufficient credit for a reservation"))
        (when (pos? (:forfeited accounting 0)) " · reservation forfeited")
        (when (some? charged) (str " · " (usd charged) " charged"))
        (when silent? " · chose silence")
