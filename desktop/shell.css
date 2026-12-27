@@ -421,6 +421,11 @@
 .collection-grid tbody tr:hover { background:var(--mono-bg-overlay); }
 .collection-grid td span + span::before {content:", ";}
 .collection-card { padding:12px 4px; line-height:1.5; }
+.page-types { gap:4px; margin-bottom:12px; }
+.page-types .collection-card { padding:0; gap:8px; }
+/* Most pages have no type. The offer must not compete with their text. */
+.page-types > button { justify-self:start; padding:2px 0; border:0; background:none; color:var(--mono-text-secondary); font-size:13px; }
+.page-types > button:hover:not(:disabled) { color:var(--mono-text-primary); text-decoration:underline; }
 .collection-card h2 { margin:0; }
 .collection .entity-form textarea { width:100%; box-sizing:border-box; background:transparent; color:inherit; padding:12px; border-radius:6px; border:1px solid var(--mono-border); }
 

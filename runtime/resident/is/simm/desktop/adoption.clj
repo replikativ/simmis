@@ -8,7 +8,6 @@
             [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.properties :as properties]
-            [is.simm.schema.managed :as managed]
             [yggdrasil.adapters.geschichte :as gy]
             [yggdrasil.protocols :as p]))
 
@@ -71,14 +70,12 @@
         forms (into {} (for [[path text] sources :when (and (string? text) (kg/markdown? path))
                              :let [form (forms/project path text revision read-at)]
                              :when (:record form)]
-                         [path form]))
-        managed (managed/adoption-tx snapshot basis child revision paths)]
+                         [path form]))]
     [sources
      (fn [docs]
        (doseq [[path [_ content]] docs]
          (check (= content (:content (entries path))) :conflict))
-       (concat managed
-               (kg/adopt-annotations @snapshot graph paths)
+       (concat (kg/adopt-annotations @snapshot graph paths)
                (mapcat (fn [[path form]]
                          (properties/facts (:content (entries path)) form))
                        forms)))]))

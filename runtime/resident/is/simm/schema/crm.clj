@@ -1,9 +1,9 @@
 (ns is.simm.schema.crm
   "Executable design example. The fixture's qualified keys are immutable IDs,
    independent of display names. No database or UI dependencies."
-  (:require [clojure.string :as str]
-            [clojure.set :as set]
+  (:require [clojure.set :as set]
             [hasch.core :as hasch]
+            [is.simm.schema.value :as value]
             [katzen.acset :as ac]))
 
 (def schema
@@ -41,6 +41,13 @@
   ;; persistent ID allocator, so changing a user-facing alias is a rename.
   (keyword "crm" (str "p-" (hasch/uuid [::field k]))))
 
+(defn- columns
+  "The schema with the types that its values have in the database."
+  [s]
+  (-> s
+      (update :attr-types #(vec (distinct (map (comp :column value/kinds) %))))
+      (update :attrs (partial mapv #(update % :codom (comp :column value/kinds))))))
+
 (defn plan
   ([s] (plan s ident))
   ([{:keys [objects requires attrs homs attr-types] :as s} binding-for]
@@ -53,13 +60,16 @@
             :ambiguous-property ids)
      (doseq [{:keys [dom name cardinality]} fields]
        (check (and (types dom) (#{:one :many} (or cardinality :one))) :invalid-field name))
-     (doseq [{:keys [codom name]} attrs]
-       (check (and ((set attr-types) codom) (#{:String :Long} codom)) :unsupported-scalar name))
-     (doseq [{:keys [codom name]} homs]
-       (check (types codom) :unknown-type name))
+     (check (every? value/kinds attr-types) :unsupported-scalar attr-types)
+     (doseq [{:keys [codom name choices]} attrs]
+       (check ((set attr-types) codom) :unsupported-scalar name)
+       (check (or (nil? choices) (and (= :String codom) (value/choices? choices))) :invalid-field name))
+     (doseq [{:keys [codom name choices]} homs]
+       (check (types codom) :unknown-type name)
+       (check (nil? choices) :invalid-field name))
      (let [bindings (zipmap ids (map binding-for ids))]
        {:memberships (memberships types requires)
-        :fields fields :bindings bindings :native (ac/rename-schema s bindings)}))))
+        :fields fields :bindings bindings :native (ac/rename-schema (columns s) bindings)}))))
 
 (defn describe [{:keys [memberships fields]} asserted]
   (check (and (set? asserted) (seq asserted) (every? memberships asserted)) :unknown-type asserted)
@@ -69,16 +79,15 @@
 
 (defn validate-row! [id {:keys [fields values]} target-types]
   (check (every? (set (map :name fields)) (keys values)) :orphaned-value id)
-  (doseq [{:keys [name codom required cardinality]} fields]
+  (doseq [{:keys [name codom required cardinality] :as field} fields]
     (let [v (values name)
           many? (= cardinality :many)
           xs (if (contains? values name) (if many? v [v]) [])]
       (when (and many? (contains? values name)) (check (set? v) :expected-set name))
       (check (or (not required) (seq xs)) :required name)
       (doseq [x xs]
-        (check (case codom
-                 :String (and (string? x) (not (str/blank? x)))
-                 :Long (int? x)
+        (check (if (value/kinds codom)
+                 (value/valid? field x)
                  (contains? (target-types x) codom))
                :invalid-value [id name])))))
 
@@ -109,8 +118,8 @@
    Deliberately conservative. This only compares fields present on both sides."
   [left right]
   (let [contracts (fn [p]
-                    (into {} (for [{:keys [name dom codom cardinality required]} (:fields p)]
-                               [name [dom codom (or cardinality :one) (boolean required)]])))
+                    (into {} (for [{:keys [name dom codom cardinality required choices]} (:fields p)]
+                               [name [dom codom (or cardinality :one) (boolean required) (set choices)]])))
         a (contracts left)
         b (contracts right)]
     (into #{} (filter #(and (contains? b %) (not= (a %) (b %)))) (keys a))))

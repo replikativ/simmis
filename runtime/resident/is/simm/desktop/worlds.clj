@@ -179,8 +179,8 @@
           (try
             (let [{:keys [state] :as packed} (store/pack (world-of next) known)
                   b (go (assoc b :known (:known packed)) (state-of (:tick next) state))]
-              (try (store/save! conn {:tick (:tick next) :state state :known (:known packed)})
-                   (assoc b :saved [(:tick next) true])
+              (try (assoc b :known (:known (store/save! conn {:tick (:tick next) :state state :known (:known packed)}))
+                          :saved [(:tick next) true])
                    (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))
             (catch Throwable e (stop (go b next) (reason e)))))))))
 
@@ -272,18 +272,28 @@
   "Load the branches that somebody looks at, and settle the others once they took
    what was done in them."
   [worlds key]
-  (let [{:keys [branches viewers] :as world} (get @worlds key)
-        wanted (into #{} (map #(first (looking-at world %))) (vals viewers))
+  (let [wanted (fn [{:keys [viewers] :as world}] (into #{} (map #(first (looking-at world %))) (vals viewers)))
+        ;; From here on nobody can do anything in those that are settled. Whoever
+        ;; comes back meanwhile waits until the branch is loaded again.
+        {:keys [branches] :as world}
+        (get (swap! worlds update key
+                    (fn [{:keys [branches] :as world}]
+                      (let [wanted (wanted world)]
+                        (reduce (fn [world [id {:keys [state inputs]}]]
+                                  (cond-> world
+                                    (and state (not (wanted id)) (empty? inputs)) (assoc-in [:branches id :settling?] true)))
+                                world branches))))
+             key)
+        wanted (wanted world)
         changed (together
                  (for [[id b] branches
                        :let [f (cond (and (wanted id) (not (:state b)) (not (:failure b)))
                                      #(try (load-branch world b) (catch Throwable e (assoc b :failure (reason e))))
-                                     (and (:state b) (not (wanted id)) (empty? (:inputs b))) #(settle! b)
+                                     (:settling? b) #(settle! b)
                                      ;; Look at it again later to try again.
                                      (and (:failure b) (not (:state b)) (not (wanted id))) #(entry b))]
                        :when f]
                    (fn [] [id (f)])))]
-    ;; Inputs only come to branches that somebody looks at, and none is loaded here.
     (when (seq changed) (swap! worlds update-in [key :branches] into changed))))
 
 (defn- moved
@@ -422,13 +432,13 @@
                (if-not v
                  all
                  (let [[branch look] (looking-at w v)
-                       {:keys [inputs running? state failure]} (get-in w [:branches branch])
+                       {:keys [inputs running? state failure settling?]} (get-in w [:branches branch])
                        wait (fn [] (vreset! accepted false) w)]
                    (assoc all key
                           (cond
                             (:order v) (wait)
-                            ;; It is still on its way from the disk.
-                            (and (not state) (not failure) (#{:input :look :run :fork} op)) (wait)
+                            ;; It is still on its way to the disk or from there.
+                            (and (or settling? (not (or state failure))) (#{:input :look :run :fork} op)) (wait)
                             :else
                             (case op
                               :input (cond
@@ -581,7 +591,7 @@
                 _ (vreset! at (- t tick))
                 _ (when (> (System/currentTimeMillis) (long until))
                     (throw (ex-info (str "Stopped after " (quot trial-ms 1000) " s of computing. Try fewer seconds.") {})))
-                world (world-of (advance rules seed (state-of t world) (get inputs next)))
+                world (world-of (advance rules seed (state-of t world) (get inputs next [])))
                 {world :state known :known} (if (zero? (mod next store/every)) (store/pack world known) {:state world :known known})]
             (recur next world known
                    (cond-> found (or (= next end) (zero? (mod (- next tick) every))) (conj (figures next world)))))))
