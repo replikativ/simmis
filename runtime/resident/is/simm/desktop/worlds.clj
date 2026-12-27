@@ -24,8 +24,12 @@
    at after each tick. A frame is complete, so a viewer may miss any of them.
 
    One thread moves a world and is the only one that changes its branches. Others
-   leave what they want in it: an input, or an `:order` that takes the disk."
+   leave what they want in it: an input, or an `:order` that takes the disk.
+
+   A copy that nobody opened for thirty days is deleted when the simulation opens
+   the next time, unless somebody keeps it."
   (:require [clojure.math]
+            [clojure.string :as str]
             [hasch.core :as hasch]
             [is.simm.simulation.dynamics :as dynamics]
             [is.simm.simulation.store :as store]
@@ -39,6 +43,8 @@
 (def ^:private dt (/ 1.0 hz))
 (def ^:private kept "Ticks one can look back, five minutes." (* 300 hz))
 (def ^:private max-copies 50)
+(def ^:private unused-ms "After which a copy goes." (* 30 24 60 60 1000))
+(def ^:private litter "Writes after which the store is collected while it runs." 500)
 (def ^:private max-inputs 64)
 (def ^:private step-ms "A slower step stops the world." 1000)
 
@@ -98,11 +104,20 @@
 
 ;; Branches. Those that nobody looks at are only an entry without a `:state`.
 
-(defn- entry [{:keys [id name from by branch]}] {:id id :name name :from from :by by :branch branch})
+(defn- entry [{:keys [id name from by branch kept?]}]
+  {:id id :name (or name (str "Copy " id)) :from from :by by :branch branch :kept? (boolean kept?)})
+
+(defn- complain [what ^Throwable e] (binding [*out* *err*] (println what (reason e))))
+
+(defn- use! "Somebody looks at a copy, or did until now." [{:keys [main]} {:keys [id branch]}]
+  (when branch
+    (try (store/change-copy! main id {:used (java.util.Date.)})
+         (catch Throwable e (complain "The use of a copy could not be noted:" e)))))
 
 (defn- load-branch
   "Bring a branch back from the disk, up to the last thing done in it."
-  [{:keys [main rules seed]} {:keys [branch] :as b}]
+  [{:keys [main rules seed] :as world} {:keys [branch] :as b}]
+  (use! world b)
   (let [conn (if branch (store/open-copy! main branch) main)]
     (try
       (let [{:keys [tick state running? known past failure]}
@@ -119,15 +134,30 @@
 (defn- settle!
   "Save a branch that nobody looks at any more, and forget its state. Only a
    person pauses it for longer: after a failure it tries again when it is back."
-  [{:keys [branch conn state known running? failure saved] :as b}]
+  [world {:keys [branch conn state known running? failure saved] :as b}]
   (try
+    (use! world b)
     (let [running? (or running? (some? failure))]
       (when (not= saved [(:tick state) running?])
         (store/save! conn {:tick (:tick state) :state (world-of state) :known known :running? running?})))
     ;; What was done is safe. It only takes longer to come back.
-    (catch Throwable e (binding [*out* *err*] (println "A simulation could not be saved:" (reason e))))
+    (catch Throwable e (complain "A simulation could not be saved:" e))
     (finally (when branch (store/close! conn))))
   (entry b))
+
+(defn- expired? [{:keys [kept? used]}]
+  (and used (not kept?) (< (+ (inst-ms used) (long unused-ms)) (System/currentTimeMillis))))
+
+(defn- collect!
+  "Clear the store of a world on a thread of its own, once at a time."
+  [{:keys [main written collecting]}]
+  (reset! written 0)
+  (reset! collecting (let [done (promise)]
+                       (Thread/startVirtualThread
+                        #(try (store/collect! main)
+                              (catch Throwable e (complain "A simulation could not be cleared:" e))
+                              (finally (deliver done true))))
+                       done)))
 
 (defn- open-world
   "What `join!` begins with when nobody has it open. The rules and the place name
@@ -141,7 +171,10 @@
                           {:of key :seed seed :rules text}
                           #(world-of (start rules seed)))]
     (try
-      (let [world {:text text :seed seed :rules rules :main main :viewers {}}]
+      (let [gone (filter expired? (store/copies main))
+            _ (run! #(store/delete-copy! main %) gone)
+            world {:text text :seed seed :rules rules :main main :viewers {}
+                   :written (atom (if (seq gone) litter 0)) :collecting (atom (deliver (promise) true))}]
         (assoc world :branches
                (into (sorted-map 0 (load-branch world (entry {:id 0 :name "Original"}))) (map (juxt :id entry)) (store/copies main))))
       (catch Throwable e (store/close! main) (throw e)))))
@@ -157,13 +190,14 @@
 (defn- tick-branch
   "One tick further. If the rules fail with what people did, that is forgotten.
    So a simulation never meets again what stopped it."
-  [{:keys [rules seed]} {:keys [conn state inputs known] :as b}]
+  [{:keys [rules seed written]} {:keys [conn state inputs known] :as b}]
   (let [go! #(advance rules seed state (mapv :value inputs))
         next (try (try (go!)
                        ;; Perhaps only this computer was busy.
                        (catch clojure.lang.ExceptionInfo e (if (= ::slow (:type (ex-data (root e)))) (go!) (throw e))))
                   (catch Throwable e {:failed (reason e)}))
         stop #(assoc % :running? false :failure %2)
+        _ (when (or (seq inputs) (zero? (mod (inc (:tick state)) store/every))) (swap! written inc))
         kept (when (and (seq inputs) (not (:failed next)))
                (try (store/record! conn (:tick next) inputs) nil
                     (catch Throwable e (str "What you did could not be saved. " (reason e)))))]
@@ -214,7 +248,7 @@
      ;; Up to which number the inputs of each viewer were taken, and are on disk.
      :seen seen
      :full (>= (dec (count branches)) max-copies)
-     :branches (mapv (fn [[id b]] (cond-> {:id id :name (:name b) :from (:from b) :by (:by b)}
+     :branches (mapv (fn [[id b]] (cond-> {:id id :name (:name b) :from (:from b) :by (:by b) :kept (:kept? b)}
                                     (:state b) (assoc :tick (get-in b [:state :tick]) :metrics (get-in views [id :state :metrics]))))
                      branches)
      :viewers (mapv (fn [[k v]] {:id k :name (:name v) :at (:at v) :branch (first (looking-at {:branches branches} v))}) viewers)
@@ -244,8 +278,7 @@
         past (if look (subvec past 0 (inc (- look (:tick (first past))))) past)
         {:keys [tick] :as from} (or (peek past) state)
         by (get-in viewers [viewer :name])
-        name (str "Copy " (inc (reduce max 0 (keys branches))))
-        copy (store/copy! main conn {:tick tick :state (world-of from) :facts {:name name :by by :from {:branch id :tick tick}}})
+        copy (store/copy! main conn {:tick tick :state (world-of from) :facts {:by by :from {:branch id :tick tick}}})
         state (state-of tick (:state copy))]
     (merge (entry copy)
            {:conn (:conn copy) :known (:known copy) :saved [tick true] :running? true :failure nil
@@ -253,20 +286,54 @@
             ;; What was done before this and waits for the next tick belongs to both.
             :inputs (if look [] (:inputs b)) :seen (:seen b)})))
 
+(defn- make-copy! [worlds key viewer]
+  (let [world (get @worlds key)
+        [from] (looking-at world (get-in world [:viewers viewer]))
+        copy (when (and (<= (count (:branches world)) max-copies) (get-in world [:branches from :state]))
+               (try (copy-for world viewer)
+                    (catch Throwable e {:issue (str "A copy could not be made. " (reason e))})))]
+    (swap! worlds update key
+           (fn [w]
+             (cond-> w
+               (:issue copy) (assoc-in [:branches from :failure] (:issue copy))
+               (:conn copy) (assoc-in [:branches (:id copy)] copy)
+               (and (:conn copy) (get-in w [:viewers viewer])) (update-in [:viewers viewer] #(-> % (assoc :branch (:id copy)) (dissoc :look))))))))
+
+(defn- change-copy!
+  "Keep, rename or delete a copy. Who looked at a deleted one sees the original."
+  [worlds key [op id value]]
+  (let [{:keys [main written] :as world} (get @worlds key)
+        {:keys [state conn] :as b} (get-in world [:branches id])]
+    (when (:branch b)
+      (case op
+        :keep (do (store/change-copy! main id {:kept? value})
+                  (swap! worlds assoc-in [key :branches id :kept?] value))
+        :rename (do (store/change-copy! main id {:facts (assoc (select-keys b [:by :from]) :name value)})
+                    (swap! worlds assoc-in [key :branches id :name] value))
+        :delete (do (swap! worlds update key
+                           (fn [w] (-> w (update :branches dissoc id)
+                                       (update :viewers update-vals #(cond-> % (= id (:branch %)) (-> (assoc :branch 0) (dissoc :look)))))))
+                    (when state (store/close! conn))
+                    (store/delete-copy! main b)
+                    (swap! written + litter))))))
+
 (defn- serve-orders! [worlds key]
   (doseq [[viewer {:keys [order]}] (get-in @worlds [key :viewers]) :when order]
-    (let [world (get @worlds key)
-          [from] (looking-at world (get-in world [:viewers viewer]))
-          copy (when (and (<= (count (:branches world)) max-copies) (get-in world [:branches from :state]))
-                 (try (copy-for world viewer)
-                      (catch Throwable e {:issue (str "A copy could not be made. " (reason e))})))]
-      (swap! worlds update key
-             (fn [w]
-               (cond-> w
-                 (get-in w [:viewers viewer]) (update-in [:viewers viewer] dissoc :order)
-                 (:issue copy) (assoc-in [:branches from :failure] (:issue copy))
-                 (:conn copy) (assoc-in [:branches (:id copy)] copy)
-                 (and (:conn copy) (get-in w [:viewers viewer])) (update-in [:viewers viewer] #(-> % (assoc :branch (:id copy)) (dissoc :look)))))))))
+    (try (if (= :copy order) (make-copy! worlds key viewer) (change-copy! worlds key order))
+         (catch Throwable e (complain "A copy could not be changed:" e)))
+    (swap! worlds #(cond-> % (get-in % [key :viewers viewer]) (update-in [key :viewers viewer] dissoc :order)))))
+
+(defn- save-pauses!
+  "What a person paused stays so, even if the server is killed."
+  [worlds key]
+  (doseq [[id {:keys [conn state running? failure saved known]}] (:branches (get @worlds key))
+          :when (and state (not running?) (not failure) (not= saved [(:tick state) false]))]
+    (let [tick (:tick state)
+          paused (try (let [{:keys [state known]} (store/save! conn {:tick tick :state (world-of state) :known known :running? false})]
+                        {:state (state-of tick state) :known known :saved [tick false]})
+                      (catch Throwable e {:failure (str "This simulation could not be saved. " (reason e))}))]
+      (swap! worlds update-in [key :branches id]
+             #(cond-> (merge % paused) (:state paused) (update :past (fn [past] (conj (pop past) (:state paused)))))))))
 
 (defn- attend!
   "Load the branches that somebody looks at, and settle the others once they took
@@ -289,7 +356,7 @@
                  (for [[id b] branches
                        :let [f (cond (and (wanted id) (not (:state b)) (not (:failure b)))
                                      #(try (load-branch world b) (catch Throwable e (assoc b :failure (reason e))))
-                                     (:settling? b) #(settle! b)
+                                     (:settling? b) #(settle! world b)
                                      ;; Look at it again later to try again.
                                      (and (:failure b) (not (:state b)) (not (wanted id))) #(entry b))]
                        :when f]
@@ -306,8 +373,11 @@
                :seen (merge-with max (:seen now) (:seen after))))
     now))
 
-(defn- close-world! [{:keys [main branches]}]
-  (try (dorun (together (for [b (vals branches) :when (:state b)] #(settle! b))))
+(defn- close-world! [{:keys [main branches written collecting] :as world}]
+  (try (dorun (together (for [b (vals branches) :when (:state b)] #(settle! world b))))
+       @@collecting
+       ;; A little is left for the next time, so that who comes back need not wait.
+       (when (> @written 50) @(collect! world))
        (finally (store/close! main))))
 
 (defn- lock-of ^ReentrantLock [{:keys [^ConcurrentHashMap locks]} key]
@@ -339,7 +409,9 @@
            (when-not ended?
              (serve-orders! worlds key)
              (attend! worlds key)
-             (let [{:keys [branches] :as world} (get @worlds key)
+             (save-pauses! worlds key)
+             (let [{:keys [branches written collecting] :as world} (get @worlds key)
+                   _ (when (and (>= @written litter) (realized? @collecting)) (collect! world))
                    after (into {} (together (for [[id b] branches :when (and (:state b) (:running? b))] (fn [] [id (tick-branch world b)]))))
                    now (get (swap! worlds update-in [key :branches]
                                    (fn [now] (into (sorted-map) (map (fn [[id b]] [id (moved b (get after id))])) now)))
@@ -418,6 +490,9 @@
                   (update % :inputs conj {:viewer viewer :n n :actor actor :value (assoc value :by name)})
                   (assoc-in % [:seen viewer] n)))))
 
+(defn- order-for [w viewer branch order]
+  (cond-> w (pos? branch) (assoc-in [:viewers viewer :order] order)))
+
 (defn act!
   "Something a viewer did where they look. Acts of one viewer must come in
    order: an input after a copy goes to that copy. False means that the next
@@ -451,6 +526,11 @@
                               :run (cond-> w
                                      state (update-in [:branches branch] #(cond-> (assoc % :running? (boolean value)) value (dissoc :failure))))
                               :fork (cond-> w (and state (<= (count (:branches w)) max-copies)) (assoc-in [:viewers viewer :order] :copy))
+                              :keep (order-for w viewer branch [:keep branch (boolean value)])
+                              :rename (let [name (when (string? value) (str/trim value))]
+                                        (cond-> w (and name (<= 1 (count name) 60)) (order-for viewer branch [:rename branch name])))
+                              ;; The value names it, so that nobody deletes what they no longer see.
+                              :delete (cond-> w (= value branch) (order-for viewer branch [:delete branch]))
                               w))))))))
     @accepted))
 
@@ -610,7 +690,7 @@
         (with-world service key text
           (fn [{:keys [rules seed] :as world}]
             (when (>= (count (:branches world)) (inc max-copies))
-              (throw (ex-info (str "There are " max-copies " copies already, which is as many as one can have.") {:type ::full})))
+              (throw (ex-info (str "There are " max-copies " copies already, which is as many as one can have. People can delete some in the scene.") {:type ::full})))
             (with-branch world (if start? 0 copy)
               (fn [{:keys [state]}]
                 (let [state (if start? (start rules seed) state)]
@@ -632,7 +712,12 @@
                   (doseq [[tick values] (sort-by clojure.core/key given)]
                     (store/record! (:conn made) tick (map (fn [value] {:value value :actor actor}) values)))
                   (store/save! (:conn made) (select-keys with [:tick :state :known]))
-                  (finally (store/close! (:conn made))))
+                  (store/close! (:conn made))
+                  ;; Half of what was tried would look like all of it.
+                  (catch Throwable e
+                    (store/close! (:conn made))
+                    (store/delete-copy! main made)
+                    (throw e)))
                 (swap! (:worlds service)
                        #(cond-> % (= text (get-in % [key :text])) (assoc-in [key :branches (:id made)] (entry made))))
                 {:id (:id made) :from (/ tick (double hz)) :seconds (/ ticks (double hz))

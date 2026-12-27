@@ -75,6 +75,10 @@
         people (tag "span" nil "scene-people")
         ;; The simulation and the copies in which somebody tried something.
         which (tag "select" nil) shown (atom nil)
+        ;; What one can do with the copy one looks at.
+        own (tag "span" nil "scene-copy") title (tag "input" nil) keep (tag "input" nil) fate (tag "span" nil "scene-fate") delete (tag "button" "Delete")
+        ;; The branch that was meant, until a frame shows it.
+        meant (atom (or copy 0))
         run (tag "button" "Pause") slider (tag "input" nil) fork (tag "button" "Try something from here")
         time (tag "span" nil "scene-time") live (tag "button" "Live")
         numbers (tag "p" nil "scene-numbers") issue (tag "p" nil "scene-issue")
@@ -89,13 +93,15 @@
         clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
     (letfn
       [(draw! [^js f]
-         (problem! (or @fault (.-failure f)))
+         (let [exists? (or (pos? (.-branch f)) (some #(= @meant (.-id %)) (.-branches f)))]
+           (when exists? (reset! meant (.-branch f)))
+           (problem! (or @fault (.-failure f) (when-not exists? "This copy was deleted. You see the original."))))
          (set! (.-textContent people)
                (let [names (distinct (map #(.-name %) (.-viewers f)))]
                  (str (count (.-viewers f)) " here · " (str/join ", " (take 4 names)))))
          ;; An open menu would close if its entries were replaced with every tick.
          (let [entries (mapv (fn [^js b] [(str (.-id b)) (if-let [^js from (.-from b)]
-                                                           (str (.-name b) (when (.-by b) (str " by " (.-by b))) ", from " (clock (.-tick from)))
+                                                           (str (.-name b) (when (.-by b) (str " by " (.-by b))) ", from " (clock (.-tick from)) (when (.-kept b) ", kept"))
                                                            (.-name b))])
                              (.-branches f))]
            (when (not= entries @shown)
@@ -104,8 +110,14 @@
                     (for [[id text] entries] (let [o (tag "option" text)] (set! (.-value o) id) o))))
            (set! (.-hidden which) (< (count entries) 2))
            (when-not (= which (.-activeElement js/document)) (set! (.-value which) (str (.-branch f)))))
+         (let [^js b (some #(when (= (.-branch f) (.-id %)) %) (.-branches f))]
+           (set! (.-hidden own) (not (.-from b)))
+           (when (.-from b)
+             (when-not (= title (.-activeElement js/document)) (set! (.-value title) (.-name b)))
+             (set! (.-checked keep) (.-kept b))
+             (set! (.-textContent fate) (if (.-kept b) "Stays until somebody deletes it." "Goes after 30 days without a visit."))))
          (set! (.-disabled fork) (.-full f))
-         (set! (.-title fork) (if (.-full f) "There are too many copies." "Go on in a copy. The others stay where they are."))
+         (set! (.-title fork) (if (.-full f) "There are 50 copies. Delete one to make another." "Go on in a copy. The others stay where they are."))
          (set! (.-textContent run) (if (.-running f) "Pause" "Continue"))
          (set! (.-min slider) (.-first f))
          (set! (.-max slider) (.-last f))
@@ -176,7 +188,18 @@
       (set! (.-onchange slider) #(reset! looking nil))
       (set! (.-onclick live) #(do (reset! looking nil) (act! "look" nil)))
       (set! (.-onclick fork) #(do (reset! looking nil) (act! "fork")))
-      (set! (.-onchange which) #(do (reset! looking nil) (act! "show" (js/parseInt (.-value which))) (.blur which)))
+      (set! (.-onchange which) #(do (reset! looking nil) (reset! meant 0) (act! "show" (js/parseInt (.-value which))) (.blur which)))
+      (set! (.-maxLength title) 60)
+      (.setAttribute title "aria-label" "Name of the copy")
+      (set! (.-onkeydown title) #(when (= "Enter" (.-key %)) (.blur title)))
+      (set! (.-onchange title) #(when-let [text (not-empty (str/trim (.-value title)))] (act! "rename" text)))
+      (set! (.-type keep) "checkbox")
+      (set! (.-onchange keep) #(act! "keep" (.-checked keep)))
+      (set! (.-onclick delete)
+            #(when-let [^js f @now]
+               (when (js/confirm (str "Delete “" (.-value title) "” for everybody? This cannot be undone.")) (act! "delete" (.-branch f)))))
+      (.replaceChildren own title (doto (tag "label" nil) (.append keep " Keep")) fate delete)
+      (set! (.-hidden own) true)
       (set! (.-onmessage port)
             (fn [e]
               (let [^js m (.-data e)]
@@ -187,7 +210,7 @@
                   "presence" (act! "presence" (.-value m))
                   "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
                   nil))))
-      (.replaceChildren bar people which run slider time live fork numbers issue)
+      (.replaceChildren bar people which run slider time live fork own numbers issue)
       (reset! beat (js/setInterval pulse! 2000))
       ;; The frame announced itself before its load event, so start at once.
       (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code code :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])

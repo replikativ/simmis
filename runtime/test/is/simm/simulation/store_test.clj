@@ -3,6 +3,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
+            [datahike.versioning :as versioning]
             [is.simm.simulation.store :as store]
             [konserve.core :as k]))
 
@@ -140,3 +141,31 @@
         (let [{:keys [tick failure running?]} (store/resume conn (fn [t s a] (if (= t 7) (throw (ex-info "No" {})) (advance t s a))))]
           (is (= [6 "No" false] [tick (ex-message failure) running?])))
         (store/close! conn)))))
+
+(deftest a-copy-can-be-changed-and-deleted
+  (with-simulation
+    (fn [open]
+      (let [main (open)
+            copy! #(let [made (store/copy! main main {:tick 0 :state %2 :facts {:name %1 :by "ada"}})] (store/close! (:conn made)) made)
+            there (run! main (store/resume main advance) 40 (into {} (map #(vector % ["a"])) (range 1 41)))
+            [one two] [(copy! "One" (begin)) (copy! "Two" (assoc (begin) :pool (vec (range 7000))))]
+            files #(count (filter (fn [f] (.isFile ^java.io.File f)) (file-seq (io/file (get-in @main [:config :store :path])))))]
+        (store/change-copy! main 1 {:kept? true :facts {:name "First" :by "ada"}})
+        (is (= [["First" "ada" true] ["Two" "ada" false]] (map (juxt :name :by :kept?) (store/copies main))))
+        (is (every? inst? (map :used (store/copies main))))
+        (store/delete-copy! main two)
+        (is (= [1] (map :id (store/copies main))))
+        (let [before (files)]
+          (is (pos? (store/collect! main)))
+          (is (< (files) (quot before 3))))
+        (is (= 3 (:id (copy! "Three" (begin)))) "a link to the second one never shows another")
+        (testing "what a crash leaves of a copy is removed"
+          (versioning/branch! main :db :copy-lost)
+          (store/close! main)
+          (let [main (open)]
+            (is (= #{:db (:branch one) (:branch (second (store/copies main)))} (set (versioning/branches main))))
+            (is (store/same? (:state there) (:state (store/resume main advance))) "and nothing else is gone")
+            (let [conn (store/open-copy! main (:branch one))]
+              (is (= (begin) (:state (store/resume conn advance))))
+              (store/close! conn))
+            (store/close! main)))))))
