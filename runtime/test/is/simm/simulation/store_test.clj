@@ -2,7 +2,9 @@
   (:refer-clojure :exclude [run!])
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
-            [is.simm.simulation.store :as store]))
+            [datahike.api :as d]
+            [is.simm.simulation.store :as store]
+            [konserve.core :as k]))
 
 (defn- advance
   "Keeps a list, a large value that never changes, and a map that grows and
@@ -96,13 +98,39 @@
         again (store/pack (assoc (begin) :pool (first (known :pool)) :trail 1) known)]
     (is (= [2 1] (map count [blobs parts])) "the pool and the rest")
     (is (= parts (:parts again)))
-    (is (= 1 (count (:blobs again))) "only the rest")
+    (is (= #{(:root again) (first parts)} (set (keys (:blobs again)))) "nothing was written yet")
     (is (identical? (first (known :pool)) (:pool (:state again)))))
   (testing "states of every shape"
     (doseq [state [nil 1 [1 2] #{3 1} "a" {} {1 {:a nil}} {[1 2] (vec (range 2000)) "b" '(1 2)}]]
       (is (= state (:state (store/pack state))))
       (is (= (:root (store/pack state)) (:root (store/pack (:state (store/pack state))))))))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"plain data" (store/pack {:f inc}))))
+
+(deftest what-was-packed-before-is-saved-too
+  (with-simulation
+    (fn [open]
+      (let [conn (open)
+            large (assoc (begin) :pool (vec (range 3000)))
+            {:keys [state known]} (store/pack large)
+            again (store/pack state known)
+            _ (store/save! conn {:tick 600 :state (:state again) :known (:known again)})
+            there (store/resume conn advance)]
+        (is (= [600 large] [(:tick there) (:state there)]) "with the parts that only the first pack saw")
+        (is (= 1 (count (:blobs (store/pack (:state there) (:known there))))) "and from then on they are known")
+        (store/close! conn)))))
+
+(deftest a-damaged-state-is-run-again-from-an-earlier-one
+  (with-simulation
+    (fn [open]
+      (let [conn (open)
+            there (run! conn (store/resume conn advance) 1200 {5 ["a"] 900 ["b"]})
+            _ (store/save! conn (assoc there :running? false))
+            [state] (first (d/q '[:find ?s :where [?e :save/tick 1200] [?e :save/state ?s]] @conn))]
+        (k/bassoc (:store @conn) state (.getBytes "nothing") {:sync? true})
+        (let [again (store/resume conn advance)]
+          (is (= [1200 false 601] [(:tick again) (:running? again) (count (:past again))]))
+          (is (store/same? (:state there) (:state again))))
+        (store/close! conn)))))
 
 (deftest rules-that-fail-end-the-way-back
   (with-simulation
