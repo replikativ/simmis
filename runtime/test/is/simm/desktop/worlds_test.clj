@@ -86,10 +86,12 @@
          (finally (run! #(io/delete-file % true) (reverse (file-seq root)))))))
 
 (def ^:private shop
-  "Customers come by chance. More tills serve more of them."
+  "Customers come by chance. More tills serve more of them. After half a
+   minute streets are built, which are large and a part of their own on the disk."
   "(defn init [_] {:queue {} :served 0 :tills 1})
    (defn step [state inputs {:keys [tick random]}]
      (let [state (reduce (fn [s {:keys [tills]}] (if tills (assoc s :tills tills) (/ 1 0))) state inputs)
+           state (if (= tick 300) (assoc state :streets (vec (range 3000))) state)
            state (if (< (random :come) 0.2) (assoc-in state [:queue tick] true) state)]
        (if (zero? (mod tick 10))
          (let [next (take (:tills state) (sort (keys (:queue state))))]

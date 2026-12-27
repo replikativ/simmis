@@ -64,14 +64,16 @@
 (defn pack
   "A state as it would be read again in `:state`, and what to write for it: the
    `:blobs` by id, and the ids of the `:root` and its `:parts`. `known` is the
-   `:known` of an earlier pack, whose values needn't be looked at again."
+   `:known` of an earlier pack, whose values needn't be looked at again. It keeps
+   the bytes of a part until `save!` wrote them."
   ([state] (pack state nil))
   ([state known]
    (let [split (when (map? state)
                  (reduce-kv (fn [acc key value]
-                              (let [[seen id] (get known key)]
+                              (let [[seen id bytes] (get known key)]
                                 (if (and id (identical? seen value))
-                                  (-> acc (update :parts conj [key id]) (assoc-in [:values id] value))
+                                  (cond-> (-> acc (update :parts conj [key id]) (assoc-in [:values id] value))
+                                    bytes (assoc-in [:blobs id] bytes))
                                   (let [bytes (bytes-of value)]
                                     (if (< (alength bytes) large)
                                       (assoc-in acc [:small key] value)
@@ -83,10 +85,10 @@
          id (blob/blob-id root)
          read (assembled (boring/decode root) (:values split))]
      {:state read :root id :parts (mapv second (:parts split)) :blobs (assoc (:blobs split) id root)
-      :known (into {} (for [[key id] (:parts split)] [key [(get read key) id]]))})))
+      :known (into {} (for [[key id] (:parts split)] [key [(get read key) id (get-in split [:blobs id])]]))})))
 
 (defn- write-blobs! [store blobs]
-  (doseq [[id bytes] blobs :when (not (k/exists? store id blocking))]
+  (doseq [[id bytes] blobs]
     (k/bassoc store id bytes blocking)))
 
 (defn- read-blob [store id]
@@ -95,35 +97,33 @@
       (throw (ex-info "A saved state is damaged" {:type ::damaged :id id})))
     (boring/decode bytes)))
 
-(defn write!
-  "Keep a state that was packed. What it was packed with as `known` must be on
-   this disk already, because only its new `:blobs` are written."
-  [conn {:keys [tick running?] :or {running? true}} {:keys [root parts blobs] :as packed}]
-  ;; No collection may run between the parts and the transaction that names them.
-  (guard/with-unreferenced-writes (get-in (:config @conn) [:store :id])
-    (write-blobs! (:store @conn) blobs)
-    (d/transact conn [(cond-> {:save/tick tick :save/running? running? :save/state root}
-                        (seq parts) (assoc :save/parts parts))]))
-  packed)
-
 (defn save!
-  "Keep the state at a tick. Gives what `pack` gives. Go on with its `:state`,
-   and with its `:known`, which is on the disk from now on."
-  [conn {:keys [state known] :as at}]
-  (write! conn at (pack state known)))
+  "Keep the state at a tick. Gives what `pack` gives. Go on with its `:state`."
+  [conn {:keys [tick state running? known] :or {running? true}}]
+  (let [{:keys [root parts blobs] :as packed} (pack state known)]
+    ;; No collection may run between the parts and the transaction that names them.
+    (guard/with-unreferenced-writes (get-in (:config @conn) [:store :id])
+      (write-blobs! (:store @conn) blobs)
+      (d/transact conn [(cond-> {:save/tick tick :save/running? running? :save/state root}
+                          (seq parts) (assoc :save/parts parts))]))
+    (update packed :known update-vals #(subvec % 0 2))))
 
 (defn- saved
-  "The last saved state up to `tick`."
+  "The last saved state up to `tick`. If it is damaged, an earlier one takes its
+   place, from which the rest is run again `:until` the tick of the last."
   [conn tick]
-  (let [db @conn
-        at (reduce max -1 (d/q '[:find [?t ...] :in $ ?until :where [_ :save/tick ?t] [(<= ?t ?until)]] db tick))
-        {:save/keys [state running?]} (when-not (neg? at) (d/pull db '[*] [:save/tick at]))]
-    (when-not state (throw (ex-info "The simulation has no saved state" {:type ::damaged})))
-    (let [store (:store db)
-          {:keys [parts] :as root} (read-blob store state)
-          state (assembled root #(read-blob store %))]
-      {:tick at :state state :running? (not (false? running?))
-       :known (into {} (for [[key id] parts] [key [(get state key) id]]))})))
+  (let [db @conn store (:store db)
+        ticks (sort > (d/q '[:find [?t ...] :in $ ?until :where [_ :save/tick ?t] [(<= ?t ?until)]] db tick))
+        row #(d/pull db '[*] [:save/tick %])]
+    (when (empty? ticks) (throw (ex-info "The simulation has no saved state" {:type ::damaged})))
+    (loop [[at & earlier] ticks]
+      (let [found (try (let [{:keys [parts] :as root} (read-blob store (:save/state (row at)))
+                             state (assembled root #(read-blob store %))]
+                         {:tick at :state state :until (first ticks) :running? (not (false? (:save/running? (row (first ticks)))))
+                          :known (into {} (for [[key id] parts] [key [(get state key) id]]))})
+                       (catch clojure.lang.ExceptionInfo e
+                         (when-not (and earlier (= ::damaged (:type (ex-data e)))) (throw e))))]
+        (or found (recur earlier))))))
 
 ;; What people did
 
@@ -221,14 +221,13 @@
 (defn resume
   "The last tick that is known to have happened, or `until`. `advance` gives the
    state after a tick from the tick, the state before and the values of its acts.
-   Gives `:tick`, `:state`, `:running?`, what is `:known` to be on the disk and
-   all states since the saved one in `:past`. If the rules fail on the way it stops there, with a `:failure`."
+   Gives `:tick`, `:state`, `:running?`, `:known` and all states since the saved
+   one in `:past`. If the rules fail on the way it stops there, with a `:failure`."
   ([conn advance] (resume conn advance nil))
   ([conn advance until]
-   (let [{:keys [tick state running? known]} (saved conn (or until Long/MAX_VALUE))
-         saved known
+   (let [{:keys [tick state running? known] last :until} (saved conn (or until Long/MAX_VALUE))
          todo (group-by :tick (acts conn tick (or until Long/MAX_VALUE)))
-         end (or until (reduce max tick (keys todo)))]
+         end (or until (reduce max last (keys todo)))]
      (loop [tick tick state state known known past [state]]
        (let [next (inc tick)
              {:keys [failure] :as after}
@@ -238,8 +237,8 @@
                     (catch Throwable e {:failure e})))]
          (if (and after (not failure))
            (recur next (:state after) (:known after) (conj past (:state after)))
-           {:tick tick :state state :known saved :past past :failure failure
-            :running? (and (not failure) (or running? (pos? (count todo))))}))))))
+           {:tick tick :state state :known known :past past :failure failure
+            :running? (and (not failure) (or running? (boolean (some #(> % last) (keys todo)))))}))))))
 
 (defn same? "Whether two states would be stored as the same bytes." [a b]
   (Arrays/equals (bytes-of a) (bytes-of b)))

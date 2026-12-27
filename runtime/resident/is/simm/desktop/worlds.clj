@@ -178,9 +178,9 @@
           ;; Go on with the state as it will be read, even if the disk is full.
           (try
             (let [{:keys [state] :as packed} (store/pack (world-of next) known)
-                  b (go b (state-of (:tick next) state))]
-              (try (store/write! conn {:tick (:tick next)} packed)
-                   (assoc b :known (:known packed) :saved [(:tick next) true])
+                  b (go (assoc b :known (:known packed)) (state-of (:tick next) state))]
+              (try (assoc b :known (:known (store/save! conn {:tick (:tick next) :state state :known (:known packed)}))
+                          :saved [(:tick next) true])
                    (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))
             (catch Throwable e (stop (go b next) (reason e)))))))))
 
@@ -631,8 +631,7 @@
                 (try
                   (doseq [[tick values] (sort-by clojure.core/key given)]
                     (store/record! (:conn made) tick (map (fn [value] {:value value :actor actor}) values)))
-                  ;; Nothing that came up on the way is on the disk yet.
-                  (store/save! (:conn made) (select-keys with [:tick :state]))
+                  (store/save! (:conn made) (select-keys with [:tick :state :known]))
                   (finally (store/close! (:conn made))))
                 (swap! (:worlds service)
                        #(cond-> % (= text (get-in % [key :text])) (assoc-in [key :branches (:id made)] (entry made))))
