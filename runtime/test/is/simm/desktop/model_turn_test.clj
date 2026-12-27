@@ -1244,8 +1244,16 @@
               (try
                 (is (= true (deref ready 10000 nil)))
                 (is (= "early draft" (:preview (turn/receipt host run))))
-                (is (:receipt (call :steer-model cmd)))
-                (is (:receipt (call :steer-model cmd)))
+                (#'turn/waiting! host (uuid) true)
+                (is (nil? (:waiting-for-helpers? (turn/receipt host run))))
+                (#'turn/waiting! host run true)
+                (is (true? (get-in (call :model-run {:run run}) [:run :waiting-for-helpers?])))
+                (#'turn/waiting! host run false)
+                (let [signal (:guidance-ready? @(:active (:models host)))]
+                  (is (:receipt (call :steer-model cmd)))
+                  (is (true? (first (reset-vals! signal false))))
+                  (is (:receipt (call :steer-model cmd)))
+                  (is (false? @signal) "a duplicate command does not wake the coordinator twice"))
                 (is (:receipt (call :steer-model {:command (uuid) :run run :text "And one sentence"}))
                     "more can be added before the agent reads the first")
                 (finally (deliver release true) (join! host 60000)))

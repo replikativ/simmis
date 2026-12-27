@@ -6,7 +6,9 @@
 
    Two databases take part, so each step has an id derived from its hold and can
    be repeated after a crash: hold, pay in, pay back, settle."
-  (:require [dvergr.resource :as r]
+  (:require [dvergr.model.registry :as registry]
+            [dvergr.resource.dispatch :as dispatch]
+            [dvergr.resource :as r]
             [dvergr.room.store :as store]
             [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
@@ -24,6 +26,18 @@
    to cover the largest possible cost of one call. More would only keep the same
    person's other rooms waiting."
   5000000)
+
+(defn reserve-for
+  "A subscription can reserve the full output window at API list price.
+   Size its temporary hold for that and a context of input bytes. Actual
+   requests still have to pass Dvergr's byte and image bound."
+  [model]
+  (let [{:keys [list-price-of context max-output provider]} (when model (registry/get-model model))]
+    (or (when (and list-price-of context max-output)
+          (when-let [price (registry/get-model list-price-of)]
+            (when-let [bound (dispatch/dispatch-bound price {} context max-output {:provider provider})]
+              (max reserve (long bound)))))
+        reserve)))
 
 (defn balance [room]
   (get (r/balance room) r/microdollars 0M))
@@ -52,17 +66,18 @@
 (defn open!
   "Hold money for a Run that is about to start, or refuse with :no-credit or,
    when the room used up its monthly limit, :room-spent."
-  [host]
-  (hold! host (access/id (access/owner host)) reserve))
+  [host model]
+  (hold! host (access/id (access/owner host)) (reserve-for model)))
 
 (defn refill!
   "Hold more for a Run that has used up most of it. Whoever started paying
    continues to. Without credit or above the room's limit the Run goes on with what is left."
-  [{:keys [organization control room-id] :as host}]
-  (let [left (long (balance control))
+  [{:keys [organization control room-id] :as host} model]
+  (let [target (reserve-for model)
+        left (long (balance control))
         person (:person (first (credit/open-holds @organization (access/id room-id))))]
-    (when (and person (< left (quot reserve 2)))
-      (try (hold! host person (- reserve left))
+    (when (and person (< left (if (> target reserve) target (quot reserve 2))))
+      (try (hold! host person (- target left))
            (catch clojure.lang.ExceptionInfo e
              (when-not (#{:no-credit :room-spent} (:reason (ex-data e))) (throw e)))))))
 

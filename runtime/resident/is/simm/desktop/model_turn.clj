@@ -143,9 +143,10 @@
 
 (defn receipt [{:keys [state models] :as host} id]
   (when-let [turn (get-in @state [:turns id])]
-    (let [{:keys [run recent-tools preview step]} @(:active models)]
+    (let [{:keys [run recent-tools preview step waiting-for-helpers?]} @(:active models)]
       (cond-> (select-keys turn [:run :command :agent :handle :route :model :model-spec :status :started :ended
                                  :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation :proposal])
+        (and (= run id) waiting-for-helpers? (= :running (:status turn))) (assoc :waiting-for-helpers? true)
         (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview (steps/prose preview) :step step)
         (= :failed (:status turn)) (assoc :failure (steps/failure turn))
         ;; What the provider or Dvergr reported, for the person who can act on it.
@@ -192,7 +193,7 @@
                      (let [mine? (= actor (get-in s [:turns id :actor]))]
                        (cond-> (select-keys (receipt host id)
                                             (cond-> [:run :agent :handle :trigger :status :published? :silent? :failure]
-                                              mine? (conj :preview :step :guidance)))
+                                              mine? (conj :preview :step :guidance :waiting-for-helpers?)))
                          mine? (assoc :mine? true))))
                    (take 12 (:run-order s)))})))
 
@@ -463,11 +464,16 @@
                                      a)))]
       (when (not= (:notice old) (:notice new)) (notify!)))))
 
+(defn- waiting! [{:keys [models notify!]} run waiting?]
+  (let [[before after] (swap-vals! (:active models)
+                                   #(if (= run (:run %)) (assoc % :waiting-for-helpers? waiting?) %))]
+    (when (not= before after) (notify!))))
+
 (defn- next-step!
   "Between two model calls: fetch more credit if needed and return what the
    person has added meanwhile."
   [{:keys [models state notify!] :as host} run step]
-  (allowance/refill! host)
+  (allowance/refill! host (get-in @state [:turns run :model-spec :model]))
   (locking state
     (let [turn (get-in @state [:turns run])
           notes (seq (remove :step (:guidance turn)))]
@@ -501,6 +507,8 @@
                         {:task (context/task-text (butlast conversation) (last conversation))
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
                         nil nil {:id id :allocation (allowance/draw-policy control)
+                                 :guidance-ready? (:guidance-ready? @(:active (:models host)))
+                                 :on-wait (operation/named ::wait (partial waiting! host (:run turn)))
                                  :on-text (operation/named ::preview (partial preview! host (:run turn)))
                                  :take-guidance! (operation/named ::guidance (partial next-step! host (:run turn)))}))]
           ;; An operation replay is a durable view, never a new handle.
@@ -559,7 +567,7 @@
 
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
-    (reset! active {:run run :stop? stop? :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
+    (reset! active {:run run :stop? stop? :guidance-ready? (atom false) :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
     (swap! active assoc :worker
            (future
              (let [outcome (try (perform! host turn stop?)
@@ -732,7 +740,7 @@
                            :started (System/currentTimeMillis))]
             (when (:review row)
               ((:discuss! host) (:review row)))
-            (allowance/open! host)
+            (allowance/open! host (get-in plan [:model-spec :model]))
             (launch! host (try (journal/record! host fold row)
                                (catch Throwable e (allowance/try-settle! host) (throw e))))))
         :steer-model
@@ -740,7 +748,9 @@
               notes (:guidance turn)]
           (check (and (= run (:run active)) (= actor (:actor turn)) (= :running (:status turn))) :stale)
           (check (< (count notes) 16) :limit)
-          (journal/record! host fold (assoc request :intent request)))
+          (journal/record! host fold (assoc request :intent request))
+          ;; Journal first. Dvergr reads the actual guidance through next-step!.
+          (reset! (:guidance-ready? active) true))
         :stop-model
         (do (check (or (access/can? host actor :admin) (= actor (get-in @state [:turns run :actor]))) :denied)
             (check (and (= run (:run active)) (not (:finishing? active))) :stale)

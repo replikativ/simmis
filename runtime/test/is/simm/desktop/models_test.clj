@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [dvergr.model.providers :as providers]
             [dvergr.model.registry :as registry]
+            [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.models :as models]))
 
 (def ^:private known
@@ -43,3 +44,11 @@
           "luna" {:name "Cheap" :provider "OpenAI" :input 0.1 :output 0.5}}
          (models/catalog {"luna" "cheap" "rehearsal" "local"} ["rehearsal" "luna" "plan" "unknown"])))
   (is (= {} (models/catalog {} ["rehearsal"]))))
+
+(deftest a-subscription-can-need-more-than-the-usual-hold
+  (is (= allowance/reserve (allowance/reserve-for "unknown") (allowance/reserve-for "paid")
+         (allowance/reserve-for "plan")))
+  (swap! registry/registry assoc "astra" {:id "astra" :provider :codex-subscription
+                                          :context 272000 :max-output 128000 :list-price-of "list"}
+         "list" {:id "list" :provider :openai :pricing {:input 8.0 :output 40.0}})
+  (is (> (allowance/reserve-for "astra") (* 128000 40) allowance/reserve)))

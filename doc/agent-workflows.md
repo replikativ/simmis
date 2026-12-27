@@ -1,6 +1,6 @@
 # Agent workflows that keep running
 
-Design and acceptance cases for [A1–A7](spec.md#agents). The [review program](../runtime/resident/is/simm/rooms/review.clj)
+Design and acceptance cases for [A1–A8](spec.md#agents). The [review program](../runtime/resident/is/simm/rooms/review.clj)
 runs today from Clojure. The live question protocol is a change to Dvergr under test.
 The desktop still depends on Dvergr 0.2.450. The integration steps below require a release.
 
@@ -49,9 +49,10 @@ native harness supplies and which a remote session can actually perform.
 ## A small live protocol
 
 Dvergr owns the durable control Room, Run family, effect boundary and model
-step. The candidate change to its specification is R12. A helper can send
-progress to its immediate parent, or ask one question and suspend between
-calls. The parent can send to a live direct child by handle. A question has
+step. The candidate change to its specification is R12. An SCI or model helper can
+send progress to its immediate parent or ask one outstanding question.
+An SCI program awaits a position in its inbox or a child result. Model
+helpers suspend between calls for up to 30 seconds. The parent can send to a live direct child by handle. A question has
 a UUID. Only a matching reply from the parent satisfies it. An ordinary note
 does not. A coordinator expecting questions should yield its turn. Blocking
 inside a tool on the helper's terminal result prevents it answering.
@@ -70,6 +71,59 @@ Memory reference including generation and revision for large artifacts.
 Apply existing visibility checks to every observation. A UI should display
 who is waiting on whom and the current revision without exposing a private
 model conversation.
+
+## Hand a Run to a room agent
+
+One Simmis instance owns the profile. A signed-in person can start work in the
+desktop, inspect it over MCP and steer it from the system REPL. Every surface
+uses the same operations, room, principal and Run ID. Do not open the profile
+again in another JVM. A system REPL has host privileges. Give an external
+supervisor a scoped MCP session and keep the host REPL local.
+
+| Operation | MCP name | What to check |
+|---|---|---|
+| Preview the request | `simmis_model-context` | Pin the context digest and choose an offered model. |
+| Assign the work | `simmis_ask-model` | Save the command ID and returned Run ID. Retry a lost receipt with the same command. |
+| Inspect | `simmis_model-run` | An owner can request `family` to see the Run tree. Check the limit flag, status, guidance and settlement. |
+| Correct | `simmis_steer-model` | Only the original asker can steer. Keep the command ID and verify the step, then check the actual answer. |
+| Stop | `simmis_stop-model` | The owner or asker requests a stop. Confirm terminal status and settlement. |
+
+In the system REPL, use the running instance's host and the authenticated actor.
+For example, with a room ID, agent ID and configured route, an owner can write
+
+```clojure
+(require '[is.simm.desktop.operations :as ops])
+(defn call [op args]
+  (let [result (ops/invoke! host actor op (assoc args :room room))]
+    (when (:error result) (throw (ex-info "Room refused" result)))
+    result))
+(def brief {:agent agent :route route :text "Check the simulation evidence."})
+(def digest (get-in (call :model-context brief) [:context :digest]))
+(def request (assoc brief :command (str (random-uuid)) :context-digest digest))
+(def id (get-in (call :ask-model request) [:receipt :run]))
+(call :model-run {:run id :family true})
+(def correction {:run id :command (str (random-uuid)) :text "Use the paired sample."})
+(call :steer-model correction)
+```
+
+With the Dvergr change, `:waiting-for-helpers?` appears on the live receipt
+when the coordinator parks. A newly journaled steering command signals that
+Run. Its ordinary host callback supplies any unread guidance before the next
+model call. Waking neither interrupts provider work nor overrides limits.
+The flag can disappear at any time. Retry the same command to resolve an
+uncertain acknowledgement. Giving a new command ID means new input.
+
+The Vancouver REPL exercise used an Astra subscription coordinator and two
+nested, pinned SCI Runs. The counter asked the analyst for a baseline. The
+analyst asked Astra and both programs waited with `agent/message-at`.
+An owner-side supervisor committed the outstanding question, used
+`resident/replace!` to change the evidence rule, rejected a mismatched
+revision and computed a correction from paired data. It sent that correction
+via the in-process MCP handler. Retrying the same command from the REPL
+produced one guidance entry. The replies carried the new code through both
+levels. All three Runs completed and settled. The supervisor was local to
+the exercise. This tested neither a remote transport nor autonomous changes
+to an active model's code.
 
 ## Continuous review in the REPL
 

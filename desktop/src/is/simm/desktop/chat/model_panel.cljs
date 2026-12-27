@@ -68,7 +68,7 @@
         (el/element :small {} (str handle (when source (str " · Read " (:path source) " at " (:revision source)))))
         (when-let [text (not-empty (:preview latest))]
           (el/div {:style {:white-space "pre-wrap"} :aria-label "Draft response"} text))
-        (el/div {} "Working…")))))
+        (el/div {} (if (:waiting-for-helpers? latest) "Waiting for helpers…" "Working…"))))))
 
 (defn silence
   "Say under a question why nobody answers it, and where to change that."

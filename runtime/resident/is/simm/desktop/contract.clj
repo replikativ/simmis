@@ -263,14 +263,14 @@
                     {:agent id-field} [:agent]]
    :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. Pass context.digest as context-digest to pin the request." :ask
                    (assoc model-fields :unaddressed {:type "boolean"}) [:agent]]
-   :steer-model ["Add a message to a running task. The agent reads it before its next model step, with any others added since the last one. If it has just written its answer, it takes one more step and posts one complete answer. A message stays unread if the Run stops, fails or has no steps or credit left. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
+   :steer-model ["Add a message to a running task. This wakes a coordinator waiting for helpers. The agent reads it before its next model step, with any others added since the last one. If it has just written its answer, it takes one more step and posts one complete answer. A message stays unread if the Run stops, fails or has no steps or credit left. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
                  {:command id-field :run id-field :text text-field} [:command :run :text]]
    :stop-model ["Request cancellation of the active room Run, as its owner or the person it works for. Poll model-run until terminal." :ask
                 {:command id-field :run id-field} [:command :run]]
    :refresh-workspace ["Discard the named idle assignment fork and interpreter. The next hire opens a fresh fork. Use models.position and models.workspaces[agent]." :admin
                        {:command id-field :agent id-field :workspace id-field :basis {:type "integer" :minimum 0}}
                        [:command :agent :workspace :basis]]
-   :model-run ["Read a room Run and settlement. Set family to include up to 31 owned descendants." :admin {:run id-field :family {:type "boolean"}} [:run]]
+   :model-run ["Read a room Run and settlement. waiting-for-helpers? marks a parked coordinator. Set family to include up to 31 owned descendants." :admin {:run id-field :family {:type "boolean"}} [:run]]
    :run-step ["Read one step of a room Run in full: a tool call's input and result, or a thought. Take run and step from a message's model-run. Refused unless you may read every Memory the Run could use." :read
               {:run id-field :step id-field} [:run :step]]
    :add-agent ["Add an owner-defined local agent to this room. Handle omits @. Use workspace agent-version as basis." :manage-agents

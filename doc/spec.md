@@ -215,10 +215,16 @@ the others follow. An organization is such a room together with the rooms that f
   acknowledgement of the current request and revision. A correction supersedes both. The host
   supplies the events. This example grants no right to publish.
   `review_test/a-review-follows-the-current-assignment-across-runs`
+* **A8** Only the person the Run works for may steer it. A command enters the journal once.
+  With Dvergr live messaging, accepted guidance also wakes a coordinator waiting for helpers. The waiting
+  flag belongs to this live Run. A recorded step means the host supplied the text, and a reply
+  from a helper needs its own evidence. `model_turn_test/supervise-at-the-next-model-step`
 
 ## Money
 
 * **M1** Credit is moved and held, never copied, and cannot go below zero. A crash loses none.
+  A subscription's temporary hold may need to cover its full output at list price. The person's
+  available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
 * **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
   `asking_test/a-room-has-its-own-limit`
