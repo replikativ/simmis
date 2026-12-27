@@ -62,7 +62,6 @@
          [:simmis.version/agent :db.type/string]
          [:simmis.version/run :db.type/string :db/index true]
          [:simmis.version/base :db.type/uuid] ; the last commit it then had in common with main
-         [:simmis.version/source :db.type/uuid :db/unique :db.unique/identity] ; what `archive` made it from
          [:simmis.version/paths :db.type/string :db/cardinality :db.cardinality/many]
          ;; The programs that ran on exactly these files.
          [:simmis.version/checks :db.type/ref :db/cardinality :db.cardinality/many :db/isComponent true]
@@ -198,11 +197,11 @@
                            :simmis.check/exit (long exit) :simmis.check/ms (long ms)}))
            vec))))
 
-(defn- version-tx [conn oid actor number {:keys [run agent paths at source ran]}]
-  (present {:simmis.version/number number :simmis.version/oid oid :simmis.version/at (or at (java.util.Date.))
+(defn- version-tx [conn oid actor number {:keys [run agent paths ran]}]
+  (present {:simmis.version/number number :simmis.version/oid oid :simmis.version/at (java.util.Date.)
             :simmis.version/base (when-let [head (main conn)]
                                    (merge/merge-base conn (:geschichte.commit/id head) (:geschichte.commit/id (commit-of conn oid))))
-            :simmis.version/by actor :simmis.version/run run :simmis.version/agent agent :simmis.version/source source
+            :simmis.version/by actor :simmis.version/run run :simmis.version/agent agent
             :simmis.version/checks (not-empty (checks conn oid ran))
             :simmis.version/paths (not-empty (vec (take 24 paths)))}))
 
@@ -244,11 +243,11 @@
                             (:text given) (assoc :simmis.proposal/text text))])
         {:event :updated :id id})
       :else
-      (let [{:keys [id agent room thread parent at]} given
+      (let [{:keys [id agent room thread parent]} given
             id (or id (random-uuid))
             {:keys [title text]} (describe (new-commits repository oid) branch given)]
         (d/transact conn [(present {:simmis.proposal/id id :simmis.proposal/branch branch :simmis.proposal/title title
-                                    :simmis.proposal/text text :simmis.proposal/opened (or at (java.util.Date.))
+                                    :simmis.proposal/text text :simmis.proposal/opened (java.util.Date.)
                                     :simmis.proposal/status :open :simmis.proposal/versions [(version-tx conn oid actor 1 given)]
                                     :simmis.proposal/author actor :simmis.proposal/agent agent :simmis.proposal/room room
                                     :simmis.proposal/thread thread :simmis.proposal/parent parent})])
@@ -375,12 +374,6 @@
   [repository proposal]
   (let [parent (proposal-at repository (:simmis.proposal/parent proposal))]
     (when (and parent (not= :accepted (:simmis.proposal/status parent))) parent)))
-
-(defn version-oid
-  "The commit that `archive` made from an old proposal, or nil. Never waits."
-  [service memory source]
-  (some-> (opened service memory :review) :conn deref
-          (d/entity [:simmis.version/source (parse-uuid source)]) :simmis.version/oid))
 
 (defn- sides
   "What to compare for a version of a proposal, by default the last one: the
@@ -560,17 +553,6 @@
               (fence! #(d/transact conn [{:simmis.proposal/id (parse-uuid id) :simmis.proposal/status status
                                           :simmis.proposal/decided-by actor :simmis.proposal/decided (java.util.Date.)}]))
               (summary (find! repository id))))))))
-
-(defn decided!
-  "Record a decision from before the proposal was a branch."
-  [service memory id {:keys [status by revision]}]
-  (call service memory {:space :review}
-    (fn [{:keys [conn] :as repository}]
-      (find! repository id)
-      (d/transact conn [(present {:simmis.proposal/id (parse-uuid id) :simmis.proposal/status status :simmis.proposal/decided-by by
-                                  :simmis.proposal/revision revision
-                                  :simmis.proposal/decided (or (some->> revision parse-uuid (repo/commit-by-id conn) :geschichte.commit/time)
-                                                               (java.util.Date.))})]))))
 
 (def ^:private attempts "How often to start over when somebody else changes the Memory meanwhile." 5)
 

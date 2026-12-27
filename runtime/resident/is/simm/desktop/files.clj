@@ -71,15 +71,15 @@
   (meaning/index! conn))
 
 (defn- open! [root id]
-  (check (or (= id ::review) (uuid-text? id)) :invalid)
-  (let [folder (io/file (.getCanonicalFile (io/file root)) (if (= id ::review) "review-blobs" (str "memory-" id)))
+  (check (uuid-text? id) :invalid)
+  (let [folder (io/file (.getCanonicalFile (io/file root)) (str "memory-" id))
         _ (check (= folder (.getCanonicalFile folder)) :invalid)
         path (.getPath folder)
         config {:schema-flexibility :write :keep-history? true
                 :store {:backend :file :path path :id (hasch/uuid [::store (str id)])}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
-      (try (if (= id ::review) (repo/init! conn {:name "Review"}) (do (install! conn) (books/guard! conn) (hidden/open! conn))) conn
+      (try (install! conn) (books/guard! conn) (hidden/open! conn) conn
            (catch Throwable e (d/release conn) (throw e))))))
 
 (def ^:private names
@@ -125,16 +125,12 @@
                           (when name-of (swap! names assoc (store-id conn) name-of))
                           (swap! stores assoc id conn)
                           conn))))]
-     ;; Unadopted bytes must never enter a queryable Memory or the room journal.
      (try (serve lookup)
           (finally
             (let [all (locking stores (vals (first (reset-vals! stores nil))))
                   _ (swap! names #(apply dissoc % (map store-id all)))
                   failures (doall (keep #(try (hidden/close! %) (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
               (when (seq failures) (throw (first failures)))))))))
-
-(defn archive-store [lookup]
-  (lookup ::review))
 
 (defn with-store [root id f]
   (with-stores root #(f (% id))))
@@ -598,16 +594,6 @@
   (and (receipt conn reviewer command)
        (= (hasch/uuid [reviewer (adoption-command command cut)])
           (:file-save/digest (d/entity @conn [:file-save/id (parse-uuid command)])))))
-
-(defn review-decision
-  "Approval and rejection compete for the same unique Memory receipt.
-   A rejection records the reviewer and cut without changing the Git head."
-  [conn actor id cut]
-  (when-let [prior (d/entity @conn [:file-save/id (parse-uuid id)])]
-    (cond
-      (adopted? conn actor id cut) :approved
-      (= (hasch/uuid [actor :rejected id cut]) (:file-save/digest prior)) :rejected
-      :else (throw (ex-info "Conflicting review receipt" {:reason :conflict})))))
 
 (defn publish-adoption!
   "Host only. The reviewed cut identifies the whole change, including deletions.

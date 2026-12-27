@@ -12,7 +12,6 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
-            [is.simm.desktop.sync.directory-replica :as replica]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.instance :as instance]
@@ -41,7 +40,6 @@
 (defn- asset [uri]
   (case uri
     "/" ["text/html" "index.html"]
-    "/js/worker.js" ["application/javascript" "target/directory/worker.js"]
     "/word-editor.html" ["text/html" "word-editor.html"]
     "/word-editor.js" ["application/javascript" "target/word-editor.js"]
     "/word-editor.css" ["text/css" "node_modules/@docx-editor.dev/core/dist/editor.css"]
@@ -228,12 +226,9 @@
                                          (:path request) (assoc :focused true)
                                          (get (:heads data) pane) (assoc :if-head (get (:heads data) pane)))]
                                [pane {:request request
-                                      :data (cond
-                                              (:git? request)
+                                      :data (if (:git? request)
                                               (ops/invoke! host actor :git-status (dissoc request :git?))
-                                              (and (:replicate? data) (contains? (:rail data) pane))
-                                              (replica/observe host actor cmd)
-                                              :else (ops/invoke! host actor :files cmd))}])))
+                                              (ops/invoke! host actor :files cmd))}])))
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
                          [pane {:request request :data (ops/invoke! host actor :workspace request)}]))
@@ -294,7 +289,6 @@
                                                  (:meeting host) (get (access/people host) actor) data)
                 "/screen" (sharing/control! host token actor (partial call-membership host) data)
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
-                "/directory" (replica/read! host actor data)
                 "/ticket" (ticket! host token data)
                 "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
                 "/mcp" (mcp/handle! mcp data)
@@ -489,8 +483,7 @@
 
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (cond-> (assoc host :tickets (atom {}) :git-handler (git-server/handler host))
-                 (= "1" (System/getenv "SIMMIS_DIRECTORY_REPLICAS")) (assoc :directory-cache (atom {})))
+    (let [host (assoc host :tickets (atom {}) :git-handler (git-server/handler host))
           server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 32)
           ;; Opens when somebody first runs a scene.
           live (delay (live/open! (or (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)

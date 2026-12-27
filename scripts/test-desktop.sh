@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_GIT_REMOTES SIMMIS_DIRECTORY_REPLICAS SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
+unset SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
 unset SIMMIS_START_CREDIT SIMMIS_START_ALLOWANCE SIMMIS_URL SIMMIS_ADMIN_EMAIL SIMMIS_ADMIN_NAME
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
@@ -77,15 +77,10 @@ elif [[ ${2:-} == --git ]]; then
   start
   node desktop/test/git.cjs
   stop
-elif [[ ${2:-} == --autologin || ${2:-} == --directory ]]; then
-  if [[ $2 == --directory ]]; then
-    test -s desktop/target/directory/worker.js || { echo "Build the directory worker first." >&2; exit 1; }
-    export SIMMIS_DIRECTORY_REPLICAS=1
-  fi
+elif [[ ${2:-} == --autologin ]]; then
   export SIMMIS_DEV_AUTOLOGIN=1
   start
   node desktop/test/autologin.cjs
-  if [[ $2 == --directory ]]; then node desktop/test/directory.cjs; fi
   stop
 else
   start

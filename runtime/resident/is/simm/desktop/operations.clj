@@ -9,7 +9,6 @@
             [clojure.string :as str]
             [replikativ.logging :as log]
             [is.simm.desktop.agents :as agents]
-            [is.simm.desktop.archive :as archive]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -99,9 +98,7 @@
                        :cleared (assoc-in s [:shares share :cleared?] true)))
       :set-call-default (assoc s :offer-captions? enabled :call-version position)
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
-      :wiki-note (-> s (archive/index (:submission row))
-                     (assoc-in [:wiki-notes (:message row)] (archive/proposal-of (:submission row))))
-      :propose-file (archive/index s (:submission row))
+      :wiki-note (assoc-in s [:wiki-notes (:message row)] (get-in row [:submission :proposal]))
       s)))
 
 (def initial {:agent-version 0 :roster {} :guide-enabled true :guide-version 0 :position 0})
@@ -795,8 +792,7 @@
                     (when (= op :set-agent) (turn/retire! host (:agent cmd)))
                     (when (= op :raise-issue) (conversation/issue! host (get-in @state [:issues (:command cmd)])))
                     (if (and (#{:wiki-note :propose-file} op) (:receipt result))
-                      {:receipt {:command (:command cmd) :proposal (archive/proposal-of (get-in result [:receipt :submission]))
-                                 :memory (get-in result [:receipt :submission :memory])}}
+                      {:receipt (merge {:command (:command cmd)} (select-keys (get-in result [:receipt :submission]) [:proposal :memory]))}
                       result)))))))
       (catch Exception e
         (let [{:keys [reason problem]} (ex-data e)]
@@ -1394,20 +1390,10 @@
                                           :command (str (hasch/uuid [::wiki id cursor ids]))})]
                       (or (:error reply) :running)))))))))))
 
-(defn- described
-  "Who made an old proposal, and where."
-  [{:keys [room-id control state]} {:keys [cut author notes discussion-root] :as old}]
-  (let [{:keys [actor handle] :as turn} (get-in @state [:turns (:run cut)])
-        root (if discussion-root (parse-uuid discussion-root) (archive/thread-id old))]
-    (cond-> {:actor (or author actor) :room room-id
-             :title (if turn (turn/subject turn) (str "Edit " (:path (first notes))))}
-      (not author) (assoc :agent (str/replace handle #"^@" "") :run (:run cut))
-      (speaker/lookup-message control root) (assoc :thread (str root)))))
-
 (defn with-workspace
   "Serve one open room. `room` names it, `organization` decides who may enter,
    and `notify!` wakes the people watching it."
-  [control {:keys [organization notify! drive-wiki! books branches file-conn] :as config} serve]
+  [control {:keys [organization notify! drive-wiki!] :as config} serve]
   (let [{room-id :id memory :memory home? :home?} (:room config)
         conn (get-in control [:store :conn])
         workflow (hasch/uuid [::workspace])]
@@ -1425,10 +1411,6 @@
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
         (reset! state (reduce fold initial (journal/events desk)))
-        (when-let [old (:legacy @state)]
-          (archive/migrate! {:service branches :lookup file-conn :describe (partial described (assoc desk :control control :state state))
-                             :propose! (partial git-server/propose! config)} old)
-          (swap! state dissoc :legacy))
         (let [models (turn/open! control notify! home?)
               guide (speaker/open! control)
               host (assoc desk :guide guide :control control

@@ -57,52 +57,12 @@
                                               (= (:request old) (:request entry)))
                                        old entry)]))))))
 
-(defn- directory! [token abort request root cache]
-  (js/Promise.
-    (fn [resolve reject]
-      (let [worker (js/Worker. "/js/worker.js")
-            signal (.-signal abort)
-            fail #(reject (js/Error. "Directory unavailable"))
-            timer (js/setTimeout #(do (.terminate worker) (fail)) 15000)
-            stop! (fn [] (js/clearTimeout timer) (.terminate worker))]
-        (.addEventListener signal "abort" #(do (stop!) (fail)) #js {:once true})
-        (set! (.-onerror worker) #(do (stop!) (fail)))
-        (set! (.-onmessage worker)
-              (fn [e]
-                (stop!)
-                (let [result (edn/read-string (.-data e))]
-                  (if (:error result) (fail)
-                      (-> (post! token "/directory" {:request request :root root :kind :verify} abort)
-                          (.then #(if (:valid? %) (resolve result) (fail))))))))
-        (.postMessage worker (pr-str {:token token :request request :root root :cache cache}))))))
-
-(defn- hydrate! [token abort response caches]
-  (let [jobs (for [[k {:keys [request data]}] (:browsers response)
-                   :let [root (:directory-root data)] :when root]
-               (let [key [(:store root) (select-keys request [:room :generation :memory])]
-                     name (or (get @caches key) (str "directory-" (random-uuid)))]
-                 (swap! caches assoc key name)
-                 (-> (directory! token abort request root name)
-                     (.then (fn [listing] [k listing])))))]
-    (if (seq jobs)
-      (-> (js/Promise.all (to-array jobs))
-          (.then (fn [pairs] (reduce (fn [r [k v]] (assoc-in r [:browsers k :data] v))
-                                      response pairs))))
-      response)))
-
 (defn open! [on-expired!]
   (let [requests (atom {})
         timer (atom nil)
         generation (atom 0)
-        caches (atom {})
-        replicate? (atom (boolean (and (exists? js/Worker) (exists? js/indexedDB))))
-        clear-cache! (fn []
-                       (doseq [name (vals (first (reset-vals! caches {})))]
-                         (try (.deleteDatabase js/indexedDB name) (catch :default _ nil))))
-        permission-cut (atom nil)
         clear! (fn []
                  (swap! generation inc)
-                 (clear-cache!)
                  (js/clearTimeout @timer)
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
@@ -110,16 +70,7 @@
                     key (if (#{"/command" "/meeting"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
-                (.then (if (and (= "/observe" path) @replicate? (seq (:rail data)))
-                         (-> (request-data! token path (assoc data :replicate? true) abort)
-                             (.then #(when-not (.-aborted (.-signal abort))
-                                       (hydrate! token abort % caches)))
-                             (.catch (fn [_]
-                                       (when-not (.-aborted (.-signal abort))
-                                         (reset! replicate? false)
-                                         (clear-cache!)
-                                         (post! token path (dissoc data :cursor :heads) abort)))))
-                         (request-data! token path data abort))
+                (.then (request-data! token path data abort)
                        (fn [response]
                          (when (identical? abort (get @requests key))
                            (swap! requests dissoc key)
@@ -136,12 +87,7 @@
                 (request! token "/observe" (merge interest subscription)
                           (fn [{:keys [error cursor] :as result}]
                           ;; Roster reconciliation can subscribe again during apply!.
-                            (let [cut (select-keys result [:membership-revision :version])
-                                  _ (when (or error (>= (count @caches) 16)
-                                              (and @permission-cut (not= cut @permission-cut)))
-                                      (clear-cache!))
-                                  _ (reset! permission-cut cut)
-                                  result (reuse-files previous result)
+                            (let [result (reuse-files previous result)
                                   status (apply! result)
                                   heads (into {} (for [[pane entry] (:browsers result)
                                                        :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
