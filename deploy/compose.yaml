@@ -1,0 +1,32 @@
+# Simmis behind https. See doc/deploy.md.
+name: simmis
+services:
+  simmis:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: simmis
+    # gVisor makes sandboxes with these. Give the container users of its own, so that they mean little outside.
+    cap_add: [SYS_ADMIN]
+    security_opt: ["seccomp=./seccomp.json", "apparmor=unconfined"]
+    cgroup: private
+    environment:
+      SIMMIS_URL: ${SIMMIS_URL:?the https address of this server, such as https://simmis.example.com}
+    # Keys of model providers and the other settings of doc/desktop.md
+    env_file: .env
+    volumes: ["data:/data"]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    restart: unless-stopped
+    # it saves the programs that run
+    stop_grace_period: 3m
+  proxy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${SIMMIS_URL} --to 127.0.0.1:47295
+    # the server listens on its own loopback address only
+    network_mode: service:simmis
+    volumes: ["certificates:/data"]
+    depends_on: [simmis]
+    restart: unless-stopped
+volumes:
+  data:
+  certificates:

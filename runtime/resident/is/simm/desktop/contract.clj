@@ -16,7 +16,7 @@
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
-                     :add-member :remove-member :transfer :set-room-limit :set-programs :create-token :revoke-token}))
+                     :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
@@ -83,9 +83,13 @@
    :set-room-limit ["Limit what agents may spend in a room you own per calendar month (UTC), in microdollars. Without an amount there is no limit." :signed-in
                     {:command id-field :room id-field :microdollars {:type "integer" :minimum 0 :maximum 1000000000000}}
                     [:command :room]]
-   :set-programs ["Choose which programs agents may run in a room you own: python, node, both or none. They run on the server, one at a time, without network, on the files of a Memory as the Run has it. An admin has to allow programs first." :signed-in
+   :set-programs ["Choose which programs agents may run in a room you own: python, node, both or none. They run on the server, on the files of a Memory as the Run has it. An admin has to allow programs first." :signed-in
                   {:command id-field :room id-field :programs {:type "array" :maxItems 8 :items {:type "string" :enum ["python" "node"]}}}
                   [:command :room :programs]]
+   :set-network ["Choose what the programs of a room you own reach outside, from now on, also those that run already: off for nothing, packages for those of PyPI and npm, sites to connect by https to the names in sites too, such as api.example.com or *.example.com, any for every public site, if an admin allowed that. Programs can send what the room has to a site that they reach. Without sites the names stay as they are." :signed-in
+                 {:command id-field :room id-field :reach {:type "string" :enum ["off" "packages" "sites" "any"]}
+                  :sites {:type "array" :maxItems 50 :items {:type "string" :minLength 3 :maxLength 253}}}
+                 [:command :room :reach]]
    :add-person ["Create an account with its private assistants room. Returns a one-time invitation secret, shown only now. Role is user or admin." :manage-people
                 {:command id-field :name (assoc text-field :maxLength 80) :email (assoc text-field :maxLength 254)
                  :role {:type "string" :enum ["user" "admin"]}} [:command :name :email]]
@@ -116,10 +120,11 @@
                    [:command]]
    :set-default-model ["Set the model that rooms created from now on start with, or off. Existing rooms keep theirs. Owners change it in their room. Agents can send what they read to the provider at the owner's cost." :manage-people
                        {:command id-field :route text-field} [:command :route]]
-   :set-room-memory ["Limit how much of the server's memory the code of agents may keep, in megabytes: in one room, or without a room in each. Without an amount one room follows the others, and all follow the default, a quarter of the server's memory." :manage-people
-                     {:command id-field :room id-field :megabytes {:type "integer" :minimum 64 :maximum 1048576}} [:command]]
-   :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. Programs share the server's kernel. Allow this only if you trust everyone here." :manage-people
-                    {:command id-field :enabled {:type "boolean"}} [:command :enabled]]
+   :set-room-memory ["Limit how much of the server's memory the code of agents may keep, in megabytes: in one room, or without a room in each. Without an amount one room follows the others, and all follow the default, a quarter of the server's memory. With of \"programs\" it is the memory of programs that keep running, which has a limit of its own." :manage-people
+                     {:command id-field :room id-field :megabytes {:type "integer" :minimum 64 :maximum 1048576}
+                      :of {:type "string" :enum ["code" "programs"]}} [:command]]
+   :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. With any_site owners may let them reach every public site; without the argument that stays as it is. Allow programs only if you trust everyone here." :manage-people
+                    {:command id-field :enabled {:type "boolean"} :any_site {:type "boolean"}} [:command :enabled]]
    :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
    :git-sync ["Preview a pull or push. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin

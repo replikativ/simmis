@@ -19,6 +19,7 @@ The first build and JVM startup can take several minutes. The launcher prints th
 
 - **Restart** with `./scripts/desktop.sh --built` to reuse the compiled browser bundle. Omit `--built` after changing the frontend.
 - **Keep or isolate your work.** The default profile is `~/.local/state/simmis/desktop`. Set `XDG_STATE_HOME` to choose another state directory. Only one host can open each profile at a time.
+- **Run it on a server**, with https and programs for agents, in [a container](doc/deploy.md).
 - **Change ports** with `SIMMIS_DESKTOP_PORT`. Set it to `0` to pick a free port and use the URL the server prints. Keep the host on loopback.
 
 ## Try it without a model account

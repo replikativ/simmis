@@ -397,6 +397,7 @@
                            :credit (get-in q [:settings :organization :credit])
                            :programs (get-in q [:settings :programs])
                            :room-memory (get-in q [:settings :organization :room-memory])
+                           :program-memory (get-in q [:settings :organization :program-memory])
                            :routes (get-in q [:settings :organization :routes])
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))

@@ -58,14 +58,19 @@
           (el/p {} "Each request reserves its largest possible cost before it is sent and returns what it did not use. Subscription models are charged at their list price. Local rehearsal is free.")
           (el/p {} "Direct replies include up to eight prior exchanges. Agents can query all room records, including earlier messages and internal Run traces.")))))
 
-(defn- memory-use [{{:keys [held limit level]} :memory-use}]
-  (when limit
-    (el/p {:class "room-memory"}
-      (str "Server memory: " held " of " limit " MB"
-           (case level
-             :low " · running low"
-             :full " · full. Ask an agent to let go of data it no longer needs, or an admin to raise the limit."
-             "")))))
+(defn- memory-use [{:keys [memory-use]}]
+  (let [line (fn [name {:keys [held limit level]} advice]
+               (when limit
+                 (el/p {:class "room-memory"}
+                   (str name ": " held " of " limit " MB"
+                        (case level
+                          :low " · running low"
+                          :full (str " · full. Ask an agent to " advice ", or an admin to raise the limit.")
+                          "")))))]
+    (el/div {}
+      (line "Server memory" (:heap memory-use) "let go of data it no longer needs")
+      (line "Memory of programs" (:programs memory-use) "end programs it no longer needs")
+      (line "Programs on disk" (:program-files memory-use) "end programs and delete files it no longer needs"))))
 
 (defn view [{:keys [workspace pane context? directory] :as state} dispatch!]
   (let [memory? (= :memory (layout/kind pane))

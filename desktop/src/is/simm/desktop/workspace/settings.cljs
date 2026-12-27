@@ -86,17 +86,25 @@
   "How much of the server's memory agents may use here. Everyone shares the
    server, so admins decide."
   [{:keys [workspace waiting admin?]} {:keys [id]} dispatch!]
-  (when-let [{:keys [held limit own?]} (and admin? (:memory-use workspace))]
-    (el/div {:class "room-limit"}
-      (el/h3 {} "Server memory")
-      (el/p {} (str "Code of agents uses " held " of " limit " MB here. At the limit it is stopped until it lets go of data."))
-      (megabytes {:label "Server memory of this room" :value limit :waiting waiting}
-                 #(dispatch! [:act {:op :set-room-memory :room id :megabytes %}]))
-      (when own?
-        (el/button {:class "thread-action" :disabled (boolean waiting)
-                    :on-click #(dispatch! [:act {:op :set-room-memory :room id}])} "Same as every room")))))
+  (when admin?
+    (let [part (fn [of title text]
+                 (when-let [{:keys [held limit own?]} (get-in workspace [:memory-use of])]
+                   (let [act {:op :set-room-memory :room id :of (if (= :programs of) "programs" "code")}]
+                     (el/div {:key (name of) :class "room-limit"}
+                       (el/h3 {} title)
+                       (el/p {} (text held limit))
+                       (megabytes {:label (str title " of this room") :value limit :waiting waiting}
+                                  #(dispatch! [:act (assoc act :megabytes %)]))
+                       (when own?
+                         (el/button {:class "thread-action" :disabled (boolean waiting)
+                                     :on-click #(dispatch! [:act act])} "Same as every room"))))))]
+      (el/div {}
+        (part :heap "Server memory"
+              #(str "Code of agents uses " %1 " of " %2 " MB here. At the limit it is stopped until it lets go of data."))
+        (part :programs "Memory of programs"
+              #(str "Programs use " %1 " of " %2 " MB here. At the limit, those that need more are ended."))))))
 
-(defn- each-room-memory [{:keys [room-memory waiting]} dispatch!]
+(defn- each-room-memory [{:keys [room-memory program-memory waiting]} dispatch!]
   (el/div {}
     (el/h3 {} "Server memory of a room")
     (el/p {} (str "The code that agents run in a room may use " (if room-memory (str room-memory " MB") "a quarter") " of the server's memory. "
@@ -105,7 +113,13 @@
                #(dispatch! [:act {:op :set-room-memory :megabytes %}]))
     (when room-memory
       (el/button {:class "thread-action" :disabled (boolean waiting)
-                  :on-click #(dispatch! [:act {:op :set-room-memory}])} "Use a quarter"))))
+                  :on-click #(dispatch! [:act {:op :set-room-memory}])} "Use a quarter"))
+    (when program-memory
+      (el/div {}
+        (el/h3 {} "Memory of programs of a room")
+        (el/p {} (str "The programs of a room may use " program-memory " MB together."))
+        (megabytes {:label "Memory of programs of each room" :value program-memory :waiting waiting}
+                   #(dispatch! [:act {:op :set-room-memory :of "programs" :megabytes %}]))))))
 
 (defn- room-limit
   "What agents may spend here in a month. Only the owner's workspace has it."
@@ -124,16 +138,42 @@
 
 (def ^:private program-names {"python" "Python" "node" "Node.js"})
 
+(def ^:private reaches
+  {"off" "Nothing" "packages" "Packages from PyPI and npm" "sites" "Packages, and sites that you name" "any" "Any public site"})
+
+(defn- room-network
+  "What the programs of a room reach outside. It holds at once."
+  [{:keys [waiting] {:keys [networks]} :programs} {:keys [id] {:keys [reach sites]} :network} dispatch!]
+  (let [reach (if (some #{reach} networks) reach "packages")
+        choose! #(dispatch! [:act (merge {:op :set-network :room id} %)])]
+    (el/div {}
+      (el/h3 {} "What programs reach")
+      (mapv (fn [r]
+              (el/label {:key (str r (= r reach)) :class "settings-check"}
+                (el/input {:type "radio" :name "reach" :checked (= r reach) :disabled (boolean waiting) :on-change #(choose! {:reach r})})
+                (reaches r)))
+            networks)
+      (when (= "sites" reach)
+        (el/form {:class "file-toolbar" :key (str/join " " sites)
+                  :on-submit (fn [e]
+                               (.preventDefault e)
+                               (choose! {:reach "sites" :sites (into [] (comp (remove str/blank?) (distinct))
+                                                                     (str/split (str/lower-case (.get (js/FormData. (.-currentTarget e)) "sites")) #"[\s,]+"))}))}
+          (el/input {:name "sites" :aria-label "Sites that programs reach" :placeholder "api.example.com, *.example.org" :maxlength 4000
+                     :ref (fn [^js node] (when node (set! (.-defaultValue node) (str/join ", " sites))))})
+          (el/button {:type "submit" :disabled (boolean waiting)} "Set sites")))
+      (when (#{"sites" "any"} reach)
+        (el/p {} "Programs can send what they read here to these sites, and what they send stays sent, also when you reject a proposal.")))))
+
 (defn- room-programs
   "What agents may run here. Only its owner sees it."
-  [{:keys [waiting] {:keys [offered allowed?]} :programs} {:keys [id programs]} dispatch!]
+  [{:keys [waiting] {:keys [offered allowed? networks]} :programs :as state} {:keys [id programs] :as info} dispatch!]
   (when (seq offered)
     (el/div {:class "room-programs"}
       (el/h3 {} "Programs")
       (if allowed?
         (el/div {}
-          (el/p {} (str "Agents can run these on the files of a Memory, for example its tests. Programs have no network. "
-                        "Packages that a project asks for are installed from PyPI and npm."))
+          (el/p {} "Agents can run these on the files of a Memory, for example its tests.")
           (mapv (fn [kit]
                   (let [on? (boolean (some #{kit} programs))]
                     (el/label {:key (str kit on?) :class "settings-check"}
@@ -141,27 +181,31 @@
                                  :on-change #(dispatch! [:act {:op :set-programs :room id
                                                                :programs (vec (if on? (remove #{kit} programs) (conj (vec programs) kit)))}])})
                       (program-names kit kit))))
-                offered))
+                offered)
+          (when (and (seq programs) (seq networks)) (room-network state info dispatch!)))
         (el/p {} "Agents cannot run Python or Node.js. An admin can allow it under People.")))))
 
-(defn- company-programs [{:keys [waiting] {:keys [offered allowed?]} :programs} dispatch!]
+(defn- company-programs [{:keys [waiting] {:keys [offered allowed? any-site?]} :programs} dispatch!]
   (let [names (str/join " and " (map program-names offered))]
     (el/div {}
       (el/h3 {} "Programs")
       (cond
         (empty? offered)
-        (el/p {} "This server cannot run Python or Node.js for agents. It needs bubblewrap and one of them.")
+        (el/p {} "This server cannot run Python or Node.js for agents. It needs one of them, and gVisor.")
         allowed?
         (el/div {:key "allowed"}
           (el/p {} (str "Owners can let the agents of a room run " names "."))
+          (el/label {:key (str "any" any-site?) :class "settings-check"}
+            (el/input {:type "checkbox" :checked (boolean any-site?) :disabled (boolean waiting)
+                       :on-change #(dispatch! [:act {:op :allow-programs :enabled true :any_site (not any-site?)}])})
+            "Owners can let programs reach any public site")
           (act dispatch! waiting "Stop programs" "all rooms" "No agent can run a program from then on. The choice of each room is kept."
                {:op :allow-programs :enabled false}))
         :else
         (el/div {:key "off"}
           (el/p {} (str "Agents cannot run programs. If you allow it, each owner can choose " names " for their rooms."))
           (act dispatch! waiting "Allow programs" "all rooms"
-               (str "Programs run on this server, apart from its files, keys and network, but on the same operating system. "
-                    "Allow this only if you trust everyone who has an account.")
+               "Programs run on this server in sandboxes, apart from its files and keys. Owners choose what they reach outside."
                {:op :allow-programs :enabled true}))))))
 
 (defn room [{:keys [waiting] :as state} {:keys [title manage-room? personal?] :as info} dispatch!]

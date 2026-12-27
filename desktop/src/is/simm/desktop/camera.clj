@@ -21,10 +21,19 @@
 (defn- works? [& command]
   (try (zero? (:exit (apply shell/sh command))) (catch IOException _ false)))
 
+(defn- boxed [^File binary]
+  (let [dir (.getParent binary)]
+    ["bwrap" "--unshare-all" "--die-with-parent" "--new-session" "--cap-drop" "ALL" "--clearenv" "--setenv" "HOME" "/tmp"
+     "--ro-bind" "/usr" "/usr" "--symlink" "usr/bin" "/bin" "--symlink" "usr/lib" "/lib" "--symlink" "usr/lib64" "/lib64"
+     "--ro-bind-try" "/etc/fonts" "/etc/fonts" "--ro-bind-try" "/etc/ld.so.cache" "/etc/ld.so.cache"
+     "--proc" "/proc" "--dev" "/dev" "--tmpfs" "/tmp" "--ro-bind" dir dir]))
+
 (def ^:private browser
-  "Chrome, Chromium or their headless shell, or nil. Nothing without bubblewrap."
+  "Chrome, Chromium or their headless shell, or nil. Nothing without bubblewrap.
+   What Ubuntu has as `chromium-browser` only starts a snap, which is not in there."
   (delay (when (works? "bwrap" "--unshare-all" "--ro-bind" "/" "/" "true")
-           (some #(let [f (io/file %)] (when (.canExecute f) (.getCanonicalFile f)))
+           (some #(let [f (.getCanonicalFile (io/file %))]
+                    (when (and (.canExecute f) (apply works? "timeout" "-k" "1" "10" (concat (boxed f) [(str f) "--version"]))) f))
                  (if-let [chosen (not-empty (System/getenv "SIMMIS_BROWSER"))]
                    [chosen]
                    ["/usr/bin/google-chrome" "/usr/bin/chromium" "/usr/bin/chromium-browser"])))))
@@ -37,18 +46,14 @@
             "-p" "TasksMax=400" "-p" "CPUQuota=300%"])))
 
 (defn- command [^File binary]
-  (let [dir (.getParent binary)]
-    (concat @limited
-            ["bwrap" "--unshare-all" "--die-with-parent" "--new-session" "--cap-drop" "ALL" "--clearenv" "--setenv" "HOME" "/tmp"
-             "--ro-bind" "/usr" "/usr" "--symlink" "usr/bin" "/bin" "--symlink" "usr/lib" "/lib" "--symlink" "usr/lib64" "/lib64"
-             "--ro-bind-try" "/etc/fonts" "/etc/fonts" "--ro-bind-try" "/etc/ld.so.cache" "/etc/ld.so.cache"
-             "--proc" "/proc" "--dev" "/dev" "--tmpfs" "/tmp" "--ro-bind" dir dir
-             ;; The browser listens on descriptor 3 and answers on 4.
-             "sh" "-c" "exec \"$0\" \"$@\" 3<&0 4>&1 </dev/null >/dev/null 2>/dev/null" (str binary)
-             "--headless" "--no-sandbox" "--remote-debugging-pipe" "--user-data-dir=/tmp/profile" "--no-first-run"
-             "--use-angle=swiftshader" "--enable-unsafe-swiftshader" "--hide-scrollbars" "--mute-audio"
-             ;; Everything in one process tree that is thrown away, so one session sees it all.
-             "--disable-features=IsolateSandboxedIframes" "about:blank"])))
+  (concat @limited
+          (boxed binary)
+          [;; The browser listens on descriptor 3 and answers on 4.
+           "sh" "-c" "exec \"$0\" \"$@\" 3<&0 4>&1 </dev/null >/dev/null 2>/dev/null" (str binary)
+           "--headless" "--no-sandbox" "--remote-debugging-pipe" "--user-data-dir=/tmp/profile" "--no-first-run"
+           "--use-angle=swiftshader" "--enable-unsafe-swiftshader" "--hide-scrollbars" "--mute-audio"
+           ;; Everything in one process tree that is thrown away, so one session sees it all.
+           "--disable-features=IsolateSandboxedIframes" "about:blank"]))
 
 (def ^:private stage
   "The part of the desktop that a scene talks to."
@@ -147,7 +152,9 @@ frame.src = '/scene.html';
                                                    (problem! (console-text params)))
                       "Runtime.exceptionThrown" (let [{:keys [text exception] :as details} (:exceptionDetails params)]
                                                   (problem! (str (or (first (some-> (:description exception) str/split-lines)) text) (where details))))
-                      "Log.entryAdded" (when (= "error" (get-in params [:entry :level])) (problem! (get-in params [:entry :text])))
+                      ;; What `give` refused it told already, with its address.
+                      "Log.entryAdded" (let [{:keys [level text]} (:entry params)]
+                                         (when (and (= "error" level) (not (str/includes? text "ERR_BLOCKED_BY_CLIENT"))) (problem! text)))
                       "Runtime.bindingCalled" (if (= "ready" (:payload params)) (deliver ready true)
                                                   (problem! (:payload params)))
                       nil)))
@@ -162,7 +169,7 @@ frame.src = '/scene.html';
                       (catch IOException _ nil)
                       (finally (deliver ready ::gone) (run! (fn [p] (deliver p {:error {:message "it ended"}})) (vals @waiting)))))]
     (try
-      (let [target (:targetId (wait! (send! nil "Target.createTarget" (assoc size :url "about:blank"))))
+      (let [target (:targetId (wait! (send! nil "Target.createTarget" {:url "about:blank"})))
             session (:sessionId (wait! (send! nil "Target.attachToTarget" {:targetId target :flatten true})))]
         (doseq [[method params] [["Emulation.setDeviceMetricsOverride" (assoc size :deviceScaleFactor 1 :mobile false)]
                                  ["Fetch.enable" {:patterns [{:urlPattern "*"}]}]

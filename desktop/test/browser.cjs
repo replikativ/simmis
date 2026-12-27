@@ -194,7 +194,8 @@ async function sharedScreen(page, button) {
       draw.fillStyle='#fff'; draw.fillRect(0,0,640,360); draw.fillStyle='#000'; draw.font='24px sans-serif'; draw.fillText(text,40,80);
     };
     // A canvas gives a frame only when it is drawn. A real screen gives one at once.
-    const redraw = setInterval(() => window.showOnScreen('Total $2,000'), 200);
+    window.onScreen = 'Total $2,000';
+    const redraw = setInterval(() => window.showOnScreen(window.onScreen), 200);
     navigator.mediaDevices.getDisplayMedia = async () => {
       const stream = canvas.captureStream(5);
       const context = new AudioContext(), voice = context.createOscillator(), out = context.createMediaStreamDestination();
@@ -229,9 +230,12 @@ async function sharedScreen(page, button) {
   await page.waitForResponse(r => r.url().endsWith('/screen/video') && r.request().headers()['x-piece'] === '1');
   const card = page.locator('.meeting-card').filter({hasText:/shar(ed|ing) their screen/});
   await card.getByText(/is sharing their screen/).waitFor();
+  // One changed digit is worth another picture.
+  await page.evaluate(() => { window.onScreen = 'Total $3,000'; });
+  await bar.getByRole('button',{name:'2 pictures',exact:true}).waitFor({timeout:40000});
   await button('Stop sharing').click();
   await bar.waitFor({state:'detached'});
-  assert.equal(pictures,1);
+  assert.equal(pictures,2);
   assert.deepEqual(pieces, pieces.map((_, i) => String(i)));
   assert.ok(pieces.length >= 2);
   const released = name => page.evaluate(name => window[name].getTracks().every(track => track.readyState === 'ended'), name);
@@ -242,7 +246,9 @@ async function sharedScreen(page, button) {
   await said.locator('summary').click();
   await said.getByText(/Please check the second line of the invoice/).waitFor();
   await button('Open room').click();
-  await card.getByRole('button',{name:'Watch'}).click();
+  await card.getByText(/Video · 2 pictures/).waitFor();
+  await card.locator('.share-film img[src^="data:image/jpeg"]').waitFor();
+  await card.getByRole('button',{name:'Watch the video'}).click();
   const viewer = page.locator('.picture-viewer'), film = viewer.locator('video');
   await film.waitFor();
   const shown = () => film.evaluate(v => {
@@ -250,8 +256,8 @@ async function sharedScreen(page, button) {
     c.drawImage(v, 0, 0);
     return {time:v.currentTime, light:c.getImageData(5, 5, 1, 1).data[0], sound:v.webkitAudioDecodedByteCount > 0};
   });
-  await viewer.getByRole('button',{name:'Play',exact:true}).click();
-  await page.waitForFunction(() => document.querySelector('.picture-viewer video').currentTime > 1);
+  // It plays at once, so nobody takes it for a picture.
+  await page.waitForFunction(() => document.querySelector('.picture-viewer video')?.currentTime > 1);
   await viewer.getByRole('button',{name:'Pause',exact:true}).click();
   const played = await shown();
   assert.ok(played.light > 200 && played.sound, JSON.stringify(played));

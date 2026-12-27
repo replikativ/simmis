@@ -41,10 +41,23 @@ Simmis adds who decides and who sees it:
   The organization stores one for every room, and rooms may have their own,
   which wins. Without either, Dvergr's default applies. Simmis gives the limit
   to Dvergr when it opens a room and when an admin changes it.
+* Programs that run in machines hold memory of their own, with its own
+  limit. The server provides this capacity to Dvergr as `:programs`, only where
+  it has machines, and the operating system enforces it. Their copies on
+  disk are another, `:program-files`: at its limit no other program starts, and each
+  copy reserves its space before it is written.
+* The owner of a room decides what its programs reach outside, within what admins
+  allow. Dvergr's [gate](https://github.com/replikativ/dvergr/blob/main/doc/tools-and-sandbox.md#a-way-out-for-programs)
+  enforces it and asks Simmis at every connection, so a change needs no restart. The
+  choice belongs to the room, never to a frozen copy of its programs. Calls through
+  the gate are not undone or replayed with a Run.
+* Programs belong to the workspace of an agent like its files. After a restart
+  they go on from where the last settled Run left them, or the agent is told
+  that they ended.
 * Everybody in a room sees what it holds and its limit. A client shows this
   quietly and speaks up only when the room is full.
-* The amounts are estimates of now, not records. Do not store them, bill for
-  them or show them as exact.
+* The amounts say what is held now. They are no records: do not store them or
+  bill for them. Those of code are estimates, so do not show them as exact.
 
 ## Design for the activity
 

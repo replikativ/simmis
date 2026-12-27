@@ -37,13 +37,37 @@
 (defn- canvas [w h] (doto (js/document.createElement "canvas") (-> .-width (set! w)) (-> .-height (set! h))))
 
 (defn- draw
-  "The canvas with what the video shows now."
-  [video]
-  (let [w (.-videoWidth video) h (.-videoHeight video)
-        scale (min 1 (js/Math.sqrt (/ max-pixels (* w h))))
+  "The canvas with this frame, which has these measures."
+  [frame w h]
+  (let [scale (min 1 (js/Math.sqrt (/ max-pixels (* w h))))
         c (canvas (js/Math.round (* w scale)) (js/Math.round (* h scale)))]
-    (.drawImage (.getContext c "2d" #js {:willReadFrequently true}) video 0 0 (.-width c) (.-height c))
+    (.drawImage (.getContext c "2d" #js {:willReadFrequently true}) frame 0 0 (.-width c) (.-height c))
     c))
+
+(defn- view!
+  "What a screen shows now: `:draw!` answers a canvas, or nil before the first
+   frame. The frames are taken from the capture itself, as the recorder of the
+   video does. A video element, for browsers that cannot do that, may stay at its
+   first frame when a window or a whole screen is shared."
+  [screen]
+  (if (exists? js/MediaStreamTrackProcessor)
+    (let [reader (-> (js/MediaStreamTrackProcessor. #js {:track (first (.getVideoTracks screen))}) .-readable .getReader)
+          latest (volatile! nil)
+          swap-in! (fn [frame] (some-> @latest .close) (vreset! latest frame))
+          read! (fn read! []
+                  (-> (.read reader)
+                      (.then (fn [result]
+                               ;; The browser stops when frames are not given back.
+                               (if (.-done result) (swap-in! nil)
+                                   (do (swap-in! (.-value result)) (read!)))))
+                      (.catch (fn [_] (swap-in! nil)))))]
+      (read!)
+      {:draw! #(when-let [frame @latest] (draw frame (.-displayWidth frame) (.-displayHeight frame)))
+       :end! #(.catch (.cancel reader) (fn [_] nil))})
+    (let [video (doto (js/document.createElement "video") (-> .-srcObject (set! screen)) (-> .-muted (set! true)))]
+      (.play video)
+      {:draw! #(when (>= (.-readyState video) 2) (draw video (.-videoWidth video) (.-videoHeight video)))
+       :end! #(set! (.-srcObject video) nil)})))
 
 (defn- brightness
   "Green alone stands for it, and is quick to take."
@@ -161,7 +185,7 @@
   [state token id screen {:keys [sound written? film? close!]}]
   (let [current? #(= id (get-in @state [:share :id]))
         patch! (fn [m] (when (current?) (swap! state update :share merge m)))
-        video (doto (js/document.createElement "video") (-> .-srcObject (set! screen)) (-> .-muted (set! true)))
+        view (view! screen)
         headers {"X-Share" id}
         sampler (volatile! {})
         beat (volatile! (js/Date.now))
@@ -198,8 +222,8 @@
                                    (patch! {:problem "Pictures do not reach Simmis. Trying again."})))))))
         tick! (fn []
                 (let [now (js/Date.now)]
-                  (when (and (>= (.-readyState video) 2) (sampling/due? @sampler now))
-                    (let [frame (draw video)]
+                  (when (sampling/due? @sampler now)
+                    (when-let [frame ((:draw! view))]
                       (when (:pending (vswap! sampler sampling/request now (brightness frame))) (send! frame))))
                   (when film ((:tick! film)))
                   (when (and recorder (>= (- now @cut) segment-ms))
@@ -210,6 +234,7 @@
         still! (ticker tick!)
         release! (fn []
                    (still!)
+                   ((:end! view))
                    (when sound (doseq [track (array-seq (.getTracks sound))] (.stop track)))
                    (close!))]
     (vreset! stop!
@@ -230,7 +255,6 @@
                                   (patch! {:step :over :abandon! nil})
                                   (swap! state dissoc :share)))))))))
     (set! (.-onended (first (.getVideoTracks screen))) (fn [_] (@stop!)))
-    (.play video)
     {:stop! (fn [_] (@stop!) nil)
      :abandon! (fn []
                  (when-not @over?
@@ -301,7 +325,8 @@
           (el/element :label {}
             (el/input {:type "checkbox" :name "listen" :disabled (= :starting step)})
             (str " Record what is said, from your microphone and the sound of a shared tab."
-                 (when narration? " It is also written down on this server and posted here when you stop.")))
+                 (if narration? " It is also written down on this server and posted here when you stop."
+                     " It is only heard in the video. This server has no speech recognition, so it is not written down.")))
           (el/div {:class "share-actions"}
             (el/button {:class "desk-action primary" :disabled (= :starting step)
                         :on-click #(dispatch! [:share-screen
@@ -329,20 +354,34 @@
 
 ;; What somebody shared earlier
 
+(defn- minutes [ms]
+  (if (< ms 60000) (str (max 1 (js/Math.round (/ ms 1000))) " s") (str (js/Math.round (/ ms 60000)) " min")))
+
 (defn card [dispatch! room {:keys [id who start end sound? pictures video? transcript mine? cleared?]} thread!]
-  (let [act (fn [label event] (el/button {:class "thread-action" :on-click #(dispatch! event)} label))]
+  (let [act (fn [label event] (el/button {:class "thread-action" :on-click #(dispatch! event)} label))
+        shown {:room room :share id}]
     (el/div {:class "meeting-card"}
-      (el/strong {} (if end (str who " shared their screen · " (max 1 (js/Math.round (/ (- end start) 60000))) " min")
+      (el/strong {} (if end (str who " shared their screen · " (minutes (- end start)))
                         (str who " is sharing their screen")))
       (el/span {} (cond (and (not end) sound?) " · What is said is written down"
                         cleared? (if video? " · Video and pictures deleted" " · Pictures deleted")
-                        end (str " · " pictures (if (= 1 pictures) " picture" " pictures"))
+                        end (str (when video? " · Video") " · " pictures (if (= 1 pictures) " picture" " pictures"))
                         :else ""))
       (when transcript (el/button {:class "thread-action" :on-click thread!} "View transcript"))
-      (when (and mine? (not cleared?))
-        (el/button {:class "desk-action" :on-click #(dispatch! [:screen-pictures {:room room :share id}])} (if video? "Watch" "See pictures")))
+      (when (and mine? video? (not cleared?))
+        (el/button {:class "share-film" :aria-label "Watch the video" :on-click #(dispatch! [:screen-pictures shown true])}
+          (el/img {:alt "" :hidden true
+                   :ref (fn [^js img]
+                          ;; It is nil when the card goes away.
+                          (when img
+                            (dispatch! [:screen-cover shown #(do (set! (.-src img) %) (set! (.-hidden img) false))]))
+                          nil)})
+          (el/span {:class "share-film-play" :aria-hidden "true"} "▶")
+          (el/span {:class "share-film-length" :aria-hidden "true"} (minutes (- end start)))))
+      (when (and mine? (not video?) (not cleared?))
+        (el/button {:class "desk-action" :on-click #(dispatch! [:screen-pictures shown])} "See pictures"))
       (when (and mine? end (not cleared?))
-        (act (if video? "Delete video and pictures" "Delete pictures") [:clear-screen {:room room :share id}])))))
+        (act (if video? "Delete video and pictures" "Delete pictures") [:clear-screen shown])))))
 
 (defn- clock [at] (.toLocaleTimeString (js/Date. at)))
 
@@ -350,6 +389,8 @@
   "The part of the video that shows this moment."
   [videos at]
   (last (filter #(<= (:start %) at (+ 1000 (:end %))) videos)))
+
+(defn- as-image [base64] (str "data:image/jpeg;base64," base64))
 
 (defn- release-video! [state]
   (when-let [src (get-in @state [:pictures :video :src])] (js/URL.revokeObjectURL src)))
@@ -381,15 +422,24 @@
                   (send! {:op :screen-pictures :room room :share share :at at}
                          (fn [{:keys [base64]}]
                            (swap! state update :pictures
-                                  #(cond-> % (= [share at] ((juxt :share :at) %)) (assoc :src (when base64 (str "data:image/jpeg;base64," base64))))))))))))
+                                  #(cond-> % (= [share at] ((juxt :share :at) %)) (assoc :src (some-> base64 as-image)))))))))))
 
-(defn look! [state token send! {:keys [room share] :as shown}]
+(defn cover!
+  "Give the first picture of a share to `show!`, if there is one."
+  [send! shown show!]
+  (send! (assoc shown :op :screen-pictures)
+         (fn [{:keys [times]}]
+           (when-let [at (first times)]
+             (send! (assoc shown :op :screen-pictures :at at)
+                    (fn [{:keys [base64]}] (when base64 (show! (as-image base64)))))))))
+
+(defn look! [state token send! {:keys [room share] :as shown} play?]
   (send! (assoc shown :op :screen-pictures)
          (fn [{:keys [times videos kept? said error]}]
            (if error (js/alert "This is not available.")
                (show! state token send! {:room room :share share :times times :videos videos :kept? kept? :said said}
                       ;; A process is followed from its beginning, a single picture is wanted for what is there now.
-                      (or (:start (first videos)) (peek times)))))))
+                      (or (:start (first videos)) (peek times)) play?)))))
 
 (defn step! [state token send! at play?]
   (when-let [shown (:pictures @state)] (show! state token send! shown at play?)))
@@ -428,6 +478,7 @@
                       (set! (.-playbackRate element) (js/parseFloat (or speed "1")))
                       (when play? (.catch (.play element) (fn [_] nil))))
                     nil)
+       :on-click (fn [event] (let [v (.-currentTarget event)] (if (.-paused v) (.play v) (.pause v))) nil)
        :on-timeupdate (fn [event]
                         (when-not (.-paused (.-currentTarget event))
                           (let [at (now event) box (near event)]
