@@ -200,3 +200,70 @@
           (fork! frame 4)))
       (finally (worlds/close! service)
                (run! #(io/delete-file % true) (reverse (file-seq (io/file (:folder service)))))))))
+
+(def ^:private diary
+  "Something that becomes large and then stays as it is."
+  "(defn init [_] {:pages [] :idle 0})
+   (defn step [state inputs {:keys [tick]}]
+     (cond-> state
+       (<= tick 400) (update :pages conj [tick \"A page of the diary\"])
+       (and (vector? inputs) (empty? inputs)) (update :idle inc)))
+   (defn view [state] {:pages (count (:pages state)) :metrics {:idle (:idle state)}})")
+
+(defn- in-a-folder [f]
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory "simmis-worlds-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try (f (str root)) (finally (run! #(io/delete-file % true) (reverse (file-seq root)))))))
+
+(deftest what-was-tried-can-be-opened-again
+  (in-a-folder
+   (fn [folder]
+     (let [key [(random-uuid) :diary] service (worlds/service folder)
+           {:keys [without]} (worlds/try! service key diary {:title "Later" :name "mira" :start? true :seconds 61 :inputs []})]
+       (is (= 610 (:idle (peek without))) "a tick without inputs gets an empty vector, as when it is watched")
+       (worlds/close! service)
+       (let [service (worlds/service folder) frame (frame-of service key diary 1)]
+         (is (= [nil 400] [(:failure @frame) (:pages (:state @frame))]))
+         (worlds/close! service))))))
+
+(deftest a-simulation-goes-on-after-its-saved-state
+  (in-a-folder
+   (fn [folder]
+     (let [key [(random-uuid) :diary]
+           service (worlds/service folder)
+           world (#'worlds/open-world service key diary)
+           original (reduce (fn [b _] (#'worlds/tick-branch world b)) (get-in world [:branches 0]) (range 601))]
+       (is (nil? (:failure original)))
+       (#'worlds/close-world! (assoc-in world [:branches 0] original))
+       (let [service (worlds/service folder) frame (frame-of service key diary nil)]
+         (is (= [nil 400] [(:failure @frame) (:pages (:state @frame))]))
+         (is (<= 601 (:tick @frame)))
+         (worlds/close! service))))))
+
+(deftest nothing-is-lost-while-a-branch-is-put-away
+  (let [service (worlds/service nil) key [(random-uuid) :town]
+        act! (fn [act] (worlds/act! service key "reader" act))
+        settle! @#'worlds/settle! during (promise)]
+    (try
+      (worlds/try! service key rules {:title "Try" :name "mira" :start? true :seconds 1 :inputs []})
+      (let [frame (frame-of service key rules 1)]
+        (with-redefs [worlds/settle! (fn [world b]
+                                       (when-not (realized? during)
+                                         (act! {:op :show :value 1})
+                                         (deliver during (act! {:op :input :value {:i 1} :n 1})))
+                                       (settle! world b))]
+          (act! {:op :show :value 0})
+          (is (false? (deref during 5000 nil)) "come again")
+          (is (within 5000 #(act! {:op :input :value {:i 1} :n 1})))
+          (is (within 5000 #(and (= 1 (:branch @frame)) (= [1] (done-by @frame "Reader")))))))
+      (finally (worlds/close! service)))))
+
+(deftest a-trial-that-cannot-be-saved-leaves-no-copy
+  (let [service (worlds/service nil) key [(random-uuid) :shop]
+        attempt! #(worlds/try! service key shop {:title "Tills" :name "mira" :actor "m1" :seconds 5 :inputs [{:at 0 :value {:tills 3}}]})]
+    (try
+      (let [frame (frame-of service key shop nil)]
+        (with-redefs [store/record! (fn [_ _ _] (throw (ex-info "No space left" {})))]
+          (is (thrown-with-msg? Exception #"No space" (attempt!))))
+        (is (= 2 (:id (attempt!))))
+        (is (within 5000 #(= [2] (map :id (rest (:branches @frame)))))))
+      (finally (worlds/close! service)))))

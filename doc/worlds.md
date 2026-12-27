@@ -72,7 +72,7 @@ each number.
 |---|---|
 | `SIMMIS_LIVE_PORT` | Port for the live connection, by default the one after the desktop's. It opens on this computer only when somebody first joins a world. |
 | `SIMMIS_LIVE_URL` | Where browsers find that port behind a proxy, such as `wss://live.example.org/`. |
-| `SIMMIS_BROWSER` | Chrome, Chromium or their headless shell for pictures, by default the one in `/usr/bin`. |
+| `SIMMIS_BROWSER` | Chrome, Chromium or their headless shell for pictures, by default the one in `/usr/bin`. The snap of Ubuntu does not work. |
 
 Pictures need Linux with `bubblewrap`. The browser runs for one picture at a time,
 apart from the server's files and without a network, with at most 1.5 GB of memory

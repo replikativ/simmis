@@ -339,18 +339,28 @@
   "Load the branches that somebody looks at, and settle the others once they took
    what was done in them."
   [worlds key]
-  (let [{:keys [branches viewers] :as world} (get @worlds key)
-        wanted (into #{} (map #(first (looking-at world %))) (vals viewers))
+  (let [wanted (fn [{:keys [viewers] :as world}] (into #{} (map #(first (looking-at world %))) (vals viewers)))
+        ;; From here on nobody can do anything in those that are settled. Whoever
+        ;; comes back meanwhile waits until the branch is loaded again.
+        {:keys [branches] :as world}
+        (get (swap! worlds update key
+                    (fn [{:keys [branches] :as world}]
+                      (let [wanted (wanted world)]
+                        (reduce (fn [world [id {:keys [state inputs]}]]
+                                  (cond-> world
+                                    (and state (not (wanted id)) (empty? inputs)) (assoc-in [:branches id :settling?] true)))
+                                world branches))))
+             key)
+        wanted (wanted world)
         changed (together
                  (for [[id b] branches
                        :let [f (cond (and (wanted id) (not (:state b)) (not (:failure b)))
                                      #(try (load-branch world b) (catch Throwable e (assoc b :failure (reason e))))
-                                     (and (:state b) (not (wanted id)) (empty? (:inputs b))) #(settle! world b)
+                                     (:settling? b) #(settle! world b)
                                      ;; Look at it again later to try again.
                                      (and (:failure b) (not (:state b)) (not (wanted id))) #(entry b))]
                        :when f]
                    (fn [] [id (f)])))]
-    ;; Inputs only come to branches that somebody looks at, and none is loaded here.
     (when (seq changed) (swap! worlds update-in [key :branches] into changed))))
 
 (defn- moved
@@ -497,13 +507,13 @@
                (if-not v
                  all
                  (let [[branch look] (looking-at w v)
-                       {:keys [inputs running? state failure]} (get-in w [:branches branch])
+                       {:keys [inputs running? state failure settling?]} (get-in w [:branches branch])
                        wait (fn [] (vreset! accepted false) w)]
                    (assoc all key
                           (cond
                             (:order v) (wait)
-                            ;; It is still on its way from the disk.
-                            (and (not state) (not failure) (#{:input :look :run :fork} op)) (wait)
+                            ;; It is still on its way to the disk or from there.
+                            (and (or settling? (not (or state failure))) (#{:input :look :run :fork} op)) (wait)
                             :else
                             (case op
                               :input (cond
@@ -661,7 +671,7 @@
                 _ (vreset! at (- t tick))
                 _ (when (> (System/currentTimeMillis) (long until))
                     (throw (ex-info (str "Stopped after " (quot trial-ms 1000) " s of computing. Try fewer seconds.") {})))
-                world (world-of (advance rules seed (state-of t world) (get inputs next)))
+                world (world-of (advance rules seed (state-of t world) (get inputs next [])))
                 {world :state known :known} (if (zero? (mod next store/every)) (store/pack world known) {:state world :known known})]
             (recur next world known
                    (cond-> found (or (= next end) (zero? (mod (- next tick) every))) (conj (figures next world)))))))
@@ -702,7 +712,12 @@
                   (doseq [[tick values] (sort-by clojure.core/key given)]
                     (store/record! (:conn made) tick (map (fn [value] {:value value :actor actor}) values)))
                   (store/save! (:conn made) (select-keys with [:tick :state :known]))
-                  (finally (store/close! (:conn made))))
+                  (store/close! (:conn made))
+                  ;; Half of what was tried would look like all of it.
+                  (catch Throwable e
+                    (store/close! (:conn made))
+                    (store/delete-copy! main made)
+                    (throw e)))
                 (swap! (:worlds service)
                        #(cond-> % (= text (get-in % [key :text])) (assoc-in [key :branches (:id made)] (entry made))))
                 {:id (:id made) :from (/ tick (double hz)) :seconds (/ ticks (double hz))

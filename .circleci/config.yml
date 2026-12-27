@@ -114,6 +114,29 @@ jobs:
           no_output_timeout: 10m
       - cache-dependencies
 
+  # Containers cannot open the box in which a scene is drawn, so this one has a machine.
+  scenes:
+    machine:
+      image: ubuntu-2204:current
+    steps:
+      - prepare
+      - browser-tools/install_chrome
+      - node/install:
+          node-version: '22'
+      - run: npm ci --prefix desktop --prefer-offline
+      - run:
+          name: Install bubblewrap and Java 22
+          command: |
+            sudo apt-get update -q && sudo apt-get install -yq bubblewrap
+            curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/22/ga/linux/x64/jdk/hotspot/normal/eclipse"
+            mkdir -p ~/jdk && tar -xzf /tmp/jdk.tar.gz -C ~/jdk --strip-components 1
+            echo 'export JAVA_HOME=$HOME/jdk PATH=$HOME/jdk/bin:$PATH' >> "$BASH_ENV"
+      - run:
+          name: Draw scenes, and tell what is wrong in broken ones
+          command: cd desktop && SIMMIS_NEEDS_CAMERA=true clojure -M:server:test -m is.simm.desktop.camera-test
+          no_output_timeout: 10m
+      - cache-dependencies
+
 workflows:
   verify:
     jobs:
@@ -121,3 +144,4 @@ workflows:
       - formal
       - resident-desktop
       - browser
+      - scenes
