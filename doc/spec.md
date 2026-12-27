@@ -232,13 +232,13 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Code of agents | The workspace of the agent | The second interpreter in `participant` |
 | Types | `Schema/managed.edn` | Properties of blocks |
 | Moving files and their links | `arrange` | Renaming in `block_editor` |
-| Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. See [Open](#open) for simulated rooms. |
+| Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | State in the browser | `/observe`, and Kabel for a running simulation | The directory replica |
 
 ## Open
 
-* Simulated rooms, in which agents act and which have clocks of their own (`simulation.room`, `network`, `coupled`):
-  do they become part of model files, or do they go? No screen uses them.
+* How people see agents that act inside a simulation. Until that is decided, simulated rooms with clocks of
+  their own (`simulation.room`, `network`, `coupled`) are for programs in Clojure and have no screen.
 * What an agent keeps of a Memory that was detached since, when its room gets a new owner.
 * Who may say that somebody is affected and can object (D5), and how a refusal is shown.
 * What people in an inner room see of limits (N2) if they cannot read the outer room (N1).
