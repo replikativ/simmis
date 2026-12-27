@@ -421,9 +421,10 @@ two copies of the same organization with live workflows enabled.
 ### Upgrade
 
 Back up as above before starting a new release, and keep the backup until you
-have checked the new one with it. A release opens the profiles of earlier ones
-without a separate migration. Going back is not supported: an older release
-may refuse files that a newer one accepted, so restore the backup instead.
+have checked the new one with it. Simmis is alpha: a release may not open the
+profile of an earlier one, and there are no migrations. Then start with a fresh
+profile, or restore the backup and go on with the earlier release. Without the
+backup, that one may refuse files which the newer one accepted.
 
 ## Sign in automatically while developing
 

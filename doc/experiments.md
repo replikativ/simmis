@@ -3,18 +3,6 @@
 Experiments run beside the desktop, in their own process and home. A passing
 result does not deploy a change.
 
-## Replay a collaborative experiment
-
-Run `./examples/experiment-replay.sh` with JDK 22, Clojure CLI and Python 3.
-Open the printed file locally. No browser login, server, remote model or live
-application profile is required. The run uses temporary storage and publishes
-a self-contained report only after its assertions pass. Each successful run
-replaces `target/experiment.html`. Save a copy to retain a particular run.
-
-The report contains the **operator's** view of a synthetic case. It includes
-records a withdrawn reader cannot fetch. Never distribute it as a participant
-view or point the rehearsal at real client data.
-
 ## Evaluate wiki maintenance
 
 Use the [wiki bundle](../examples/evals/wiki-maintenance)

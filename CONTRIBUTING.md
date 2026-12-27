@@ -1,5 +1,7 @@
 # Building Simmis
 
+The [specification](doc/spec.md) says what must hold and which mechanism does what. A change to either changes that page in the same pull request.
+
 Follow the [local setup](README.md#start-locally) first. For interactive changes use the [Clojure REPL and Shadow CLJS watcher](doc/desktop.md#develop-with-a-warm-repl-and-shadow).
 
 | Directory | What lives here |

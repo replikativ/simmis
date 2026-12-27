@@ -44,7 +44,6 @@ run() (
     resident) cd runtime; clojure -M:test -m is.simm.desktop.suite ;;
     resident-browser) ./scripts/test-desktop.sh ;;
     programs) ./examples/run.sh programs ;;
-    restart) ./examples/intake.sh restart ;;
     team) ./examples/run.sh team ;;
     *) echo "Unknown contract group: $1" >&2; exit 2 ;;
   esac
