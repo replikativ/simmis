@@ -7,7 +7,7 @@
                         org.replikativ/kabel {:mvn/version "0.3.150"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
   ;; Lets rooms keep programs running, with SIMMIS_MACHINES. The library is not released yet.
-  :machines {:extra-deps {org.replikativ/ableger-dvergr {:git/url "https://github.com/replikativ/ableger.git" :git/sha "8ec83e29577f52bab29c92da7ae883c6d8b92ad8" :deps/root "dvergr"}}}
+  :machines {:extra-deps {org.replikativ/ableger-dvergr {:git/url "https://github.com/replikativ/ableger.git" :git/sha "ec24807c8fbdbb2ab2fc5ff1e05f75c7b3011fb3" :deps/root "dvergr"}}}
   :dev {:extra-paths ["dev"]
         :extra-deps {nrepl/nrepl {:mvn/version "1.8.0"}}
         :jvm-opts ["-Dsimmis.watch=true"]}

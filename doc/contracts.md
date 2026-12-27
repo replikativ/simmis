@@ -44,7 +44,8 @@ Simmis adds who decides and who sees it:
 * Programs that run in machines hold memory of their own, with its own
   limit. The server provides this capacity to Dvergr as `:programs`, only where
   it has machines, and the operating system enforces it. Their copies on
-  disk are another, `:program-files`: at its limit no other program starts.
+  disk are another, `:program-files`: at its limit no other program starts, and each
+  copy reserves its space before it is written.
 * The owner of a room decides what its programs reach outside, within what admins
   allow. Dvergr's [gate](https://github.com/replikativ/dvergr/blob/main/doc/tools-and-sandbox.md#a-way-out-for-programs)
   enforces it and asks Simmis at every connection, so a change needs no restart. The
