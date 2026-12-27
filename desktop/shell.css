@@ -1029,7 +1029,13 @@
 .share-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .picture-viewer { inset:5%; z-index:56; display:flex; flex-direction:column; gap:10px; padding:14px; }
 .picture-viewer strong { margin-right:auto; font-variant-numeric:tabular-nums; }
-.picture-viewer img { flex:1; min-height:0; width:100%; object-fit:contain; }
+.picture-viewer .share-actions label { display:flex; gap:6px; align-items:center; }
+.picture-viewer input[type=range] { width:100%; margin:0; }
+.watch-said { max-height:24%; overflow:auto; }
+.watch-said button { display:flex; gap:12px; width:100%; padding:5px 6px; border:0; background:none; color:inherit; font:inherit; text-align:start; cursor:pointer; }
+.watch-said button:hover { background:var(--mono-bg-overlay); }
+.watch-said span { color:var(--mono-text-secondary); font-variant-numeric:tabular-nums; }
+.picture-viewer :is(img, video) { flex:1; min-height:0; width:100%; object-fit:contain; }
 
 .file-upload button, .file-attachment {
   display: inline-flex;
