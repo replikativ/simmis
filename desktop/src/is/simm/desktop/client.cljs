@@ -497,8 +497,8 @@
                            (share/bar s dispatch!)
                            (share/viewer s dispatch!))
                          (disconnected s dispatch!)))))
-            mount (render/render! (.getElementById js/document "app") root
-                                  (browser/make-dom-discharge js/document) {:world world})
+            _ (render/render! (.getElementById js/document "app") root
+                              (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]
                        (swap! state dissoc :meeting)
                        (capture/discard! state)
@@ -511,13 +511,10 @@
                          (stop-drag!)
                          ((:dispose! previews))
                          (remove-watch state ::call)
-                         (remove-watch state ::project)
-                         (render/unmount! mount)
-                         (sp/release! root)
-                         (doseq [signal composers] (sp/release! signal))
-                         (sp/release! marker)
-                         (sp/release! projection)
-                         (sp/release-world! world)))]
+                         ;; The page itself and the world that draws it end with
+                         ;; the document. Taking them down here would fail when
+                         ;; someone leaves while the page is still being drawn.
+                         (remove-watch state ::project)))]
         (when goog.DEBUG
           (reset! refresh-view
                   (fn []
