@@ -953,7 +953,7 @@
                 (require! run :denied)
                 (locking (:fence host)
                   (let [{:keys [initiator access]} (run-principals host control-id run-id)]
-                    (require! (and initiator (= :all access) (or (can? desk initiator :admin) (steps/open-to? desk initiator))) :denied)))
+                    (require! (and initiator (= :all access) (steps/open-to? desk initiator)) :denied)))
                 @(:conn desk))
               ;; else
               (let [[grant basis]
@@ -1200,12 +1200,17 @@
               (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?) (not (narrows? host args)))
                 (when-let [desk ((:lookup host) (:destination args))]
                   (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
+              ;; What a person evaluates in the workspace of an agent ends by itself.
+              (when-let [desk (when (and (= op :transfer) (:room args) (not known?)) ((:lookup host) (:room args)))]
+                (require! (not (and (can? desk actor :read) (:endpoint @(:notebook desk)))) :busy))
               (let [id (organization/change! organization (access/id actor)
                          (cond-> (directory/request cmd)
                            (and token (= :create-token op)) (merge (access-token token (:days args)))
                            (and token (not= :create-token op)) (assoc :invite (invitation token))))]
                 (when (#{:set-status :remove-member :transfer} op)
                   (run! turn/stop-unentitled! (vals ((:desks host)))))
+                (when (and (= :transfer op) (:room args))
+                  (some-> ((:lookup host) (:room args)) turn/change-hands!))
                 {:id id :token token})))]
       (try
         (case op

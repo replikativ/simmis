@@ -267,3 +267,10 @@
         (is (= 2 (:id (attempt!))))
         (is (within 5000 #(= [2] (map :id (rest (:branches @frame)))))))
       (finally (worlds/close! service)))))
+
+(deftest rules-know-no-chance-of-their-own
+  (let [rules #(#'worlds/interpreter (str "(defn init [_] {}) (defn step [s _ _] (assoc s :n " % ")) (defn view [s] s)"))]
+    (is (rules "(clojure.math/floor 1.5)"))
+    (doseq [call ["(clojure.math/random)" "(rand)" "(rand-int 3)" "(rand-nth [1 2])" "(shuffle [1 2])" "(random-uuid)" "(Math/random)"
+                  "(System/nanoTime)" "(slurp \"/etc/hosts\")"]]
+      (is (thrown? Exception (rules call)) call))))

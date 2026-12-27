@@ -21,9 +21,11 @@
 (defn open-to?
   "Whether this person may read every Memory any Run of the room could use, and
    so all that the room's records and its agents' workspaces can quote. A
-   Memory detached since then stays in both."
+   Memory detached since then stays in both. The owner may always read what
+   came of Runs while the room was theirs, but not those of an earlier owner."
   [{:keys [state] :as host} actor]
-  (let [authorities (keep :memory-authority (vals (:turns @state)))]
+  (let [own? (if (= actor (access/owner host)) #(= actor (:room-owner %)) (constantly false))
+        authorities (keep :memory-authority (remove own? (vals (:turns @state))))]
     (readable? host actor {:memory-authority {:truncated? (some :truncated? authorities)
                                               :memories (distinct (map #(select-keys % [:id]) (mapcat :memories authorities)))}})))
 
