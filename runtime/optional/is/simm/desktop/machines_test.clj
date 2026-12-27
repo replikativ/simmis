@@ -1,0 +1,124 @@
+(ns is.simm.desktop.machines-test
+  "The programs of rooms, on real gVisor machines. Needs the Ableger
+   library, and SIMMIS_MACHINES as the server takes it. See doc/desktop.md."
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.company :as c]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.model-turn-test :as t]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.programs :as programs]
+            [ableger.dvergr :as ableger]))
+
+(def ^:private server
+  "import http.server, idna
+n = [0]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s):
+        n[0] += 1; b = f'visit {n[0]} {idna.encode(\"ä.de\").decode()}'.encode()
+        s.send_response(200); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b)
+    def log_message(s, *a): pass
+http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
+")
+
+(deftest an-agent-keeps-a-server-running
+  (let [{:keys [close!] :as keeper} (ableger/open! (edn/read-string (System/getenv "SIMMIS_MACHINES")))]
+    (programs/keep-in! keeper)
+    (try
+      (#'t/with-composite
+       (fn [open agent]
+         (open
+          (fn [{:keys [owner] :as host} call]
+            (let [results (atom [])
+                  project ((:file-conn host) c/memory)
+                  shell #(#'t/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)
+                  visit (shell "python -c \"import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000').read().decode())\"")
+                  ask (fn [& steps]
+                        (reset! results [])
+                        (#'t/with-model* (fn [{:keys [step] seen :results}]
+                                           (swap! results into seen)
+                                           (let [answer (nth steps step "Done")] (if (fn? answer) (answer) answer)))
+                          (fn []
+                            (let [run (get-in (call :ask-model {:command (c/id) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
+                              (#'t/join! host 300000)
+                              [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"visit \d+ xn--4ca.de" (pr-str @results))))]))))
+                  memory #(get-in (ops/invoke! host owner :workspace {:room c/room}) [:memory-use :programs])]
+              (doseq [[path text] {"server.py" server "requirements.txt" "idna==3.10\n"}]
+                (is (:receipt (files/save! project "owner" {:command (c/id) :path path :text text :basis (files/head project)}))))
+              (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+              (is (:receipt (call :allow-programs {:command (c/id) :enabled true})))
+              (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"]})))
+              (testing "with the packages of the project, for the next commands"
+                (is (= [:completed ["visit 1 xn--4ca.de" "visit 2 xn--4ca.de"]]
+                       (ask (shell "pip install -r requirements.txt") (shell "python server.py >/tmp/log 2>&1 & sleep 2") visit visit))
+                    (pr-str @results)))
+              (testing "and for the next answer"
+                (is (= [:completed ["visit 3 xn--4ca.de"]] (ask visit)) (pr-str @results)))
+              (testing "the agent sees its output"
+                (is (= :completed (first (ask (shell "cat /tmp/log") (shell "machine sh -c 'cat /tmp/background-*.log; echo looked'")))))
+                (is (str/includes? (pr-str @results) "Runs in the background as process"))
+                (is (str/includes? (pr-str @results) "looked")))
+              (testing "what a failed Run did to it is gone"
+                (is (= :failed (first (ask visit #(throw (ex-info "Provider stopped" {}))))))
+                (is (= [:completed ["visit 4 xn--4ca.de"]] (ask visit))))
+              (testing "people see what it holds, and an admin limits it"
+                (is (< 0 (:held (memory)) (:limit (memory))) (pr-str (memory)))
+                (is (= 1024 (:limit (memory))))
+                (is (:receipt (call :set-room-memory {:command (c/id) :room c/room :of "programs" :megabytes 300})))
+                (is (= 300 (:limit (memory))))
+                (is (= :completed (first (ask (shell "python -c \"x = bytearray(b'1') * (500 << 20)\"")))))
+                (is (str/includes? (pr-str @results) "may not hold more memory"))
+                (is (= [:completed ["visit 5 xn--4ca.de"]] (ask visit)) "and the server goes on"))
+              (testing "programs reach what the owner chose, from the next connection on"
+                (let [connect (shell "python -c \"import http.client as h\nc=h.HTTPSConnection('127.0.0.1',8899,timeout=5); c.set_tunnel('localhost',443)\ntry: c.connect()\nexcept Exception as x: print(x)\"")
+                      reach! #(is (:receipt (call :set-network (merge {:command (c/id) :room c/room} %))))
+                      says #(do (ask connect) (re-find #"may not connect to localhost|not on the public internet|refused" (pr-str @results)))]
+                  (is (= "may not connect to localhost" (says)))
+                  (reach! {:reach "sites" :sites ["example.com"]})
+                  (is (= "may not connect to localhost" (says)))
+                  (is (:receipt (call :allow-programs {:command (c/id) :enabled true :any_site true})))
+                  (reach! {:reach "any"})
+                  (is (= "not on the public internet" (says)) "never the server itself")
+                  (reach! {:reach "off"})
+                  (is (= "may not connect to localhost" (says)))
+                  (reach! {:reach "packages"})))
+              (testing "it ends when the owner no longer wants any"
+                (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs []})))
+                (is (nil? (memory)))
+                (is (= [] (second (ask visit))))))))))
+      (finally (programs/keep-in! nil) (close!)))))
+
+(deftest programs-go-on-after-a-restart
+  (let [options (update (edn/read-string (System/getenv "SIMMIS_MACHINES")) :store str "-restart") keeper (atom nil)
+        serve! #(programs/keep-in! (reset! keeper (ableger/open! options)))
+        stop! #(do (programs/keep-in! nil) ((:close! @keeper)))
+        count-up "python -c \"import os; p='/tmp/n'; n=int(open(p).read())+1 if os.path.exists(p) else 1; open(p,'w').write(str(n)); print('count', n)\""]
+    (serve!)
+    (try
+      (#'t/with-composite
+       (fn [open agent]
+         (let [ask (fn [host call & steps]
+                     (let [results (atom [])]
+                       (#'t/with-model* (fn [{:keys [step] seen :results}]
+                                          (swap! results into seen) (nth steps step "Done"))
+                         (fn []
+                           (let [run (get-in (call :ask-model {:command (c/id) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
+                             (#'t/join! host 300000)
+                             [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"count \d+|sleep 777" (pr-str @results))))])))))
+               shell #(#'t/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)]
+           (open (fn [host call]
+                   (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+                   (is (:receipt (call :allow-programs {:command (c/id) :enabled true})))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"]})))
+                   (is (= [:completed ["count 1"]] (ask host call (shell count-up) (shell "machine sh -c 'sleep 777 >/dev/null 2>&1 &'"))))))
+           (stop!) (serve!)
+           (open (fn [{:keys [owner] :as host} call]
+                   (is (= [:completed ["count 2" "sleep 777"]] (ask host call (shell count-up) (shell "machine ps ax"))))
+                   (is (< 0 (get-in (ops/invoke! host owner :workspace {:room c/room}) [:memory-use :program-files :held])))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs []})))
+                   (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"]})))))
+           (stop!) (serve!)
+           (open (fn [host call]
+                   (is (= [:completed ["count 1"]] (ask host call (shell count-up))) "what the owner ended does not come back"))))))
+      (finally (stop!)))))

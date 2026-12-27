@@ -35,11 +35,18 @@
          ;; room chose, as names with spaces between.
          [:simmis.organization/programs? :db.type/boolean]
          [:simmis.room/programs :db.type/string]
+         ;; What these reach outside: one of `networks`, and the sites that the owner named.
+         ;; Whether owners may choose any site is the admins' decision.
+         [:simmis.room/network :db.type/string]
+         [:simmis.room/sites :db.type/string]
+         [:simmis.organization/any-site? :db.type/boolean]
          [:simmis.room/monthly-limit :db.type/long] ; microdollars its agents may spend
-         ;; Megabytes of the server's memory that the code of a room may keep:
-         ;; every room, and this one if it has a limit of its own.
+         ;; Megabytes of the server's memory that the code of a room may keep, and its
+         ;; programs: every room, and this one if it has a limit of its own.
          [:simmis.organization/room-megabytes :db.type/long]
          [:simmis.room/memory-megabytes :db.type/long]
+         [:simmis.organization/program-megabytes :db.type/long]
+         [:simmis.room/program-megabytes :db.type/long]
          ;; Attachments made in a room so far. It outlives them, so a detached
          ;; and reattached Memory never gets an earlier generation back.
          [:simmis.room/attached :db.type/long]
@@ -385,11 +392,41 @@
     (into #{} (remove str/blank?) (str/split (:simmis.room/programs (room db id) "") #" "))
     #{}))
 
-(defmethod change :allow-programs [db actor {:keys [enabled]}]
+(defn any-site?
+  "Whether owners may let the programs of their rooms reach any site."
+  [db]
+  (boolean (:simmis.organization/any-site? (d/entity db self))))
+
+(defmethod change :allow-programs [db actor {:keys [enabled any-site?]}]
   (check (can? db actor :manage-people :organization) :denied)
   (check (boolean? enabled) :invalid)
   {:result (:simmis.organization/id (d/entity db self))
-   :tx [{:simmis.organization/key :self :simmis.organization/programs? enabled}]})
+   :tx [(cond-> {:simmis.organization/key :self :simmis.organization/programs? enabled}
+          (some? any-site?) (assoc :simmis.organization/any-site? any-site?))]})
+
+(def networks
+  "What programs may reach outside, each with what the ones before it have: nothing, packages of PyPI
+   and npm, sites that the owner names, or any site."
+  ["off" "packages" "sites" "any"])
+
+(defn network
+  "What the programs of a room may reach now: `:reach`, one of `networks`, and the `:sites` that its owner
+   named. Packages unless the owner chose."
+  [db id]
+  (let [{:simmis.room/keys [network sites]} (room db id)]
+    {:reach (cond (nil? network) "packages"
+                  (and (= "any" network) (not (any-site? db))) "sites"
+                  :else network)
+     :sites (into [] (remove str/blank?) (str/split (or sites "") #" "))}))
+
+(defmethod change :set-network [db actor {:keys [reach sites] id :room}]
+  (check (can? db actor :manage [:room id]) :denied)
+  (check (some #{reach} networks) :invalid)
+  (check (or (not= "any" reach) (any-site? db)) :denied)
+  ;; names, not addresses, which are for the server's own network
+  (check (and (<= (count sites) 50) (every? #(re-matches #"(\*\.)?([a-z0-9-]{1,63}\.)+[a-z][a-z0-9-]{1,62}" %) sites)) :invalid)
+  {:result id :tx [(cond-> {:room/id id :simmis.room/network reach}
+                     sites (assoc :simmis.room/sites (str/join " " (distinct sites))))]})
 
 (defmethod change :set-programs [db actor {:keys [programs] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
@@ -406,22 +443,29 @@
                now [[:db/retract [:room/id id] :simmis.room/monthly-limit now]]
                :else [])}))
 
+(def ^:private memory-attributes
+  ;; what holds memory -> [the limit of every room, that of one]
+  {:heap [:simmis.organization/room-megabytes :simmis.room/memory-megabytes]
+   :programs [:simmis.organization/program-megabytes :simmis.room/program-megabytes]})
+
 (defn each-room-memory
-  "Megabytes that the code of each room may keep. nil is the default of Dvergr."
-  [db]
-  (:simmis.organization/room-megabytes (d/entity db self)))
+  "Megabytes that each room may keep, in its code (`:heap`) or its `:programs`. nil is the
+   default of the server."
+  [db of]
+  (get (d/entity db self) (first (memory-attributes of))))
 
 (defn room-memory
   "The limit of `:each` room, and `:own` if this one has a limit of its own."
-  [db id]
-  {:each (each-room-memory db)
-   :own (:simmis.room/memory-megabytes (d/entity db [:room/id id]))})
+  [db id of]
+  {:each (each-room-memory db of)
+   :own (get (d/entity db [:room/id id]) (second (memory-attributes of)))})
 
-(defmethod change :set-room-memory [db actor {:keys [megabytes] id :room}]
+(defmethod change :set-room-memory [db actor {:keys [megabytes of] id :room :or {of :heap}}]
   (check (can? db actor :manage-people :organization) :denied)
-  (check (or (nil? megabytes) (pos-int? megabytes)) :invalid)
+  (check (and (memory-attributes of) (or (nil? megabytes) (pos-int? megabytes))) :invalid)
   (check (or (nil? id) (room db id)) :missing)
-  (let [[lookup attr] (if id [[:room/id id] :simmis.room/memory-megabytes] [self :simmis.organization/room-megabytes])
+  (let [[each own] (memory-attributes of)
+        [lookup attr] (if id [[:room/id id] own] [self each])
         now (get (d/entity db lookup) attr)]
     {:result (or id (:simmis.organization/id (d/entity db self)))
      :tx (cond megabytes [(conj {attr megabytes} lookup)]

@@ -256,24 +256,64 @@ pip install -r requirements.txt   # or npm install
 pytest -q                         # or npm test
 ```
 
-* A program runs once and is over after ten minutes at most. No service keeps
-  running.
+* A program is over after ten minutes at most, unless it is
+  [left running](#keep-programs-running).
 * It sees the files of the Memory that it starts in, with what the agent has
   changed. What it writes there belongs to the changes of the Run. Files that a
   `.gitignore` names, and directories such as `node_modules` and `target`, are
   kept for the next program of this workspace but never proposed.
-* It has no network and none of the server's keys. Only the two commands that
-  install packages reach PyPI and npm. They install what the project's
-  `requirements.txt`, `pyproject.toml` or `package.json` asks for, without running
-  code of the packages. Python packages that have to be compiled do not work.
+* It has none of the server's keys, and reaches outside only
+  [what the owner chose](#choose-what-programs-reach).
+* `pip install` and `npm install` install what the project's `requirements.txt`,
+  `pyproject.toml` or `package.json` asks for, without running code of the packages.
+  Python packages that have to be compiled do not work. What is installed is shared by
+  all rooms that ask for the same.
 * The proposal lists under **Ran on this version** what ran on exactly the files
   that it contains, and how it ended. What ran before the last edit is not there.
   The agent chose these commands, so read them like any other part of its work.
 
-Programs run apart from the server's files, but on the same operating system.
-Allow them where you trust everyone who has an account. The server needs Linux with
-`bubblewrap` and `python3` or `node` in `/usr/bin`, and limits memory and
-processors if systemd lets it. Files over 10 MB that a program writes are not kept.
+The server needs `python3` or `node` in `/usr/bin` and [gVisor](https://gvisor.dev), in which
+programs talk to a kernel of their own and not to the server's. The [container](deploy.md) for
+servers has all of them. Without gVisor agents run no programs.
+
+### Keep programs running
+
+Some work needs a program that stays, for example a web server that the agent
+tests, or a database with test data. What the agent starts with `&` is there for its next command and for its next answer in the same workspace. With `machine ps` or
+`machine kill` it looks after its programs. `machine` runs any program of the server beside
+them. It belongs to the workspace like its files: a Run works on a copy, and when the Run
+fails, the workspace keeps the programs as they were before. A helper that the agent hires
+starts with a copy too, which is gone when the helper is done.
+
+All programs of a room share one [limit of memory](desktop.md#limit-the-server-memory-of-a-room).
+Files that they write outside the Memory count for it. At the limit, a program
+that needs more is ended, and the agent is told. Programs go on after a restart of
+the server, from where the last finished Run left them. They end when the owner takes the
+programs from the room, when an admin stops programs, and with the workspace of the agent.
+After an update of the server they may have to be started again.
+
+### Choose what programs reach
+
+The owner of a room chooses this under **What programs reach** in **Room settings**. It
+holds at once, also for programs that already run.
+
+| Choice | What programs reach |
+|---|---|
+| **Nothing** | Nothing outside, and no packages. |
+| **Packages from PyPI and npm** | Packages, to read. This is how a room starts. |
+| **Packages, and sites that you name** | Also sites such as `api.example.com`, or `*.example.com` for all below one. |
+| **Any public site** | Every site on the internet, where an admin allows that under **People**. |
+
+Programs connect by https, through the proxy that the usual
+environment variables name. `pip`, `npm`, `git` and `curl` find it by themselves. Other
+connections, for example to a database elsewhere, do not work. No choice leads to the
+server or to its private network.
+
+A program can send what it reads in the room to every site that it reaches, so name only
+those that may have it. A Run works on copies of files and programs, but not of the
+outside: what it sends there stays sent when it fails or its proposal is rejected.
+Connections end when a program goes on in a copy, for example after a restart, and the
+program has to connect again.
 
 ## Query snapshots from the agent REPL
 
