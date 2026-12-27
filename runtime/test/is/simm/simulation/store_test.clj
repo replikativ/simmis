@@ -1,0 +1,114 @@
+(ns is.simm.simulation.store-test
+  (:refer-clojure :exclude [run!])
+  (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
+            [is.simm.simulation.store :as store]))
+
+(defn- advance
+  "Keeps a list, a large value that never changes, and a map that grows and
+   shrinks. A map that was large lists its entries in another order than the
+   same map when it is read, and `:trail` never forgets an order."
+  [tick state acts]
+  (let [{:keys [shops] :as state} (update state :log into (map #(vector tick %)) acts)
+        shops (assoc shops (keyword (str "s" (mod (* 7 tick) 13))) tick)
+        shops (if (> (count shops) 9) (reduce dissoc shops (take 6 (sort (keys shops)))) shops)]
+    (assoc state :shops shops :trail (hash [(:trail state) (keys shops)]))))
+
+(def ^:private begin (constantly {:log [] :shops {} :trail 0 :pool (vec (range 5000))}))
+
+(defn- run!
+  "Go on as whoever hosts it does. Without `keep?` no state gets to the disk."
+  [conn {:keys [tick state known]} until acts & {:keys [keep?] :or {keep? true}}]
+  (loop [tick tick state state known known]
+    (if (= tick until)
+      {:tick tick :state state :known known}
+      (let [tick (inc tick) given (get acts tick) state (advance tick state given)]
+        (when given (store/record! conn tick (map #(hash-map :value % :actor "ada") given)))
+        (if (zero? (mod tick store/every))
+          (let [{:keys [state known]} (if keep? (store/save! conn {:tick tick :state state :known known}) (store/pack state known))]
+            (recur tick state known))
+          (recur tick state known))))))
+
+(defn- with-simulation [f]
+  (let [id (random-uuid) path (str (io/file (System/getProperty "java.io.tmpdir") (str "simulation-" id)))
+        open #(store/open! {:id id :path path} {:title "Shops"} begin)]
+    (try (f open) (finally (clojure.core/run! io/delete-file (reverse (file-seq (io/file path))))))))
+
+(deftest it-goes-on-exactly-where-it-was
+  (with-simulation
+    (fn [open]
+      (let [acts {5 ["a"] 599 ["b" "c"] 601 [{:type "x" :by "Ada"}] 730 ["d"]}
+            conn (open)
+            there (run! conn (store/resume conn advance) 730 acts)]
+        (store/close! conn)
+        (let [conn (open) again (store/resume conn advance)]
+          (is (= {:title "Shops"} (store/about conn)))
+          (is (= 730 (:tick again)) "nothing that was done is missing")
+          (is (= (:state there) (:state again)))
+          (is (= (map identity (get-in there [:state :shops])) (map identity (get-in again [:state :shops])))
+              "not only equal, but in the same order")
+          (is (= 131 (count (:past again))) "since the last saved state")
+          (is (store/same? (:state (run! conn there 1300 nil)) (:state (run! conn again 1300 nil))))
+          (testing "and any earlier moment can be seen"
+            (is (= 700 (:tick (store/resume conn advance 700))))
+            (is (= [[5 "a"] [599 "b"] [599 "c"]] (:log (:state (store/resume conn advance 600))))))
+          (is (= [5 599 599 601 730] (map :tick (store/acts conn))))
+          (is (= "ada" (:actor (first (store/acts conn)))))
+          (store/close! conn))))))
+
+(deftest a-state-that-could-not-be-saved-changes-nothing
+  (with-simulation
+    (fn [open]
+      (let [conn (open)
+            there (run! conn (store/resume conn advance) 1250 {5 ["a"] 1250 ["b"]} :keep? false)
+            again (store/resume conn advance)]
+        (is (= [1250 1251] [(:tick again) (count (:past again))]) "all of it ran again")
+        (is (store/same? (:state there) (:state again)))
+        (store/close! conn)))))
+
+(deftest a-copy-shares-the-past-and-nothing-after
+  (with-simulation
+    (fn [open]
+      (let [main (open)
+            there (run! main (store/resume main advance) 700 {10 ["a"] 650 ["b"]})
+            {:keys [conn id]} (store/copy! main main {:tick 640 :state (:state (store/resume main advance 640)) :facts {:from 0}})]
+        (is (= [10] (map :tick (store/acts conn))) "it doesn't know what was done later")
+        (run! conn (store/resume conn advance) 700 {641 ["c"]})
+        (is (= [10 641] (map :tick (store/acts conn))))
+        (is (= [10 650] (map :tick (store/acts main))) "and the first one doesn't notice")
+        (is (store/same? (:state there) (:state (store/resume main advance 700))))
+        (testing "a copy of a copy"
+          (let [second (store/copy! main conn {:tick 641 :state (:state (store/resume conn advance 641)) :facts {:from id}})]
+            (is (= [10 641] (map :tick (store/acts (:conn second)))))
+            (store/close! (:conn second))))
+        (store/close! conn)
+        (store/close! main)
+        (testing "both are found again"
+          (let [main (open)
+                [{:keys [branch]} & more] (store/copies main)
+                conn (store/open-copy! main branch)]
+            (is (= [{:id 2 :from 1}] (map #(select-keys % [:id :from]) more)))
+            (is (= [[10 "a"] [641 "c"]] (:log (:state (store/resume conn advance)))))
+            (store/close! conn) (store/close! main)))))))
+
+(deftest what-does-not-change-is-stored-once
+  (let [{:keys [known blobs parts]} (store/pack (begin))
+        again (store/pack (assoc (begin) :pool (first (known :pool)) :trail 1) known)]
+    (is (= [2 1] (map count [blobs parts])) "the pool and the rest")
+    (is (= parts (:parts again)))
+    (is (= 1 (count (:blobs again))) "only the rest")
+    (is (identical? (first (known :pool)) (:pool (:state again)))))
+  (testing "states of every shape"
+    (doseq [state [nil 1 [1 2] #{3 1} "a" {} {1 {:a nil}} {[1 2] (vec (range 2000)) "b" '(1 2)}]]
+      (is (= state (:state (store/pack state))))
+      (is (= (:root (store/pack state)) (:root (store/pack (:state (store/pack state))))))))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"plain data" (store/pack {:f inc}))))
+
+(deftest rules-that-fail-end-the-way-back
+  (with-simulation
+    (fn [open]
+      (let [conn (open)]
+        (run! conn (store/resume conn advance) 20 {20 ["a"]})
+        (let [{:keys [tick failure running?]} (store/resume conn (fn [t s a] (if (= t 7) (throw (ex-info "No" {})) (advance t s a))))]
+          (is (= [6 "No" false] [tick (ex-message failure) running?])))
+        (store/close! conn)))))

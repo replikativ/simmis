@@ -4,7 +4,7 @@
         is.simm/sheet {:local/root "../sheet"}}
  :aliases
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}
-                        org.replikativ/kabel {:mvn/version "0.3.149"}}
+                        org.replikativ/kabel {:mvn/version "0.3.150"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
   :dev {:extra-paths ["dev"]
         :extra-deps {nrepl/nrepl {:mvn/version "1.8.0"}}
@@ -14,4 +14,5 @@
                        org.replikativ/datahike {:mvn/version "0.8.2050"}
                        org.replikativ/konserve {:mvn/version "0.9.426"}
                        org.replikativ/konserve-sync {:mvn/version "0.1.44"}
+                       org.replikativ/kabel {:mvn/version "0.3.150"}
                        thheller/shadow-cljs {:mvn/version "3.5.5"}}}}}

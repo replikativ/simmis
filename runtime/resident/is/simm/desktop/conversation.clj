@@ -552,7 +552,9 @@
                        changed (assoc (if (:deleted? changed) :deleted :edited) (:at changed))
                        ;; Under the question while the agent works, then with its answer.
                        (and turn (= (str id) (if (:published? turn) (:response turn) (:trigger turn))))
-                       (update :model-run merge (steps/summary host actor turn)
+                       (update :model-run merge (cond-> (steps/summary host actor turn)
+                                                  ;; The figures under a deleted answer go with it.
+                                                  (:deleted? changed) (dissoc :tried))
                                (when-let [reason (steps/failure turn)] {:failure reason})
                                ;; What the person added while the agent worked.
                                (when-let [notes (seq (:guidance turn))]

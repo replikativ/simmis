@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.word :as word]
             [is.simm.desktop.memory.media :as media]
+            [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
@@ -18,7 +19,9 @@
             [org.replikativ.spindel.dom.browser :as browser]
             [org.replikativ.spindel.dom.render :as render]
             [org.replikativ.spindel.incremental.interval :as iv]
-            [org.replikativ.spindel.dom.elements :as el]))
+            [org.replikativ.spindel.dom.elements :as el]
+            [taoensso.trove :as trove]
+            [taoensso.trove.console :as console]))
 
 (defn- login [{:keys [busy? notice join]} dispatch!]
   (el/div {:class "landing-container"}
@@ -86,6 +89,8 @@
   (when-let [refresh @refresh-view] (refresh)))
 
 (defn init! []
+  ;; Kabel reports every frame otherwise.
+  (trove/set-log-fn! (console/get-log-fn {:min-level :warn}))
   (let [world (sp/world)
         state (atom {})
         projection (sp/signal world {})
@@ -292,9 +297,11 @@
                 :ask-share (share/ask! state x)
                 :share-screen (share/start! state (:token @link) x)
                 :unshare-screen (share/discard! state)
-                :screen-pictures (share/look! state (partial (:send! transport) (:token @link)) x)
-                :screen-picture (share/step! state (partial (:send! transport) (:token @link)) x)
-                :close-pictures (swap! state dissoc :pictures)
+                :screen-pictures (share/look! state (:token @link) (partial (:send! transport) (:token @link)) x)
+                :screen-picture (share/step! state (:token @link) (partial (:send! transport) (:token @link)) x y)
+                :screen-speed (share/speed! state x)
+                :keep-screen (share/keep! state (partial (:send! transport) (:token @link)) x)
+                :close-pictures (share/close! state)
                 :clear-screen (share/clear! state (partial (:send! transport) (:token @link)) x)
                 :meeting (call/join! state (:meeting! transport) (:token @link) x)
                 :leave-call (swap! state dissoc :meeting)
@@ -338,6 +345,7 @@
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
+                :show-scene (scene/show! y (:token @link) x z (:name @link))
                 :write-down
                 (when-not (get-in @state [:enquiries :upload])
                   (let [token (:token @link)]

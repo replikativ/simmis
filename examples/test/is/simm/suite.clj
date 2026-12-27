@@ -13,7 +13,8 @@
                    is.simm.simulation.lifecycle-test
                    is.simm.simulation.network-test
                    is.simm.simulation.runtime-test
-                   is.simm.simulation.search-test]
+                   is.simm.simulation.search-test
+                   is.simm.simulation.store-test]
    "experiments" '[is.simm.reference-memory-test is.simm.wiki-eval-test
                    is.simm.workflow-eval-test is.simm.shop-test]})
 

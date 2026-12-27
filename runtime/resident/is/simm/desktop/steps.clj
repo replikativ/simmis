@@ -98,6 +98,7 @@
                                   (:tool-call/duration-ms call) (assoc :ms (:tool-call/duration-ms call))
                                   readable (assoc :line (line (input-text (:tool-call/input call)))))))
                             (take-last shown steps))}
+        (and readable (:tried turn)) (assoc :tried (:tried turn))
         (> (count steps) shown) (assoc :steps-omitted (- (count steps) shown))
         (not readable) (assoc :steps-private? true)))))
 
