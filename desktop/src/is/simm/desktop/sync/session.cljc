@@ -120,8 +120,7 @@
            (not (get-in q [:submitted-editor :draft :id]))
            (or (not (contains? q :submitted-editor))
                (= (:submitted-editor q) (get-in q [:editors origin])))
-           (or (get-in q [:editors origin :form-draft])
-               (nil? (get-in q [:editors origin :draft]))
+           (or (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
       (update :editors dissoc origin)
       ;; The form of a block also closes beside a note that is still open.
@@ -206,8 +205,8 @@
 (defn unsaved?
   "Closing this pane would lose text of a file."
   [q pane]
-  (let [{:keys [draft form-draft entity]} (get-in q [:editors pane])]
-    (boolean (or (changed? draft) form-draft entity))))
+  (let [{:keys [draft entity]} (get-in q [:editors pane])]
+    (boolean (or (changed? draft) entity))))
 
 (defn moved?
   "Someone else changed the file under text that is not saved."

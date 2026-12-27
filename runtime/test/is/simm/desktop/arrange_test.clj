@@ -5,8 +5,7 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.knowledge :as kg]
-            [jsonista.core :as json])
+            [is.simm.desktop.knowledge :as kg])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -91,7 +90,7 @@
         (let [head (files/head conn)]
           (doseq [[reason from to] [[:conflict "Index.md" "Case/Reply.md"] [:conflict "Index.md" "Index.md"]
                                     [:missing "Nothing.md" "Else.md"] [:invalid "Index.md" "Index.pdf"]
-                                    [:invalid "Index.md" "../Index.md"] [:managed "Index.md" "Types/index.md"]
+                                    [:invalid "Index.md" "../Index.md"] [:managed "Index.md" "Entities/index.md"]
                                     [:invalid "Index.md" "a[b].md"]]]
             (is (= reason (do! "move" {:files [{:path from :destination to}]})) (str from " to " to)))
           (is (= head (files/head conn))))))))
@@ -120,35 +119,6 @@
           (is (string? (do! "delete" {:files [{:path "src"}]})))
           (doseq [path (keys contents)] (is (string? (do! "restore" {:path path :revision saved}))))
           (is (at "")))))))
-
-(deftest typed-pages-keep-their-type-and-relations
-  (with-files
-    (fn [{:keys [conn write! do! text]}]
-      (let [fenced #(str "```json\n" (json/write-value-as-string %) "\n```\n")
-            _ (write! "Types/project.md" (fenced {"title" "Project" "fields" [{"id" "links" "type" "ref" "label" "Links" "many" true}
-                                                                              {"id" "items" "type" "integer" "label" "Items"}]}))
-            pin (files/head conn)
-            page (fn [links] (str "```simmis\n" (json/write-value-as-string {:schema "Types/project.md" :schema-revision pin
-                                                                             :values {"links" links "items" 3}})
-                                  "\n```\n# Alpha\n"))
-            rows #(mapv (juxt :path (comp (fn [v] (get v "items")) :values))
-                        (get-in (files/browse conn {:path "Types/project.md"}) [:document :table :rows]))]
-        (write! "Home.md" "Welcome\n")
-        (write! "Alpha.md" (page ["Home.md"]))
-        (is (= [["Alpha.md" [3]]] (rows)))
-        (is (= :referenced (do! "delete" {:files [{:path "Types/project.md"}]})) "a type in use")
-        (is (= :referenced (do! "delete" {:files [{:path "Home.md"}]})) "the target of a relation")
-        (is (= :referenced (do! "move" {:files [{:path "Home.md" :destination "Start.md"}]})))
-        (let [moved (do! "move" {:files [{:path "Alpha.md" :destination "Projects/Alpha.md"}]})]
-          (is (string? moved))
-          (is (= [["Projects/Alpha.md" [3]]] (rows)) "its fields move along")
-          (is (string? (do! "undo" {:revision moved})))
-          (is (= [["Alpha.md" [3]]] (rows))))
-        (let [gone (do! "delete" {:files [{:path "Alpha.md"} {:path "Home.md"} {:path "Types/project.md"}]})]
-          (is (string? gone) "together they can go")
-          (is (string? (do! "undo" {:revision gone})))
-          (is (= [["Alpha.md" [3]]] (rows)))
-          (is (= (page ["Home.md"]) (text "Alpha.md"))))))))
 
 (deftest the-contract-bounds-a-list-of-files
   (let [valid? #(boolean (contract/valid? {:type "array" :minItems 1 :maxItems 2 :items {:type "string"}} %))]

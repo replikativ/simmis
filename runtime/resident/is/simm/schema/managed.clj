@@ -21,6 +21,12 @@
 
 (def path "Schema/managed.edn")
 
+(defn reserved?
+  "Whether a path is in a folder of Simmis itself: records, saved views and the
+   schema. These change through their own operations, not as ordinary files."
+  [path]
+  (boolean (re-find #"^(Entities|Collections|Schema)/" path)))
+
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
@@ -37,13 +43,16 @@
 (defn- key? [k]
   (and (keyword? k) (re-matches #"[a-z][a-z0-9-]{0,63}" (name k))))
 
+(def max-types 32)
+(def max-properties 128)
+
 (defn validate! [{:keys [objects attrs homs requires attr-types equations] :as s}]
   ;; Restrict this pilot to the vocabulary understood by both bindings.
   (check (and (= #{:name :objects :requires :attrs :homs :attr-types :equations} (set (keys s)))
-              (simple-keyword? (:name s)) (vector? objects) (<= 1 (count objects) 32)
+              (simple-keyword? (:name s)) (vector? objects) (<= 1 (count objects) max-types)
               (every? #(and (simple-keyword? %) (key? %)) objects)
               (map? requires) (every? set? (vals requires))
-              (vector? attrs) (vector? homs) (<= (+ (count attrs) (count homs)) 128)
+              (vector? attrs) (vector? homs) (<= (+ (count attrs) (count homs)) max-properties)
               (= [] equations) (vector? attr-types) (every? value/kinds attr-types))
          :invalid)
   (doseq [{:keys [name required label] :as field} (concat attrs homs)]
@@ -62,6 +71,17 @@
   (check (and (= (names-of schema) (set (keys ids)))
               (every? uuid? (vals ids)) (apply distinct? (vals ids))) :invalid-identity)
   (crm/plan schema #(keyword "simmis.property" (str "p-" (ids %)))))
+
+(defn submitted-definition
+  "The definition in a file that somebody may have written by hand."
+  [text]
+  (let [definition (try (edn/read-string text) (catch RuntimeException _) (catch StackOverflowError _))]
+    (check (and (map? definition) (= #{:schema :ids} (set (keys definition)))
+                (map? (:schema definition)) (map? (:ids definition))) :invalid)
+    (try (compile-definition definition)
+         (catch clojure.lang.ExceptionInfo e (throw e))
+         (catch RuntimeException _ (check false :invalid)))
+    definition))
 
 (defn- contracts [{:keys [ids]} {:keys [fields memberships]}]
   (into (into {} (for [[t types] memberships] [(ids t) [:type (set (map ids types))]]))
@@ -158,20 +178,14 @@
 
 (defn submitted-record [definition id text]
   ;; Require the same readable aliases as the reviewer's current schema.
-  ;; Historical files may still use retired aliases or the old encoding.
+  ;; Historical files may still use retired aliases.
   (check (string? text) :invalid-record)
   (let [record (checked-record (page/decode definition id text))]
     (check (= text (page/encode definition id record)) :invalid-record)
     record))
 
 (defn parse-record [definition id text]
-  ;; Archived revisions retain their original bytes. Never rewrite on read.
-  (if-let [[_ fields body] (and (string? text)
-                                (re-matches #"(?s)```simmis-record\n(.*?)\n```\n(.*)" text))]
-    (let [data (edn/read-string fields)]
-      (check (and (map? data) (not (contains? data :body)) (= fields (source-text data))) :invalid-record)
-      (checked-record (assoc data :body body)))
-    (checked-record (page/decode definition id text))))
+  (checked-record (page/decode definition id text)))
 
 (defn- typed-page
   "The id and record of a page outside `Entities/` whose header names types of
@@ -355,61 +369,89 @@
       (throw (ex-info "Referenced" {:reason (if gone? :referenced :invalid-value) :at [source name]
                                     :by [(path-of db source)]})))))
 
+(defn file-references
+  "`[id property path]` for the files that rows name."
+  [db {:keys [fields bindings]}]
+  (for [{:keys [name codom]} fields :when (and (= :File codom) (d/entity db [:db/ident (bindings name)]))
+        {:keys [e v]} (d/datoms db :aevt (bindings name))]
+    [(:simmis.row/id (d/entity db e)) name v]))
+
+(defn- check-files!
+  "Every file that a row names has to be there after the commit."
+  [db plan rows gone paths there?]
+  (doseq [[id {:keys [fields values]}] rows
+          {:keys [name codom cardinality]} fields :when (and (= :File codom) (contains? values name))
+          path (if (= :many cardinality) (values name) [(values name)])]
+    (when-not (there? path)
+      (throw (ex-info "Missing file" {:reason :invalid-value :at [id name] :path (paths id)}))))
+  (doseq [[id name path] (file-references db plan)
+          :when (not (or (rows id) (gone id) (there? path)))]
+    (throw (ex-info "Referenced" {:reason :referenced :at [id name] :path path :by [(path-of db id)]}))))
+
 (defn changes
   "The facts of the rows that a commit changes in the Memory `db`. `docs` maps
-   every changed path to its new text, or to nil if the file is gone. Everything
-   that publishes files goes through here, so no file can say something else
-   than its row, whoever wrote it. New rows may refer to each other."
-  [db docs]
-  (let [snapshot (atom db)
-        basis (head snapshot)
-        prior (read-definition snapshot basis)
-        definition (if (contains? docs path)
-                     (do (check (docs path) :managed) (edn/read-string (docs path)))
-                     prior)
-        named (fn [path f]
-                (try (f) (catch clojure.lang.ExceptionInfo e
-                           (throw (ex-info (ex-message e) (merge {:path path} (ex-data e)) e)))))
-        found (into {} (for [[p text] docs
-                             :let [row (named p #(page-record definition p text))] :when row]
-                         [p row]))
-        paths (into {} (map (fn [[p [id]]] [id p])) found)
-        installed? (d/entity db [:db/ident :simmis.row/id])
-        before (when installed? (into #{} (keep #(typed-row db %)) (keys docs)))]
-    (check (= (count paths) (count found)) :conflict)
-    (when (or (seq found) (seq before) (not= prior definition))
-      (check definition :no-schema)
-      (let [plan (compile-definition definition)
-            schema (when (not= prior definition) (:tx (prepare snapshot basis definition)))
-            ids (:ids definition)
-            aliases (set/map-invert ids)
-            owned (set (vals (:bindings plan)))
-            rows (into {} (for [[p [id record]] found]
-                            [id (named p #(describe-record definition plan id record))]))
-            gone (remove rows before)
-            old? #(and installed? (some? (d/entity db [:simmis.row/id %])))
-            types-of #(when (old? %) (set (keep aliases (:simmis.row/type (d/entity db [:simmis.row/id %])))))
-            targets (fn [id]
-                      (when (uuid? id)
-                        (cond (rows id) (:types (rows id)) (some #{id} gone) #{} :else (types-of id))))
-            fresh (into {} (map-indexed (fn [i id] [[:simmis.row/id id] (- (inc i))])) (remove old? (keys rows)))]
-        (doseq [[id row] rows]
-          (named (paths id) #(crm/validate-row! id row targets)))
-        (doseq [id (concat gone (filter old? (keys rows)))
-                :let [lost (set/difference (types-of id) (or (:types (rows id)) #{}))] :when (seq lost)]
-          (named (or (paths id) (path-of db id))
-                 #(check-incoming! db definition plan id lost (not (rows id)) (into (set gone) (keys rows)))))
-        (vec (concat
-              (when schema [schema])
-              (for [id gone] [:db.fn/retractEntity [:simmis.row/id id]])
-              (mapcat (fn [[id row]]
-                        (let [was (if (old? id) (saved-facts db owned id) #{})
-                              now (row-facts definition plan row)
-                              lookup [:simmis.row/id id]
-                              ref (fresh lookup lookup)]
-                          (into (if (old? id) [] [[:db/add ref :simmis.row/id id]])
-                                (for [[op facts] [[:db/retract (set/difference was now)]
-                                                  [:db/add (set/difference now was)]]
-                                      [attr value] facts]
-                                  [op ref attr (fresh value value)]))))
-                      rows)))))))
+   every changed path to its new text, or to nil if the file is gone. `there?`
+   says whether the Memory has a file afterwards. Everything that publishes
+   files goes through here, so no file can say something else than its row,
+   whoever wrote it. New rows may refer to each other."
+  ([db docs]
+   (let [tree (delay (let [snapshot (atom db) basis (head snapshot)]
+                       (when-not (= "empty" basis) (repo/tree-at snapshot (parse-uuid basis)))))]
+     (changes db docs #(if (contains? docs %) (some? (docs %)) (contains? @tree %)))))
+  ([db docs there?]
+   (let [snapshot (atom db)
+         basis (head snapshot)
+         prior (read-definition snapshot basis)
+         definition (if (contains? docs path)
+                      (do (check (docs path) :managed) (submitted-definition (docs path)))
+                      prior)
+         named (fn [path f]
+                 (try (f) (catch clojure.lang.ExceptionInfo e
+                            (throw (ex-info (ex-message e) (merge {:path path} (ex-data e)) e)))))
+         found (into {} (for [[p text] docs
+                              :let [row (named p #(page-record definition p text))] :when row]
+                          [p row]))
+         paths (into {} (map (fn [[p [id]]] [id p])) found)
+         installed? (d/entity db [:db/ident :simmis.row/id])
+         before (when installed? (into #{} (keep #(typed-row db %)) (keys docs)))]
+     (check (= (count paths) (count found)) :conflict)
+     (when (and (empty? found) (empty? before) (= prior definition)
+                (some #(= :File (:codom %)) (get-in definition [:schema :attrs])))
+       (check-files! db (compile-definition definition) {} #{} {} there?))
+     (when (or (seq found) (seq before) (not= prior definition))
+       (check definition :no-schema)
+       (let [plan (compile-definition definition)
+             schema (when (not= prior definition) (:tx (prepare snapshot basis definition)))
+             ids (:ids definition)
+             aliases (set/map-invert ids)
+             owned (set (vals (:bindings plan)))
+             rows (into {} (for [[p [id record]] found]
+                             [id (named p #(describe-record definition plan id record))]))
+             gone (remove rows before)
+             old? #(and installed? (some? (d/entity db [:simmis.row/id %])))
+             types-of #(when (old? %) (set (keep aliases (:simmis.row/type (d/entity db [:simmis.row/id %])))))
+             targets (fn [id]
+                       (when (uuid? id)
+                         (cond (rows id) (:types (rows id)) (some #{id} gone) #{} :else (types-of id))))
+             fresh (into {} (map-indexed (fn [i id] [[:simmis.row/id id] (- (inc i))])) (remove old? (keys rows)))]
+         (doseq [[id row] rows]
+           (named (paths id) #(crm/validate-row! id row targets)))
+         (check-files! db plan rows (set gone) paths there?)
+         (doseq [id (concat gone (filter old? (keys rows)))
+                 :let [lost (set/difference (types-of id) (or (:types (rows id)) #{}))] :when (seq lost)]
+           (named (or (paths id) (path-of db id))
+                  #(check-incoming! db definition plan id lost (not (rows id)) (into (set gone) (keys rows)))))
+         (vec (concat
+               (when schema [schema])
+               (for [id gone] [:db.fn/retractEntity [:simmis.row/id id]])
+               (mapcat (fn [[id row]]
+                         (let [was (if (old? id) (saved-facts db owned id) #{})
+                               now (row-facts definition plan row)
+                               lookup [:simmis.row/id id]
+                               ref (fresh lookup lookup)]
+                           (into (if (old? id) [] [[:db/add ref :simmis.row/id id]])
+                                 (for [[op facts] [[:db/retract (set/difference was now)]
+                                                   [:db/add (set/difference now was)]]
+                                       [attr value] facts]
+                                   [op ref attr (fresh value value)]))))
+                       rows))))))))

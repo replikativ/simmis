@@ -14,12 +14,26 @@
             [is.simm.schema.managed :as m]
             [is.simm.schema.value :as value]
             [is.simm.schema.writer :as writer]
-            [is.simm.desktop.forms :as forms])
-  (:import [java.nio.charset StandardCharsets]))
+            [jsonista.core :as json])
+  (:import [com.fasterxml.jackson.core JsonParser$Feature]
+           [com.fasterxml.jackson.databind DeserializationFeature]
+           [java.nio.charset StandardCharsets]))
 
 (defn- ensure! [value reason]
   (when-not value (throw (ex-info (name reason) {:reason reason})))
   value)
+
+(def ^:private mapper
+  (doto (json/object-mapper)
+    (.configure JsonParser$Feature/STRICT_DUPLICATE_DETECTION true)
+    (.configure DeserializationFeature/FAIL_ON_TRAILING_TOKENS true)))
+
+(defn parse-json
+  "Exactly one JSON value, without repeated keys."
+  [text]
+  (ensure! text :invalid)
+  (try (json/read-value text mapper)
+       (catch Exception _ (ensure! false :invalid))))
 
 (defn- uuid [x]
   (ensure! (and (string? x) (= x (str (parse-uuid x))) (parse-uuid x)) :invalid))
@@ -31,7 +45,7 @@
   "Whether an ordinary page can be kept there, which can have types."
   [path]
   (boolean (and (string? path) (kg/markdown? path)
-                (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)))))
+                (not (m/reserved? path)))))
 
 (defn managed? [path]
   (and path (or (= path m/path) (m/record-id path) (collection? path))))
@@ -154,6 +168,19 @@
      :next (when (> (count rows) 50) (:id (nth rows 49)))
      :property filter-id :equals filter-value}))
 
+(defn- with-files
+  "Offer files where the types that somebody edits have a property for one."
+  [{:keys [roles fields] :as model} snapshot rev {:keys [editing-roles reference-search]}]
+  (let [editing (some-> editing-roles (str/split #",") set)
+        applicable (set (mapcat :includes (filter #(contains? editing (:id %)) roles)))
+        needle (some-> reference-search str/lower-case)]
+    (cond-> model
+      (some #(and (= "file" (:kind %)) (applicable (:role %))) fields)
+      (assoc :files (->> (keys (repo/tree-at snapshot (parse-uuid rev)))
+                         (remove m/reserved?)
+                         (filter #(or (nil? needle) (str/includes? (str/lower-case %) needle)))
+                         sort (take 100) vec)))))
+
 (defn editor-model [{:keys [ids schema] :as definition} plan db pages cmd]
   (let [fs (fields definition plan)
       roles (mapv (fn [t] {:id (name t) :label (label t)
@@ -213,6 +240,14 @@
        :field-id (str (get-in definition [:ids k])) :id (str source)
        :path (m/path-of pages source)})))
 
+(defn naming-file
+  "The first records that have this file as a property, in the current revision."
+  [snapshot rev path]
+  (when (= rev (files/head snapshot))
+    (when-let [definition (m/read-definition snapshot rev)]
+      (vec (take 100 (for [[id k file] (m/file-references @snapshot (m/compile-definition definition)) :when (= file path)]
+                       {:field (label k) :path (m/path-of @snapshot id)}))))))
+
 (defn browse [conn {:keys [revision path if-head] :as cmd}]
   (let [snapshot (atom @conn) head (files/head snapshot) rev (or revision head)]
     (cond
@@ -223,7 +258,7 @@
             plan (m/compile-definition definition)
             db (graph-db snapshot rev (m/record-id path))
             pages (m/graph snapshot rev)
-            {:keys [fields] :as model} (editor-model definition plan db pages cmd)
+            {:keys [fields] :as model} (with-files (editor-model definition plan db pages cmd) snapshot rev cmd)
             fs fields
             doc {:revision rev :path path}
             id (m/record-id path)
@@ -254,7 +289,7 @@
           plan (m/compile-definition definition)
           pages (m/graph snapshot rev)
           db (graph-db snapshot rev true)
-          model (editor-model definition plan db pages cmd)
+          model (with-files (editor-model definition plan db pages cmd) snapshot rev cmd)
           entity (when id (d/entity db [:simmis.row/id id]))
           aliases (set/map-invert (:ids definition))]
       (cond-> model
@@ -288,7 +323,7 @@
                         [(uuid k) (if many (do (ensure! (vector? v) :invalid) (mapv parse v)) (parse v))]))}))
 
 (defn parse-record [definition text]
-  (decode-record definition (forms/parse-json text)))
+  (decode-record definition (parse-json text)))
 
 (def ^:private no-types
   {:schema {:name :Memory :objects [] :requires {} :attrs [] :homs [] :attr-types [] :equations []} :ids {}})
@@ -347,7 +382,7 @@
           ((:install! ops) command
            {:basis basis :definition (extend-definition (or prior no-types) cmd)}))
       :save-entity
-      (let [payload (forms/parse-json text)
+      (let [payload (parse-json text)
             _ (ensure! (or (m/record-id path) (page-path? path)) :invalid)
             keep? (not (contains? payload "body"))
             _ (ensure! (or (not keep?) (not (m/record-id path))) :invalid)

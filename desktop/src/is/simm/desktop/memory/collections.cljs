@@ -18,7 +18,7 @@
 (defn- applicable [roles selected]
   (set (mapcat :includes (filter #(contains? (set selected) (:id %)) roles))))
 
-(defn edit-record [{:keys [roles fields options]} draft update! save! cancel! open! blocked?]
+(defn edit-record [{:keys [roles fields options files]} draft update! save! cancel! open! blocked?]
   (let [{:keys [id values body basis]} draft
         selected (set (:roles draft))
         effective (applicable roles selected)
@@ -28,6 +28,7 @@
         ;; A page or block has its own text. Only a record is edited as a whole.
         part? (or (:block? draft) (:page? draft))
         known (filterv (set (map :id roles)) (sort selected))
+        candidates (str "files-" id)
         path-for #(or (some (fn [x] (when (= % (:id x)) (:path x)))
                             (concat (vals (:references draft)) (mapcat val options)))
                       (entity-path %))
@@ -59,9 +60,12 @@
                               :on-click #(update! (assoc draft :roles
                                                          (vec ((if explicit disj conj) selected id))))}
                     (str label (when implied " · inherited"))))) roles))
-      (when (some :target visible)
+      (when (seq files)
+        (el/element :datalist {:id candidates}
+          (mapv #(el/element :option {:key % :value %}) files)))
+      (when (some #(or (:target %) (= "file" (:kind %))) visible)
         (el/div {:class "file-toolbar"}
-          (el/input {:aria-label "Search references" :placeholder "Name or record ID"
+          (el/input {:aria-label "Search references" :placeholder "Name of a page or file"
                      :value (or (:query draft) (:search draft) "") :maxlength 100
                      :on-input #(update! (assoc draft :query (.. % -target -value)))
                      :on-keydown (fn [e]
@@ -74,7 +78,7 @@
               (forms/property-input
                (cond-> (assoc f :type kind :label (group-label f))
                  target (assoc :targets (get options target [])))
-               values blocked? set-value! nil #(open! (path-for %)))) visible)
+               values blocked? set-value! candidates #(open! (if (= "file" kind) % (path-for %))))) visible)
       (when (some #(> (count (get options (:target %))) 100) visible)
         (el/p {} "Showing the first 100 matching references."))
       (when-not part?
@@ -97,6 +101,11 @@
         (el/button {:type "submit" :disabled (boolean (or blocked? (and (empty? known) (not (:page? draft)))))}
           (if part? "Save properties" "Save record"))
         (el/button {:type "button" :on-click cancel!} "Discard changes")))))
+
+(defn- shown
+  "A value for `cells`. A file opens like a page."
+  [kind x]
+  (if (= "file" kind) {:id x :path x :title (last (str/split x #"/"))} (forms/shown kind x)))
 
 (defn- cells [xs open!]
   (mapv (fn [x] (if (map? x)
@@ -129,7 +138,7 @@
                         (cells (if target
                                  (mapv (fn [x] (or (get-in record [:references x])
                                                   {:id x :title x})) xs)
-                                 (mapv (partial forms/shown kind) xs)) open!)))))
+                                 (mapv (partial shown kind) xs)) open!)))))
             (filterv #(effective (:role %)) fields)))))
 
 (defn record-card [domain open! wiki]
@@ -169,7 +178,7 @@
                       (el/element :td {} (el/button {:data-file path :on-click #(open! path)} title))
                       (mapv (fn [f] (el/element :td {:key (:id f)}
                                       (is.simm.desktop.memory.collections/cells
-                                       (mapv (partial forms/shown (:kind f)) (get cells (:id f))) open!))) columns))) rows))))
+                                       (mapv (partial shown (:kind f)) (get cells (:id f))) open!))) columns))) rows))))
       (when (empty? rows) (el/p {} (str "No matching " role " records.")))
       (when next (el/button {:on-click #(select! (assoc editor :after-path next))} "Next 50"))
       (when writable?
@@ -186,7 +195,7 @@
 
 (def additions
   [["text" "Text"] ["integer" "Whole number"] ["decimal" "Decimal number"] ["date" "Date"]
-   ["boolean" "Yes / no"] ["choice" "Choice"] ["ref" "Link to a page"] ["type" "Type that builds on this one"]])
+   ["boolean" "Yes / no"] ["choice" "Choice"] ["ref" "Link to a page"] ["file" "File"] ["type" "Type that builds on this one"]])
 
 (defn- choices [text]
   (vec (distinct (remove str/blank? (map str/trim (str/split (or text "") #","))))))
@@ -196,7 +205,7 @@
   [text]
   (-> (str/lower-case text) (str/replace #"[^a-z0-9]+" "-") (str/replace #"^[^a-z]+|-+$" "")))
 
-(defn- new-type [revision label create!]
+(defn new-type [revision label create!]
   (el/form {:key (str "new-type-" revision) :class "file-toolbar"
             :on-submit (fn [e]
                          (.preventDefault e)
@@ -262,7 +271,8 @@
                           (fn [key cmd] (update! (update draft :roles (comp vec distinct conj) key)) (save! cmd)))))
             (when-let [role (when-not busy? (last (filter (set (map :id roles)) (:roles draft))))]
               (customize roles role revision (:addition editor) #(select! (assoc editor :addition %)) save!)))
-          record (summary-card typed open!)
+          ;; The heading of the page need not say what a name property does.
+          record (summary-card (update typed :record dissoc :title) open!)
           :else nil)
         (when-not (or draft readonly?)
           (el/button {:disabled busy?

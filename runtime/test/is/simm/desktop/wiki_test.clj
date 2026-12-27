@@ -116,11 +116,10 @@
                 original {:roles #{(ids :customer) (ids :partner)}
                           :values {(ids :party/name) "Elena" (ids :partner/status) "yes"}
                           :card [(ids :partner/status)] :body body}
-                old (str "```simmis-record\n" (managed/source-text (dissoc original :body)) "\n```\n" body)
                 newer (assoc-in original [:values (ids :customer/status)] "Active")
                 save #(save-record! (cmd) (files/head conn) id %)]
             (install! (cmd) plan)
-            (with-redefs [managed/record-text (fn [_ _ _] old)] (save original))
+            (save original)
             (let [prior (files/head conn)]
               (is (= original (managed/read-record conn prior id)))
               (save newer)
@@ -128,10 +127,8 @@
                     source (files/source conn path head)
                     page (d/entity @conn [:kg/id id])]
                 (is (= newer (managed/submitted-record definition id source)))
-                (is (thrown? Exception (managed/submitted-record definition id old)))
                 (is (thrown? Exception (managed/submitted-record definition id
                                           (.replace source "party.name" "unrelated"))))
-                (is (= old (files/source conn path prior)))
                 (is (= original (managed/read-record conn prior id)))
                 (is (= newer (managed/read-record conn head id)))
                 (is (= source (get-in (coll/browse conn {:path path}) [:document :record-source])))

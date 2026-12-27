@@ -5,9 +5,7 @@
   (:require [datahike.api :as d]
             [geschichte.repo :as repo]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.forms :as forms]
             [is.simm.desktop.knowledge :as kg]
-            [is.simm.desktop.properties :as properties]
             [yggdrasil.adapters.geschichte :as gy]
             [yggdrasil.protocols :as p]))
 
@@ -55,30 +53,16 @@
 (defn- plan [parent snapshot overlay cut]
   (let [{:keys [child entries graph] actual :cut} (inspect-overlay parent overlay)
         _ (check (= cut actual) :stale)
-        {:keys [basis revision changes]} cut
+        {:keys [revision changes]} cut
         paths (set (keys changes))
         sources (into {} (for [path paths]
                            [path (or (files/source child path revision)
-                                     (repo/read-at child (parse-uuid revision) path))]))
-        ;; Historical pins must already resolve in the parent. A private
-        ;; schema revision would disappear when the fork is released.
-        read-at (fn [path r]
-                  (if (= revision r)
-                    (files/source child path r)
-                    (or (files/source snapshot path r)
-                        (throw (ex-info "Child-only form schema" {:reason :private-schema})))))
-        forms (into {} (for [[path text] sources :when (and (string? text) (kg/markdown? path))
-                             :let [form (forms/project path text revision read-at)]
-                             :when (:record form)]
-                         [path form]))]
+                                     (repo/read-at child (parse-uuid revision) path))]))]
     [sources
      (fn [docs]
        (doseq [[path [_ content]] docs]
          (check (= content (:content (entries path))) :conflict))
-       (concat (kg/adopt-annotations @snapshot graph paths)
-               (mapcat (fn [[path form]]
-                         (properties/facts (:content (entries path)) form))
-                       forms)))]))
+       (kg/adopt-annotations @snapshot graph paths))]))
 
 (defn adopt!
   "Publish one parent commit with child provenance. Pass the exact reviewed

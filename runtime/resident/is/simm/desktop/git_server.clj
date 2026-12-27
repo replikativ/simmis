@@ -63,11 +63,13 @@
            :managed (str (listed paths) " defines what records hold, or is a record that it removes. Change those in Simmis.")
            :record (str (listed paths)
                         (case detail
-                          (:stale :no-schema) " needs a type that this Memory does not have in this form. Merge main into the branch and adapt it."
+                          (:unknown-type :no-schema) " needs a type that this Memory does not have. Merge main into the branch and adapt it."
                           :conflict " would become a record of another type."
                           :invalid-value " holds a value or reference that its type does not allow."
                           " is not a valid record of its type."))
            :referenced (str (listed paths) " is still used by " (listed by) ".")
+           (:migration-required :alias-rebound)
+           "it changes or removes a type or property that this Memory has. A schema can only grow."
            :special (str (listed paths) " is a symbolic link or submodule. Only ordinary files are possible.")
            :limit (if (seq paths) (str (listed paths) " is too large.") "it changes too many files at once.")
            :invalid (if (seq paths) (str (listed paths) " has a name or contents that a Memory does not accept.")
@@ -304,10 +306,9 @@
 (defn- compared
   "The changes of a proposal for people. `main` has what the Memory has now,
    while that matters."
-  [conn {:keys [base status changes]}]
+  [conn {:keys [status changes]}]
   (let [main (atom @conn)
-        head (files/head main)
-        basis (if (some->> base parse-uuid (repo/commit-by-id main)) base head)]
+        head (files/head main)]
     (mapv (fn [{:keys [path before after] :as change}]
             (if-not (contains? change :before)
               change
@@ -318,7 +319,7 @@
                                 (nil? now) {:state :absent}
                                 :else {:state :changed :text now})]
                 (cond-> (assoc change :comparison (comparison/review-file (partial files/source main)
-                                                                          {:files {path state} :basis basis :revision head} change))
+                                                                          {:files {path state} :revision head} change))
                   (= :open status) (assoc :main state)))))
           changes)))
 

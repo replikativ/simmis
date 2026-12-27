@@ -27,7 +27,9 @@
             [dvergr.room.capacity :as capacity]
             [dvergr.room.store :as store]
             [dvergr.room.operation :as operation]
+            [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
+            [is.simm.schema.managed :as managed]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.room-journal :as digest]
@@ -1308,11 +1310,12 @@
               save (fn [path text]
                      (files/save! conn "owner" {:command (uuid) :basis (files/head conn) :path path :text text}))
               _ (save "Outdated.md" "old")
-              _ (save "Types/task.md" "```json\n{\"title\":\"Task\",\"fields\":[{\"id\":\"title\",\"type\":\"text\",\"label\":\"Title\"}]}\n```\n")
+              _ (collections/write! conn "owner" {:command (uuid) :basis (files/head conn) :memory c/memory :op :install-crm :path managed/path})
               pin (files/head conn)
-              path (str "Records/" (uuid) ".md")
-              text (str "```json\n{\"schema\":\"Types/task.md\",\"schema-revision\":\"" pin
-                        "\",\"values\":{\"title\":\"Follow up\"}}\n```\n")
+              {:keys [ids] :as definition} (managed/read-definition conn pin)
+              id (random-uuid)
+              path (managed/record-path id)
+              text (managed/record-text definition id {:roles #{(ids :person)} :values {(ids :party/name) "Maya"} :body "Follow up"})
               code "(defn main [_] false)"
               run (with-model (fn [{:keys [step]}]
                                 (case step
@@ -1326,9 +1329,7 @@
           (let [review (proposed host run)]
             (is (= pin (files/head conn)))
             (let [table (some (comp :properties :comparison) (:changes review))]
-              (is (= "Task" (:title table)))
-              (is (= [nil nil "Follow up"] (get-in table [:rows 0 :values])))
-              (is (= [nil nil pin] (:pins table))))
+              (is (= [nil nil "Maya"] (:values (some #(when (= "party/name" (:label %)) %) (:rows table))))))
             (is (= #{"worker.clj" "Outdated.md" path} (set (keys (texts review)))) (pr-str [review (turn/receipt host run)]))
             (let [ack (decide! host review "accepted")]
               (is (:receipt ack) (pr-str ack)))

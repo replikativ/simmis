@@ -321,7 +321,7 @@
         eligible? (and agent path (= revision (:head files)) (nil? form)
                        (not (:revision editor)) (<= (count (:text note)) 12000)
                        (re-find #"(?i)\.(md|markdown)$" path)
-                       (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)))
+                       (not (re-find #"^(Entities|Collections|Schema)/" path)))
         fork? (and agent (:fork-note? editor))
         disabled? (or busy? (and fork? (not eligible?)))
         scratch (:scratch editor)

@@ -9,6 +9,7 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.memory-mount :as mount]
             [is.simm.memory :as memory]
+            [is.simm.schema.managed :as managed]
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.yggdrasil :as ygg]
             [is.simm.desktop.adoption :as adopt]
@@ -338,28 +339,19 @@
                (sp/release-world! w)
                (is (sp/await-complete w 10000 false))))))))))
 
-(deftest classic-form-pins-and-failed-publication
+(deftest typed-page-and-failed-publication
   (rehearsal
    (fn [root]
      (files/with-store root c/memory
        (fn [parent]
-         (let [schema "Types/customer.md"
-               record (str "Records/" (id) ".md")
-               fence #(str "```json\n" (json/write-value-as-string %) "\n```\n")
-               shape (fence {:title "Customer" :fields [{:id "name" :label "Name" :type "text"}]})
-               value #(fence {:schema schema :schema-revision % :values {:name "Ada"}})]
-           (save parent "Index.md" "Original")
+         (coll/write! parent "author" (assoc (command parent managed/path) :op :install-crm :memory c/memory))
+         (let [{:keys [ids] :as definition} (managed/read-definition parent (files/head parent))
+               path "Staff/Ada.md"
+               names #(mapv :title (get-in (coll/browse parent {:path managed/path :as-type "person"}) [:document :domain :table :rows]))]
            (fork parent
                  (fn [overlay child]
-                   (save child schema shape)
-                   (save child record (value (files/head child)))
-                   (let [cut (adopt/review parent overlay)]
-                     (is (= :private-schema (reason #(adopt/adopt! parent "editor" (id) cut overlay))))
-                     (is (= (:basis cut) (files/head parent))))))
-           (save parent schema shape)
-           (fork parent
-                 (fn [overlay child]
-                   (save child record (value (files/head parent)))
+                   (save child path (managed/page-text definition path nil (random-uuid)
+                                                       {:roles #{(ids :person)} :values {(ids :party/name) "Ada"} :body "Text"}))
                    (let [cut (adopt/review parent overlay)
                          cmd (id)
                          publish! #(adopt/adopt! parent "editor" cmd cut overlay)]
@@ -372,10 +364,9 @@
                        (is (thrown? Exception (publish!))))
                      (is (= (:basis cut) (files/head parent)))
                      (is (not (files/receipt parent "editor" cmd)))
-                     (is (empty? (get-in (files/browse parent {:path schema}) [:document :table :rows])))
+                     (is (empty? (names)))
                      (publish!)
-                     (is (= [{:path record :values {"name" ["Ada"]}}]
-                            (get-in (files/browse parent {:path schema}) [:document :table :rows]))))))))))))
+                     (is (= ["Ada"] (names))))))))))))
 
 (deftest mixed-office-and-markdown-cut
   (rehearsal

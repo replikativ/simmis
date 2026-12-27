@@ -95,10 +95,12 @@ A Memory holds any kind of file, code included. These cannot be accepted, and
 the proposal says why:
 
 * symbolic links and submodules
-* changes to what records can hold (`Types/`, `Schema/` and `Collections/`) and
-  the removal of a record, which are done in Simmis
-* a record (`Records/`, `Entities/` or a page with a type) that does not fit its
-  type, or that both sides changed
+* changes to `Collections/` and the removal of a record, which are done in
+  Simmis
+* a `Schema/managed.edn` that changes or removes a type or property. It can only
+  add some
+* a record or a page with a type that does not fit its type, and a record
+  (`Entities/`) that both sides changed
 * removing a page that a record still refers to
 * files larger than 16 MiB, or more than 5,000 changed files
 

@@ -208,14 +208,13 @@
                                (files/check-path! path)
                                (when bytes (files/binary-bytes path bytes))
                                (typed/check-kind! path before text (some? bytes))
-                               ;; Lines of two records do not make a third one.
-                               (check (or (= content (:content (get (:tree other) path))) (not (typed/typed? path text)))
+                               (check (or (= content (:content (get (:tree other) path))) (not (typed/whole? path)))
                                       :conflict {:paths [path]})
                                (when-not (files/binary? path) [path {:before before :after text :content content}]))
                              (catch clojure.lang.ExceptionInfo e
                                (throw (ex-info (ex-message e) (assoc (ex-data e) :path path) e))))))
                    rows)
-        records (typed/changes db docs (:tree new) #(some->> (get (:tree new) %) (raw new) files/decode))]
+        records (typed/changes db docs (:tree new))]
     (concat records
             (kg/changes db (update-vals docs (juxt :after :content)))
             (search/changes db (update-vals docs :after)))))

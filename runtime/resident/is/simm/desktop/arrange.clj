@@ -5,11 +5,10 @@
             [geschichte.repo :as repo]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.forms :as forms]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.knowledge :as kg]
-            [is.simm.desktop.properties :as properties]
+            [is.simm.schema.managed :as managed]
             [lesart.markdown.syntax :as md]))
 
 (def ^:private max-files 500)
@@ -36,34 +35,21 @@
     (seq (check (seq (filter #(str/starts-with? % (str path "/")) (sort paths))) :missing))))
 
 (defn- movable!
-  "Business records are named by their identity, and typed pages name the
-   file of their type. Neither can be called something else."
+  "Records are named by their identity and cannot be called something else."
   [path]
-  (check (not (re-find #"^(Entities|Collections|Schema|Types|Records)/" path)) :managed))
+  (check (not (managed/reserved? path)) :managed))
 
-(defn- publish!
+(defn- plan
   "`changes` maps paths to their new content, or to nil when they go."
-  [snapshot basis changes graph]
-  (let [read-at #(files/source snapshot %1 %2)
-        typed (into {} (for [[path text] changes :when (and (string? text) (kg/markdown? path))
-                             :let [form (forms/project path text basis read-at)]
-                             :when (:record form)]
-                         [path form]))]
-    [changes
-     (fn [docs]
-       (concat (when graph (kg/adopt-annotations @snapshot graph (keys (filter val changes))))
-               (mapcat (fn [[path form]] (properties/facts (second (docs path)) form)) typed)))]))
+  [snapshot changes graph]
+  [changes (fn [_] (when graph (kg/adopt-annotations @snapshot graph (keys (filter val changes)))))])
 
 (defn- delete [snapshot basis paths]
   (let [tree (entries snapshot basis)
         gone (into #{} (mapcat #(below (set (keys tree)) %)) paths)]
     (check (<= 1 (count gone) max-files) :limit)
-    (doseq [path gone]
-      (check (not (coll/managed? path)) :managed)
-      ;; A typed page must not lose its type, nor a relation its target.
-      (check (every? gone (concat (map :path (properties/incoming @snapshot tree path))
-                                  (properties/members @snapshot tree path))) :referenced))
-    (publish! snapshot basis (zipmap gone (repeat nil)) nil)))
+    (doseq [path gone] (check (not (coll/managed? path)) :managed))
+    (plan snapshot (zipmap gone (repeat nil)) nil)))
 
 (defn- repair
   "Point the links of one page at files that moved, and keep the relative
@@ -102,6 +88,18 @@
                 edit)]
     (if (seq edits) (:source (md/patch text (:revision doc) (vec edits))) text)))
 
+(defn- rename-files
+  "The text of a typed page, with files that moved under their new paths."
+  [definition moves path text]
+  (if-let [[id {:keys [values] :as record}] (managed/page-record definition path text)]
+    (let [files (into #{} (comp (filter #(= :File (:codom %))) (map (comp (:ids definition) :name)))
+                      (get-in definition [:schema :attrs]))
+          next-values (into {} (for [[k v] values]
+                                 [k (cond (not (files k)) v (vector? v) (mapv #(get moves % %) v) :else (get moves v v))]))]
+      (if (= values next-values) text
+          (managed/page-text definition path text id (assoc record :values next-values))))
+    text))
+
 (defn- move [snapshot basis pairs]
   (let [tree (entries snapshot basis)
         paths (set (keys tree))
@@ -119,36 +117,40 @@
       (check (= (files/binary? from) (files/binary? to)) :invalid)
       (check (= (kg/markdown? from) (kg/markdown? to)) :invalid)
       (when (kg/markdown? to) (check (not (re-find #"[#|\[\]\\\r\n]" to)) :invalid))
-      (check (empty? (properties/incoming db tree from)) :referenced)
       (when (kg/markdown? from) (kg/check-move! db from to)))
-    (let [linking (into #{} (mapcat #(concat (map :kg/file (kg/inbound db % nil)) (kg/mentions db %))) (keys moves))
-          touched (into linking (filter kg/markdown?) (keys moves))
+    (let [definition (managed/read-definition snapshot basis)
+          linking (into #{} (mapcat #(concat (map :kg/file (kg/inbound db % nil)) (kg/mentions db %))) (keys moves))
+          naming (when definition
+                   (for [[id _ file] (managed/file-references db (managed/compile-definition definition)) :when (moves file)]
+                     (managed/path-of db id)))
+          touched (-> linking (into naming) (into (filter kg/markdown?) (keys moves)))
           texts (into {} (for [path touched
                                :let [text (files/source snapshot path basis)
-                                     repaired (when text (repair db tree moves path text))]
+                                     repaired (some->> text (repair db tree moves path) (rename-files definition moves path))]
                                :when (and text (or (moves path) (not= text repaired)))]
-                           (do (check (not (coll/managed? path)) :managed) [path repaired])))]
-      (publish! snapshot basis
-                (merge (zipmap (keys moves) (repeat nil))
-                       (into {} (for [[from to] moves] [to (or (texts from) (content snapshot basis from))]))
-                       (into {} (remove (comp moves key)) texts))
-                nil))))
+                           [path repaired]))]
+      (plan snapshot
+            (merge (zipmap (keys moves) (repeat nil))
+                   (into {} (for [[from to] moves] [to (or (texts from) (content snapshot basis from))]))
+                   (into {} (remove (comp moves key)) texts))
+            nil))))
 
 (defn- set-to
   "Give these paths the content they had at one revision."
-  [snapshot basis revision paths]
+  [snapshot revision paths]
   (let [was (entries snapshot revision)]
     (check (<= 1 (count paths) max-files) :limit)
-    (doseq [path paths] (check (not (coll/managed? path)) :managed))
-    (publish! snapshot basis
-              (into {} (for [path paths] [path (when (was path) (content snapshot revision path))]))
-              (when-not (= revision "empty") (hidden/graph @snapshot revision)))))
+    ;; The row of a record follows from its file, whichever version that is.
+    (doseq [path paths] (check (or (managed/record-id path) (not (coll/managed? path))) :managed))
+    (plan snapshot
+          (into {} (for [path paths] [path (when (was path) (content snapshot revision path))]))
+          (when-not (= revision "empty") (hidden/graph @snapshot revision)))))
 
 (defn- restore [snapshot basis revision path]
   (check (get (entries snapshot (files/revision! snapshot revision)) path) :missing)
   (check (not= (:content (get (entries snapshot basis) path))
                (:content (get (entries snapshot revision) path))) :unchanged)
-  (set-to snapshot basis revision [path]))
+  (set-to snapshot revision [path]))
 
 (defn- undo
   "Take back everything one revision changed, unless someone changed it since."
@@ -160,7 +162,7 @@
         differ (fn [a b] (into #{} (filter #(not= (:content (a %)) (:content (b %)))) (concat (keys a) (keys b))))
         paths (differ before after)]
     (check (not-any? (differ after now) paths) :changed-since)
-    (set-to snapshot basis parent paths)))
+    (set-to snapshot parent paths)))
 
 (defn- hide
   "Delete `paths`, as far as they are still there, and hide all their versions."

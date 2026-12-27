@@ -87,35 +87,29 @@
                     (prose (:after note) after)))))
             changes))))
 
-(defn- property-table [{:keys [schema title pins rows]}]
+(defn- property-table [{:keys [title rows]}]
   (el/div {:class "review-fields"}
-    (el/p {} (el/strong {} title) " · " schema)
+    (el/p {} (el/strong {} title))
     (el/element :table {}
       (el/element :thead {}
         (el/element :tr {}
-          (el/element :th {:scope "col"} "Property")
-          (mapv (fn [label pin]
-                  (el/element :th {:scope "col" :title pin} label
-                    (when pin (el/element :small {} (subs pin 0 7)))))
-                ["Base" "Current main" "Submitted"] pins)))
+          (mapv #(el/element :th {:key % :scope "col"} %) ["Property" "Base" "Current main" "Submitted"])))
       (el/element :tbody {}
-        (mapv (fn [{:keys [id label type many values defined changed? contract-changed?]}]
+        (mapv (fn [{:keys [id label type many values defined changed?]}]
                 (el/element :tr {:key id :class (when changed? "field-change")}
                   (el/element :th {:scope "row" :title id}
                     label
-                    (el/element :small {} (if contract-changed? "Definition changed · check source"
-                                             (str type (when many " · many")))))
-                  (mapv (fn [value present?]
-                          (el/element :td {}
+                    (el/element :small {} (str type (when many " · many"))))
+                  (mapv (fn [side value present?]
+                          (el/element :td {:key side}
                             (cond
                               (not present?) "—"
                               (nil? value) "Unset"
-                              (vector? value) (if (seq value) (mapv #(el/div {} (str %)) value) "Empty list")
+                              (vector? value) (if (seq value) (mapv #(el/div {:key (str %)} (str %)) value) "Empty list")
                               (= "" value) "Empty text"
                               :else (str value))))
-                        values defined)))
-              rows)))
-    (el/p {} "Schema revisions shown under each column. Check source for body changes.")))
+                        (range) values defined)))
+              rows)))))
 
 (defn view
   "One changed file. `main` says what the Memory has now, if that matters.
@@ -138,7 +132,7 @@
       (when (and (= choice :fields) (:body-changed? properties))
         (el/p {:class "patch-warning"} "The page body also changed. Review it in Source."))
       (when (:unavailable? properties)
-        (el/p {:class "patch-warning"} "Field comparison unavailable. Check the source and schema revisions."))
+        (el/p {:class "patch-warning"} "Field comparison unavailable. Check the source."))
       (when conflict?
         (el/p {:class "patch-warning"} "Main changed the same part of this file."))
       (el/div {:class "patch-controls"}

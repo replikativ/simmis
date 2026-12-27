@@ -261,7 +261,7 @@
                   (str (subs revision 0 7) " · " message))) history)))))
 
 (defn- title-line [document]
-  (when (and (:text document) (not (:form document))
+  (when (and (:text document)
              (= "markdown" (source/language (:path document))))
     (re-find #"^# [^\r\n]+(?:\r?\n|$)" (subs (:text document) (or (:body-from document) 0)))))
 
@@ -279,7 +279,7 @@
         readonly? (or selected (not (session/writable? directory pane))
                       (not (some #{"simmis_save-file"} actions)))
         executable? (and (not readonly?) (not (layout/document pane))
-                         (some #{"simmis_evaluate"} actions) (not (:form document)) (not (scene/part? path)))
+                         (some #{"simmis_evaluate"} actions) (not (scene/part? path)))
         select! #(dispatch! [:editor pane %])
         addressed? (:path (layout/resource pane))
         visit! #(dispatch! [:follow pane %])
@@ -303,25 +303,25 @@
         ;; Other text files need no editing mode. Only unsaved text is a draft.
         code (when (and addressed? path (not (or md? readonly?)))
                (if document
-                 (when (and (:text document) (not (some document [:binary :office :domain :form :table])))
+                 (when (and (:text document) (not (some document [:binary :office :domain])))
                    (session/code-draft editor document revision))
                  (when (:code? editing) editing)))
         ;; A note is read and edited in the same place.
         note? (and md? path (not readonly?) (not (:new? editing))
                    (if document
-                     (and (:text document) (not (some document [:binary :office :domain :form :table])))
+                     (and (:text document) (not (some document [:binary :office :domain])))
                      (:note? editing)))
         note (when note? (session/note-draft editor document revision))
         draft (cond code (when (session/changed? code) code)
                     note? (when (session/changed? note) note)
                     :else editing)
         stale? (and draft (not= revision (:basis draft)))
-        locked? (boolean (or draft waiting (:refreshing? files) (:form-draft editor) (:entity editor) (:sheet editor)))
+        locked? (boolean (or draft waiting (:refreshing? files) (:entity editor) (:sheet editor)))
         suggest? (and md? (not selected)
                       (not (some #(and (= (:id %) (layout/room pane)) (:personal? %)) directory)) (= "propose" (session/permission directory pane))
                       (some #{"simmis_propose-file"} actions)
-                      (not (or (:form document) (:domain document)
-                               (re-find #"^(Entities|Collections|Schema|Types|Records)/" path))))
+                      (not (or (:domain document)
+                               (re-find #"^(Entities|Collections|Schema)/" path))))
         ;; Unsaved text is shown as it would be, so that one can try it first.
         scene? (and (scene/scene? path) (:text document) (not (:source? editor)))
         displayed (or (:preview (or note draft)) document)
@@ -390,21 +390,7 @@
           (fn []
             (el/div {:class "document-properties"}
               (collections/page-types document editor select! open! write! (boolean (or readonly? (not md?)))
-                                      (boolean (or waiting (session/changed? (:draft editor)))) (:refreshing? files))
-              (when (and (not readonly?) (seq (:types document)))
-                (el/details {:class "property-designer"}
-                  (el/summary {} "Assign properties")
-                  (el/element :select {:aria-label "Page type" :disabled locked?
-                                       :on-input (fn [e] (let [v (.. e -target -value)]
-                                                            (select! (if (seq v) (assoc editor :as-type v)
-                                                                         (dissoc editor :as-type)))))}
-                    (el/element :option {:value "" :selected (nil? (:as-type editor))} "Assign a type…")
-                    (mapv #(el/element :option {:key % :value % :selected (= % (:as-type editor))} %) (:types document)))))
-              (when (and (:table document) (not readonly?) (not locked?))
-                (forms/add-property document save!))
-              (forms/table document editor select! open! locked?)
-              (forms/view document readonly? (boolean waiting) save! (:form-draft editor)
-                          #(select! (assoc editor :form-draft %)) open! (layout/route pane))))
+                                      (boolean (or waiting (session/changed? (:draft editor)))) (:refreshing? files))))
           store-note! (fn [text]
                         (when-not (or waiting (session/moved? note document) (= text (:saved note)))
                           (let [next (assoc note :text text :was (:text document))]
@@ -504,17 +490,14 @@
                                                    (session/reference directory pane path revision)])}
                   "Discuss revision")))))
         (when (and (not addressed?) ready?)
-          (if (paths collections/schema-path)
-            (el/button {:disabled locked? :on-click #(open! collections/schema-path)} "Types")
-            nil))
+          (when (paths collections/schema-path)
+            (el/button {:disabled locked? :on-click #(open! collections/schema-path)} "Types")))
         (when (and ready? (not readonly?) (not addressed?) (not locked?))
           (el/details {:class "property-designer"}
             (el/summary {} "Schemas")
             (when-not (paths collections/schema-path)
               (el/button {:on-click #(write! {:op :install-crm :basis revision :path collections/schema-path})} "Set up CRM"))
-            (when-not (paths "Types/matter.md")
-              (el/button {:on-click #(edit! (assoc (forms/example) :new? true :basis revision))} "New form template"))
-            (forms/new-type paths revision save!)))
+            (collections/new-type revision "New type" (fn [_ cmd] (write! cmd)))))
         (when (and (not addressed?) ready? (not readonly?))
           (new-file locked? #(edit! {:path "" :text "" :basis revision :new? true})
                     (fn [title extension content]
@@ -535,7 +518,7 @@
       (when (and error (some editor [:as-type :property :after-path]))
         (el/button {:on-click #(select! {})} "Reset property view"))
       (when-let [{:keys [memory proposal]} (:submitted editor)]
-        (el/p {:role "status"} "Submitted for review. The published note is unchanged. "
+        (el/p {:role "status"} "Submitted for review. Nothing changes until it is accepted. "
           (jump dispatch! (layout/proposal-tab memory proposal) "Open proposal")))
       (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
       (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
@@ -641,13 +624,10 @@
               (if (:source? editor)
                 (source/view {:id (layout/route pane) :path path :value (:text document)
                               :label "Markdown preview" :read-only? true})
-                (if-let [body (get-in document [:form :body])]
-                  (markdown/view body wiki)
-                  (when-not (:form document)
-                    (if md?
-                      (notebook/page state dispatch! wiki body-start
-                                     (if executable? document (dissoc document :units))
-                                     (when-not (or readonly? locked?) begin!))
-                      (source/view {:id (layout/route pane) :path path :value (:text document)
-                                    :label "Source preview" :read-only? true}))))))
+                (if md?
+                  (notebook/page state dispatch! wiki body-start
+                                 (if executable? document (dissoc document :units))
+                                 (when-not (or readonly? locked?) begin!))
+                  (source/view {:id (layout/route pane) :path path :value (:text document)
+                                :label "Source preview" :read-only? true}))))
             (empty? paths) (el/p {} "This Memory has no files yet."))))))))
