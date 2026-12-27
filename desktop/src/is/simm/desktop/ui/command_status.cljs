@@ -37,7 +37,7 @@
     :busy "Someone's agent is still working here. Review or refresh it first."
     (str "Action refused · " (name issue))))
 
-(defn view [{:keys [waiting working? recovered issue upload undo]} dispatch!]
+(defn view [{:keys [waiting working? recovered issue problem upload undo]} dispatch!]
   (when (or (and waiting (not working?)) recovered issue upload undo)
     (el/div {:class "command-status"}
       (when upload (el/span {:role "status"} (str "Uploading · " upload)))
@@ -58,4 +58,4 @@
                                  "No receipt found. Review the latest state before submitting.")))
       (when issue
         (el/p {:role "alert"} (if waiting "Outcome unknown. Retry to check the original receipt."
-                                (issue-label issue)))))))
+                                (or problem (issue-label issue))))))))

@@ -12,6 +12,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.issues :as issues]
+            [is.simm.desktop.requests :as requests]
             [is.simm.room-query :as room-query]
             [is.simm.desktop.room-journal :as digest]
             [is.simm.desktop.speaker :as speaker]
@@ -562,6 +563,8 @@
                                                      {:id command :text text :read? (some? step)})
                                                    notes)}))
                        summary (assoc :discussion summary)
+                       (and (:published? turn) (= (str id) (:response turn)) (seq (:requests turn)))
+                       (assoc :requests (requests/view host snapshot (:run turn)))
                        (get-in snapshot [:issue-posts (str id)])
                        (assoc :issue (issues/view host snapshot actor (get-in snapshot [:issues (get-in snapshot [:issue-posts (str id)])])))
                        (= ::call (get-in msg [:metadata :object :kind]))

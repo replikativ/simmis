@@ -38,7 +38,7 @@
 
 (def book-writes #{:create-book :post-entry :reverse-entry})
 
-(def file-writes #{:edit-block :arrange-files :save-file :save-entity :install-crm :extend-crm :save-collection})
+(def file-writes #{:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
@@ -81,7 +81,7 @@
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
-  [{:keys [origin drafts] :as q} cmd {:keys [error recorded receipt invitation token]} unknown?]
+  [{:keys [origin drafts] :as q} cmd {:keys [error problem said recorded receipt invitation token]} unknown?]
   (if (not= cmd (:waiting q))
     q
     (cond-> (assoc q :issue (if (:base64 cmd)
@@ -91,7 +91,8 @@
                                 :limit :file-limit
                                 error)
                               (if (and (= :arrange-files (:op cmd)) (= :conflict error)) :name-taken error))
-                   :working? false)
+                   ;; The rules of an action say in words what is wrong.
+                   :problem problem :working? false)
       ;; Shown once, to whoever will pass it on. It is not stored anywhere.
       token (assoc :access-token token)
       invitation (assoc :invitation {:person (or (:person receipt) (:id receipt)) :token invitation})
@@ -111,12 +112,18 @@
       (and (nil? error) origin (= :propose-file (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})
+      (and (nil? error) (= :run-action (:op cmd)) (:revision receipt))
+      (assoc :undo {:label said
+                    :command (assoc (select-keys cmd [:room :memory :generation]) :op :arrange-files
+                                    :kind "undo" :revision (:revision receipt) :basis (:revision receipt))})
+      ;; Its form closes, also beside text that is not saved yet.
+      (and (nil? error) origin (= :run-action (:op cmd))) (update-in [:editors origin] dissoc :action)
       ;; A page can get a type that was made while its form was open.
       (and (nil? error) origin (= :extend-crm (:op cmd)) (:revision receipt) (:basis cmd)
            (= (:basis cmd) (get-in q [:editors origin :entity :basis])))
       (assoc-in [:editors origin :entity :basis] (:revision receipt))
       ;; Someone who adds a property to a type often adds the next one there too.
-      (and (nil? error) origin (file-writes (:op cmd)) (not= :extend-crm (:op cmd))
+      (and (nil? error) origin (file-writes (:op cmd)) (not (#{:extend-crm :run-action} (:op cmd)))
            (not (get-in q [:submitted-editor :draft :id]))
            (or (not (contains? q :submitted-editor))
                (= (:submitted-editor q) (get-in q [:editors origin])))
@@ -415,7 +422,7 @@
                  (merge scope (select-keys q [:directory :proposals])
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
-      (cond-> (assoc (select-keys q [:waiting :working? :issue :recovered :upload :undo]) :actions (actions q pane))
+      (cond-> (assoc (select-keys q [:waiting :working? :issue :problem :recovered :upload :undo]) :actions (actions q pane))
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization])))

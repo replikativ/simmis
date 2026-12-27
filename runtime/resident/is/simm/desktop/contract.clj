@@ -18,7 +18,7 @@
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal})
-(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :install-crm :install-evidence :extend-crm :save-collection
+(def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
 (def max-base64 (* 4 (quot (+ max-bytes 2) 3)))
@@ -158,6 +158,9 @@
    :save-entity ["Give a Markdown page types and properties, or save the record Entities/<uuid>.md. Text is JSON containing roles (names of types), values (field UUID to string or string array, references use the IDs of pages, files their paths, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Without body an ordinary page keeps its text. Get fields from Schema/managed.edn." :admin
                  (assoc collection-command :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
+   :run-action ["Run an action of this Memory, a file named *.action.clj, on its records as they are now. Text is JSON with a value for each input: page IDs, dates as YYYY-MM-DD, decimals as 12.50, true or false. Basis is the revision in which you read the action, and today your date. Returns the sentence for what was done. Undo it with arrange-files, kind undo and the revision of the receipt." :admin
+                (assoc collection-command :action (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 65536) :today (assoc text-field :maxLength 10))
+                [:memory :generation :action :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
                      (assoc collection-command :as-type text-field :property text-field :equals text-field)
                      [:memory :generation :path :command :basis :as-type]]
@@ -232,6 +235,11 @@
    :settle-issue ["Say that an issue is solved, as whoever is responsible. The person who raised it then agrees or reopens it. If that is you, it is done at once. Use the issue’s version as basis." :contribute
                   {:command id-field :issue id-field :basis {:type "integer" :minimum 1} :note (assoc text-field :maxLength 1000)
                    :answer {:type "string" :enum ["solved" "agreed" "reopened"]}} [:command :issue :basis :answer]]
+   :answer-request ["Decide about an action that an agent asks for under its answer, by the id in requests. Do it, no declines it, undo takes back what was done, and always does it and allows this action in this room without asking, until its file changes. That is for the owner of the room. Needs the right to edit the Memory. Today is your date." :contribute
+                    {:command id-field :request id-field :today (assoc text-field :maxLength 10) :answer {:type "string" :enum ["do" "no" "undo" "always"]}}
+                    [:command :request :answer]]
+   :withdraw-permission ["Ask again before an action that is allowed in this room. See allowed in the workspace." :admin
+                         {:command id-field :memory text-field :action (assoc text-field :maxLength 512)} [:command :memory :action]]
    :change-message ["Correct one of your messages in a room, or delete one. Supply either text or delete. The room's owner can delete anybody's. Everybody then sees the new text, or that a message was deleted. Assistants are not asked again. The earlier text stays in the server's history until it is erased." :contribute
                     {:command id-field :message id-field :text (assoc text-field :maxLength 4000) :delete {:type "boolean"}} [:command :message]]
    :calendar ["UTC year, month or day containing date (YYYY-MM-DD, defaults to today). Page public messages with after. Supply native memory and generation for published journal summaries." :read
@@ -304,7 +312,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

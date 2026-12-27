@@ -34,14 +34,16 @@
   (swap! resolvers dissoc token)
   nil)
 
-(defn- reader [ctx]
+(defn reader
+  "What this tool call may read with, or an exception."
+  [ctx]
   (or (some #(% ctx) (vals @resolvers))
       (throw (ex-info "denied" {:reason :denied}))))
 
 (defn read-run [run op input]
   ((reader {::run run}) op input))
 
-(defn- authorize [_ ctx]
+(defn authorize [_ ctx]
   (try (reader ctx)
        {:decision :authorized :sources #{::memory-grant}}
        (catch clojure.lang.ExceptionInfo e

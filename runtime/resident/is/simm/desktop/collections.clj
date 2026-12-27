@@ -112,13 +112,13 @@
         (some #(when-some [v (saved %)] (str (label (:dom %)) " " (value/text v))) required)
         (str (:simmis.row/id entity)))))
 
-(defn- summary
+(defn summary
   "`pages` finds where records are kept, see `m/path-of`."
   [e plan pages]
   (let [path (m/path-of pages (:simmis.row/id e))]
     {:id (str (:simmis.row/id e)) :title (title e plan path) :path path}))
 
-(defn- members [db type-id]
+(defn members "The rows that have a type, also through another one." [db type-id]
   (map #(d/entity db (:e %)) (d/datoms db :avet :simmis.row/type type-id)))
 
 (defn- descriptor [snapshot rev path]
