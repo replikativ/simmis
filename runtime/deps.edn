@@ -24,7 +24,7 @@
                               :extra-deps {org.replikativ/spindel-distributed {:local/root "../../spindel-distributed"}}
                               :main-opts ["-m" "is.simm.desktop.distributed-test"]}
            ;; Programs that keep running, in gVisor. The library is not released yet.
-           :machines {:extra-deps {org.replikativ/ableger-dvergr {:git/url "https://github.com/replikativ/ableger.git" :git/sha "5b26f822e0f159acb0ab1515ca28bd545ce6fe1e" :deps/root "dvergr"}}}
+           :machines {:extra-deps {org.replikativ/ableger-dvergr {:git/url "https://github.com/replikativ/ableger.git" :git/sha "70d0ff2766b89aa595f597d60ef5326bddaaf50f" :deps/root "dvergr"}}}
            :machines-test {:extra-paths ["optional"]}
            :local-katzen {:override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}
            :raster-test {:extra-paths ["optional"]
