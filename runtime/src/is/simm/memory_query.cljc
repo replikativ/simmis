@@ -18,8 +18,6 @@
      [?page :kg/page ?path] [?block :kg/file ?path] [?block :kg/parent _]]
     [(outline-child ?parent ?child)
      [?parent :kg/id ?id] [?child :kg/parent ?id]]
-    [(block-annotation ?block ?annotation)
-     [?block :kg/id ?id] [?annotation :annotation/block ?id]]
     [(link-source ?link ?node)
      [?link :kg/source ?id] [?node :kg/id ?id]]
     [(bound-target ?link ?block)

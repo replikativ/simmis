@@ -13,7 +13,7 @@
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.yggdrasil :as ygg]
             [is.simm.desktop.adoption :as adopt]
-            [is.simm.desktop.block-editor :as block]
+            [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.office-test :as office]
@@ -56,8 +56,8 @@
                              old (adopt/review parent overlay)]
                          (fork child
                                (fn [inner nested]
-                                 (block/write! nested "author" (assoc (command nested "A.md")
-                                                                     :op :edit-block :kind "rename" :destination "B.md"))
+                                 (arrange/write! nested "author" (assoc (command nested "A.md") :op :arrange-files :kind "move"
+                                                                       :files [{:path "A.md" :destination "B.md"}]))
                                  (let [cut (adopt/review child inner)]
                                    (is (= :denied (reason #(adopt/adopt! parent "editor" cmd cut inner))))
                                    (adopt/adopt! child "editor" (id) cut inner))))
@@ -137,7 +137,7 @@
                      (is (= (cond parent-edit? "parent" stale? "base" :else "child")
                             (:text (files/document parent {:path "A.md"})))))))))))))
 
-(deftest managed-schema-rows-and-annotations
+(deftest managed-schema-and-rows
   (rehearsal
    (fn [root]
      (files/with-store root c/memory
@@ -157,11 +157,6 @@
                        _ (entity! path customer)
                        _ (entity! matter (payload "matter" {(field "matter" "Title") "Example"
                                                            (field "matter" "Client") client}))
-                       _ (save child "Note.md" "A block.")
-                       edit! #(block/write! child "editor" (merge (command child "Note.md") {:op :edit-block} %))
-                       _ (edit! {:kind "promote" :position 0})
-                       group (first (mapcat :groups (:sections (files/document child {:path "Note.md"}))))
-                       _ (edit! {:kind "properties" :identity group :text customer})
                        cut (adopt/review parent overlay)]
                    (is (nil? (d/entity @parent [:db/ident :simmis.row/id])))
                    (adopt/adopt! parent "editor" (id) cut overlay)
@@ -178,9 +173,7 @@
                              (adopt/adopt! parent "editor" (id) (adopt/review parent next-overlay) next-overlay)))
                      (is (= eid (:db/id (d/entity @parent [:simmis.row/id (parse-uuid client)]))))
                      (is (= "Lin" (get-in (coll/browse parent {:path path}) [:document :domain :record :title])))
-                     (is (= [matter] (mapv :path (get-in (coll/browse parent {:path path}) [:document :incoming])))))
-                   (is (= ["Ada"] (mapv #(get (d/entity @parent (:e %)) :annotation/text)
-                                        (d/datoms @parent :avet :annotation/block (parse-uuid group)))))))))))))
+                     (is (= [matter] (mapv :path (get-in (coll/browse parent {:path path}) [:document :incoming])))))))))))))
 
 (deftest world-mount
   (rehearsal

@@ -39,7 +39,7 @@
                                     (nil? (before path)) :add
                                     :else :edit)]))]
     (check (seq changes) :unchanged)
-    {:child child :graph graph :entries after
+    {:child child :entries after
      :cut {:parent (workspace parent) :workspace (workspace conn)
            :basis basis :revision revision :checkpoint (d/commit-id @child)
            :changes changes :graph (kg/projection-id graph (keys changes))}}))
@@ -50,8 +50,8 @@
   [parent overlay]
   (locking parent (:cut (inspect-overlay parent overlay))))
 
-(defn- plan [parent snapshot overlay cut]
-  (let [{:keys [child entries graph] actual :cut} (inspect-overlay parent overlay)
+(defn- plan [parent overlay cut]
+  (let [{:keys [child entries] actual :cut} (inspect-overlay parent overlay)
         _ (check (= cut actual) :stale)
         {:keys [revision changes]} cut
         paths (set (keys changes))
@@ -61,8 +61,7 @@
     [sources
      (fn [docs]
        (doseq [[path [_ content]] docs]
-         (check (= content (:content (entries path))) :conflict))
-       (kg/adopt-annotations @snapshot graph paths))]))
+         (check (= content (:content (entries path))) :conflict)))]))
 
 (defn adopt!
   "Publish one parent commit with child provenance. Pass the exact reviewed
@@ -71,4 +70,4 @@
   [parent reviewer command cut overlay]
   (check (= (workspace parent) (:parent cut)) :denied)
   (files/publish-adoption! parent reviewer command cut
-                           #(plan parent % overlay cut)))
+                           (fn [_] (plan parent overlay cut))))

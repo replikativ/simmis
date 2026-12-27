@@ -25,8 +25,7 @@
         visible (filterv #(effective (:role %)) fields)
         card (filterv (set (map :id visible)) (:card draft))
         set-value! (fn [k v] (update! (assoc-in draft [:values k] v)))
-        ;; A page or block has its own text. Only a record is edited as a whole.
-        part? (or (:block? draft) (:page? draft))
+        ;; A page has its own text. Only a record is edited as a whole.
         known (filterv (set (map :id roles)) (sort selected))
         candidates (str "files-" id)
         path-for #(or (some (fn [x] (when (= % (:id x)) (:path x)))
@@ -42,12 +41,11 @@
                     (when (or (empty? removed)
                               (js/confirm (str "Remove values for "
                                                (str/join ", " (map group-label (filter #(some #{(:id %)} removed) fields)))
-                                               " from this " (cond (:block? draft) "block" (:page? draft) "page" :else "record") "?")))
+                                               " from this " (if (:page? draft) "page" "record") "?")))
                       (save! {:op :save-entity :path (or (:path draft) (entity-path id)) :basis basis
                               :text (js/JSON.stringify
                                      (clj->js (cond-> {:roles known :values clean}
-                                                (not (:page? draft)) (assoc :body body)
-                                                (not part?) (assoc :card card))))}))))]
+                                                (not (:page? draft)) (assoc :body body :card card))))}))))]
     (el/form {:class "property-form entity-form" :on-submit submit!}
       (el/strong {} (or (:title draft) "New record"))
       (el/div {:class "role-list"}
@@ -81,7 +79,7 @@
                values blocked? set-value! candidates #(open! (if (= "file" kind) % (path-for %))))) visible)
       (when (some #(> (count (get options (:target %))) 100) visible)
         (el/p {} "Showing the first 100 matching references."))
-      (when-not part?
+      (when-not (:page? draft)
         (el/details {:class "card-choices"}
           (el/summary {} "Chat preview")
           (el/p {} "Select up to 12 properties in display order. An empty selection shows all populated properties. Anyone with access can open the full record.")
@@ -93,13 +91,13 @@
                                  :on-change #(update! (assoc draft :card (if order (filterv (partial not= id) card)
                                                                              (conj card id))))})
                       (str (when order (str order ". ")) (group-label field))))) visible)))
-      (when-not part?
+      (when-not (:page? draft)
         (el/element :textarea {:aria-label "Record notes" :placeholder "Markdown notes and [[wiki links]]"
                             :value body :disabled blocked? :rows 5
                             :on-input #(update! (assoc draft :body (.. % -target -value)))}))
       (el/div {:class "file-toolbar"}
         (el/button {:type "submit" :disabled (boolean (or blocked? (and (empty? known) (not (:page? draft)))))}
-          (if part? "Save properties" "Save record"))
+          (if (:page? draft) "Save properties" "Save record"))
         (el/button {:type "button" :on-click cancel!} "Discard changes")))))
 
 (defn- shown

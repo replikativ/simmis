@@ -1,5 +1,6 @@
 (ns is.simm.desktop.files-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [geschichte.repo :as repo]
             [datahike.api :as d]
@@ -9,10 +10,9 @@
             [is.simm.desktop.memory-query :as mq]
             [is.simm.desktop.knowledge :as kg]
             [lesart.markdown.syntax :as markdown]
+            [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.block-editor :as block]
-            [is.simm.desktop.collections :as coll]
             [is.simm.desktop.outline :as outline]
-            [jsonista.core :as json]
             [is.simm.workflow-eval :as workflow]
             [is.simm.desktop.files :as files])
   (:import [java.nio.file Files]
@@ -206,11 +206,9 @@
 (deftest indexed-outline-and-durable-addresses
   (rehearsal
    (fn [root]
-     (let [page (id) group (id) nested (id) type-id (id) property (id)
+     (let [page (id) group (id) nested (id)
            path "Case.md"
-           front (str "---\r\nsimmis-id: " page "\r\nsimmis:\n  version: 1\n  blocks:\n    " nested
-                      ":\n      types: [" type-id "]\n      properties:\n        stage: {id: " property
-                      ", type: " type-id "}\n      values: {stage: pending}\n---\n")
+           front (str "---\r\nsimmis-id: " page "\r\n---\n")
            group-text (str "<!-- simmis:block " group " -->\n\nParent\n\n<!-- simmis:block " nested
                            " -->\n\n🪶 [[Home#Status|go]] and [[Home]]\n\n<!-- /simmis:block -->\n\n<!-- /simmis:block -->\n")
            text (str front "# Heading\r\n\r\n- One\n  - Two [[Home]]\n\n" group-text
@@ -227,9 +225,6 @@
                           (is (= [:Heading :BulletListItem :BulletListItem] (mapv :kind [heading item child])))
                           (is (= [page (:id heading) (:id item)] (mapv :parent [heading item child])))
                           (is (= group (get-in sub [:root :parent])))
-                          (is (= [type-id] (get-in sub [:root :types])))
-                          (is (= [property] (get-in sub [:root :properties])))
-                          (is (re-find #"pending" (get-in sub [:root :declarations])))
                           (is (= nested (:group r)))
                           (is (not-any? #(= nested (:id %)) (:outline sub)))
                           (is (= :conflict (result #(save c path (str "---\nsimmis-id: " nested "\n---\nChanged kind")))))
@@ -241,7 +236,7 @@
                           (is (= text (:text (files/document c {:path path}))))
                           (doseq [[other reason] [[text :conflict] [group-text :conflict]
                                                   [(str "---\nsimmis-id: " nested "\n---\n") :conflict]
-                                                  [front :invalid] [(str group-text group-text) :invalid]
+                                                  [(str group-text group-text) :invalid]
                                                   ["<!-- simmis:block bogus -->\n" :invalid]]]
                             (is (= reason (result #(save c "Copy.md" other))))
                             (is (= rev (files/head c))))
@@ -269,6 +264,34 @@
            (is (= ["Pointer.md"] (files/backlinks c (files/head c) "Moved.md")))
            (is (= path (-> (files/knowledge c {:identity nested :revision original}) :root :file)))
            (is (= [path] (files/backlinks c original "Home.md")))))))))
+
+(deftest a-page-is-a-tree-of-blocks
+  (let [marked (random-uuid) listed (random-uuid)
+        text (str "---\ntags: [work]\ncssclass: wide\n---\n# Order\n\nIntro ^intro\n\nMarked [[Home]] ^" marked
+                  "\n\n## Lines\n\n- Drill\n  - Battery [[Stock]]\n- [ ] Call\n\n<!-- simmis:block " listed
+                  " -->\n\n- Saw\n\n<!-- /simmis:block -->\n\n| a |\n|---|\n| 1 |\n\n# Notes\n\nLast\n")
+        repository (random-uuid)
+        read! #(kg/project repository "Order.md" % (random-uuid))
+        rows (read! text)
+        by-id (into {} (map (juxt :kg/id identity)) rows)
+        words #(re-find #"[A-Za-z]+" (subs text (:kg/from %)))
+        parent (fn [word] (let [{:kg/keys [parent]} (first (filter #(and (:kg/parent %) (= word (words %))) rows))
+                                up (by-id parent)]
+                            (if (:kg/page up) :page (words up))))]
+    (testing "a heading holds what follows, and a list item what is indented below it"
+      (is (= {"Order" :page "Intro" "Order" "Lines" "Order" "Drill" "Lines" "Battery" "Drill" "Call" "Lines"
+              "Notes" :page "Last" "Notes"}
+             (into {} (map (juxt identity parent)) ["Order" "Intro" "Lines" "Drill" "Battery" "Call" "Notes" "Last"]))))
+    (testing "a link belongs to the innermost block around it"
+      (is (= {"Home" "Marked" "Stock" "Battery"}
+             (into {} (for [r rows :when (:kg/target r)] [(:kg/target r) (words (by-id (:kg/source r)))])))))
+    (testing "only what is written in the text keeps its identity"
+      (is (= #{marked listed} (set (keep #(when (:kg/explicit %) (:kg/id %)) rows))))
+      (let [after (into #{} (map :kg/id) (read! (str "\n" (subs text (str/index-of text "# Order")))))
+            page (some #(when (:kg/page %) (:kg/id %)) rows)]
+        (is (= #{page marked listed} (set (filter after (keys by-id)))))))
+    (testing "the same text gives the same tree"
+      (is (= (map #(dissoc % :kg/content) rows) (map #(dissoc % :kg/content) (read! text)))))))
 
 (deftest path-shadowing-and-identical-provisional-copies
   (rehearsal
@@ -319,78 +342,41 @@
            (is (thrown? Exception (outline/check-inline! (:text doc) (str "```\n" (:text doc)))))
            (is (= :invalid (result #(files/save! c "editor" (assoc (edit (head) "A.md" original) :inline true)))))
            (is (= :stale (result #(apply! (assoc promote :command (id))))))
-           (coll/write! c "editor" (command {:op :install-crm :path "Schema/managed.edn"}))
-           (let [model #(:block-model (block/browse c {:path % :block-id group}))
-                 field (some #(when (= "party" (:role %)) (:id %)) (:fields (model "A.md")))
-                 payload #(json/write-value-as-string {:roles ["customer"] :body "" :values %})
-                 props #(command {:kind "properties" :identity group :text (payload %)})]
-             (is (thrown? Exception (apply! (props {}))))
-             (is (:receipt (apply! (props {field "Ada"}))))
+           (write! "Link.md" (str "[[A#^" group "|example]]"))
+           (let [prior (head)
+                 move (command {:kind "move" :identity group :destination "B.md"})
+                 history (count (:history (files/history c)))]
+             (is (= :missing (result #(apply! (assoc move :destination "Missing.md")))))
+             (is (= prior (head)))
+             (is (= (apply! move) (apply! move)))
+             (is (= (inc history) (count (:history (files/history c)))))
+             (is (= "A.md" (group-at {:revision prior})))
+             (is (= "B.md" (group-at {})))
+             (is (= "B.md" (get-in (files/browse c {:path "Link.md"}) [:document :destinations (str "wiki:B.md#^" group) :path])))
+             (is (= (str "[[B.md#^" group "|example]]") (:text (read! "Link.md"))))
+             (let [q '[:find ?origin ?path :in $ %
+                       :where (link-source ?link ?node) [?node :kg/file ?origin]
+                              (bound-target ?link ?block) (page-block ?page ?block)
+                              (outline-child ?heading ?block) (outline-child ?page ?heading) [?page :kg/page ?path]]]
+               (is (= #{["Link.md" "B.md"]} (set (d/q q @c wiki/rules))))
+               (is (= #{["Link.md" "A.md"]} (set (d/q q (kg/at @c prior) wiki/rules)))))
              (is (.contains (:text (read! "A.md")) "tag: example # preserve\r\n"))
-             (is (= {field "Ada"} (get-in (model "A.md") [:record :values])))
-             (is (nil? (:block-model (block/browse c {:path "A.md" :block-id group :revision (head)}))))
-             ;; Every kind of value reads back as it was entered.
-             (doseq [[property kind] [["fee" "decimal"] ["since" "date"] ["active" "boolean"]]]
-               (coll/write! c "editor" (command {:op :extend-crm :path "Schema/managed.edn" :as-type "person"
-                                                 :property property :kind kind})))
-             (let [ids (into {} (map (juxt :key :id)) (:fields (model "A.md")))
-                   values {field "Ada" (ids "person/fee") "12.50" (ids "person/since") "2026-02-28" (ids "person/active") "false"}]
-               (is (:receipt (apply! (props values))))
-               (is (= values (get-in (model "A.md") [:record :values])))
-               (is (= (set (vals values)) (set (map :v (d/datoms @c :avet :annotation/text)))))
-               (is (:receipt (apply! (props {field "Ada"})))))
-             ;; A raw source change may not retroactively validate the
-             ;; declarations at that same immutable publication.
-             (write! "A.md" (.replace ^String (:text (read! "A.md")) "Ada" "Eve"))
-             (let [imported (head)]
-               (is (empty? (d/datoms @c :avet :annotation/block (parse-uuid group))))
-               (is (= :invalid (result #(apply! (props {field "Eve"})))))
-               (is (= imported (head))))
-             (is (:receipt (apply! (props {field "Lin"}))))
-             (write! "Link.md" (str "[[A#^" group "|example]]"))
-             (let [prior (head)
-                   move (command {:kind "move" :identity group :destination "B.md"})
-                   history (count (:history (files/history c)))]
-               (is (= :missing (result #(apply! (assoc move :destination "Missing.md")))))
-               (is (= prior (head)))
-               (is (= (apply! move) (apply! move)))
-               (is (= (inc history) (count (:history (files/history c)))))
-               (is (= "A.md" (group-at {:revision prior})))
-               (is (= "B.md" (group-at {})))
-               (is (= "B.md" (get-in (files/browse c {:path "Link.md"}) [:document :destinations (str "wiki:B.md#^" group) :path])))
-               (is (= (str "[[B.md#^" group "|example]]") (:text (read! "Link.md"))))
-               (let [q '[:find ?origin ?path ?value :in $ %
-                         :where (link-source ?link ?node) [?node :kg/file ?origin]
-                                (bound-target ?link ?block) (page-block ?page ?block)
-                                (outline-child ?heading ?block) (outline-child ?page ?heading) [?page :kg/page ?path]
-                                (block-annotation ?block ?a) [?a :annotation/text ?value]]]
-                 (is (= #{["Link.md" "B.md" "Lin"]} (set (d/q q @c wiki/rules))))
-                 (is (= #{["Link.md" "A.md" "Lin"]} (set (d/q q (kg/at @c prior) wiki/rules)))))
-               (let [q '[:find ?v ?path :in $ ?field
-                         :where [?a :annotation/field ?field] [?a :annotation/text ?v]
-                                [?a :annotation/block ?block] [?b :kg/id ?block] [?b :kg/file ?path]]]
-                 (is (= #{["Lin" "B.md"]} (d/q q @c (parse-uuid field))))
-                 (is (= #{["Lin" "A.md"]} (d/q q (kg/at @c prior) (parse-uuid field)))))
-               (is (not (.contains (:text (read! "A.md")) group)))
-               (is (.contains (:text (read! "B.md")) "Prose."))
-               (is (= {field "Lin"} (get-in (model "B.md") [:record :values])))
-               (is (= :conflict (result #(apply! (assoc move :destination "A.md")))))))))))))
+             (is (not (.contains (:text (read! "A.md")) group)))
+             (is (.contains (:text (read! "B.md")) "Prose."))
+             (is (= :conflict (result #(apply! (assoc move :destination "A.md"))))))))))))
 
 (deftest hidden-boundaries-and-nested-transfers
   (let [outer (random-uuid) inner (random-uuid)
         group (fn [id s] (str "<!-- simmis:block " id " -->\n\n" s "\n\n<!-- /simmis:block -->\n"))
         content (group outer (str "Parent\n\n" (group inner "Child")))
-        prefix (str "---\nname: 🪶 # keep\nsimmis:\n  version: 1\n  blocks:\n    " inner
-                    ":\n      values: {stage: review}\ntags: [notes]\n---\n")
+        prefix "---\nname: 🪶 # keep\ntags: [notes]\n---\n"
         src (outline/parse (str prefix content))
         moved (outline/transfer {"a" src "b" (outline/parse "# Target\n")} "a" outer "b" nil)
         target (outline/parse (moved "b"))
         example (str content "---\nsimmis-id: " (id) "\n---\n# Heading")]
     (is (= [(str outer) (str inner)] (:groups (last (outline/sections target)))))
-    (is (= (:scopes src) (:scopes target)))
     (is (.contains (moved "a") "name: 🪶 # keep"))
     (is (.contains (moved "a") "tags: [notes]"))
-    (is (empty? (:scopes (outline/parse (moved "a")))))
     (is (thrown? Exception (outline/transfer {"a" (outline/parse example) "b" (outline/parse "")}
                                               "a" outer "b" nil)))
     (is (thrown? Exception (outline/transfer {"a" src} "a" outer "a" inner)))
@@ -430,8 +416,8 @@
                prior (files/head c)
                cid (str (d/commit-id @c))
                ms (:published-at (files/knowledge c {:path page}))
-               rename! #(block/write! c "editor" {:kind "rename" :op :edit-block :path page
-                                                   :destination % :basis (files/head c) :command (id)})]
+               rename! #(arrange/write! c "editor" {:kind "move" :op :arrange-files :files [{:path page :destination %}]
+                                                     :basis (files/head c) :command (id)})]
            (write! "Else.md" (str "[[#^" block "]] [[Else#^" block "]]"))
            (is (every? (comp nil? :resolved) (:references (files/knowledge c {:path "Else.md"}))))
            (write! "Sub/Read.md" "[read](../Docs/Method.md#^sample) and `[example](../Docs/Method.md)`")
@@ -452,7 +438,7 @@
              (is (some #{"Index.md"} (:related (kg/link-impact base @c #{page} page)))))
            (is (nil? (target "Counting")))
            (is (nil? (target "Method")))
-           (is (= :invalid (result #(rename! "Other/Method.md"))))
+           (is (= :conflict (result #(rename! "Other/Method.md"))))
            (is (= :conflict (result #(rename! "New/Procedure.md"))))
            (write! "Index.md" "[[Docs/Method#^sample]] [[Docs/Method#Method]] `[[Method]]`")
            (is (:receipt (rename! "New/Procedure.md")))
