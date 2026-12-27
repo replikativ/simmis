@@ -28,8 +28,10 @@ compares the executable gate with changes to a real Memory head. It retries
 each command after independently varying the parent and source, including
 a Datahike change that leaves the source file revision untouched. This
 models strict adoption of one valid overlay under a fixed reviewer and
-command. It assumes serialized publication and excludes explicit rebasing,
-receipt authentication and transaction durability.
+command. It does not model accepting a [proposal](../doc/proposals.md), which
+merges the reviewed version into a Memory that may have moved on. It assumes
+serialized publication and excludes explicit rebasing, receipt authentication
+and transaction durability.
 
 Each occurrence needs a stable key and persistent, serialized receipt. The
 slot proofs assume both. They do not cover selecting keys or moving a cursor.

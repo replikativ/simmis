@@ -28,6 +28,7 @@
 
 | I want to… | Guide |
 |---|---|
+| Know what always holds, and what is planned | [Specification](spec.md) |
 | Connect an external agent to a running desktop | [MCP](mcp.md) |
 | Run Clojure code in a room and supply its effects | [Room programs](room-programs.md) |
 | Automate recurring work and understand what survives a restart | [Workflows](workflows.md) |
