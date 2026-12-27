@@ -1,0 +1,238 @@
+(ns is.simm.simulation.store
+  "What a simulation leaves on disk: what was done in it, and its state now and
+   then. The rest is run again.
+
+   A simulation has a small Datahike database of its own, so it can be copied,
+   replicated and deleted by itself. A copy is a branch of it and shares all that
+   happened before. The functions take a connection to one branch and don't care
+   who made that, so the fork of a room can bring its own through Yggdrasil.
+
+   Rules are pure, so what people did is the truth and a saved state only saves
+   time. For that a run from a saved state must go exactly like the one that saved
+   it. Equal maps can still list their entries in another order. So whoever saves
+   goes on with the state as it would be read, and does the same at each multiple
+   of `every`, saved or not. `pack` gives that state.
+
+   A state is stored in parts named by their content, one for each large value of
+   the outermost map. A part that didn't change is stored once. One writer."
+  (:require [boring.core :as boring]
+            [clojure.edn :as edn]
+            [datahike.api :as d]
+            [datahike.blob :as blob]
+            [datahike.gc-guard :as guard]
+            [datahike.versioning :as versioning]
+            [konserve.binary :as binary]
+            [konserve.core :as k])
+  (:import [java.util Arrays]))
+
+(def every "Ticks between two saved states." 600)
+(def ^:private large "Bytes from which a value is a part of its own." 1024)
+(def ^:private blocking {:sync? true})
+
+(def ^:private schema
+  (mapv (fn [[ident type & {:as more}]]
+          (merge {:db/ident ident :db/valueType type :db/cardinality :db.cardinality/one} more))
+        [[:simulation/id :db.type/uuid :db/unique :db.unique/identity]
+         [:simulation/about :db.type/string]
+         ;; In order: the tick that took it, times 1000, and its place there.
+         [:act/n :db.type/long :db/unique :db.unique/identity]
+         [:act/value :db.type/string]
+         [:act/actor :db.type/string]
+         [:act/at :db.type/instant]
+         [:save/tick :db.type/long :db/unique :db.unique/identity]
+         [:save/running? :db.type/boolean]
+         [:save/state :db.type/store-ref]
+         [:save/parts :db.type/store-ref :db/cardinality :db.cardinality/many]
+         ;; Only in the first branch.
+         [:copy/id :db.type/long :db/unique :db.unique/identity]
+         [:copy/branch :db.type/keyword]
+         [:copy/about :db.type/string]]))
+
+;; States
+
+(defn- bytes-of ^bytes [value]
+  (try (boring/encode value {:profile :archival})
+       (catch Exception e
+         (throw (ex-info (str "The state holds something that cannot be saved. Use only plain data in it. " (ex-message e))
+                         {:type ::not-data} e)))))
+
+(defn- assembled [{:keys [whole small parts]} value-of]
+  (if parts
+    (reduce (fn [m [key id]] (assoc m key (value-of id))) small parts)
+    whole))
+
+(defn pack
+  "A state as it would be read again in `:state`, and what to write for it: the
+   `:blobs` by id, and the ids of the `:root` and its `:parts`. `known` is the
+   `:known` of an earlier pack, whose values needn't be looked at again."
+  ([state] (pack state nil))
+  ([state known]
+   (let [split (when (map? state)
+                 (reduce-kv (fn [acc key value]
+                              (let [[seen id] (get known key)]
+                                (if (and id (identical? seen value))
+                                  (-> acc (update :parts conj [key id]) (assoc-in [:values id] value))
+                                  (let [bytes (bytes-of value)]
+                                    (if (< (alength bytes) large)
+                                      (assoc-in acc [:small key] value)
+                                      (let [id (blob/blob-id bytes)]
+                                        (-> acc (update :parts conj [key id]) (assoc-in [:blobs id] bytes)
+                                            (assoc-in [:values id] (boring/decode bytes)))))))))
+                            {:small {} :parts [] :blobs {} :values {}} state))
+         root (bytes-of (if split (select-keys split [:small :parts]) {:whole state}))
+         id (blob/blob-id root)
+         read (assembled (boring/decode root) (:values split))]
+     {:state read :root id :parts (mapv second (:parts split)) :blobs (assoc (:blobs split) id root)
+      :known (into {} (for [[key id] (:parts split)] [key [(get read key) id]]))})))
+
+(defn- write-blobs! [store blobs]
+  (doseq [[id bytes] blobs :when (not (k/exists? store id blocking))]
+    (k/bassoc store id bytes blocking)))
+
+(defn- read-blob [store id]
+  (let [bytes (k/bget store id (binary/to-bytes blocking) blocking)]
+    (when-not (and bytes (= id (blob/blob-id bytes)))
+      (throw (ex-info "A saved state is damaged" {:type ::damaged :id id})))
+    (boring/decode bytes)))
+
+(defn save!
+  "Keep the state at a tick. Gives what `pack` gives. Go on with its `:state`."
+  [conn {:keys [tick state running? known] :or {running? true}}]
+  (let [{:keys [root parts blobs] :as packed} (pack state known)]
+    ;; No collection may run between the parts and the transaction that names them.
+    (guard/with-unreferenced-writes (get-in (:config @conn) [:store :id])
+      (write-blobs! (:store @conn) blobs)
+      (d/transact conn [(cond-> {:save/tick tick :save/running? running? :save/state root}
+                          (seq parts) (assoc :save/parts parts))]))
+    packed))
+
+(defn- saved
+  "The last saved state up to `tick`."
+  [conn tick]
+  (let [db @conn
+        at (reduce max -1 (d/q '[:find [?t ...] :in $ ?until :where [_ :save/tick ?t] [(<= ?t ?until)]] db tick))
+        {:save/keys [state running?]} (when-not (neg? at) (d/pull db '[*] [:save/tick at]))]
+    (when-not state (throw (ex-info "The simulation has no saved state" {:type ::damaged})))
+    (let [store (:store db)
+          {:keys [parts] :as root} (read-blob store state)
+          state (assembled root #(read-blob store %))]
+      {:tick at :state state :running? (not (false? running?))
+       :known (into {} (for [[key id] parts] [key [(get state key) id]]))})))
+
+;; What people did
+
+(def most "Acts that one tick can take." 1000)
+
+(defn record!
+  "Keep what people did, before anybody sees what comes of it. `acts` are
+   `{:value :actor}` in the order in which the tick took them."
+  [conn tick acts]
+  (when (> (count acts) most) (throw (ex-info "Too many acts for one tick" {:type ::invalid})))
+  (d/transact conn (vec (map-indexed (fn [i {:keys [value actor]}]
+                                       (cond-> {:act/n (+ (* tick most) i) :act/value (pr-str value) :act/at (java.util.Date.)}
+                                         actor (assoc :act/actor (str actor))))
+                                     acts))))
+
+(defn acts
+  "What was done after one tick up to another: `{:tick :value :actor :at}` in order."
+  ([conn] (acts conn -1 Long/MAX_VALUE))
+  ([conn after until]
+   (->> (d/q '[:find ?n ?value ?at ?e :in $ ?after :where [?e :act/n ?n] [(>= ?n ?after)] [?e :act/value ?value] [?e :act/at ?at]]
+             @conn (* most (inc after)))
+        (sort-by first)
+        (keep (fn [[n value at e]]
+                (let [tick (quot n most)]
+                  (when (<= tick until)
+                    {:tick tick :value (edn/read-string value) :at at :actor (:act/actor (d/entity @conn e))}))))
+        vec)))
+
+;; Simulations and their copies
+
+(defn- config [{:keys [id path]}]
+  {:store (if path {:backend :file :path path :id id} {:backend :memory :id id})
+   :schema-flexibility :write
+   ;; Acts and states are never changed, so nothing would be in the history.
+   :keep-history? false
+   :value-caps {:max-string-length 0}
+   :index-config {:diff-buf-size 128}
+   :writer {:backend :self :writer-ownership :exclusive}})
+
+(defn about [conn] (some-> (d/q '[:find ?a . :where [_ :simulation/about ?a]] @conn) edn/read-string))
+
+(defn open!
+  "Connect to the simulation `id` in the folder `path`, or in memory without one.
+   A new one begins with the state that `begin` gives. `facts` say what it is of."
+  [{:keys [id path] :as place} facts begin]
+  (let [config (config place)]
+    (when-not (d/database-exists? config) (d/create-database config))
+    (let [conn (d/connect config)]
+      (try
+        (when-not (d/entity @conn [:db/ident :copy/about]) (d/transact conn schema))
+        ;; It exists once it says what it is, after its first state.
+        (when-not (about conn)
+          (save! conn {:tick 0 :state (begin)})
+          (d/transact conn [{:simulation/id id :simulation/about (pr-str facts)}]))
+        conn
+        (catch Throwable e (d/release conn) (throw e))))))
+
+(defn close! [conn] (d/release conn))
+
+(defn copies
+  "The copies of a simulation: `{:id :branch}` and what `copy!` was told."
+  [conn]
+  (->> (d/q '[:find ?id ?branch ?about :where [?e :copy/id ?id] [?e :copy/branch ?branch] [?e :copy/about ?about]] @conn)
+       (map (fn [[id branch about]] (assoc (edn/read-string about) :id id :branch branch)))
+       (sort-by :id)
+       vec))
+
+(defn open-copy! [conn branch]
+  (d/connect (assoc (:config @conn) :branch branch)))
+
+(defn copy!
+  "Let another history begin at `tick` of the one of `conn`, where the state was
+   `state`. `main` is the first branch, which lists all copies. `facts` say how
+   it came about. Gives the copy as in `copies`, its `:conn` and its `pack`."
+  [main conn {:keys [tick state facts]}]
+  ;; Two at once would give out the same id.
+  (locking main
+    (let [branch (keyword (str "copy-" (random-uuid)))
+          id (inc (reduce max 0 (map :id (copies main))))]
+      (versioning/branch! conn (get-in @conn [:config :branch] :db) branch)
+      (let [new (open-copy! main branch)]
+        (try
+          (let [later (d/q '[:find [?e ...] :in $ ?tick ?n
+                             :where (or-join [?e ?tick ?n]
+                                             (and [?e :save/tick ?t] [(> ?t ?tick)])
+                                             (and [?e :act/n ?a] [(>= ?a ?n)]))]
+                           @new tick (* most (inc tick)))]
+            (when (seq later) (d/transact new (mapv #(vector :db/retractEntity %) later))))
+          (let [packed (save! new {:tick tick :state state})]
+            ;; Without this row nobody finds the branch, so it comes last.
+            (d/transact main [{:copy/id id :copy/branch branch :copy/about (pr-str facts)}])
+            (merge packed facts {:id id :branch branch :conn new}))
+          (catch Throwable e (d/release new) (throw e)))))))
+
+(defn resume
+  "The last tick that is known to have happened, or `until`. `advance` gives the
+   state after a tick from the tick, the state before and the values of its acts.
+   Gives `:tick`, `:state`, `:running?`, `:known` and all states since the saved
+   one in `:past`. If the rules fail on the way it stops there, with a `:failure`."
+  ([conn advance] (resume conn advance nil))
+  ([conn advance until]
+   (let [{:keys [tick state running? known]} (saved conn (or until Long/MAX_VALUE))
+         todo (group-by :tick (acts conn tick (or until Long/MAX_VALUE)))
+         end (or until (reduce max tick (keys todo)))]
+     (loop [tick tick state state known known past [state]]
+       (let [next (inc tick)
+             {:keys [failure] :as after}
+             (when (< tick end)
+               (try (let [state (advance next state (mapv :value (get todo next)))]
+                      (if (zero? (mod next every)) (pack state known) {:state state :known known}))
+                    (catch Throwable e {:failure e})))]
+         (if (and after (not failure))
+           (recur next (:state after) (:known after) (conj past (:state after)))
+           {:tick tick :state state :known known :past past :failure failure
+            :running? (and (not failure) (or running? (pos? (count todo))))}))))))
+
+(defn same? "Whether two states would be stored as the same bytes." [a b]
+  (Arrays/equals (bytes-of a) (bytes-of b)))

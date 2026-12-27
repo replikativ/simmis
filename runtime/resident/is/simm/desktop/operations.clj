@@ -46,6 +46,7 @@
             [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-tools :as memory-tools]
+            [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.memory-query :as memory-query]
             [dvergr.sandbox :as sandbox]
             [dvergr.agent.workspace :as ws]
@@ -90,10 +91,10 @@
                       :captions (assoc-in s [:calls call :captioned?] true)
                       :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
                       :transcript (assoc-in s [:calls call :transcript] transcript)))
-      :share-event (let [{:keys [share event at by who sound pictures transcript]} row]
+      :share-event (let [{:keys [share event at by who sound pictures video? transcript]} row]
                      (case event
                        :started (assoc-in s [:shares share] {:by by :who who :start at :sound? sound})
-                       :finished (update-in s [:shares share] assoc :end at :pictures pictures)
+                       :finished (update-in s [:shares share] assoc :end at :pictures pictures :video? video?)
                        :transcript (assoc-in s [:shares share :transcript] transcript)
                        :cleared (assoc-in s [:shares share :cleared?] true)))
       :set-call-default (assoc s :offer-captions? enabled :call-version position)
@@ -617,9 +618,10 @@
   [desk root share end]
   (let [room (:room-id desk) {:keys [start who] :as found} (get-in @(:state desk) [:shares share])
         taken (when start (screens/pictures root room share))
+        video? (when start (boolean (seq (screens/videos root room share))))
         end (or end (System/currentTimeMillis))]
     (when (and start (not (:end found)))
-      (share-event! desk share :finished {:pictures (count taken) :at end})
+      (share-event! desk share :finished {:pictures (count taken) :video? video? :at end})
       (when-let [parts (seq (transcript/spoken start end who
                                                (screens/speech root room share)))]
         (let [posts (conversation/meeting! desk (hasch/uuid [::spoken share]) (vec parts) share)]
@@ -647,6 +649,14 @@
     (require! (and (= actor (:by found)) (can? host actor :read)) :denied)
     found))
 
+(defn screen-video
+  "The file of one part of a screen that this person shared, or nil."
+  [{:keys [screens] :as host} actor {:keys [room share start]}]
+  (when-let [desk (and (access/id room) (access/id share) (nat-int? start) (room-host host room))]
+    (locking (:state desk)
+      (when (and (= actor (get-in @(:state desk) [:shares share :by])) (can? desk actor :read))
+        (screens/video screens room share start)))))
+
 (def ^:private host-ops
   "Commands about no single room. Files and documents are authorized by the
    exact Memory path they name."
@@ -673,7 +683,14 @@
                                  (own-share host actor share)
                                  (if at
                                    {:base64 (some->> (screens/picture root room share at) (.encodeToString (java.util.Base64/getEncoder)))}
-                                   {:times (screens/pictures root room share)}))
+                                   (let [videos (screens/videos root room share) said (screens/said root room share)]
+                                     (cond-> {:times (screens/pictures root room share)}
+                                       (seq videos) (assoc :videos videos :kept? (screens/keep? root room share))
+                                       (seq said) (assoc :said said)))))
+              :keep-screen (let [{:keys [share keep]} cmd]
+                             (require! (not (:cleared? (own-share host actor share))) :missing)
+                             (screens/keep! (:screens host) (:room-id host) share keep)
+                             {:ok true})
               :clear-screen (let [{:keys [share]} cmd {:keys [end cleared?]} (own-share host actor share)]
                               (require! end :busy)
                               (when-not cleared?
@@ -976,6 +993,24 @@
               true)
             (catch clojure.lang.ExceptionInfo _ false))))))})
 
+(defn- simulations
+  "Finds the simulation of a room for a tool call (`world-tools/bind!`). The Run may
+   read the Memory with its rules, and people have it in the room of the Run."
+  [host]
+  (fn [{:keys [control-room run-id]} memory path]
+    (let [control-id (:id control-room)]
+      (when (room-of host control-id)
+        (let [{:keys [room generation name actor run]}
+              (locking (:fence host)
+                (let [{:keys [catalog scope room turn actor]} (run-scope host control-id run-id)
+                      {:keys [state]} (room-host host room)]
+                  {:room room :generation (:generation (memory/admit catalog scope room [memory :main] :read))
+                   :name (get-in @state [:roster (:agent turn) :name] "Agent") :actor actor :run (parse-uuid (:run turn))}))
+              conn ((:file-conn host) memory)
+              snapshot (atom @conn)]
+          {:service (:worlds host) :key [room memory generation path] :text (files/source snapshot path (files/head snapshot))
+           :name name :actor (str actor) :run run})))))
+
 (defn- programs-of
   "What a live Run of host's rooms may start (`programs/serve`)."
   [host]
@@ -1002,12 +1037,14 @@
    also start programs."
   [host f]
   (memory-tools/register!)
+  (world-tools/register!)
   (sandbox/register-ns-injector! memory-query/inject!)
-  (let [token (memory-tools/bind! (memory-reader host))]
+  (let [token (memory-tools/bind! (memory-reader host))
+        worlds (world-tools/bind! (simulations host))]
     (try (memory-fs/serve (memory-access host)
                           #(programs/serve (programs-of host)
                              (if-let [root (:screens host)] (fn [] (screens/serve root (visible-screens host) f)) f)))
-         (finally (memory-tools/unbind! token)))))
+         (finally (world-tools/unbind! worlds) (memory-tools/unbind! token)))))
 
 (defn- agent-workspace
   "The assignment’s default workspace or a fresh one for maintenance, with the

@@ -34,6 +34,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
+            [is.simm.desktop.world-tools :as world-tools]
             [is.simm.rooms.journal :as journal]))
 
 (def routes {"rehearsal" "local-rehearsal" "luna" "codex-subscription-luna-6"})
@@ -498,6 +499,7 @@
                   (harness/abandon-automatic! control id))
                 (let [reply (merge (outcome result (get @proposals id))
                                    {:presented presented :workspace (str (:workspace/id w))}
+                                   (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
                                    (submit! host w turn result seed))
                       asked (requests/of-run id)
                       reply (cond-> reply
@@ -520,6 +522,7 @@
           (swap! proposals dissoc id)
           (requests/forget! id)
           (programs/forget! id)
+          (world-tools/forget! id)
           (when (context/separate? turn)
             (try (ws/discard! w)
                  (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :error (ex-message e)}))))

@@ -6,6 +6,7 @@
             [is.simm.desktop.chat.requests :as requests]
             [is.simm.desktop.chat.share :as share]
             [is.simm.desktop.chat.steps :as steps]
+            [is.simm.desktop.chat.tried :as tried]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.issues.board :as issues]
             [is.simm.desktop.memory.library :as library]
@@ -273,6 +274,7 @@
                         (when issue (issues/room-card state dispatch! issue))
                         (requests/view state dispatch! asked)
                         (mapv #(reviews/card dispatch! %) cards)
+                        (mapv #(tried/card dispatch! info %) (:tried model-run))
                         (when (and discussion (not root))
                           (discussion-link pane dispatch! id discussion))
                         (when-let [review (by-id wiki-review)] (reviews/card dispatch! review))
