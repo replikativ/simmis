@@ -1,0 +1,267 @@
+# Specification
+
+What Simmis is, what it promises, and the one way in which it does each thing. The
+[guides](README.md) explain how to use it. Read this page before you change something.
+
+* Rules have numbers, so that code, tests and reviews can name them. A number is never used again.
+* A rule without a mark holds today. It names a test, or the code and "no test". A **Gap** says
+  where it does not hold yet.
+* **Planned** is agreed and not built. A guide must not describe it as if it were.
+* What is not decided is under [Open](#open).
+
+A change that breaks a rule, closes a gap or builds something planned changes this page in the
+same pull request. A [test](../runtime/test/is/simm/desktop/spec_test.clj) checks that the names here exist.
+
+## What it is for
+
+People and agents work together in rooms, on files that keep their history. On top of that,
+businesses share simulations that have been checked, and build their own models and automation on them.
+
+Four things describe a business, and everything else is a view of them:
+
+| | says | example |
+|---|---|---|
+| Type | what there is | a tool, a loan |
+| Action | what we can do | lend a tool |
+| Model | what happens by itself | customers arrive, a ferry is late |
+| Page | how people see it | the tool with its loans and a button |
+
+An action computes a change and does not make it. So the same action works for real, in a proposal and in
+a simulation. These four principles keep the whole simple:
+
+* **P1** Operations in Clojure are the contract. The browser, MCP and Git are ways to use them and
+  allow nothing more. No test: `operations/invoke!`
+* **P2** There is one mechanism for each concern, listed [below](#one-mechanism-for-each-concern). What replaces another
+  one deletes it in the same pull request. While Simmis is alpha, nothing converts old data. No test.
+* **P3** Forks and worlds are how Simmis works inside. People see proposals, drafts and
+  copies. No test.
+* **P4** What nobody has set up is not shown, and has a safe default: the owner decides, and agents ask. No test.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| Instance | One running Simmis with its people, rooms and admins |
+| Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
+| Room | People, agents and a conversation, with one owner |
+| Memory | Versioned files, with one owner. Rooms can attach it. |
+| Proposal | A branch of a Memory that waits for a decision. One accepts or rejects it. |
+| Draft | A proposal before it is proposed. Planned. Text that is not saved yet is called unsaved. |
+| Run | A limited piece of work of an agent |
+| Model | The rules of a simulation. What agents run on is always called a language model. |
+| Simulation | One running history of a model |
+| Copy | A second history that begins somewhere in a simulation |
+| Credit | What pays for agents |
+| Book | The business accounts of a Memory |
+
+## Who provides what
+
+| Concern | Provided by |
+|---|---|
+| Time, waiting, forks of running programs | [Spindel](https://github.com/replikativ/spindel/blob/main/docs/guarantees.md) |
+| Messages, Runs, their budgets and sandboxes | [Dvergr](https://github.com/replikativ/dvergr/blob/main/doc/spec-v2.md) |
+| Chance, inference and what a result vouches for | [Foerster](https://github.com/replikativ/foerster/blob/main/doc/programming-model.md) |
+| Files, commits, branches, merges | [Geschichte](https://github.com/replikativ/geschichte) |
+| Data and queries | [Datahike](https://github.com/replikativ/datahike) |
+| Accounts that add up | Kontor |
+| People and rooms, who may, who decides, types, actions, models, what people see | Simmis |
+
+Simmis relies on the contracts of these libraries and does not repeat them. What a library lacks is
+added there.
+
+## Rights
+
+* **R1** One function, `organization/can?`, says how people, rooms and Memories are related, and who
+  may do what because of it. It denies what it does not know. Everything else that checks can only take
+  away from its answer. `organization_test/every-principal-action-and-resource`
+* **R2** Admins manage people. This gives them no way into a room or Memory.
+  `organization_test/admins-cannot-reach-private-content`
+* **R3** One reaches a Memory by owning it, or in a room that has it attached to read, to
+  propose or to write. A request names the way that it uses. `organization_test/sharing-a-memory-through-a-room`
+* **R4** Access is checked again whenever something is done, and work that is waiting for it is refused.
+  Who gets access back does not get back what was refused. A simulation that somebody watches checks every two seconds.
+  `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
+* **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
+  both read it. `organization_test/agent-authority-follows-both-people`
+* **R6** A room or a Memory is handed over only to somebody who can read it already. Private rooms are
+  never shared. `organization_test/private-rooms-are-never-shared`
+* **R7** A link names a place and gives no access. `layout_test/shared-links-never-follow-a-new-grant`
+* **R8** A hidden file is hidden in every version, for everybody, and leaves on no way.
+  `hidden_test/hidden-everywhere-until-shown`
+
+## Changes
+
+* **C1** `Schema/managed.edn` is the only place that defines types. A page can have several. What
+  does not fit its types is refused, whoever writes it. `git_server_test/records-in-a-clone`
+* **C2** An action states in one sentence what it does and computes the changes. The
+  server checks them against the types and makes all of them or none. `actions_test/lending-a-tool`
+* **C3** An agent asks before each action, unless the owner of the room allowed that
+  action there. This ends when the action or the owner changes, and never allows more than D2 does.
+  `requests_test/the-owner-can-allow-an-action-in-a-room`
+* **C4 Planned** What costs money or leaves Simmis always asks, unless a person allowed it with a
+  limit, which the server counts.
+* **C5** A yes holds for what was shown. If the same action would now do something else, it
+  shows that and asks again. `requests_test/an-agent-asks-and-a-person-decides`. **Planned:** the same for the
+  actions of a plan that is accepted later.
+* **C6 Planned** A draft works the same for people and agents. In a draft that a person began, only a
+  person proposes.
+* **C7** A change names the version that it began from. If somebody was faster, it is refused, and
+  nobody's work is replaced silently. `files_test/exact-source-history-and-acknowledgement-recovery`
+* **C8** A commit, its records, links and search appear together or not at all.
+  `adoption_test/typed-page-and-failed-publication`, `git_publication_test/git-merge-publication`
+* **C9** A command has an identity. Repeated, it returns its first result. With other content it is refused.
+  `organization_test/commands-are-retried-safely-and-audited`
+* **C10** Undo is a new change on top. History is never rewritten.
+  `arrange_test/files-are-deleted-and-brought-back`
+
+## Decisions
+
+* **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).
+  An assistant that somebody connects over MCP acts as that person. `git_server_test/an-agents-branch`
+* **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the
+  room that it came with, and everybody in a room that has it attached to write. They may
+  also accept what they proposed themselves. `organization_test/sharing-a-memory-through-a-room`
+* **D3** A decision holds for the version that was shown, and only once. If there is a newer
+  version, one has to look at that first. The Memory may have changed elsewhere, and what was
+  accepted is merged into it as it is now. `git_server_test/two-people-with-git-alone`
+* **D4 Planned** One function answers "Is this decided, and if not, what is missing?".
+  Proposals and actions both ask it. At first it knows only D2.
+* **D5 Planned** A room can write down how it decides: who has to agree to which kind of change,
+  up to which amount, and who may object until when. Without this, D2 holds.
+* **D6 Planned** Agents may explain these rules and say what is missing. Only the server counts
+  and applies them. No agent agrees or objects in the name of a person.
+* **D7 Planned** The rules name what it takes to change them. They cannot be changed like
+  another page.
+* **D8 Planned** Three questions stay apart: how people and rooms are related (R1), whether
+  something is decided (D4), and whether there is money for it (M1). A library for relationships
+  such as [EACL](https://github.com/theronic/eacl) can take over the first behind `can?`, once
+  rules need more than members and owners.
+
+## Rooms that follow rooms
+
+Rooms are flat: no room is inside another one. A project team has a room of its own, and the company has one that
+the others follow. An organization is such a room together with the rooms that follow it.
+
+* **N1** The sidebar can show a room under another one. This is only for order and gives no access in either
+  direction. Whoever cannot read the upper room does not see that there is one.
+  `organization_test/names-grouping-and-defaults`
+* **N2 Planned** A room can follow the rules of another one (D5), such as a limit for spending. It can be
+  stricter, never looser. If it follows several, the strictest holds.
+* **N3 Planned** Following gives no access. The followed room sees the name of a room and whom to ask, if that room
+  wants to be found, and none of its content.
+* **N4 Planned** Both owners agree before a room follows another one. Placing it there in the sidebar (N1) does
+  not mean that.
+* **N5** Dvergr has rooms in rooms, such as the copies in which agents work, and there an agent
+  may act on the rooms below its own. Simmis never passes on the order of N1 as that. No test.
+* **N6 Planned** A room can offer a Memory to the rooms that follow it, to read or to propose. Their owners
+  attach it, and the owner of the Memory need not be a member there.
+
+## Agents
+
+* **A1** Every Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
+  It is recorded before it starts. `model_turn_test/crash-cuts`
+* **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
+  `model_turn_test/completed-execution-without-a-journaled-answer-is-never-redispatched`
+* **A3** A room runs one agent at a time. That agent can hire helpers, which get only the
+  Memories that it hands them. `model_turn_test/stop-before-physical-join`,
+  `model_turn_test/a-hired-run-gets-the-memories-it-is-handed`
+* **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
+  `asking_test/the-owner-decides-who-may-ask`
+* **A5** Recurring work belongs to who approved it. It stops when their access changes, also if
+  they get it back. `automation_test/returning-ownership-does-not-renew-an-activity`
+* **A6 Planned** Every Run has a deadline, and ends in one way: Dvergr cancels it and waits for it.
+
+## Money
+
+* **M1** Credit is moved and held, never copied, and cannot go below zero. A crash loses none.
+  `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
+* **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
+  `asking_test/a-room-has-its-own-limit`
+* **M3** Admins see how much of an allowance was used, and not in which rooms.
+  `credit_test/admins-set-the-limits`
+* **M4** An entry in a book never changes. It can be reversed by a second one. Agents read a
+  book and cannot post. `books_test/a-memory-keeps-its-book`,
+  `memory_tools_test/an-agent-reads-the-book-of-a-memory-and-cannot-post`
+* **M5** Credit and books are separate. Credit belongs to the instance, a book to its Memory. No test.
+* **M6 Planned** An agent can ask to post an entry, as an action under C4.
+
+## Simulations
+
+A model is a file with three functions that only compute: `init`, `step` and `view`. Everything that
+is called a simulation in Simmis becomes a use of these.
+
+* **S1** What somebody does is on disk before anybody sees what comes of it.
+  `worlds_test/a-killed-server-loses-nothing-that-was-confirmed`
+* **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
+  original would. **Gap:** rules that depend on the order of a map can differ, because the original sorts its state only when
+  it is saved. `store_test/a-copy-shares-the-past-and-nothing-after`
+* **S3** Other rules, another room, another place of the file or another Memory make another simulation.
+  `live_test/rooms-and-rules-have-simulations-of-their-own`
+* **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
+* **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
+  is the same for the same seed, step and name. **Gap:** `clojure.math/random` is not refused. No test:
+  `worlds/interpreter`
+* **S6** "With" and "without" a change begin from the same state and have the same luck.
+  `worlds_test/what-somebody-tries-is-kept-as-a-copy`
+
+What makes a simulation something that others can build on:
+
+* **S7 Planned** A simulation can be repeated. It names its model at a commit, its seed, its inputs and the versions of
+  what computed it. Running it again gives the same states, and a model that does not repeat is refused.
+* **S8 Planned** What a model assumes is written in it, each with a range, a unit and a source.
+* **S9 Planned** A result names the model, the data, the seed and how many runs it rests on, and says
+  in words what Foerster's contract vouches for. It never sounds surer than that.
+* **S10 Planned** A model counts as checked when somebody wrote down how its earlier forecasts compare with what
+  then happened, and a person accepted that like any other proposal.
+
+## What people see
+
+* **V1** A control appears only if the server allows it, and the server checks again when it is used.
+  `session_test/offered-commands-follow-the-room`
+* **V2** Whatever somebody does has a visible answer. If it is not known whether it worked, Simmis says so and
+  repeats nothing by itself. `session_test/interrupted-adoption-checks-publication-not-just-execution`
+* **V3** Unsaved text is never replaced or closed without asking.
+  `session_test/typing-during-a-save-stays-unsaved`
+* **V4** The screens use the [words](#words) of this page. **Gap:** adopt, approve, fork, world and workspace are still on some.
+  No test.
+
+## One mechanism for each concern
+
+What is in the last column goes. Until then, nothing new is built on it.
+
+| Concern | The one | Goes |
+|---|---|---|
+| Who may | `organization/can?`, narrowed by `memory/admit` | The checks for a Run move from `operations` to a place of their own |
+| Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | `adoption` and "Adopt note": a note that is drafted beside a Memory becomes a proposal |
+| Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
+| Older proposals | | `archive` |
+| Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
+| Code of agents | The workspace of the agent | The second interpreter in `participant` |
+| Types | `Schema/managed.edn` | Properties of blocks |
+| Moving files and their links | `arrange` | Renaming in `block_editor` |
+| Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. Simulated rooms stay, see [Open](#open). |
+| State in the browser | `/observe`, and Kabel for a running simulation | The directory replica |
+
+## Open
+
+* How people see agents that act inside a simulation. Until that is decided, simulated rooms with clocks of
+  their own (`simulation.room`, `network`, `coupled`) are for programs in Clojure and have no screen.
+* What an agent keeps of a Memory that was detached since, when its room gets a new owner.
+* Who may say that somebody is affected and can object (D5), and how a refusal is shown.
+* How a room stops following another one (N4), and what happens to its limits then.
+* Whether people can vote, and pass on their vote. If so, that would never change rights by itself.
+* Who counts as one person, when rooms of several instances decide together.
+
+## Proofs
+
+[Model checks](../formal/README.md) prove properties of small models of the gates, not of the code.
+
+| Rule | Theorem | Tied to the code by |
+|---|---|---|
+| R4 | `dispatch-requires-authority` | No test |
+| A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
+| V1 | `observation-trace`, `observed-progress` | No test |
+| D3 | `publication-requires-review`, for the older adoption only | `adoption_test` |
+
+The next models are accepting a proposal (D3 with C5) and the decision rule (D4 to D7). The second is written
+before the code, as one function that the server and the proof share.
