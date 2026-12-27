@@ -211,6 +211,10 @@ the others follow. An organization is such a room together with the rooms that f
 * **A5** Recurring work belongs to who approved it. It stops when their access changes, also if
   they get it back. `automation_test/returning-ownership-does-not-renew-an-activity`
 * **A6 Planned** Every Run has a deadline, and ends in one way: Dvergr cancels it and waits for it.
+* **A7** In the [review room program](agent-workflows.md), a verdict needs the assigned Run's
+  acknowledgement of the current request and revision. A correction supersedes both. The host
+  supplies the events. This example grants no right to publish.
+  `review_test/a-review-follows-the-current-assignment-across-runs`
 
 ## Money
 
@@ -276,6 +280,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | `adoption` and "Adopt note": a note that is drafted beside a Memory becomes a proposal |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
+| A review across Runs | An approved Dvergr room program, with its committed state | |
 | Code of agents | The workspace of the agent | The second interpreter in `participant` |
 | Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
