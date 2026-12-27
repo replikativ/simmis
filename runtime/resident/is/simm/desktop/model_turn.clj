@@ -16,7 +16,6 @@
             [dvergr.tools :as tools]
             [is.simm.desktop.model-context :as context]
             [is.simm.desktop.programs :as programs]
-            [is.simm.desktop.archive :as archive]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.maintenance :as maintenance]
@@ -125,17 +124,15 @@
             s (if (and pending (= run (:after-run pending)))
                 (agents/change (dissoc s :pending-route) (assoc pending :position position))
                 s)
-            {:keys [submitted]} (archive/upgrade result)
+            {:keys [submitted]} result
             s (requests/admit s run (:asked result))
             s (if (seq submitted) s
                 (reduce #(update %1 :wiki-runs dissoc (:id %2)) s (get-in s [:turns run :maintenance :posts])))]
         (reduce (fn [state {:keys [workspace memory] :as submission}]
-                  (-> state
-                      (archive/index submission)
-                      ;; The next Run in this workspace goes on from here.
-                      (cond-> workspace (assoc-in [:submitted [workspace memory]] submission))))
+                  ;; The next Run in this workspace goes on from here.
+                  (cond-> state workspace (assoc-in [:submitted [workspace memory]] submission)))
                 (update-in s [:turns run] merge
-                           (cond-> (dissoc result :asked :submitted :workspace-proposals :workspace-proposal)
+                           (cond-> (dissoc result :asked :submitted)
                              (seq submitted) (assoc :reviews (into [] (comp (map :proposal) (distinct)) submitted))))
                 submitted))
       :model-published
@@ -355,7 +352,7 @@
      (when (= :review (:run/settlement-status result))
        {:edits :dropped}))))
 
-(defn subject
+(defn- subject
   "What a proposal and its commits are called: how the request begins, after the
    names of those it is for."
   [{:keys [text maintenance]}]

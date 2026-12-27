@@ -234,7 +234,6 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Who may | `organization/can?`, narrowed by `memory/admit` | The checks for a Run move from `operations` to a place of their own |
 | Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | `adoption` and "Adopt note": a note that is drafted beside a Memory becomes a proposal |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
-| Older proposals | | `archive` |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | Code of agents | The workspace of the agent | The second interpreter in `participant` |
 | Types | `Schema/managed.edn` | Properties of blocks |

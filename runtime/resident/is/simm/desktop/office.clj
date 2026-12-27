@@ -3,9 +3,7 @@
    Editors operate on caller-owned bytes. They never open a path or run formulas."
   (:require [clojure.string :as str]
             [is.simm.desktop.package :as package]
-            [datahike.blob :as blob]
             [geschichte.code :as code]
-            [geschichte.content :as content]
             [lesart.office :as reader]))
 
 (def ^:private options {:readers [(reader/reader)]})
@@ -38,15 +36,6 @@
     forms))
 
 (defn validate! [path raw] (read! path raw) raw)
-
-(defn descriptor [raw]
-  (when raw {:content (blob/blob-id raw) :size (alength ^bytes raw)}))
-
-(defn load! [archive ref]
-  (when ref
-    (let [raw (content/read-by-id archive (:content ref))]
-      (check (= ref (descriptor raw)) :unavailable)
-      raw)))
 
 (defn- excerpt [s]
   (if (and s (> (count s) 240)) (str (subs s 0 240) "…") s))
