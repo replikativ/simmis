@@ -45,6 +45,8 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned files, with one owner. Rooms can attach it. |
+| Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
+| Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a Memory that waits for a decision. One accepts or rejects it. |
 | Draft | A proposal before it is proposed. Planned. Text that is not saved yet is called unsaved. |
 | Run | A limited piece of work of an agent |
@@ -92,6 +94,41 @@ added there.
   records are open to who may read all of those, and to the owner for the time that the room was theirs. When
   a room changes hands, its agents start with a fresh workspace.
   `asking_test/what-an-agent-keeps-is-not-for-everyone`, `asking_test/a-new-owner-starts-with-fresh-agents`
+
+## Pages and blocks
+
+A Memory is a folder of ordinary files, which people also edit in Obsidian, in other editors and through Git.
+Simmis reads each page in Markdown as a tree of blocks. It keeps no blocks of its own that such a
+file would be exported from, so every part of the tree has a place in the text:
+
+| In the text | In the tree | What gives it an identity |
+|---|---|---|
+| The page | The outermost block | `simmis-id` in its header, otherwise its path |
+| A heading | A block that holds what follows, up to the next heading of its level | **Gap:** nothing |
+| A paragraph | A block | ` ^uuid` at its end, a block reference as in Obsidian |
+| A list item | A block that holds the items indented below it | **Gap:** nothing |
+| A whole list, a table, code | Its items, or one block | The comments `<!-- simmis:block uuid -->` and `<!-- /simmis:block -->` around it |
+| `[[Page#^uuid]]` | A link from the innermost block around it | |
+| The header | The types and properties of the page | |
+
+* **B1** The text is what is stored. The tree, the links and the records are computed from it in the
+  same commit (C8), so nothing about a page is known that its text does not say.
+  `files_test/a-page-is-a-tree-of-blocks`
+* **B2** Any page in Markdown can be read as blocks. Nothing has to be marked for that, and headers from other programs
+  are left alone. `files_test/a-page-is-a-tree-of-blocks`
+* **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
+  exactly as it was. `files_test/structural-edits`
+* **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
+  block is known only by its place in one version of the page. `files_test/structural-edits`
+* **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
+  earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
+* **B6** An identity is there once in a Memory. Text that repeats it is refused.
+  `files_test/indexed-outline-and-durable-addresses`. **Planned:** what is copied in the editor of Simmis gets an
+  identity of its own.
+* **B7 Planned** Every block with an identity can have types and properties. It is then the same kind of record as a
+  page: in tables, as the target of references and for actions. There is no second kind of typed data.
+* **B8 Planned** The properties of a block stand at the block, as text that people can read. So
+  they go with it when it is moved, in every editor.
 
 ## Changes
 
@@ -240,6 +277,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | Code of agents | The workspace of the agent | The second interpreter in `participant` |
+| Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |
 | Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. Simulated rooms stay, see [Open](#open). |
@@ -247,6 +285,10 @@ What is in the last column goes. Until then, nothing new is built on it.
 
 ## Open
 
+* How the properties of a block are written (B8). `key:: value` is what Logseq and the Dataview plugin of Obsidian
+  read. It has to survive that a type or property gets another name, as the header of a page does.
+* What happens to a record in a page that others refer to, when somebody deletes its text (B7). Deleting a page like that is refused.
+* Whether a page can show another page or block in place, as `![[Page]]` does in Obsidian. Today this shows pictures only.
 * How people see agents that act inside a simulation. Until that is decided, simulated rooms with clocks of
   their own (`simulation.room`, `network`, `coupled`) are for programs in Clojure and have no screen.
 * Who may say that somebody is affected and can object (D5), and how a refusal is shown.

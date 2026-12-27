@@ -1,5 +1,6 @@
 (ns is.simm.desktop.files-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [geschichte.repo :as repo]
             [datahike.api :as d]
@@ -263,6 +264,34 @@
            (is (= ["Pointer.md"] (files/backlinks c (files/head c) "Moved.md")))
            (is (= path (-> (files/knowledge c {:identity nested :revision original}) :root :file)))
            (is (= [path] (files/backlinks c original "Home.md")))))))))
+
+(deftest a-page-is-a-tree-of-blocks
+  (let [marked (random-uuid) listed (random-uuid)
+        text (str "---\ntags: [work]\ncssclass: wide\n---\n# Order\n\nIntro ^intro\n\nMarked [[Home]] ^" marked
+                  "\n\n## Lines\n\n- Drill\n  - Battery [[Stock]]\n- [ ] Call\n\n<!-- simmis:block " listed
+                  " -->\n\n- Saw\n\n<!-- /simmis:block -->\n\n| a |\n|---|\n| 1 |\n\n# Notes\n\nLast\n")
+        repository (random-uuid)
+        read! #(kg/project repository "Order.md" % (random-uuid))
+        rows (read! text)
+        by-id (into {} (map (juxt :kg/id identity)) rows)
+        words #(re-find #"[A-Za-z]+" (subs text (:kg/from %)))
+        parent (fn [word] (let [{:kg/keys [parent]} (first (filter #(and (:kg/parent %) (= word (words %))) rows))
+                                up (by-id parent)]
+                            (if (:kg/page up) :page (words up))))]
+    (testing "a heading holds what follows, and a list item what is indented below it"
+      (is (= {"Order" :page "Intro" "Order" "Lines" "Order" "Drill" "Lines" "Battery" "Drill" "Call" "Lines"
+              "Notes" :page "Last" "Notes"}
+             (into {} (map (juxt identity parent)) ["Order" "Intro" "Lines" "Drill" "Battery" "Call" "Notes" "Last"]))))
+    (testing "a link belongs to the innermost block around it"
+      (is (= {"Home" "Marked" "Stock" "Battery"}
+             (into {} (for [r rows :when (:kg/target r)] [(:kg/target r) (words (by-id (:kg/source r)))])))))
+    (testing "only what is written in the text keeps its identity"
+      (is (= #{marked listed} (set (keep #(when (:kg/explicit %) (:kg/id %)) rows))))
+      (let [after (into #{} (map :kg/id) (read! (str "\n" (subs text (str/index-of text "# Order")))))
+            page (some #(when (:kg/page %) (:kg/id %)) rows)]
+        (is (= #{page marked listed} (set (filter after (keys by-id)))))))
+    (testing "the same text gives the same tree"
+      (is (= (map #(dissoc % :kg/content) rows) (map #(dissoc % :kg/content) (read! text)))))))
 
 (deftest path-shadowing-and-identical-provisional-copies
   (rehearsal
