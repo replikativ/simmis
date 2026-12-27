@@ -1007,7 +1007,23 @@ async function blocks(p,ref) {
   await p.locator('.conversation > .room-source pre').first().waitFor();
   await go('Blocks/Link.md');await hit('the method');
   await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
-  console.log('Source-preserving block editing, atomic move and reference navigation passed');
+  const list='Blocks/List.md';
+  write('save-file',{path:list,text:'# Tools\n\n## Workshop\n\n- Drill\n  - Battery\n- Saw\n\n## Office\n\nNone.\n'});
+  await go(list);await hit('List actions');
+  await p.getByLabel('Part of the list',{exact:true}).selectOption({label:'Battery'});
+  await hit('Make item a block');
+  await p.locator('.block-panel').waitFor({state:'hidden'});
+  const item=read(list).document.text.match(/^  - Battery \^([0-9a-f-]{36})$/m)?.[1];assert.ok(item);
+  await note.locator('li').getByText('Battery',{exact:true}).waitFor();
+  assert.doesNotMatch(await note.innerText(),/\^/);
+  write('save-file',{path:'Blocks/Link.md',text:'Charge the [[Blocks/List.md#^'+item+'|battery]].'});
+  await go('Blocks/Link.md');await hit('battery');
+  await p.locator('li[data-jump]').getByText('Battery',{exact:true}).waitFor();
+  assert.equal(await p.locator('[data-jump]').count(),1);
+  await hit('Section actions');await hit('Make section a block');
+  await button('Block details').waitFor();
+  assert.match(read(list).document.text,/\n<!-- simmis:block [0-9a-f-]{36} -->\n\n## Workshop[\s\S]*- Saw\n\n<!-- \/simmis:block -->\s*## Office\n/);
+  console.log('Source-preserving block editing, list items and sections as blocks, atomic move and reference navigation passed');
 }
 
 async function arrangeFiles(page, call, ref) {

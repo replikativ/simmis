@@ -79,16 +79,20 @@
     (letfn [(visit [parent nodes]
               (reduce
                (fn [stack {:keys [kind from to heading-level syntax children id] :as node}]
-                 (if (#{:BulletList :OrderedList} kind)
-                   (do (visit (or (second (peek stack)) parent) children) stack)
-                   (let [stack (if heading-level
+                 (if (blocks/lists kind)
+                   (do (visit (or (second (peek stack)) parent)
+                              (map #(or (blocks/item-block source %) %) children))
+                       stack)
+                   (let [;; A block around a section stands where its heading would.
+                         level (or heading-level (:heading-level (first syntax)))
+                         stack (if level
                                  (loop [s stack]
-                                   (if (and (seq s) (>= (first (peek s)) heading-level))
+                                   (if (and (seq s) (>= (first (peek s)) level))
                                      (recur (pop s)) s)) stack)
                          owner (or (second (peek stack)) parent)
                          n (get @ordinals owner 0)
                          group? (= :explicit (:identity-status node))
-                         anchor (or (:anchor (blocks/paragraph-anchor source node))
+                         anchor (or (:anchor (blocks/anchor source node))
                                     (when heading-level
                                       (-> (subs source from to) str/trim
                                           (str/replace #"^#{1,6}\s+" "")
@@ -103,7 +107,7 @@
                                heading-level (assoc :kg/level (long heading-level))))
                      (if group?
                        (visit key (sort-by :from (concat syntax children)))
-                       (visit key (filter #(#{:BulletList :OrderedList} (:kind %)) children)))
+                       (visit key (filter (comp blocks/lists :kind) children)))
                      (cond-> stack heading-level (conj [heading-level key])))))
                [] nodes))]
       (visit page (mapcat #(if (= :explicit (:identity-status %)) [%] (:syntax %)) groups))
@@ -279,6 +283,16 @@
                           (some #{(:kg/target edge)} [short path])))]
        edge)
      anchored)))
+
+(defn anchors
+  "The headings and paragraphs of a page that have a name and no identity."
+  [db path]
+  (filter #(and (:kg/anchor %) (not (destination (:kg/anchor %)))) (by db :kg/file path)))
+
+(defn anchor-links
+  "Links to a heading or a named paragraph of `path` that is called one of `anchors`."
+  [db path anchors]
+  (for [anchor (distinct anchors) edge (by db :kg/fragment anchor) :when (= path (page-for db edge))] edge))
 
 (defn check-rename! [db path destination]
   ;; Changing name candidates can turn ambiguity into a silently wrong

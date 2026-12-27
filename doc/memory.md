@@ -4,9 +4,13 @@ Open a Memory in the sidebar to browse its files. Use **All files** for
 creation and schemas.
 
 Use a Memory-relative path such as `[[Research/Method|method notes]]`.
-To reference a group independently of its location, use **Make block**
-and preserve its identity when moving it through Simmis. The rendered
-view hides paired block markers. Preserve them in external edits.
+To link to a part of a page wherever it is, open **Block actions** beside
+it and choose **Make block**. This works for a paragraph, a section, a list and,
+under **Part of the list**, for a single item. **Copy block reference** then gives
+the link, and **Move block** takes the part to another page, with the links to it.
+A paragraph or list item gets ` ^` and an identity at its end, as in Obsidian.
+Anything else gets two comments around it. Notes do not show them. Keep them when
+you edit the file elsewhere.
 Ordinary Markdown and wiki links are portable. Obsidian won't enforce
 the Simmis schema or perform a Simmis move. See [link queries and revisions](linking.md) and [Git synchronization](#git-synchronization).
 
