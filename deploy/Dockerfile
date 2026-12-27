@@ -1,22 +1,22 @@
 # Simmis with gVisor, see doc/deploy.md. Build from the root of the repository:
 #   docker build -f deploy/Dockerfile -t simmis .
-# On x86-64 it has our fork of gVisor, which saves only the memory that changed and lets copies of
-# programs share the rest: https://github.com/replikativ/gvisor/blob/layers/LAYERS.md
+# On x86-64 it has simVisor, our fork of gVisor, which saves only the memory that changed and lets copies of
+# programs share the rest: https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md
 # --build-arg GVISOR_BUILD=official takes the release that the fork is made from, as ARM64 always does.
 
 FROM node:22-trixie-slim AS node
 
 FROM debian:trixie-slim AS gvisor
-ARG GVISOR=20261224.0
+ARG GVISOR=20261226.0
 ARG GVISOR_BUILD=fork
-ARG FORK=release-20261224.0-layers.1
-ARG FORK_SHA256=40bd392a19a3a0190d24d788f32dd53233a0e3c6267dea914ab1fde5a3603440
-ARG GVISOR_SHA512_amd64=9936577ace87ed5e56bd3e07f8f6d3e5bb0d368795f6069117f996d0e742197cdeb6eb2d755278affe564751709c28514daab5f6d1c02b5f87f25d7f72fc39a0
-ARG GVISOR_SHA512_arm64=82dcd452735e54762b0fb679cfc1158c7f9cd5d5048de1a3524af8b9c723517b9f4281dd419f7cd48583a26d03cca4a270e31eb52e9149163ab9b293860df3e1
+ARG FORK=release-20261226.0-simvisor.1
+ARG FORK_SHA256=950beeae6bfd7dac8a4770d96e0430bc3187d52be9d39026f9550c8354f5334c
+ARG GVISOR_SHA512_amd64=931dbcbdd7ec8f9d1da8560add77c9ad96aed98e089d8931d7d058e084aaf77cf2e492bdd156b5e809c9eae29fea231fca26947f013f38540f2023f619997e7b
+ARG GVISOR_SHA512_arm64=e865fe30caf5ac5cf4d3a132c0202146f571e8f0419551053fc92ab18f40b8d57495de6098c013e1909c54939863ab8fe1a9b2b1f6ca456529f99dceb91781e8
 RUN apt-get update && apt-get install -y --no-install-recommends bzip2 ca-certificates curl
 RUN set -e; strip=0; official=https://storage.googleapis.com/gvisor/releases/release/$GVISOR; \
     case "$(dpkg --print-architecture)-$GVISOR_BUILD" in \
-      amd64-fork) url=https://github.com/replikativ/gvisor/releases/download/$FORK/gvisor-$FORK-linux-x86_64.tar.gz check=sha256sum sum=$FORK_SHA256 strip=1 ;; \
+      amd64-fork) url=https://github.com/replikativ/simvisor/releases/download/$FORK/$FORK-linux-x86_64.tar.gz check=sha256sum sum=$FORK_SHA256 strip=1 ;; \
       amd64-official) url=$official/x86_64/gvisor.tar.bz2 check=sha512sum sum=$GVISOR_SHA512_amd64 ;; \
       arm64-*) url=$official/aarch64/gvisor.tar.bz2 check=sha512sum sum=$GVISOR_SHA512_arm64 ;; \
       *) echo "There is no such gVisor for this processor" >&2; exit 1 ;; esac; \
