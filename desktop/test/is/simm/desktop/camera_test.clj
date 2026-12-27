@@ -46,8 +46,10 @@
 
 (deftest a-picture-that-is-gone-is-told
   (when (camera/available?)
-    (is (seq (:problems (take! (scene "  const url = URL.createObjectURL(new Blob(['x']));" "  URL.revokeObjectURL(url);"
-                                      "  new Image().src = url;")))))))
+    (let [{:keys [png problems]} (take! (scene "  const url = URL.createObjectURL(new Blob(['x']));" "  URL.revokeObjectURL(url);"
+                                               "  new Image().src = url;"))]
+      (is (some? png))
+      (is (some #(re-find #"load.*resource" %) problems)))))
 
 (deftest there-is-a-camera-where-one-is-needed
   (when (System/getenv "SIMMIS_NEEDS_CAMERA") (is (camera/available?))))
