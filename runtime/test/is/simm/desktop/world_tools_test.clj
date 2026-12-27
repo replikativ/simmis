@@ -58,6 +58,7 @@
   [camera f & {:keys [rules] :or {rules (example "clojure")}}]
   (world-tools/register!)
   (let [filesystem (virtual/make {"/memories/m/pond.model.clj" rules "/memories/m/pond.scene.js" (example "js")})
+        previous @world-tools/camera
         jobs (atom [])
         ctx {:filesystem filesystem :cwd "/memories/m" :actor :ada :model-policy {:model "claude-code-sonnet-5-6"}
              :tools (tools/normalize-tools #{world-tools/tool-key})}]
@@ -66,7 +67,7 @@
               (let [{:keys [type content error]} (tools/execute "simmis_world" input ctx)]
                 (if (= :success type) (edn/read-string {:default (fn [_ v] v)} content) error)))
             jobs)
-         (finally (reset! world-tools/camera nil)))))
+         (finally (reset! world-tools/camera previous)))))
 
 (deftest an-agent-tries-its-draft
   (with-tool (fn [_] {:png (png true) :problems ["A warning"]})
@@ -93,7 +94,7 @@
         token (world-tools/bind! (fn [{:keys [actor]} memory path]
                                    (swap! asked conj [actor memory path])
                                    (if (= memory "secret") (throw (ex-info "denied" {:reason :denied}))
-                                       {:service service :key ["room" memory 1 path] :text @text :name "mira" :actor "m1" :run run})))
+                                       {:service service :key [(str run) memory 1 path] :text @text :name "mira" :actor "m1" :run run})))
         call {:path "pond.scene.js" :title "More bread" :seconds 20
               :inputs "[{\"at\": 0, \"value\": {\"type\": \"bread\", \"x\": 3, \"z\": 3}}]"}]
     (try
