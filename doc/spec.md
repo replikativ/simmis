@@ -240,8 +240,8 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | Code of agents | The workspace of the agent | The second interpreter in `participant` |
-| Types | `Schema/managed.edn` | Properties of blocks |
-| Moving files and their links | `arrange` | Renaming in `block_editor` |
+| Types | `Schema/managed.edn` | |
+| Moving files and their links | `arrange` | |
 | Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 

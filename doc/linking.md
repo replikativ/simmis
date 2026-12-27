@@ -64,18 +64,18 @@ distinct destinations at the same cut. Do not remove an unresolved edge.
               [?e :kg/from ?from] [?e :kg/kind ?kind]]
      @conn "Research/Method")
 
-;; Find explicit groups declaring a given type and property.
+;; Find the pages with a given type and property.
 (d/q '[:find ?id ?path
        :in $ ?type ?field
-       :where [?g :kg/kind :group] [?g :kg/id ?id] [?g :kg/file ?path]
-              [?g :kg/types ?type] [?g :kg/properties ?field]]
+       :where [?p :kg/page ?path] [?p :kg/id ?id]
+              [?p :kg/types ?type] [?p :kg/properties ?field]]
      @conn type-uuid property-uuid)
 ```
 
 These are different questions. The first query uses spelling, so a stale
 path hint may still match. For resolved file backlinks use `files/backlinks`.
-The last query checks declarations only. Their values are currently serialized
-in `:kg/declarations`. Trusted managed rows have indexed schema bindings.
+The last query finds the pages only. Their values are in the rows of the
+managed schema, as attributes of their own.
 
 ## Reopen the evidence at a publication
 
@@ -117,28 +117,6 @@ for the same operations exposed over MCP.
   These values have meaning in this store only. Use separate pins for other
   Memories, the conversation and the workflow ledger. Authorization is
   always evaluated now. A citation cannot restore a revoked grant.
-
-## Typed block facts
-
-The property command validates the roles, values and references against
-the installed vocabulary. Each validated value gets a separate fact.
-A move retains these facts by block UUID. A raw edit to the declarations
-invalidates them. Raw YAML imports do not assert trusted CRM data.
-
-```clojure
-(def values
-  '[:find ?block ?path ?value
-    :in $ ?field
-    :where [?a :annotation/field ?field]
-           [?a :annotation/text ?value]
-           [?a :annotation/block ?block]
-           [?b :kg/id ?block] [?b :kg/file ?path]])
-(d/q values (kg/at @conn prior) field-uuid)
-```
-
-Use `:annotation/integer` for whole numbers and `:annotation/ref` for a referenced
-entity UUID. Decimals, dates and yes/no are found as text, for example `12.50`,
-`2027-01-31` and `true`. Join the latter to `:simmis.row/id` in the same cut.
 
 ## Trace a published page to its review
 

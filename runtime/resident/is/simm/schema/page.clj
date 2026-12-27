@@ -56,24 +56,19 @@
   "A record that is nothing but typed: its header has no other properties."
   [definition id text]
   (let [{:keys [properties to]} (md/frontmatter text)
-        {:keys [document-id status page]} (metadata/decode properties #{})
+        {:keys [document-id status page]} (metadata/decode properties)
         {:keys [bindings values types card]} page]
     (require! (and (= :ready status) (= id document-id)
-                   (empty? (get-in properties ["simmis" "blocks"]))
                    (= (set (keys bindings)) (set (keys values)))))
     (cond-> {:roles (set types) :body (subs text to) :values (values-of definition page)}
       card (assoc :card card))))
 
 (defn declared
-  "What the header of any page says about its types, or nil. Blocks inside the
-   page have their own."
+  "What the header of any page says about its types, or nil."
   [text]
   (when (and (str/starts-with? text "---") (str/includes? text "simmis"))
     (let [{:keys [properties to]} (md/frontmatter text)
-          reserved (get properties "simmis")
-          {:keys [document-id status page]} (metadata/decode (if (map? reserved)
-                                                               (assoc properties "simmis" (dissoc reserved "blocks"))
-                                                               properties) #{})]
+          {:keys [document-id status page]} (metadata/decode properties)]
       (when (and (= :ready status) (seq (:types page)))
         (assoc page :id document-id :body (subs text to))))))
 
@@ -99,28 +94,23 @@
 
 (defn assign
   "The page with this record. `header` is what it had before, or empty: other
-   properties and blocks in it stay. Without types it is a plain page."
+   properties in it stay. Without types it is a plain page."
   [definition header id {:keys [roles values card body] :as record}]
   (let [{:keys [properties raw] :as front} (md/frontmatter header)
         nl (if (str/includes? (str header body) "\r\n") "\r\n" "\n")
         reserved (get properties "simmis")
         _ (require! (and (or (nil? front) (map? properties)) (or (nil? reserved) (map? reserved))))
         bound (set (keys (get reserved "properties")))
-        blocks (get reserved "blocks")
         generated (encode definition id (assoc record :body ""))
         lines (subs generated 4 (- (count generated) 4))
         wanted (:properties (md/frontmatter generated))
         others (apply dissoc properties "simmis" "simmis-id" bound)
         _ (require! (not-any? #(contains? others %) (keys (dissoc wanted "simmis" "simmis-id"))))
-        added (cond (seq roles) (str lines (when (seq blocks) (str "  blocks: " (scalar blocks) "\n")))
-                    :else (str "simmis-id: " id "\n"
-                               (when (seq blocks) (str "simmis:\n  version: 1\n  blocks: " (scalar blocks) "\n"))))
+        added (if (seq roles) lines (str "simmis-id: " id "\n"))
         kept (if properties (without-keys raw (into #{"simmis" "simmis-id"} bound)) "")
         kept (cond-> kept (and (seq kept) (not (str/ends-with? kept "\n"))) (str nl))
         result (str "---" nl kept (str/replace added "\n" nl) "---" nl body)
-        expected (merge others {"simmis-id" (str id)}
-                        (when (seq roles) (cond-> wanted (seq blocks) (assoc-in ["simmis" "blocks"] blocks)))
-                        (when (and (empty? roles) (seq blocks)) {"simmis" {"version" 1 "blocks" blocks}}))]
+        expected (merge others {"simmis-id" (str id)} (when (seq roles) wanted))]
     (require! (or (seq roles) (and (empty? values) (empty? card))))
     ;; Anything that this cannot rewrite exactly is left to its author.
     (require! (= expected (:properties (md/frontmatter result))))

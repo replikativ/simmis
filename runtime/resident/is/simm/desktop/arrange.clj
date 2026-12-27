@@ -41,15 +41,15 @@
 
 (defn- plan
   "`changes` maps paths to their new content, or to nil when they go."
-  [snapshot changes graph]
-  [changes (fn [_] (when graph (kg/adopt-annotations @snapshot graph (keys (filter val changes)))))])
+  [changes]
+  [changes (constantly nil)])
 
 (defn- delete [snapshot basis paths]
   (let [tree (entries snapshot basis)
         gone (into #{} (mapcat #(below (set (keys tree)) %)) paths)]
     (check (<= 1 (count gone) max-files) :limit)
     (doseq [path gone] (check (not (coll/managed? path)) :managed))
-    (plan snapshot (zipmap gone (repeat nil)) nil)))
+    (plan (zipmap gone (repeat nil)))))
 
 (defn- repair
   "Point the links of one page at files that moved, and keep the relative
@@ -129,11 +129,9 @@
                                      repaired (some->> text (repair db tree moves path) (rename-files definition moves path))]
                                :when (and text (or (moves path) (not= text repaired)))]
                            [path repaired]))]
-      (plan snapshot
-            (merge (zipmap (keys moves) (repeat nil))
+      (plan (merge (zipmap (keys moves) (repeat nil))
                    (into {} (for [[from to] moves] [to (or (texts from) (content snapshot basis from))]))
-                   (into {} (remove (comp moves key)) texts))
-            nil))))
+                   (into {} (remove (comp moves key)) texts))))))
 
 (defn- set-to
   "Give these paths the content they had at one revision."
@@ -142,9 +140,7 @@
     (check (<= 1 (count paths) max-files) :limit)
     ;; The row of a record follows from its file, whichever version that is.
     (doseq [path paths] (check (or (managed/record-id path) (not (coll/managed? path))) :managed))
-    (plan snapshot
-          (into {} (for [path paths] [path (when (was path) (content snapshot revision path))]))
-          (when-not (= revision "empty") (hidden/graph @snapshot revision)))))
+    (plan (into {} (for [path paths] [path (when (was path) (content snapshot revision path))])))))
 
 (defn- restore [snapshot basis revision path]
   (check (get (entries snapshot (files/revision! snapshot revision)) path) :missing)

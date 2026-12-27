@@ -3,12 +3,7 @@
    admitted revision. No HTML recognition or UUID inference in the browser."
   (:require [clojure.string :as str]
             [is.simm.documents.blocks :as blocks]
-            [lesart.markdown.syntax :as md]
-            [jsonista.core :as json])
-  (:import [java.io StringReader]
-           [org.yaml.snakeyaml Yaml LoaderOptions]
-           [org.yaml.snakeyaml.constructor SafeConstructor]
-           [org.yaml.snakeyaml.nodes MappingNode ScalarNode]))
+            [lesart.markdown.syntax :as md]))
 
 (defn- require! [x]
   (when-not x (throw (ex-info "Unsafe outline edit" {:reason :invalid})))
@@ -22,8 +17,7 @@
         {:keys [blocks status]} (blocks/project (:revision doc) doc)
         groups (filterv #(= :explicit (:identity-status %)) (nodes blocks))]
     (require! (= :ready status))
-    (assoc doc :blocks blocks :groups groups
-           :scopes (get-in doc [:frontmatter :properties "simmis" "blocks"] {}))))
+    (assoc doc :blocks blocks :groups groups)))
 
 (defn- tree [groups]
   (mapv (fn [{:keys [id children]}] [id (tree children)])
@@ -66,66 +60,6 @@
                             nl nl "<!-- /simmis:block -->" nl nl)))
              (conj (ids doc) id))))
 
-(defn- mapping [^MappingNode node key]
-  (require! (instance? MappingNode node))
-  (some (fn [entry]
-          (let [k (.getKeyNode entry)]
-            (when (and (instance? ScalarNode k) (= key (.getValue ^ScalarNode k)))
-              (.getValueNode entry))))
-        (.getValue node)))
-
-(defn- replace-scopes [source {:keys [raw value-from]} next-value]
-  ;; Compose only previously admitted YAML. SnakeYAML marks use Unicode
-  ;; code points, while the editor and Markdown parser use UTF-16 offsets.
-  (let [policy (md/yaml-options)
-        options (doto (LoaderOptions.)
-                  (.setAllowDuplicateKeys false)
-                  (.setAllowRecursiveKeys false)
-                  (.setMaxAliasesForCollections 0)
-                  (.setNestingDepthLimit (:nesting-depth-limit policy))
-                  (.setCodePointLimit (:code-point-limit policy)))
-        root (.compose (Yaml. (SafeConstructor. options)) (StringReader. raw))
-        reserved (require! (mapping root "simmis"))
-        blocks (mapping reserved "blocks")
-        node (or blocks reserved)
-        pos #(+ value-from (.offsetByCodePoints ^String raw 0 (.getIndex %)))
-        from (pos (.getStartMark node))
-        to (pos (.getEndMark node))
-        old (subs source from to)
-        end (- to (count (re-find #"\s+$" old)))]
-    ;; Never silently throw away YAML commentary, anchors or aliases.
-    (require! (and (instance? MappingNode node)
-                   (not (.getAnchor node))
-                   (not (re-find #"(?:^|\s)[#&*]" old))))
-    (splice source from end (json/write-value-as-string (if blocks (get next-value "blocks") next-value)))))
-
-(defn- with-scopes
-  "Patch only reserved metadata and verify the entire resulting mapping."
-  [source scopes]
-  (let [{:keys [frontmatter body-from] :as doc} (parse source)
-        props (:properties frontmatter {})
-        reserved (get props "simmis" {"version" 1})
-        next-value (assoc reserved "blocks" scopes)
-        nl (newline-of source)
-        line (str "simmis: " (json/write-value-as-string next-value))
-        page (or (get props "simmis-id") (str (random-uuid)))
-        extra (str (when-not (get props "simmis-id") (str "simmis-id: " page nl))
-                   (when-not (get props "simmis") (str line nl)))
-        result (if frontmatter
-                 (let [p (:value-to frontmatter)
-                       added (splice source p p extra)]
-                   (if (get props "simmis")
-                     (replace-scopes added frontmatter next-value)
-                     added))
-                 (splice source body-from body-from (str "---" nl extra "---" nl)))]
-    (require! (= (assoc props "simmis" next-value "simmis-id" page)
-                 (get-in (parse result) [:frontmatter :properties])))
-    (checked result (ids doc))))
-
-(defn properties [doc id scope]
-  (require! ((ids doc) id))
-  (with-scopes (:source doc) (assoc (:scopes doc) (str id) scope)))
-
 (defn- group [doc id]
   (require! (some #(when (= id (:id %)) %) (:groups doc))))
 
@@ -136,8 +70,6 @@
   (let [src (docs path) dest (docs destination)
         {:keys [from to] :as subtree} (group src id)
         moved (set (map :id (nodes [subtree])))
-        keys* (map str moved)
-        scopes (select-keys (:scopes src) keys*)
         same? (= path destination)
         s (:source src)
         piece (subs s from to)
@@ -157,7 +89,5 @@
     (require! (= (tree [subtree]) (tree [(group next-doc id)])))
     (if same?
       {path (checked next-text (ids src))}
-      {path (cond-> (checked rest-text (apply disj (ids src) moved))
-              (seq scopes) (with-scopes (apply dissoc (:scopes src) keys*)))
-       destination (cond-> (checked next-text (into (ids dest) moved))
-                     (seq scopes) (with-scopes (merge (:scopes dest) scopes)))})))
+      {path (checked rest-text (apply disj (ids src) moved))
+       destination (checked next-text (into (ids dest) moved))})))

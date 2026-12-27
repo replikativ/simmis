@@ -959,8 +959,6 @@ async function blocks(p,ref) {
   const text=prefix+'Measure carefully.\n\nOther text.';
   write('save-file',{path,text});
   write('save-file',{path:dest,text:'# Results\n\nTarget.'});
-  if (!call('files',{}).files.some(f=>f.path==='Schema/managed.edn'))
-    write('install-crm',{path:'Schema/managed.edn'});
   const go=file=>p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(file));
   await go(path);
   const button=name=>p.getByRole('button',{name,exact:true}).first();
@@ -984,13 +982,6 @@ async function blocks(p,ref) {
   await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
   await hit('Copy block reference');
   await p.waitForFunction(async id=>(await navigator.clipboard.readText())==='[[Blocks/Method.md#^'+id+'|block]]',id);
-  await hit('Add block properties');
-  await hit('Customer');
-  await p.getByRole('textbox',{name:'Party · Name',exact:true}).fill('Demo customer');
-  await hit('Save properties');
-  await p.locator('.block-panel').waitFor({state:'hidden'});
-  await hit('Block details');
-  await button('Edit block properties').waitFor();
   const prior=call('knowledge',{identity:id});
   assert.equal(prior.root.file,path);
   await p.locator('.block-panel').getByText('Move block',{exact:true}).click();
@@ -1016,9 +1007,7 @@ async function blocks(p,ref) {
   await p.locator('.conversation > .room-source pre').first().waitFor();
   await go('Blocks/Link.md');await hit('the method');
   await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
-  await hit('Block details');await hit('Edit block properties');
-  assert.equal(await p.getByRole('textbox',{name:'Party · Name',exact:true}).inputValue(),'Demo customer');
-  console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
+  console.log('Source-preserving block editing, atomic move and reference navigation passed');
 }
 
 async function arrangeFiles(page, call, ref) {

@@ -531,8 +531,6 @@
                                        [p (cond
                                             (and (nil? value) (or cut (= :arrange-files (:op cmd))))
                                             (do (check-path! p) nil)
-                                            (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path))
-                                            (do (check-path! p) (check (nil? value) :invalid) nil)
                                             (or (binary? p) (bytes? value))
                                             (do (binary-path! p) (binary-bytes p value))
                                             :else (write-bytes p value))]))

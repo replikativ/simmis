@@ -130,7 +130,7 @@
            (or (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
       (update :editors dissoc origin)
-      ;; The form of a block also closes beside a note that is still open.
+      ;; The panel of a block also closes beside a note that is still open.
       (and (nil? error) origin (= :edit-block (:op cmd))
            (= (:submitted-editor q) (get-in q [:editors origin]))
            (not (changed? (get-in q [:editors origin :draft]))))
@@ -275,7 +275,6 @@
         (let [{:keys [entity] :as editor} (editor-for q pane)]
           (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
             (:block (panes/resource pane)) (assoc :locate (:block (panes/resource pane)))
-            (and (not (:revision editor)) (get-in editor [:block :id])) (assoc :block-id (get-in editor [:block :id]))
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
             (seq (:search entity)) (assoc :reference-search (:search entity)))))))
 
@@ -436,15 +435,13 @@
                                   :cell-runs (get-in q [:cell-runs pane])
                                   :files (let [wanted (file-interest q pane)
                                                prior (:request result)
-                                               base #(dissoc % :block-id :editing-roles :reference-search)]
+                                               base #(dissoc % :editing-roles :reference-search)]
                                            (cond
                                              (= prior wanted) (:data result)
                                              ;; A property picker changes only its own options.
                                              ;; Retain the same admitted page while those arrive.
-                                             (and (or (:block-id prior) (:block-id wanted) (:entity editor))
-                                                  (= (base prior) (base wanted)))
-                                             (cond-> (assoc (:data result) :refreshing? true)
-                                               (not= (:block-id prior) (:block-id wanted)) (dissoc :block-model))))})
+                                             (and (:entity editor) (= (base prior) (base wanted)))
+                                             (assoc (:data result) :refreshing? true)))})
         (#{:feed :inbox} kind)
         (merge (select-keys q [:proposals :names])
                (let [request (select-keys (get-in q [:editors :feed]) [:offset])]
