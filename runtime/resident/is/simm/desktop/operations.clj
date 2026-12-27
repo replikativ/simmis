@@ -136,7 +136,8 @@
             (require! (and w (= basis (:position s))) :stale)
             (require! (not (or @(get-in host [:models :active]) (:endpoint @(:notebook host)))) :busy)
             (journal/acknowledge-duplicate! host)
-            (ws/discard! w))
+            (ws/discard! w)
+            (programs/forget-saved! host (:actor a)))
           :set-room-model
           (let [models (:models host)]
             (require! (and models (or (= "off" (:route cmd)) (some #{(:route cmd)} (:routes models)))) :denied)
@@ -212,17 +213,25 @@
       (dissoc a :instructions))))
 
 (defn- limit-memory!
-  "Give the open room of this desk the limit that the organization says."
-  [{:keys [organization control room-id]}]
-  (let [{:keys [each own]} (organization/room-memory @organization (access/id room-id))]
-    (capacity/set-limits! control {:heap (some-> (or own each) (* 1048576))})))
+  "Give the open room of this desk the limits that the organization says."
+  [{:keys [organization control room-id] :as host}]
+  (let [limit (fn [of] (let [{:keys [each own]} (organization/room-memory @organization (access/id room-id) of)]
+                         (some-> (or own each) (* 1048576))))]
+    (capacity/set-limits! control (cond-> {:heap (limit :heap)} (programs/runs? host) (assoc :programs (limit :programs))))))
 
 (defn- memory-use
-  "What the code of agents keeps in memory here, in megabytes, and the limit."
-  [{:keys [organization control room-id]}]
-  (when-let [{:keys [held limit level]} (:heap (capacity/status control))]
-    {:held (quot held 1048576) :limit (quot limit 1048576) :level level
-     :own? (some? (:own (organization/room-memory @organization (access/id room-id))))}))
+  "What agents keep on this server here, in megabytes, and the limit: their code in `:heap`, and
+   where programs keep running, those in `:programs` and what they take on disk in `:program-files`."
+  [{:keys [organization control room-id] :as host}]
+  (let [status (cond-> (capacity/status control)
+                 ;; until a first program runs nothing is counted
+                 (programs/runs? host) (update :programs #(or % {:held 0 :limit (programs/default-memory) :level :ok}))
+                 (not (programs/runs? host)) (dissoc :programs :program-files))]
+    (not-empty
+     (into {} (for [[of {:keys [held limit level]}] status]
+                [of {:held (quot held 1048576) :limit (quot limit 1048576) :level level
+                     ;; the server alone limits what they take on disk
+                     :own? (and (not= :program-files of) (some? (:own (organization/room-memory @organization (access/id room-id) of))))}])))))
 
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
@@ -353,7 +362,7 @@
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
-             :programs {:offered @programs/offered :allowed? (organization/programs? db)}
+             :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (organization/room-model db) (assoc :room-model (organization/room-model db))
@@ -361,7 +370,9 @@
                                                          (not (organization/can? db id :manage-people :organization))
                                                          (filter #{(organization/room-model db)}))))
       (organization/can? db id :manage-people :organization)
-      (assoc :organization {:people people :credit (credit/overview db) :routes routes :room-memory (organization/each-room-memory db)} :system {:template template}))))
+      (assoc :organization {:people people :credit (credit/overview db) :routes routes :room-memory (organization/each-room-memory db :heap)
+                            :program-memory (when (programs/default-memory)
+                                              (or (organization/each-room-memory db :programs) (quot (programs/default-memory) 1048576)))} :system {:template template}))))
 
 (defn- describe [host actor]
   (let [view (directory-view host actor)
@@ -378,7 +389,8 @@
                                :offer-captions? (:offer-captions? s) :call-version (:call-version s 0)
                                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
-                               :programs (when owner? (programs/available desk)))))]
+                               :programs (when owner? (programs/available desk))
+                               :network (when owner? (organization/network @(:organization desk) (access/id id))))))]
     (cond-> (-> (directory/describe view)
                 (update :directory #(mapv (fn [room] (update (permissions room) :memories (comp addressed with-books))) %))
                 (update :owned (comp addressed with-books))
@@ -993,12 +1005,15 @@
            :name name :actor (str actor) :run run})))))
 
 (defn- programs-of
-  "What a live Run of host's rooms may start (`programs/serve`)."
+  "What a live Run of host's rooms may start, and the assignment's Run that it belongs
+   to (`programs/serve`)."
   [host]
   (fn [{:keys [run-id room-id]}]
     (when-let [room (room-of host room-id)]
       (locking (:fence host)
-        (if (run-principals host room-id run-id) (programs/available (room-host host room)) [])))))
+        (if-let [{:keys [run]} (run-principals host room-id run-id)]
+          (let [desk (room-host host room)] {:run run :names (programs/available desk) :network #(programs/network desk)})
+          {:names []})))))
 
 (defn- visible-screens
   "What a Run sees under /screens: its room's, when it works for a person of the
@@ -1154,7 +1169,9 @@
             (require! (can? host actor action) :denied)
             (require! (contract/valid? (contract/object props required) args) :invalid)
             (require! (or (not= op :set-default-model) (some #{(:route args)} (cons "off" (:routes host)))) :invalid)
-            (require! (or (not= op :set-programs) (every? (set @programs/offered) (:programs args))) :invalid)
+            (require! (or (not= op :set-programs) (every? (set (programs/offered)) (:programs args))) :invalid)
+            ;; whether owners may choose any site is for the organization to say
+            (require! (or (not= op :set-network) (= "any" (:reach args)) (some #{(:reach args)} (programs/networks @organization))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
             (let [cmd (assoc args :op op)
                   known? (organization/receipt? @organization (access/id (:command args)))
@@ -1178,6 +1195,10 @@
           :set-room-memory (run! limit-memory! (if-let [room (:room args)]
                                                  (keep (:lookup host) [room])
                                                  (vals ((:desks host)))))
+          (:set-programs :allow-programs)
+          (doseq [desk (if-let [room (:room args)] (keep (:lookup host) [room]) (vals ((:desks host))))]
+            (when-not (programs/runs? desk) (programs/end! desk))
+            (limit-memory! desk))
           nil)
         (finally (notify!)))
       (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}

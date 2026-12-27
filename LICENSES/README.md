@@ -16,4 +16,5 @@ of that material.
 | Material | Source and changes | License |
 |---|---|---|
 | [Room template](../starter/is/simm/starter/dvergr-sandbox.edn) | Selected files from [dvergr-sandbox](https://github.com/replikativ/dvergr-sandbox/tree/54a45e0b7e22f5ce99ae4546f46bb8bee1ffaa12). The bundle includes the original license. On installation, Simmis adds document IDs to Markdown and a note to the two introductory files. Each room records the changes in `code/starter-provenance.edn`. | [Apache 2.0](../LICENSE) |
+| [System calls of the container](../deploy/seccomp.json) | The default profile of [Docker](https://github.com/moby/profiles/blob/main/seccomp/default.json), with `pivot_root` allowed. | [Apache 2.0](../LICENSE) |
 | [Desktop fonts](../desktop/fonts/) | Space Grotesk and IBM Plex Sans, Latin variable fonts distributed by Fontsource. | [SIL Open Font License 1.1](../desktop/fonts/LICENSE.txt) |

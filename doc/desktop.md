@@ -309,8 +309,14 @@ This has nothing to do with the Memories that hold files.
 **Room context** shows what a room uses. An agent is told from 80 % of the
 limit on. At the limit, its code is stopped when it needs more, and the room
 says so. The figures are estimates, a few percent off, and may still include
-data that was let go of a moment ago. Programs such as Python
-run outside the server's memory and are not counted.
+data that was let go of a moment ago.
+
+Programs such as Python run outside of it. Where the server has
+[machines for them](#run-programs-in-machines), those of a room have a limit of their
+own, set in the same places. It is 1 GB unless the
+server says otherwise. The operating system counts and enforces it, so these
+figures are exact. **Room context** also shows what copies of these programs take on
+disk.
 
 ## Keep a business book
 
@@ -348,6 +354,48 @@ the drafts. The choice holds for this browser. Nobody else sees it.
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
+| `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
+| `SIMMIS_HEAP`, `SIMMIS_PROCESSORS` | The Java heap and the processors of the server itself, `3g` and `4`. |
+
+### Run programs in machines
+
+Programs of a room run in gVisor, where they have a kernel of their own, keep running between
+commands and reach only [what the owner of the room chose](room-agents.md#choose-what-programs-reach).
+A server without it runs none. The [container](deploy.md) has all of this set up, and is the way
+that we test. This section is for a server without the container.
+
+It needs Linux, [gVisor](https://gvisor.dev/docs/user_guide/install/), and a
+directory of control groups (version 2) that the user of the server may write,
+with the `memory` and `cpu` controllers. Give the server the paths of all three,
+in EDN:
+
+```bash
+SIMMIS_MACHINES='{:runsc "/usr/local/bin/runsc"
+                  :store "/var/lib/simmis/machines"
+                  :cgroup "/sys/fs/cgroup/simmis/machines"}'
+```
+
+The server has to be root, at least in a user namespace of its own that has 65536 users, since
+gVisor cannot continue a sandbox for anybody else.
+
+`:account-memory` in bytes and `:account-cpus` change what the programs of a room
+get, 1 GB and two processors. The store holds copies of running programs, so that
+they go on after a restart. `:account-disk` limits what those of a room may take there,
+10 GB by itself. At the limit the room starts no other program until some have ended. What
+runs then can still be tidied up or saved, for which it gets at most as much more as its memory
+limit. `:disk-reserve` stays free on the disk of the store whatever rooms do, 2 GB by itself.
+
+Programs hold in memory what they work on, so protect the store like the profile. It
+needs no backup. To keep the programs of rooms when the disk is lost, let `:archive`
+name a [konserve](https://github.com/replikativ/konserve) store, for example a directory
+elsewhere or, with `konserve-s3` on the classpath, S3. They go on only with the same
+gVisor and the same system: after an update of the server's programs they may start
+again, and the agent is told.
+
+Machines have no network card. What programs reach goes through a proxy of the server, which
+never leads to the server itself, to private networks or to the metadata service of a cloud.
+Packages that it fetched are kept once for all rooms, in `downloads` of the profile, 10 GB at
+most.
 
 ### Back up and restore an instance
 

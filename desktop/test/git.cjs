@@ -100,7 +100,14 @@ async function check() {
       await button(admin,'Room settings').click();
       const python = admin.getByLabel('Python',{exact:true});
       await python.click();
-      await admin.locator('.settings-check input:checked:enabled').waitFor();
+      await admin.locator('.settings-check input[type=checkbox]:checked:enabled').waitFor();
+      // Packages unless the owner chooses, and the choice shows what came back from the server.
+      const reaches = name => admin.locator('.settings-check',{hasText:name}).locator('input:checked:enabled');
+      await reaches('Packages from PyPI and npm').waitFor();
+      await admin.getByLabel('Nothing',{exact:true}).click();
+      await reaches('Nothing').waitFor();
+      await admin.getByLabel('Packages from PyPI and npm',{exact:true}).click();
+      await reaches('Packages from PyPI and npm').waitFor();
       if (process.env.SIMMIS_SCREENSHOTS) { await python.scrollIntoViewIfNeeded(); await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/room-programs.png'}); }
     }
 

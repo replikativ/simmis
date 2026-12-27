@@ -1,5 +1,6 @@
 (ns is.simm.desktop.model-turn-test
-  (:require [clojure.edn :as edn]
+  (:require [clojure.java.shell :as shell]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [jsonista.core :as json]
@@ -23,6 +24,7 @@
             [geschichte.workspace :as gw]
             [dvergr.agent.workspace :as ws]
             [dvergr.agent.run :as native-run]
+            [dvergr.room.capacity :as capacity]
             [dvergr.room.store :as store]
             [dvergr.room.operation :as operation]
             [is.simm.desktop.company :as c]
@@ -36,6 +38,7 @@
             [dvergr.resource :as resource]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.programs :as programs]
+            [org.replikativ.spindel.core :as sp]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.office-test :as office]
             [is.simm.rooms.journal :as journal]
@@ -1450,10 +1453,24 @@
               (is (= "Count twice." (:text (files/document conn {:path "Rules.md"}))) "never the Memory itself")
               (is (= #{owner} (set @asked)) "whatever sender was given"))))))))
 
+(defn- on-this-computer
+  "A keeper for tests, which runs what they wrote themselves without any sandbox."
+  []
+  {:settings (fn [_ _]
+               {:run (fn [{:keys [binds dir env ^java.io.OutputStream out ^java.io.OutputStream err]} argv]
+                       (let [[[root at]] binds
+                             ended (apply shell/sh (concat argv [:dir (str root (subs dir (count at))) :env env]))]
+                         (.write out (.getBytes ^String (:out ended))) (.write err (.getBytes ^String (:err ended)))
+                         (:exit ended)))})
+   :session (constantly nil) :continue! (fn [_ _]) :save! (fn [_ _]) :load! (fn [_ _]) :forget! identity :end! identity :memory 1048576})
+
 (deftest an-agent-fixes-a-python-project-and-shows-that-its-tests-pass
-  (if-not (some #{"python"} @programs/offered)
-    (println "Skipped: this machine has no bubblewrap or no Python")
-    (with-composite
+  (if-not (.canExecute (java.io.File. "/usr/bin/python3"))
+    (println "Skipped: this machine has no Python")
+    (try
+     (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
+     (programs/keep-in! (on-this-computer))
+     (with-composite
       (fn [open agent]
         (open
           (fn [{:keys [organization owner] :as host} call]
@@ -1502,7 +1519,45 @@
                 (is (:receipt (call :allow-programs {:command (uuid) :enabled false})))
                 (reset! results [])
                 (ask "Run the tests again" (shell test-it))
-                (is (not (re-find #"Ran 1 test" (pr-str @results))))))))))))
+                (is (not (re-find #"Ran 1 test" (pr-str @results))))))))))
+     (finally (programs/keep-in! nil) (capacity/provide! :programs nil)))))
+
+(deftest what-a-run-leaves-running-goes-on-in-the-next
+  ;; A machine that only counts its commands stands in for a real one (optional/is/simm/desktop/machines_test.clj).
+  (let [saved (atom {}) at [::machine] state #(sp/get-in-world % at) set-state! (fn [world n] (sp/update-in-world! world at (constantly n)) n)]
+    (with-redefs [programs/installed (delay ["python"])]
+      (try
+        (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
+        (programs/keep-in! {:settings (fn [world {:keys [network]}]
+                                        {:run (fn [{:keys [^java.io.OutputStream out]} _]
+                                                (.write out (.getBytes (str "command " (set-state! world (inc (or (state world) 0))) (when (= {:packages? true} (network)) " with packages") "\n")))
+                                                0)})
+                            :session state :continue! set-state! :end! (fn [_]) :memory 1048576
+                            :save! (fn [world name] (swap! saved assoc name (state world))) :forget! #(swap! saved dissoc %)
+                            :load! (fn [world name] (some->> (@saved name) (set-state! world)))})
+        (with-composite
+          (fn [open agent]
+            (open
+              (fn [host call]
+                (let [results (atom [])
+                      shell (tool-call "shell" {:command (format "cd /memories/%s && python x.py" c/memory)} 0)
+                      ask (fn [& steps]
+                            (reset! results [])
+                            (with-model (fn [{:keys [step] seen :results}] (swap! results into seen)
+                                          (let [answer (nth steps step "Done")] (if (fn? answer) (answer) answer)))
+                              (let [run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
+                                (join! host 90000)
+                                [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"command \d+" (pr-str @results))))])))]
+                  (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+                  (is (:receipt (call :allow-programs {:command (uuid) :enabled true})))
+                  (is (:receipt (call :set-programs {:command (uuid) :room c/room :programs ["python"]})))
+                  (is (= [:completed ["command 1" "command 2"]] (ask shell shell)) (pr-str @results))
+                  (is (str/includes? (pr-str @results) "command 2 with packages"))
+                  (is (= [:completed ["command 3"]] (ask shell)))
+                  (testing "but not what a failed Run did"
+                    (is (= :failed (first (ask shell (fn [] (throw (ex-info "Provider stopped" {})))))))
+                    (is (= [:completed ["command 4"]] (ask shell)))))))))
+        (finally (programs/keep-in! nil) (capacity/provide! :programs nil))))))
 
 (deftest interrupted-composite-checkpoint
   (with-composite

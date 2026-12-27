@@ -42,4 +42,4 @@ fi
 test -s desktop/target/js/app.js && test -s desktop/base.css || { echo "Build the desktop first." >&2; exit 1; }
 echo "Sign in with the account in $root/account.edn"
 cd desktop
-exec clojure -J-Xmx3g -J-XX:ActiveProcessorCount=4 -M:server -m is.simm.desktop.server "$root" "${SIMMIS_DESKTOP_PORT:-47295}"
+exec clojure -J-Xmx${SIMMIS_HEAP:-3g} -J-XX:ActiveProcessorCount=${SIMMIS_PROCESSORS:-4} -M:server${SIMMIS_MACHINES:+:machines} -m is.simm.desktop.server "$root" "${SIMMIS_DESKTOP_PORT:-47295}"
