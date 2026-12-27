@@ -139,10 +139,13 @@ Use [the usual proposal controls](proposals.md#discuss-and-ask-for-changes).
    It can discard it or merge the reviewed changes **into its own fork**.
    Resolve the helpers before finishing. Keep their working notes and logs
    private. The room needs the evidence, unresolved questions and proposal.
-3. A successful Run can produce one proposal per changed Memory. A single
-   proposal from a new request uses the request's thread. Keep the proposal
-   ID and tip with the request, especially if several Memories changed.
-   Each has a separate decision. A thread gives no additional access.
+3. A successful Run can produce one proposal per changed Memory. When a
+   top-level request creates a single new proposal, it uses the request's
+   thread. If the agent continues its open proposal in the same Memory,
+   the next version keeps the original thread, even when you started a
+   new conversation. Keep the proposal ID, version and tip with each
+   request. Check the whole version before deciding. A thread gives no
+   additional access.
 4. **Comment** discusses the evidence without hiring anyone. **Request changes**
    asks for another version. **Build on this** could add a map that needs
    the analysis and can be accepted separately after it. Only a person with

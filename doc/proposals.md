@@ -36,8 +36,14 @@ Branches that people pushed can be read by everyone who can read the Memory.
 ## Discuss and ask for changes
 
 Each proposal has a thread in a room: the room where it was made, or the one
-that the Memory came with. If a request in the room led to one proposal, that is
-the thread of the request. Otherwise the thread begins with the first comment.
+that the Memory came with. A top-level request that creates one new proposal
+starts its thread. Otherwise the first comment can start the thread.
+
+An agent can continue an open proposal in the same Memory across Runs.
+For example, you ask for a map, then ask the same agent in a new conversation
+to add a source note. The note can become part of the map proposal. Its thread
+stays with the map. Check all the changed files before accepting. Use **Build
+on this** when you want a separate decision on work that depends on the map.
 
 * **Comment** posts to the thread. It never starts an agent, even if you
   mention one.
