@@ -40,6 +40,9 @@ These are workflow behaviors to test. The named products expose different subset
 | Continuous monitoring | One Spindel task for a reviewed room program, with a durable cursor and state | Reopening an acknowledged request recovers it without a second dispatch. Unknown paid work needs reconciliation. |
 | Team review | A reviewer sees a particular revision and names it in the verdict | A later edit invalidates that verdict. Human publication remains separate. |
 
+The [Codex control interface](https://github.com/openai/codex/blob/dcfcefa/codex-rs/core/src/agent/api.rs)
+separates sending, taking messages, watching for changes and interrupting
+work. Dvergr can expose equivalent observations from its log and tasks.
 A new provider should pass the same tests. Record separately which features the
 native harness supplies and which a remote session can actually perform.
 
@@ -107,12 +110,17 @@ compute allowance for zero-price local models before offering them unattended.
 Subscription list-price accounting is a budget convention, separate from
 an invoice or a provider's quota.
 
-**An external harness owns a session.** Treat that session as a bounded
-worker with an external session ID, capability declaration, allowed tools,
-cancellation contract and artifact return. This is proposed. A Codex app
-server, an unmodified Claude Code session or an OpenCode instance could
-implement it. A CLI used as a model transport alone does not provide session
-parity. An external worker's private subtasks cannot be counted as native
+**An external harness owns a session.** Dvergr already distinguishes
+[Claude Code text mode and MCP relay mode](https://github.com/replikativ/dvergr/blob/7f875110/doc/agent-harness.md#who-runs-the-tool-loop).
+In relay mode a single invocation can do several model steps. The new wait
+starts when control returns to Dvergr. Test that boundary separately before
+promising live steering inside a CLI invocation.
+
+For full session integration, treat the worker as a bounded session with
+an external ID, capability declaration, allowed tools, cancellation contract
+and artifact return. A Codex app server, an unmodified Claude Code session
+or an OpenCode instance could implement that proposed interface. A CLI
+used as a model transport alone does not provide session parity. An external worker's private subtasks cannot be counted as native
 Runs unless the host actually admits them. Refuse recursive delegation when
 its effects or cost cannot be contained. Integrate a future Antigravity
 adapter on demonstrated capabilities only.
