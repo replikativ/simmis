@@ -9,6 +9,7 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
+            [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.operations :as ops]
             [is.simm.schema.managed :as managed]
             [datahike.api :as d])
@@ -681,3 +682,68 @@
                (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 2)")
                (is (nil? (:check-failure (git-server/in-room host owner c/room (:id p)))))
                (is (:receipt (decide host owner p "accepted")))))))))))
+
+(defn pack-round-trip!
+  "A normal Git client pushes batches of incompressible files to one branch.
+   Use the same fixture at a larger scale from the REPL."
+  [batches files-per-batch bytes-per-file]
+  (c/with-rooms {:owner-name "Ada"}
+    (fn [{:keys [owner root open]}]
+      (open
+        (fn [host]
+          (let [token (token! host owner)
+                dir (io/file root "checkout")
+                random (java.util.Random. 78417)
+                conn ((:file-conn host) c/memory)]
+            (save! host owner c/memory "Readme.md" "Initial")
+            (with-http (git-server/handler host)
+              (fn [port]
+                (let [remote (url port host owner c/memory token)
+                      head (files/head conn)]
+                  (git! root "Ada" "clone" "-q" remote "checkout")
+                  (git! dir "Ada" "checkout" "-qb" "bulk")
+                  (dotimes [batch batches]
+                    (dotimes [i files-per-batch]
+                      (with-open [out (io/output-stream (io/file dir (str batch "-" i ".bin")))]
+                        (let [buf (byte-array 65536)]
+                          (loop [left bytes-per-file]
+                            (when (pos? left)
+                              (.nextBytes random buf)
+                              (.write out buf 0 (min left (alength buf)))
+                              (recur (- left (alength buf))))))))
+                    (commit! dir "Ada" (str "Batch " batch) {})
+                    (git! dir "Ada" "push" "-q" "origin" "bulk")
+                    (is (= head (files/head conn))))
+                  (let [[row] (proposals host owner)]
+                    (is (= batches (:version row)))
+                    (is (:receipt (decide host owner row "accepted")))
+                    (is (not= head (files/head conn)))
+                    (git! dir "Ada" "fetch" "-q" "origin" "main")
+                    (is (= (git! dir "Ada" "rev-parse" "bulk^{tree}")
+                           (git! dir "Ada" "rev-parse" "FETCH_HEAD^{tree}")))
+                    (git! dir "Ada" "fsck" "--full" "--strict"))
+                  (is (not-any? #(str/starts-with? % ".simmis-push-") (.list root))))))))))))
+
+(deftest accepting-several-pushes-has-no-network-byte-limit
+  ;; Each push fits under 1 MiB, but accepting their combined history would
+  ;; have needed a larger pack than either individual upload.
+  (with-redefs [exchange/max-pack 1048576]
+    (pack-round-trip! 2 1 (* 768 1024))))
+
+(deftest upload-capacity-and-temporary-files-are-released
+  (c/with-directory
+    (fn [root]
+      (let [slots (java.util.concurrent.Semaphore. 1)
+            upload (fn [size f]
+                     (#'git-server/with-upload slots (.toPath root)
+                       {:body (java.io.ByteArrayInputStream. (byte-array size))} f))]
+        (with-redefs [exchange/max-pack 1024]
+          (is (= 413 (:status (upload (+ 1048576 1025) (constantly :unexpected)))))
+          (is (empty? (.list root)))
+          (is (thrown? Exception
+                (upload 12 (fn [_]
+                             (is (= 503 (:status (upload 12 (constantly :unexpected)))))
+                             (throw (ex-info "interrupted" {}))))))
+          (is (empty? (.list root)))
+          (is (= 12 (upload 12 #(.available ^java.io.InputStream %))))
+          (is (empty? (.list root))))))))

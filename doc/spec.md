@@ -194,6 +194,12 @@ file would be exported from, so every part of the tree has a place in the text:
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
   accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
   `git_server_test/two-people-with-git-alone`
+  The incoming pack byte limit applies to each upload. Acceptance streams the
+  combined proposal without applying that limit again. A refused upload or
+  failed fetch releases its temporary storage.
+  `git_server_test/accepting-several-pushes-has-no-network-byte-limit`,
+  `git_server_test/upload-capacity-and-temporary-files-are-released`,
+  `git_exchange_test/bounded-network-and-disposable-fetch`
   An owner can import a GitHub branch into an empty Memory without a
   configured remote. The preview names the branch and commit. Approval checks
   both again. Only if requested at preview does approval keep a connection to

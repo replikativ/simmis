@@ -552,3 +552,23 @@
           (repo/commit-files! other {"Page.md" (utf8 "---\nsimmis-id: [\n---\nText\n")} {:message "Broken"})
           (is (= :invalid (try (exchange live remote :pull) nil
                                (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))))))
+
+(deftest bounded-network-and-disposable-fetch
+  (is (= (* 512 1024 1024) (git/pack-limit nil)))
+  (is (= (* 4096 1024 1024) (git/pack-limit "4096")))
+  (doseq [setting ["0" "-1" "auto" "9223372036854775807"]]
+    (is (thrown? Exception (git/pack-limit setting))))
+  (stores
+    (fn [live remote endpoint]
+      (let [dir (.toFile (git/scratch-root live))
+            staging #(filter (fn [n] (str/starts-with? n ".simmis-fetch-")) (.list dir))]
+        (save! remote "Notes.md" "one")
+        (with-redefs [http/fetch! (fn [_ conn & _]
+                                    (is (= :file (get-in @conn [:config :store :backend])))
+                                    (is (= 1 (count (staging))))
+                                    (throw (ex-info "interrupted" {})))]
+          (is (thrown? Exception (exchange live endpoint :pull))))
+        (is (empty? (staging)))
+        (is (= "empty" (files/head live)))
+        (is (= :review (:status (exchange live endpoint :pull))))
+        (is (empty? (staging)))))))

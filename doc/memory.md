@@ -110,9 +110,13 @@ index and receipt together. The same flow is available via `simmis_git-sync`
 and `simmis_git-status`. Use mode `pull` or `push` for a preview, then send
 its `review` token with `apply` or `discard` and a fresh command ID.
 
-This is for small repositories. A review covers at most 500 changed files
-and 2 MiB of changed text including both versions. The pack limit is 64 MiB
-and 20,000 objects. An unchanged connected GitHub branch needs only a check
+A sync review covers at most 500 changed files and 2 MiB of changed text
+including both versions. Pull stages a temporary file database and streams
+the selected history. It allows up to 20,000 objects, a 512 MiB pack by
+default (see [Git limits](git.md)), and five minutes for the fetch. A
+configured push from Simmis to a remote still uses a bounded in-memory
+request and accepts a pack of at most 16 MiB and 20,000 objects.
+An unchanged connected GitHub branch needs only a check
 of its commit ID. Otherwise pull fetches the selected history on preview and
 approval. The normal file limits below apply to incoming files. Pull rejects
 symlinks, submodules and changes to managed records, types and schemas.
