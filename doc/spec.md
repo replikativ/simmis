@@ -194,6 +194,9 @@ file would be exported from, so every part of the tree has a place in the text:
   `run_proposals_test/a-proposal-of-a-later-question-is-discussed-under-it`
 * **E5** An assistant is told the titles of its room and of the Memories that it may read there. A change of
   a title refuses no waiting request. `discovery_test/the-catalog-summarizes-and-the-model-sees-titles-rights-and-counts`
+* **E6** What is said in a transcribed call is there for the people of the room and for the assistants they
+  ask, while the call goes on. It is quoted to an assistant and starts none. The transcript of the call takes its
+  place. The journal of the room never has the words. `screens_test/a-call-is-read-while-it-goes-on`
 
 ## Decisions
 
@@ -304,10 +307,10 @@ the others follow. An organization is such a room together with the rooms that f
 * **A9** A failed revision leaves the preceding proposal and its thread available after restart.
   The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
   `run_proposals_test/a-failed-revision-keeps-the-last-proposal`
-* **A10 Planned** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
+* **A10** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
   Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
-  The mounted file review and version check need a Dvergr release.
+  `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`
 
 ## Money
 

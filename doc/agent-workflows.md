@@ -1,8 +1,8 @@
 # Agent workflows that keep running
 
 Design and acceptance cases for [A1–A10](spec.md#agents). The [review program](../runtime/resident/is/simm/rooms/review.clj)
-runs today from Clojure. The live question protocol is a change to Dvergr under test.
-The desktop still depends on Dvergr 0.2.452. The integration steps below require a release.
+runs from Clojure. The [Dvergr specification](https://github.com/replikativ/dvergr/blob/v0.2.455/doc/spec-v2.md)
+describes live Run messages in R12 and review of a helper's files in F12.
 
 ## One project, many bounded Runs
 
@@ -63,7 +63,7 @@ native harness supplies and which a remote session can actually perform.
 ## A small live protocol
 
 Dvergr owns the durable control Room, Run family, effect boundary and model
-step. The candidate change to its specification is R12. An SCI or model helper can
+step. Under Dvergr R12 an SCI or model helper can
 send progress to its immediate parent or ask one outstanding question.
 An SCI program awaits a position in its inbox or a child result. Model
 helpers suspend between calls for up to 30 seconds. The parent can send to a live direct child by handle. A question has
@@ -130,7 +130,7 @@ For example, with a room ID, agent ID and configured route, an owner can write
 (call :steer-model correction)
 ```
 
-With the Dvergr change, `:waiting-for-helpers?` appears on the live receipt
+`:waiting-for-helpers?` appears on the live receipt
 when the coordinator parks. A newly journaled steering command signals that
 Run. Its ordinary host callback supplies any unread guidance before the next
 model call. Waking neither interrupts provider work nor overrides limits.
@@ -176,8 +176,8 @@ Use [the usual proposal controls](proposals.md#discuss-and-ask-for-changes).
    D2 rights can accept a version into the shared Memory (D3). A helper's
    merge and the coordinator's verdict confer no such right.
 
-In the Dvergr change under test, the coordinator can use the following SCI
-forms for a writer that needs no conversation. Here `folder` is the absolute
+The coordinator can use these SCI forms for a writer that needs no
+conversation. Here `folder` is the absolute
 mount of the analysis Memory. A conversational helper needs the live message
 loop above instead of waiting inside a tool.
 
@@ -284,19 +284,20 @@ sign-in from service-funded deployment. Check [OpenAI authentication](https://de
 and [Anthropic's integration terms](https://code.claude.com/docs/en/legal-and-compliance)
 for each deployment.
 
-## Landing order
+## What still needs testing
 
-1. Release the Dvergr mount correction, F12 and R12 with custody, cancellation,
-   timeout, effect and delivery tests. Keep the room bus and Run ledger as
-   the only durable message and execution histories.
-2. Pin the release in Simmis. Exercise the subscription coordinator and
+The room bus and Run ledger hold the durable message and execution histories.
+The Simmis integration test for A10 checks refusal of a stale review, a successful
+merge, a discard and the separate decision to accept the proposal.
+
+1. Exercise the subscription coordinator and
    direct API helper in the same instance. Reject unapproved child routes
    before spending. Test a tool-capable open-weight model and Claude Code
    separately, including missing usage, rejection and cancellation.
-3. Bind reviewed room programs to approved activities. Admit each new
+2. Bind reviewed room programs to approved activities. Admit each new
    occurrence once through A1. Stop on changed authority, exhausted credit,
    deadline, unanswered review or unknown dispatch. Recover through receipts.
-4. Expose the same scoped controls through operations, MCP and Room Activity.
+3. Expose the same scoped controls through operations, MCP and Room Activity.
    Test a second user, revoked access, a crash during delivery and stale
    evidence before inviting collaborators. Consider explicit sibling routes
    only when the coordinator relay is a measured bottleneck.

@@ -89,8 +89,10 @@
                                   (update-in [:calls call :start] #(or % at))
                                   (update-in [:calls call :participants] (fnil conj #{}) participant))
                       :captions (assoc-in s [:calls call :captioned?] true)
+                      ;; What is said comes in. The words are not in the journal.
+                      :heard (update-in s [:calls call] assoc :captioned? true :heard? true)
                       :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
-                      :transcript (assoc-in s [:calls call :transcript] transcript)))
+                      :transcript (update-in s [:calls call] #(-> % (assoc :transcript transcript) (dissoc :heard?)))))
       :share-event (let [{:keys [share event at by who sound pictures video? transcript]} row]
                      (case event
                        :started (assoc-in s [:shares share] {:by by :who who :start at :sound? sound})
@@ -319,31 +321,51 @@
                         (call-event! desk live :captions {}))
             :finished (when live (call-event! desk live :finished {}))))))))
 
+(defn- conference-room
+  "The open room that a conference of the transcriber belongs to."
+  [host conference-id conference]
+  (let [matches (for [[room _] ((:desks host))
+                      :when (= conference (conference-id room))
+                      :let [desk (room-host host room)]
+                      :when (can? desk (:owner desk) :contribute)]
+                  desk)]
+    (require! (= 1 (count matches)) :denied)
+    (first matches)))
+
+(defn hear!
+  "One sentence of a call that goes on, from the trusted transcriber. The room's
+   people see it at once and its assistants can read it, until the transcript of
+   the whole call takes its place."
+  [{:keys [screens] :as host} conference-id {:keys [conference at who text]}]
+  (locking (:fence host)
+    (let [desk (conference-room host conference-id conference)]
+      (locking (:state desk)
+        (let [{:keys [live-call calls]} @(:state desk)
+              {:keys [start heard?]} (get calls live-call)]
+          (require! (and screens live-call) :denied)
+          (require! (screens/hear! screens (:room-id desk) live-call (-> at (min (System/currentTimeMillis)) (max start)) who text) :limit)
+          (if heard? ((:notify! desk)) (call-event! desk live-call :heard {})))))))
+
 (defn receive-meeting!
   "Trusted completed-conference delivery only. No desktop command can
    select the meeting author, destination, or provider event identity."
   [host conference-id {:keys [conference start parts]}]
   (locking (:fence host)
-    (let [matches (for [[room _] ((:desks host))
-                        :when (= conference (conference-id room))
-                        :let [desk (room-host host room)]
-                        :when (can? desk (:owner desk) :contribute)]
-                    desk)]
-      (require! (= 1 (count matches)) :denied)
-      (let [desk (first matches)
-            id (hasch/uuid [::meeting conference start])]
-        (locking (:state desk)
-          (require! (seq parts) :invalid)
-          (let [at (.toEpochMilli (java.time.Instant/parse start))
-                ;; Jigasi starts when captions are requested, often well after join.
-                call (some (fn [[k {:keys [start end]}]]
-                             (when (<= start at (or end Long/MAX_VALUE)) k))
-                           (:calls @(:state desk)))
-                posts (conversation/meeting! desk id parts call)
-                first-id (get-in posts [0 :receipt :message])]
-            (when (and call (not= first-id (get-in @(:state desk) [:calls call :transcript])))
-              (call-event! desk call :transcript {:transcript first-id}))
-            posts))))))
+    (let [desk (conference-room host conference-id conference)
+          id (hasch/uuid [::meeting conference start])]
+      (locking (:state desk)
+        (require! (seq parts) :invalid)
+        (let [at (.toEpochMilli (java.time.Instant/parse start))
+              ;; Jigasi starts when captions are requested, often well after join.
+              call (some (fn [[k {:keys [start end]}]]
+                           (when (<= start at (or end Long/MAX_VALUE)) k))
+                         (:calls @(:state desk)))
+              posts (conversation/meeting! desk id parts call)
+              first-id (get-in posts [0 :receipt :message])]
+          (when (and call (not= first-id (get-in @(:state desk) [:calls call :transcript])))
+            (call-event! desk call :transcript {:transcript first-id})
+            (when-let [root (:screens host)] (screens/clear! root (:room-id desk) call)))
+          posts)))))
 
 (declare review-index)
 
@@ -999,7 +1021,7 @@
         (let [desk (room-host host room)]
           (when (and (= :all access) (can? desk initiator :read)
                      (not (get-in @(:state desk) [:turns (str run) :maintenance])))
-            (screens/kept @(:state desk) (:room-id desk))))))))
+            (concat (screens/kept @(:state desk) (:room-id desk)) (screens/calls @(:state desk) (:room-id desk)))))))))
 
 (defn with-memory-tools
   "Serve f while the agents of host's rooms can read Memories: through the

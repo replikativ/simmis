@@ -222,8 +222,11 @@
         system {:role "system" :content (str base (some->> (some-> catalog discovery/prompt) (str "\n\n")))}
         handoff (get turns (:handoff turn))
         _ (when handoff (check (current? handoff) :stale))
-        request (fn [quotes]
-                  {:role "user" :content (str (when (seq quotes)
+        ;; What is said in a call changes all the time, so it is no part of what
+        ;; a waiting request was checked for, as the open issues are not.
+        call (when posts (screens/call-note (:screens host) s (:room-id host)))
+        request (fn [quotes & [call]]
+                  {:role "user" :content (str call (when (seq quotes)
                                            (conversation-text host turn quotes))
                                          (if-let [batch (:maintenance turn)] (maintenance/task batch) text)
                                          (when (:unaddressed turn)
@@ -251,7 +254,7 @@
                             refs))
         estimate (estimate-task host turn system authority)]
     (loop [history (vec (take-last 8 ids)) quotes (vec posts)]
-      (let [user (request quotes)
+      (let [user (request quotes call)
             pairs (mapcat (fn [id]
                             (let [p (prior! turns turn id)]
                               [{:role "user" :content (:text p)} {:role "assistant" :content (str (:answer p) (requests/note @state id))}]))

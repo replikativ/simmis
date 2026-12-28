@@ -18,6 +18,22 @@
     (is (<= (- exp nbf) 310))
     (is (= {:user {:id "ada" :name "Ada"} :features {:transcription true}} context))))
 
+(deftest only-the-transcriber-tells-what-is-said
+  (let [secret (apply str (repeat 32 "s")) heard (atom [])
+        listen (meeting/listener secret #(if (= "Boom" (:text %)) (throw (ex-info "No" {:reason :denied})) (swap! heard conj %)))
+        conference "0b0c7a5e-0000-4000-8000-000000000001"
+        event {:room_name (str conference "@muc.meet.jitsi") :event "SPEECH" :is_interim false :timestamp 7
+               :participant {:name " Jo\nLee "} :transcript [{:text "Two  pumps"}]}
+        send! (fn [e & [s]] (listen (str meeting/speech-path (or s secret)) (constantly e)))]
+    (is (= 200 (send! event)))
+    (is (= [{:conference conference :at 7 :who "Jo Lee" :text "Two pumps"}] @heard))
+    (is (= [404 404] [(send! event "") (send! event (str secret "s"))]))
+    (is (= [200 200 200] (map send! [(assoc event :is_interim true) {:room_name "x" :event "JOIN"} (assoc event :transcript [{:text " "}])])) "nothing to keep")
+    (is (= [403 403 403] (map send! [(assoc event :room_name "studio") (assoc event :timestamp "7") (assoc event :transcript [{:text "Boom"}])])))
+    (is (= 1 (count @heard)))
+    (is (thrown? Exception (meeting/speech-secret {"SIMMIS_CALL_SPEECH_SECRET" "short"})))
+    (is (nil? (meeting/speech-secret {})))))
+
 (deftest only-confirmed-attendance-counts
   (let [leases (atom {})
         events (atom [])

@@ -142,6 +142,12 @@ closed captions control. In room settings, turn on **Offer transcription
 on join** to prompt everyone joining this room. Declining keeps the ordinary
 join available.
 
+If the server is [set up for it](deploy.md#transcripts), the call card in the room shows the last three
+sentences as people finish them, and up to 200 when you open it. Everyone in the room sees them, also
+without joining. During the call you can ask an assistant, for example "@Vár what did we just
+agree on?". It is given the last 60 sentences and can read the earlier ones. The text is written down by a
+program that mishears names and numbers. The transcript takes its place after the call.
+
 When Jigasi finishes, **View transcript** opens the call thread. Long
 transcripts are split between utterances into posts of up to 12,000
 characters. A completed transcript without a matching call appears as its
@@ -222,7 +228,7 @@ may join a call may start its transcript.
 With another Jitsi, use a private output directory in which only the trusted
 transcriber writes. Never serve it through the web server, and leave the advertising of
 transcript URLs off. Let Jigasi write JSON and no text, with these properties in
-its `custom-sip-communicator.properties`:
+its `custom-sip-communicator.properties`. For text during the call add the line of [Transcripts](deploy.md#transcripts):
 
 ```properties
 org.jitsi.jigasi.transcription.SAVE_JSON=true
@@ -345,6 +351,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
+| `SIMMIS_CALL_SPEECH_SECRET` | Lets the transcriber of calls that has it send [what is said](deploy.md#transcripts) during a call, 32 letters or digits or more. |
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
