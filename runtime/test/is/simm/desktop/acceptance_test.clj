@@ -104,9 +104,9 @@
       (coll/write! live "owner" {:op :install-crm :memory c/memory :command (c/id) :basis (files/head live) :path managed/path})
       (let [{:keys [ids] :as definition} (managed/read-definition live (files/head live))
             names #(mapv :title (get-in (coll/browse live {:path managed/path :as-type "person"}) [:document :domain :table :rows]))
-            page (managed/page-text definition "Staff/Ada.md" nil (random-uuid)
-                                    {:roles #{(ids :person)} :values {(ids :party/name) "Ada"} :body "See [[Plan]]"})
-            {:keys [tip] :as proposal} (propose! "Staff/Ada.md" page)
+            page (managed/page-text definition "Staff/Olga.md" nil (random-uuid)
+                                    {:roles #{(ids :person)} :values {(ids :party/name) "Olga"} :body "See [[Plan]]"})
+            {:keys [tip] :as proposal} (propose! "Staff/Olga.md" page)
             before (d/commit-id @live)
             accept! #(:outcome (accept! live service proposal tip true (constantly nil)))]
         ;; It fails after the commit was made aside, and before it is published.
@@ -116,5 +116,6 @@
         (is (not (files/receipt live "owner" (str (:id proposal)))))
         (is (empty? (names)))
         (is (nil? (accept!)))
-        (is (= ["Ada"] (names)))
-        (is (= ["Staff/Ada.md"] (mapv :path (:files (files/search live ["ada"] nil)))))))))
+        (is (= ["Olga"] (names)))
+        ;; A name of hexadecimal digits would sometimes match the ids in the schema.
+        (is (= ["Staff/Olga.md"] (mapv :path (:files (files/search live ["olga"] nil)))))))))

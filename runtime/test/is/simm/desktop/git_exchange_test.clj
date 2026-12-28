@@ -14,7 +14,7 @@
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as org]
-            [is.simm.desktop.model-turn-test :as turns])
+            [is.simm.desktop.scripted :as scripted])
   (:import [java.io ByteArrayInputStream]
            [java.net URI]
            [java.nio.file Files]
@@ -414,7 +414,7 @@
                         (is (= "two" (files/source live "Readme.md" (files/head live))))))))))))))))
 
 (deftest admitted-review
-  (turns/with-composite
+  (scripted/with-composite
     (fn [open _]
       (open
         (fn [desk ask]

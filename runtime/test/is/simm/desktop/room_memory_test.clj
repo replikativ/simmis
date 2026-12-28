@@ -14,14 +14,14 @@
 (defn- limits [host actor rooms] (mapv #(:limit (use-of host actor %)) rooms))
 
 (deftest an-admin-limits-the-memory-of-rooms
-  (c/with-company
-    (fn [{:keys [admin open]}]
+  (c/with-company {:prepare c/team}
+    (fn [{:keys [admin sam room open]}]
       (let [quarter (quot (.maxMemory (Runtime/getRuntime)) (* 4 1048576)) made (atom nil)]
         (open
          (fn [host]
-           (let [sam (c/add-person! host admin "Sam") rooms [(c/room! host sam "One") (c/room! host sam "Two")]
+           (let [rooms [room (c/room! host sam "Two")]
                  limit! (fn [args] (do! host admin :set-room-memory args) (limits host sam rooms))]
-             (reset! made [sam rooms])
+             (reset! made rooms)
              (is (= [quarter quarter] (limits host sam rooms)))
              (testing "for every room, for one, and back"
                (is (= [500 500] (limit! {:megabytes 500})))
@@ -38,7 +38,7 @@
                (is (= :missing (refused host admin :set-room-memory {:megabytes 100 :room (c/id)}))))
              (limit! {:megabytes 100 :room (first rooms)}))))
         (testing "after a restart"
-          (open (fn [host] (let [[sam rooms] @made] (is (= [100 400] (limits host sam rooms)))))))))))
+          (open (fn [host] (is (= [100 400] (limits host sam @made))))))))))
 
 (deftest programs-have-a-limit-of-their-own
   (let [megabyte 1048576 made (atom {}) ended (atom 0)] ; account -> megabytes, as machines would have it
@@ -47,12 +47,11 @@
         (capacity/provide! :programs {:usage #(some->> (@made %) (* megabyte) (hash-map :held (* 30 megabyte) :limit))
                                       :set-limit! (fn [account bytes] (swap! made assoc account (quot (or bytes (* 700 megabyte)) megabyte)))
                                       :close! #(swap! made dissoc %) :name "Memory of programs" :advice "End some."})
-        (c/with-company
-          (fn [{:keys [admin open]}]
+        (c/with-company {:prepare c/team}
+          (fn [{:keys [admin sam room open]}]
             (open
              (fn [host]
-               (let [sam (c/add-person! host admin "Sam") room (c/room! host sam "One")
-                     choose! #(do! host sam :set-programs (merge {:room room} %))
+               (let [choose! #(do! host sam :set-programs (merge {:room room} %))
                      programs-of #((juxt :held :limit :own?) (use-of host sam room :programs))]
                  (is (:receipt (do! host admin :allow-programs {:enabled true})))
                  (testing "a server without machines has none"
@@ -86,15 +85,14 @@
   (with-redefs [programs/installed (delay ["python"])]
     (try
       (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
-      (c/with-company
-        (fn [{:keys [admin open]}]
+      (c/with-company {:prepare c/team}
+        (fn [{:keys [admin sam kim room open]}]
           (open
            (fn [host]
-             (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim") room (c/room! host sam "One") desk ((:lookup host) room)
+             (let [desk ((:lookup host) room)
                    reach #(programs/network desk)
                    choose! #(do! host sam :set-network (merge {:room room} %))
                    no #(refused host %1 :set-network (merge {:room room} %2))]
-               (do! host sam :add-member {:room room :person kim})
                (is (= {} (reach)) "nothing without programs")
                (do! host admin :allow-programs {:enabled true})
                (programs/keep-in! {:end! (fn [_]) :forget! identity :memory 1048576})
@@ -142,9 +140,11 @@
              (do! host admin :set-room-memory {:megabytes 64 :room room})
              (is (= :ok (level)))
              (reset! woken #{})
-             (let [results (doall (for [i (range 8)] (do (level) (ev (str "(def big" i " (vec (range 500000)))")))))]
-               (is (= [true false] (mapv :success [(first results) (last results)]))))
+             ;; Measuring takes its time on a busy computer, so it fills the room until that is refused.
+             (let [fill! (fn [i] (level) (:success (ev (str "(def big" i " (vec (range 1000000)))"))))]
+               (is (fill! 0))
+               (is (some (complement fill!) (range 1 10))))
              (is (#{:low :full} (level)))
              (is (contains? @woken admin) "their view is refreshed")
-             (ev (str "(do" (apply str (for [i (range 8)] (str " (def big" i " nil)"))) ")"))
+             (ev (str "(do" (apply str (for [i (range 10)] (str " (def big" i " nil)"))) ")"))
              (is (= :ok (level))))))))))

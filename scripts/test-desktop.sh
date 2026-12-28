@@ -59,11 +59,13 @@ start() {
 if [[ ${1:-} != --built ]]; then
   ./scripts/build.sh release
 fi
-# The focused composer and scenario passes reuse the full run's build and unit checks.
-if [[ ${2:-} != --composer && ${2:-} != --scenarios && ${2:-} != --credit && ${2:-} != --git ]]; then
-  (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+# Without a pass of its own, this runs the units and the main one.
+if [[ -z ${2:-} || ${2:-} == --units ]]; then
+  (cd desktop && clojure -M:server:test -m is.simm.desktop.test-runner)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
+  (cd desktop && node test/word.cjs)
 fi
+if [[ ${2:-} == --units ]]; then exit; fi
 if [[ ${2:-} == --wiki ]]; then
   export SIMMIS_GIT_REMOTES="$profile/git.edn"
   # The Memory of the Team room in desktop/test/company.cjs. Its id follows from the room's.
@@ -89,7 +91,6 @@ else
   if [[ ${2:-} == --scenarios ]]; then
     rehearsal=(node examples/test/scenarios.cjs)
   else
-    (cd desktop && node test/word.cjs)
     rehearsal=(node desktop/test/browser.cjs)
   fi
   SIMMIS_SCENARIO_TEST="$XDG_STATE_HOME" "${rehearsal[@]}"

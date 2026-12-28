@@ -7,7 +7,7 @@
             [is.simm.desktop.actions-test :as shed]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.model-turn-test :as scripted]
+            [is.simm.desktop.scripted :as scripted]
             [is.simm.desktop.operations :as ops])
   (:import [java.time LocalDate ZoneOffset]))
 
@@ -15,45 +15,38 @@
 (def ^:private take-back "Actions/return.action.clj")
 (def ^:private until (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9)))
 
+(defn- team-with-shed
+  "The team, with a shed in the Memory of its room. Everybody may ask Mira."
+  [host admin]
+  (let [{:keys [sam room agent] :as team} (c/team host admin) {:keys [memory]} (c/native host sam room)]
+    (do! host sam :set-agent {:room room :agent agent :policy "contextual" :ask "room"
+                              :basis (:agent-version (ops/invoke! host sam :workspace {:room room}))})
+    (merge team {:memory memory} (select-keys (shed/shed! ((:file-conn host) memory) memory) [:drill :ladder :ana]))))
+
 (defn- with-team
-  "Sam owns a room with a shed in its Memory. Kim is in it, and Mira, an agent
-   that makes the tool calls of `script` and then answers."
+  "Mira makes the tool calls of `script` and then answers."
   [f]
-  (c/with-company
-    (fn [{:keys [admin open]}]
+  (c/with-company {:prepare team-with-shed}
+    (fn [{:keys [sam room agent open] :as team}]
       (let [script (atom []) results (atom [])
             respond (fn [{found :results :keys [step]}]
                       (reset! results found)
                       (if-let [input (get @script step)]
-                        (#'scripted/tool-call "simmis_action" input 0)
-                        {:content "Please look." :usage {:input-tokens 0 :output-tokens 0}}))
-            ids (atom nil)
-            serve (fn [g]
-                    (open (fn [host]
-                            (#'scripted/with-model*
-                             respond
-                             #(let [{:keys [room agent sam]} @ids
-                                    desk (fn [] ((:lookup host) room))]
-                                (g (merge @ids
-                                          {:host host
-                                           :view (fn [actor] (ops/invoke! host actor :workspace {:room room}))
-                                           :ask! (fn [actor & calls]
-                                                   (reset! script (vec calls)) (reset! results [])
-                                                   (let [run (get-in (do! host actor :ask-model {:room room :agent agent :text "Lend it"}) [:receipt :run])]
-                                                     (when-let [w (:worker @(get-in (desk) [:models :active]))] (is (not= :late (deref w 60000 :late))))
-                                                     (vec (:requests (last (:chat (ops/invoke! host sam :workspace {:room room})))))))
-                                           :results results})))))))]
-        (open (fn [host]
-                (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim") room (c/room! host sam "Shed") agent (c/id)
-                      version #(:agent-version (ops/invoke! host sam :workspace {:room room}))]
-                  (do! host sam :add-member {:room room :person kim})
-                  (do! host sam :set-room-model {:room room :basis 0 :route "rehearsal"})
-                  (do! host sam :add-agent {:command agent :room room :basis (version) :name "Mira" :handle "mira" :persona "researcher" :policy "contextual"})
-                  (do! host sam :set-agent {:room room :agent agent :basis (version) :policy "contextual" :ask "room"})
-                  (let [{:keys [memory]} (c/native host sam room)]
-                    (reset! ids (merge {:admin admin :sam sam :kim kim :room room :agent agent :memory memory}
-                                       (select-keys (shed/shed! ((:file-conn host) memory) memory) [:drill :ladder :ana])))))))
-        (f serve)))))
+                        (scripted/tool-call "simmis_action" input 0)
+                        {:content "Please look." :usage {:input-tokens 0 :output-tokens 0}}))]
+        (f (fn [g]
+             (open
+              (fn [host]
+                (scripted/with-model* respond
+                 (fn []
+                   (g (assoc team :host host :results results
+                             :view (fn [actor] (ops/invoke! host actor :workspace {:room room}))
+                             :ask! (fn [actor & calls]
+                                     (reset! script (vec calls)) (reset! results [])
+                                     (do! host actor :ask-model {:room room :agent agent :text "Lend it"})
+                                     (when-let [w (:worker @(get-in ((:lookup host) room) [:models :active]))]
+                                       (is (not= :late (deref w 60000 :late))))
+                                     (vec (:requests (last (:chat (ops/invoke! host sam :workspace {:room room}))))))))))))))))))
 
 (defn- loans [host memory]
   (count (filter #(re-find #"^Entities/" (:path %)) (:files (files/tree ((:file-conn host) memory))))))

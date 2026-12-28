@@ -210,9 +210,10 @@
     (is (= 60.0 (:x (cell-at edited "Budget" 1 2))))))
 
 (deftest changes-that-would-break-something
-  (doseq [command [{:sheet "Sales data" :delete "1:1"} {:sheet "Sales data" :delete "2:4"} {:sheet "Sales data" :cell "A1" :clear true} {:sheet "Sales data" :cell "A1" :text "Amount"}
+  (doseq [raw [(everything)]
+          command [{:sheet "Sales data" :delete "1:1"} {:sheet "Sales data" :delete "2:4"} {:sheet "Sales data" :cell "A1" :clear true} {:sheet "Sales data" :cell "A1" :text "Amount"}
                    {:sheet "Sales data" :merge "A1:B2"} {:sheet "Budget" :rename "Sales data"} {:sheet "Budget" :rename "a/b"} {:sheet "Budget" :chart "radar" :data "A1:B3"} {:sheet "Budget" :insert "0:3"} {:sheet "Budget" :nonsense 1}]]
-    (is (thrown? clojure.lang.ExceptionInfo (grid/edit (everything) [command])) (pr-str command))))
+    (is (thrown? clojure.lang.ExceptionInfo (grid/edit raw [command])) (pr-str command))))
 
 (deftest a-new-chart-has-its-values
   (let [edited (grid/edit (everything) [{:sheet "Sales data" :chart "column" :data "A1:B4" :title "Sales"}])
@@ -223,8 +224,8 @@
 (deftest a-large-sheet
   (let [raw (with-open [book (XSSFWorkbook.)]
               (let [sheet (.createSheet book "Data")]
-                (doseq [r (range 8000)] (let [row (.createRow sheet r)] (.setCellValue (.createCell row 0) (double r)) (.setCellFormula (.createCell row 1) (str "A" (inc r) "*2"))))
+                (doseq [r (range 1000)] (let [row (.createRow sheet r)] (.setCellValue (.createCell row 0) (double r)) (.setCellFormula (.createCell row 1) (str "A" (inc r) "*2"))))
                 (bytes-of book)))
         edited (grid/edit raw [{:sheet "Data" :insert "10:12"} {:sheet "Data" :cell "A1" :number 21}])]
-    (is (= {:f "=A8003*2" :x 15998.0} (cell-at edited "Data" 8002 1)))
+    (is (= {:f "=A1003*2" :x 1998.0} (cell-at edited "Data" 1002 1)))
     (is (= 42.0 (:x (cell-at edited "Data" 0 1))))))

@@ -19,13 +19,22 @@ Which kinds of tests there are, and what belongs in which, is in the [specificat
 Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chromium executable if it is outside your path.
 
 ```sh
-./scripts/room-contracts.sh formal resident  # Proofs, server and room behavior
-./scripts/room-contracts.sh evaluations      # Memory, schemas, simulations and experiments
+./scripts/room-contracts.sh formal resident  # Proofs, and every test in runtime/test
 ./scripts/test-desktop.sh                    # Optimized desktop, browser and MCP
+./scripts/room-contracts.sh evaluations      # Studies and example companies in examples/
 ./scripts/room-contracts.sh                  # Local baseline, including the above
 ```
 
-The evaluations share a JVM. To reproduce one group in isolation, replace `evaluations` with `memory`, `schemas`, `simulation` or `experiments`. The `programs` and `coding` groups each start a separate JVM.
+Name files to run only those: `./scripts/room-contracts.sh resident test/is/simm/desktop/wiki_test.clj`. A test that needs a room or a company gets a copy of a prepared one from [company.clj](runtime/test/is/simm/desktop/company.clj), and an agent that answers by script from [scripted.clj](runtime/test/is/simm/desktop/scripted.clj).
+
+A pull request runs everything but the examples, which run after the merge. The evaluations share a JVM. To reproduce one group in isolation, replace `evaluations` with `simulation` or `experiments`. The `programs` and `coding` groups each start a separate JVM.
+
+A start spends more than a minute compiling libraries. CI compiles them once for each set of versions, and you can too. Run it again after a change of `deps.edn`:
+
+```sh
+./scripts/compile-libraries.sh ~/.cache/simmis-libraries runtime
+CLJ_CONFIG=~/.cache/simmis-libraries ./scripts/room-contracts.sh resident test/is/simm/desktop/wiki_test.clj
+```
 
 The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build. With that build, `./scripts/test-desktop.sh --built --composer` exercises chat, room listening and wiki automation controls on a fresh profile without repeating the desktop unit tests, and `--git` clones, pushes and reviews with stock Git.
 

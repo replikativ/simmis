@@ -7,7 +7,7 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
-            [is.simm.desktop.model-turn-test :as t]
+            [is.simm.desktop.scripted :as scripted]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.programs :as programs]
             [ableger.dvergr :as ableger]))
@@ -27,22 +27,22 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
   (let [{:keys [close!] :as keeper} (ableger/open! (edn/read-string (System/getenv "SIMMIS_MACHINES")))]
     (programs/keep-in! keeper)
     (try
-      (#'t/with-composite
+      (scripted/with-composite
        (fn [open agent]
          (open
           (fn [{:keys [owner] :as host} call]
             (let [results (atom [])
                   project ((:file-conn host) c/memory)
-                  shell #(#'t/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)
+                  shell #(scripted/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)
                   visit (shell "python -c \"import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000').read().decode())\"")
                   ask (fn [& steps]
                         (reset! results [])
-                        (#'t/with-model* (fn [{:keys [step] seen :results}]
+                        (scripted/with-model* (fn [{:keys [step] seen :results}]
                                            (swap! results into seen)
                                            (let [answer (nth steps step "Done")] (if (fn? answer) (answer) answer)))
                           (fn []
                             (let [run (get-in (call :ask-model {:command (c/id) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
-                              (#'t/join! host 300000)
+                              (scripted/join! host 300000)
                               [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"visit \d+ xn--4ca.de" (pr-str @results))))]))))
                   memory #(get-in (ops/invoke! host owner :workspace {:room c/room}) [:memory-use :programs])]
               (doseq [[path text] {"server.py" server "requirements.txt" "idna==3.10\n"}]
@@ -97,17 +97,17 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
         count-up "python -c \"import os; p='/tmp/n'; n=int(open(p).read())+1 if os.path.exists(p) else 1; open(p,'w').write(str(n)); print('count', n)\""]
     (serve!)
     (try
-      (#'t/with-composite
+      (scripted/with-composite
        (fn [open agent]
          (let [ask (fn [host call & steps]
                      (let [results (atom [])]
-                       (#'t/with-model* (fn [{:keys [step] seen :results}]
+                       (scripted/with-model* (fn [{:keys [step] seen :results}]
                                           (swap! results into seen) (nth steps step "Done"))
                          (fn []
                            (let [run (get-in (call :ask-model {:command (c/id) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
-                             (#'t/join! host 300000)
+                             (scripted/join! host 300000)
                              [(get-in @(:state host) [:turns run :status]) (vec (distinct (re-seq #"count \d+|sleep 777" (pr-str @results))))])))))
-               shell #(#'t/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)]
+               shell #(scripted/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)]
            (open (fn [host call]
                    (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
                    (is (:receipt (call :allow-programs {:command (c/id) :enabled true})))

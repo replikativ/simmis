@@ -21,7 +21,7 @@ commands:
             sudo ./linux-install-1.12.0.1488.sh
       - run:
           name: Fingerprint Clojure dependencies
-          command: git ls-files -z '*deps.edn' | xargs -0 sha256sum > /tmp/deps.sha256
+          command: git ls-files -z '*deps.edn' scripts/compile-libraries.sh | xargs -0 sha256sum > /tmp/deps.sha256
       # Each job resolves a different classpath. Avoid racing immutable cache writes.
       - restore_cache:
           keys:
@@ -33,12 +33,33 @@ commands:
           key: m2-v1-{{ .Environment.CIRCLE_JOB }}-{{ checksum "/tmp/deps.sha256" }}
           paths:
             - ~/.m2/repository
+  # Compiled once for each set of dependencies. What starts with CLJ_CONFIG=~/libraries then takes seconds.
+  # Classes count only while they are newer than their sources, so the libraries from Git are kept with them.
+  libraries:
+    parameters:
+      for:
+        type: enum
+        enum: [server, runtime]
+    steps:
+      - restore_cache:
+          keys:
+            - libraries-v1-<< parameters.for >>-{{ checksum "/tmp/deps.sha256" }}
+      - run:
+          name: Compile the libraries
+          command: test -e ~/libraries/deps.edn || ./scripts/compile-libraries.sh ~/libraries << parameters.for >>
+      - save_cache:
+          key: libraries-v1-<< parameters.for >>-{{ checksum "/tmp/deps.sha256" }}
+          paths:
+            - ~/libraries
+            - ~/.gitlibs
 
 jobs:
-  runtime-evaluations:
+  # What needs no more than a few minutes in all.
+  formal:
     executor: jdk
     steps:
       - prepare
+      - run: ./scripts/room-contracts.sh formal
       - run:
           name: Check the production runtime classpath and operation catalog
           command: |
@@ -52,41 +73,36 @@ jobs:
                                 \"is/simm/desktop/company.clj\"]]
                 (assert (nil? (clojure.java.io/resource resource)) resource))
               (shutdown-agents) (System/exit 0)"
-      - run:
-          name: Memory, schemas, simulation, wiki and Juniper experiments
-          command: ./scripts/room-contracts.sh evaluations
-          no_output_timeout: 20m
-      - run:
-          name: Verify resident programs and simulated rooms
-          command: ./scripts/room-contracts.sh programs
-          no_output_timeout: 20m
-      - run:
-          name: Test RSS coding evaluation with a scripted model
-          command: ./scripts/room-contracts.sh coding
-          no_output_timeout: 15m
       - cache-dependencies
 
-  formal:
-    executor: jdk
-    steps:
-      - prepare
-      - run: ./scripts/room-contracts.sh formal
-      - cache-dependencies
-
+  # The files are shared out by the times of earlier runs.
   resident-desktop:
     executor: jdk
     resource_class: large
+    parallelism: 4
+    environment:
+      SIMMIS_TEST_REPORT: /tmp/tests/runtime/report.xml
+      SIMMIS_TEST_MINUTES: "9"
     steps:
       - prepare
+      - libraries:
+          for: runtime
       - run:
-          name: Check room access, replay and Memory publication
-          command: ./scripts/room-contracts.sh resident
+          name: Check the rules of rooms, Memories and agents
+          command: |
+            files=$(cd runtime && circleci tests glob 'test/is/simm/**/*_test.clj' | circleci tests split --split-by=timings --timings-type=filename)
+            CLJ_CONFIG=~/libraries ./scripts/room-contracts.sh resident $files
           no_output_timeout: 15m
+      - store_test_results:
+          path: /tmp/tests
       - cache-dependencies
 
   browser:
     executor: jdk
     resource_class: large
+    parameters:
+      passes:
+        type: string
     steps:
       - prepare
       - browser-tools/install_chrome
@@ -101,21 +117,33 @@ jobs:
           paths:
             - ~/.npm/_cacache
       - run:
-          name: Exercise a small company, shared rooms and host restart
-          command: ./scripts/room-contracts.sh resident-browser
+          name: Build the desktop
+          command: ./scripts/build.sh release
+      - libraries:
+          for: server
+      - run:
+          name: << parameters.passes >>
+          command: for pass in << parameters.passes >>; do CLJ_CONFIG=~/libraries ./scripts/test-desktop.sh --built --$pass; done
+          no_output_timeout: 15m
+      - cache-dependencies
+
+  # Studies and example companies, in Clojure. Nothing in the server uses them.
+  examples:
+    executor: jdk
+    steps:
+      - prepare
+      - run:
+          name: Memory, schemas, simulation, wiki and Juniper experiments
+          command: ./scripts/room-contracts.sh evaluations
           no_output_timeout: 20m
       - run:
-          name: Exercise chat, wiki consent and automation controls on a fresh profile
-          command: ./scripts/test-desktop.sh --built --composer
-          no_output_timeout: 10m
+          name: Verify resident programs and simulated rooms
+          command: ./scripts/room-contracts.sh programs
+          no_output_timeout: 20m
       - run:
-          name: Clone, push and review with stock Git
-          command: ./scripts/test-desktop.sh --built --git
-          no_output_timeout: 10m
-      - run:
-          name: Install the example companies, use them as an invited person and restore a backup
-          command: ./scripts/test-desktop.sh --built --scenarios
-          no_output_timeout: 10m
+          name: Test RSS coding evaluation with a scripted model
+          command: ./scripts/room-contracts.sh coding
+          no_output_timeout: 15m
       - cache-dependencies
 
   # Containers cannot open the box in which a scene is drawn, so this one has a machine.
@@ -135,9 +163,11 @@ jobs:
             curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/22/ga/linux/x64/jdk/hotspot/normal/eclipse"
             mkdir -p ~/jdk && tar -xzf /tmp/jdk.tar.gz -C ~/jdk --strip-components 1
             echo 'export JAVA_HOME=$HOME/jdk PATH=$HOME/jdk/bin:$PATH' >> "$BASH_ENV"
+      - libraries:
+          for: server
       - run:
           name: Draw scenes, and tell what is wrong in broken ones
-          command: cd desktop && SIMMIS_NEEDS_CAMERA=true clojure -M:server:test -m is.simm.desktop.camera-test
+          command: cd desktop && CLJ_CONFIG=~/libraries SIMMIS_NEEDS_CAMERA=true clojure -M:server:test -m is.simm.desktop.camera-test
           no_output_timeout: 10m
       - cache-dependencies
 
@@ -182,9 +212,15 @@ jobs:
 workflows:
   verify:
     jobs:
-      - runtime-evaluations
       - formal
       - resident-desktop
-      - browser
+      - browser:
+          matrix:
+            parameters:
+              passes: [units, main, "composer git", scenarios]
       - scenes
       - container
+      - examples:
+          filters:
+            branches:
+              only: main

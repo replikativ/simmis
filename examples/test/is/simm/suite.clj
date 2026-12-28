@@ -3,18 +3,8 @@
   (:require [clojure.test :as test]))
 
 (def groups
-  {"memory"      '[is.simm.memory-test]
-   "schemas"     '[is.simm.schema.crm-test is.simm.schema.managed-test]
-   "simulation"  '[is.simm.freight-test
-                   is.simm.simulation.coupled-test
-                   is.simm.simulation.dynamics-test
-                   is.simm.simulation.evolution-test
-                   is.simm.simulation.history-test
-                   is.simm.simulation.lifecycle-test
-                   is.simm.simulation.network-test
-                   is.simm.simulation.runtime-test
-                   is.simm.simulation.search-test
-                   is.simm.simulation.store-test]
+  {"simulation"  '[is.simm.freight-test
+                   is.simm.simulation.search-test]
    "experiments" '[is.simm.wiki-eval-test
                    is.simm.workflow-eval-test is.simm.shop-test]})
 

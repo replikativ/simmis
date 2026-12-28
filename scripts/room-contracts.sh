@@ -34,14 +34,14 @@ run() (
       fi
       wait "$first" ;;
     evaluations) cd examples; clojure -M:test -m is.simm.suite ;;
-    memory|schemas|simulation|experiments) cd examples; clojure -M:test -m is.simm.suite "$1" ;;
+    simulation|experiments) cd examples; clojure -M:test -m is.simm.suite "$1" ;;
     coding)
       cd runtime/coding
       clojure -M:test -e "(require 'clojure.test 'is.simm.simulation.coding.rss-test)
         (let [result (clojure.test/run-tests 'is.simm.simulation.coding.rss-test)]
           (System/exit (if (and (pos? (:test result)) (clojure.test/successful? result)) 0 1)))" ;;
     formal) cd formal; clojure -M:check ;;
-    resident) cd runtime; clojure -M:test -m is.simm.desktop.suite ;;
+    resident) cd runtime; clojure -M:test -m is.simm.desktop.suite "${files[@]}" ;;
     resident-browser) ./scripts/test-desktop.sh ;;
     programs) ./examples/run.sh programs ;;
     team) ./examples/run.sh team ;;
@@ -49,8 +49,10 @@ run() (
   esac
 )
 groups=()
+files=() # the only ones that `resident` shall run
 for selection in "${@:-baseline}"; do
   case "$selection" in
+    *_test.clj) files+=("$selection") ;;
     baseline) groups+=(formal evaluations programs coding resident resident-browser) ;;
     *) groups+=("$selection") ;;
   esac
