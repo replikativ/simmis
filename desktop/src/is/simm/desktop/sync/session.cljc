@@ -360,6 +360,11 @@
 (defn room-proposals [{:keys [proposals]} room]
   (filterv #(= room (:room %)) proposals))
 
+(defn checkable?
+  "Whether there is code in an open proposal that the checks of the server can read."
+  [{:keys [status changes]}]
+  (boolean (and (= :open status) (some #(re-find #"\.clj[cs]?$" (:path %)) changes))))
+
 (defn thread-proposal
   "The proposal that people discuss in a thread, an open one if there is any."
   [{:keys [proposals]} room thread]
@@ -402,12 +407,12 @@
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
-      :proposal (let [{:keys [request data files effects]} (get-in q [:opened pane])]
+      :proposal (let [{:keys [request data files effects findings]} (get-in q [:opened pane])]
                   (assoc (select-keys q [:proposals :directory :owned :waiting :working? :issue :recovered])
                          :editor editor
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
-                         :files files :effects effects))
+                         :files files :effects effects :findings findings))
       :search (let [request (get-in q [:editors :search])]
                 {:request request :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})

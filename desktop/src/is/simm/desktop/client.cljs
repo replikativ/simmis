@@ -249,7 +249,13 @@
                      ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :effects true)
                       (fn [{:keys [effects]}]
                         (swap! state update-in [:enquiries :opened pane]
-                               #(cond-> % (= request (:request %)) (assoc :effects (or effects :unavailable)))))))))))
+                               #(cond-> % (= request (:request %)) (assoc :effects (or effects :unavailable)))))))
+                   (when (session/checkable? (:proposal result))
+                     (swap! state assoc-in [:enquiries :opened pane :findings] :running)
+                     ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :findings true)
+                      (fn [{:keys [findings]}]
+                        (swap! state update-in [:enquiries :opened pane]
+                               #(cond-> % (= request (:request %)) (assoc :findings (or findings :unavailable)))))))))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))

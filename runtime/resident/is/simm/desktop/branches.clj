@@ -446,6 +446,14 @@
       (let [{:keys [base after]} (sides repository (find! repository id) version)]
         (exchange/compared conn base after)))))
 
+(defn both-files
+  "The files before and after a version of a proposal, see `git-exchange/both-files`."
+  [service memory id {:keys [version]}]
+  (call service memory {:space (space-of service memory id)}
+    (fn [{:keys [conn] :as repository}]
+      (let [{:keys [base after]} (sides repository (find! repository id) version)]
+        (exchange/both-files conn base after)))))
+
 ;; Changing them
 
 (defn- commit-aside!

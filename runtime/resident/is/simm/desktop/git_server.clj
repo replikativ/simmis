@@ -358,8 +358,9 @@
 
 (defn read!
   "One proposal in full, or with `:side` one of its files `before` or `after`, or
-   with `:effects` what it changes in them and what in the Memory uses that."
-  [{:keys [fence branches file-conn] :as host} actor {:keys [memory proposal path side effects] :as request}]
+   with `:effects` what it changes in them and what in the Memory uses that, or
+   with `:findings` what checks find in its code that they did not before."
+  [{:keys [fence branches file-conn] :as host} actor {:keys [memory proposal path side effects findings] :as request}]
   (let [row (branches/row branches memory proposal)
         may! #(require! (may-read? host actor memory row) :denied)
         _ (may!)]
@@ -369,6 +370,11 @@
             found (meaning/effects (file-conn memory) files)]
         (locking fence (may!))
         {:effects (update found :more? #(or % more?))})
+
+      findings
+      (let [found (meaning/findings (branches/both-files branches memory proposal request))]
+        (locking fence (may!))
+        {:findings found})
 
       side
       (let [bytes (branches/file branches memory proposal request)]
