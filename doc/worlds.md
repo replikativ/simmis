@@ -137,7 +137,10 @@ The host retains the inputs with the batch. The receipt omits their contents.
 
 * `repeatable?` is true only after the whole batch settles and the initial
   state, every subsequent state and the final public metrics matched for each seed.
-* On a difference, `mismatch` names a seed, tick and phase (`state` or `metrics`).
+* If the model [declares a study](studies.md#declare-assumptions-and-compare-two-resolutions),
+  the declaration must also agree across both executions and all seeds, including
+  after a resume. The completed check reports its content ID in `study-id`.
+* On a difference, `mismatch` names a seed, tick and phase (`study`, `state` or `metrics`).
   No figures are released. Resuming that batch is refused. Inspect the rules,
   propose a correction and check the new version.
 * An unchecked or unfinished run gives no assurance of repeatability.

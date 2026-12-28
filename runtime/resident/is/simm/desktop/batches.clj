@@ -17,7 +17,7 @@
 
 (def ^:private engine
   ;; Bump when the interpretation of a repetition, input or metric changes.
-  {:version 3 :hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")
+  {:version 4 :hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")
    :sci (library-version "sci") :foerster (library-version "foerster") :boring (library-version "boring")})
 
 (defn service [folder]
@@ -60,9 +60,18 @@
 (defn- checkpoint! [{:keys [active conn closed?]} {:keys [id run done] :as old} rows]
   ;; A mismatch belongs to the experiment. Restarting a worker must never
   ;; turn the same refused experiment into a successful one.
-  (let [progress (if-let [mismatch (some :mismatch rows)]
+  (let [ids (mapv #(some-> (:study %) hasch/uuid str) rows)
+        expected (if (zero? done) (first ids) (:study-id old))
+        mismatch (first (keep-indexed
+                         (fn [i row]
+                           (or (:mismatch row)
+                               (when (not= expected (ids i))
+                                 {:seed (+ (get-in old [:recipe :seed]) done i) :phase :study :tick 0})))
+                         rows))
+        progress (if mismatch
                    (assoc old :mismatch mismatch)
-                   (reduce add-sample old (map :metrics rows)))]
+                   (cond-> (reduce add-sample old (map :metrics rows))
+                     expected (assoc :study-id expected)))]
     (locking active
       (check (not @closed?) :closed)
       (let [prior (store/batch @conn id)]
@@ -109,7 +118,7 @@
                  (fn [_] (work service place progress)))
     progress))
 
-(defn- report [control {:keys [id run scope recipe done means m2 workers previous mismatch]}]
+(defn- report [control {:keys [id run scope recipe done means m2 workers previous mismatch study-id]}]
   (let [{:keys [status settled? cleanup-required?]} (jobs/status-in control run)
         complete? (and (not mismatch) (= :completed status) settled? (= done (:repetitions recipe)))]
     (cond-> {:batch_id (str id) :attempt (str run) :done done :workers workers
@@ -121,6 +130,7 @@
       previous (assoc :previous (str previous))
       cleanup-required? (assoc :cleanup-required? true)
       complete? (assoc :means means)
+      (and complete? study-id) (assoc :study-id study-id)
       (and complete? (> done 1)) (merge (sampling-error m2 done)))))
 
 (defn execute!

@@ -62,7 +62,8 @@ Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `cloju
 - The simulation is saved and goes on after a restart, so the state must be plain data: maps, vectors, sets, lists, text, numbers, keywords, `true`, `false` and `nil`. Functions belong in the rules. Give large things that never change, such as a street map, a key of their own in the outermost map. They are then stored only once.
 - Each room has a simulation of its own. Other rules begin another one, and the earlier rules find theirs again.
 - Make what people may want to change an input, such as the number of boats, also if the scene has no button for it. Then anybody can try it in a copy, and `simmis_simulation` can compare it with how it is.
-- Name each assumption as a `def` with a docstring that gives the unit and the source. Say so if you made a number up.
+- For a study, define `simmis-study` in the model. The trial returns it under `:study`. Compare its `:study-id` with the ID from a completed verified batch. For example, use `(def simmis-study {:assumptions {:capacity {:value 10 :range [0 100] :unit "positions" :source {:kind :synthetic :id "receiving day" :revision "1"}}}})`. Read the default in `init` with `(get-in simmis-study [:assumptions :capacity :value])`. Keep input changes with the result. Use `:synthetic`, `:judgment` or `:published` for the source kind. Cite only what belongs in the model's Memory. Never include private correspondence.
+- To compare resolutions in the same view, add `:comparisons {:missed {:coarse :daily :fine :event :unit "overflow indicator" :omits "Daily inventory misses peaks."}}` to that definition. Return numeric `:daily` and `:event` in `:metrics`. Simmis adds `:missed` as event minus daily before averaging. Describe assumptions that cannot be expressed as a range in the model's documentation.
 
 ## Scene: `NAME.scene.js`
 

@@ -420,14 +420,23 @@ What makes a simulation something that others can build on:
 
 * **S7** A background batch can check repeatability. Its record names the playtest commit,
   model, seeds, inputs and engine versions. With `verify=true` each seed runs twice from
-  initialization. A mismatch at any tick or in the final metrics refuses the batch, even
-  after a restart. Only a completed, settled check can report `repeatable?` true.
+  initialization. The study declaration must agree across both executions and all seeds.
+  A difference in the declaration, any state or the final metrics refuses the batch,
+  even after a restart. Only a completed, settled check can report `repeatable?` true.
   `batches_test/replay-includes-init-intermediate-states-and-final-metrics`,
   `batches_test/a-mismatch-refuses-the-batch-across-restarts`
   **Planned:** apply the same check to a recorded history of a live simulation or copy.
-* **S8 Planned** What a model assumes is written in it, each with a range, a unit and a source.
+* **S8** A model can declare numeric assumptions with defaults, ranges, units and source
+  revisions. A trial reports them alongside the results. A comparison names what the
+  coarse model omits and subtracts its metric from the finer one in the same view.
+  A source citation grants no access. Simmis checks the declaration's form. People
+  review whether the model uses the assumptions and the comparison makes sense.
+  `study_test/a-study-travels-with-its-model`, `study_test/invalid-declarations-fail-at-load`,
+  `study_test/a-pair-must-use-two-real-numbers-from-the-same-view`
 * **S9 Planned** A result names the model, the data, the seed and how many runs it rests on, and says
   in words what Foerster's contract vouches for. It never sounds surer than that.
+  Keep current permission to use evidence separate from the historical record of a run.
+  A past replay check cannot authorize a new read or keep a withdrawn result visible.
 * **S10 Planned** A model counts as checked when somebody wrote down how its earlier forecasts compare with what
   then happened, and a person accepted that like any other proposal.
 

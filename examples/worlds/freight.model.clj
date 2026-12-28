@@ -1,15 +1,32 @@
 (ns vancouver.freight
   "One synthetic receiving day. Units are pallets. No customer or port data.")
 
+(def scenario {:kind :synthetic :id "Receiving day" :revision "1"})
+
+(def simmis-study
+  {:assumptions
+   {:opening {:value 8 :range [8 8] :unit "pallets" :source scenario}
+    :inbound {:value 6 :range [6 6] :unit "pallets" :source scenario}
+    :outbound {:value 6 :range [6 6] :unit "pallets" :source scenario}
+    :capacity {:value 10 :range [0 100] :unit "pallet positions" :source scenario}
+    :probability {:value 0.5 :range [0 1] :unit "probability of receiving first" :source scenario}}
+   :comparisons
+   {:missed {:coarse :daily :fine :event :unit "overflow indicator"
+             :omits "Closing inventory can miss a peak between receipt and dispatch."}}})
+
 (defn init [{:keys [random]}]
-  {:draw (random :arrival) :arrival "sample" :probability 0.5
-   :opening 8 :inbound 6 :outbound 6 :capacity 10})
+  (reduce-kv (fn [s k a] (assoc s k (:value a)))
+             {:draw (random :arrival) :arrival "sample"} (:assumptions simmis-study)))
+
+(defn- allowed? [k x]
+  (let [[lo hi] (get-in simmis-study [:assumptions k :range])]
+    (and (number? x) (<= lo x hi))))
 
 (defn- change [s {:keys [type value]}]
   (case type
     "arrival" (if (#{"before" "after" "sample"} value) (assoc s :arrival value) s)
-    "probability" (if (and (number? value) (<= 0 value 1)) (assoc s :probability value) s)
-    "capacity" (if (and (integer? value) (<= 0 value 100)) (assoc s :capacity value) s)
+    "probability" (if (allowed? :probability value) (assoc s :probability value) s)
+    "capacity" (if (and (integer? value) (allowed? :capacity value)) (assoc s :capacity value) s)
     s))
 
 (defn step [s inputs _] (reduce change s inputs))
@@ -23,5 +40,4 @@
         overflow #(if (> % capacity) 1 0)]
     {:arrival arrival :probability probability :capacity capacity :early early? :positions [opening middle closing]
      :metrics {:daily (overflow daily) :event (overflow event)
-               :missed (- (overflow event) (overflow daily))
                :peak event :extra (max 0 (- event capacity))}}))
