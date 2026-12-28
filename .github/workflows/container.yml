@@ -1,0 +1,84 @@
+name: Publish the container
+
+# Every merge gives `edge`. A release gives its version, and `latest` unless it is a pre-release.
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/replikativ/simmis
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - {platform: amd64, runner: ubuntu-24.04}
+          - {platform: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+      - name: Build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: simmis:new
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+      - name: Start it
+        env:
+          SIMMIS_IMAGE: simmis:new
+        run: |
+          docker compose up -d --no-build
+          timeout 240 sh -c 'until curl -sf -m 3 -o /dev/null http://127.0.0.1:47295/health/ready; do sleep 2; done' || { docker compose logs --tail 60; exit 1; }
+          docker compose down
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push what was started
+        run: |
+          docker tag simmis:new "$IMAGE:${{ github.sha }}-${{ matrix.platform }}"
+          docker push "$IMAGE:${{ github.sha }}-${{ matrix.platform }}"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name the image for both processors
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ -z "$TAG" ]; then names="edge"; else names="${TAG#v}"; [ "$PRERELEASE" = true ] || names="$names latest"; fi
+          for name in $names; do
+            docker buildx imagetools create -t "$IMAGE:$name" "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
+          done

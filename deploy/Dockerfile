@@ -47,6 +47,15 @@ RUN npm ci --prefix desktop
 COPY . .
 RUN ./scripts/build.sh release
 
+# Clojure would compile the libraries at every start, for more than a minute
+FROM simmis AS libraries
+COPY sheet sheet
+COPY starter starter
+COPY runtime runtime
+COPY desktop desktop
+COPY scripts/compile-libraries.sh scripts/
+RUN ./scripts/compile-libraries.sh /opt/libraries server && chmod -R a+rX /opt/libraries
+
 FROM simmis AS dev
 RUN cd desktop && clojure -P -M:build && clojure -P -M:server:test:dev:machines && chmod -R a+rX /root
 COPY desktop/package.json desktop/package-lock.json desktop/
@@ -59,6 +68,8 @@ ENTRYPOINT ["/simmis/deploy/start.sh"]
 
 FROM simmis
 COPY --from=gvisor /opt/gvisor /opt/gvisor
+COPY --from=libraries /opt/libraries /opt/libraries
+ENV CLJ_CONFIG=/opt/libraries
 COPY . .
 # The files that say what to load are newer now, so note again what follows from them
 RUN cd desktop && clojure -P -M:server:machines
