@@ -26,6 +26,7 @@
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.requests :as requests]
             [is.simm.desktop.model-turn :as turn]
+            [is.simm.desktop.run-family :as family]
             [is.simm.desktop.models :as models]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.collections :as collections]
@@ -608,23 +609,6 @@
           proof (assoc :input proof :citation citation))))
     {:code text}))
 
-(defn- run-family [control id]
-  ;; A control room can also see evidence belonging to forks. Descend
-  ;; only through same-room structural edges, never through causal links.
-  (let [root (parse-uuid id)
-        rows (run/runs control {:root-run-id root :limit 32})
-        visible (filter #(= (:id control) (:run/room %)) rows)
-        children (group-by :run/parent visible)]
-    (letfn [(branch [parent seen]
-              (into []
-                    (keep (fn [{:run/keys [id actor status settlement-status]}]
-                            (when-not (seen id)
-                              {:run (str id) :actor (str actor) :status status
-                               :settlement settlement-status :children (branch id (conj seen id))})))
-                    (get children parent)))]
-      {:root id :limited? (= 32 (count visible))
-       :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))
-
 (defn- share-event! [desk share event data]
   (journal/record! desk fold (merge {:op :share-event :share share :event event :at (System/currentTimeMillis)} data))
   ((:notify! desk)))
@@ -740,7 +724,7 @@
               :model-context (turn/preview host actor cmd)
               :model-run (if-let [entry (turn/receipt host (:run cmd))]
                            (cond-> {:run entry}
-                             (:family cmd) (assoc :family (run-family (:control host) (:run cmd))))
+                             (:family cmd) (assoc :family (family/inspect (:control host) (:run cmd))))
                            {:error :missing})
               :run-step (if-let [step (steps/detail host actor cmd)] {:step step} {:error :missing})
               (:ask-model :steer-model :stop-model)

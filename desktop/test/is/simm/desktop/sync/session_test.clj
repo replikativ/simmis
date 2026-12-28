@@ -166,6 +166,12 @@
       (is (session/moved? typed {:text "3"}))
       (is (not (session/moved? typed {:text "1"})))
       (is (= typed (open typed nil nil))))
+    (testing "a block can only be selected on a page caught up with its save"
+      (is (session/block-selection-ready? (open nil "1" "r1") "r1"))
+      (is (not (session/block-selection-ready? (open saved "1" "r1") "r1")) "receipt first")
+      (is (not (session/block-selection-ready? (open typed "2" "r2") "r2")) "page first")
+      (is (session/block-selection-ready? (open saved "2" "r2") "r2"))
+      (is (session/block-selection-ready? (open saved "2" "r3") "r3") "another file changed"))
     (testing "saving keeps the paragraph open"
       (is (= saved (open saved "1" "r1")))
       (is (= saved (open saved "2" "r2")))
@@ -585,3 +591,26 @@
     (is (not (checkable? :open ["Plan.md" "shop.clj.txt" "shop.py"])))
     (is (not (checkable? :accepted ["src/shop.clj"])))
     (is (not (checkable? :open [])))))
+
+(deftest helper-progress-is-distinct-from-tool-steps
+  (let [tree {:children [{:status :completed :children [{:status :failed}]}
+                         {:status :running} {:status :waiting}]}]
+    (is (nil? (session/helper-summary nil)))
+    (is (nil? (session/helper-summary {:children []})))
+    (is (= "1 helper · 1 failed" (session/helper-summary {:children [{:status :failed}]})))
+    (is (= "4 helpers · 1 failed · 1 waiting · 1 working · 1 finished" (session/helper-summary tree)))
+    (is (= "Partial · 4 helpers · 1 failed · 1 waiting · 1 working · 1 finished"
+           (session/helper-summary (assoc tree :limited? true))))))
+
+(deftest steer-only-the-assignment-in-this-thread
+  (let [r {:run "r" :mine? true :status :running :trigger "m" :agent "a"}
+        target (fn [thread edit draft to]
+                 (session/thread-steering {:thread thread :models {:runs [(merge r edit)]}} draft to))]
+    (is (= r (target "m" {} {} nil)))
+    (is (= "r" (:run (target "root" {:request-thread "root"} {} {:id "a"}))))
+    (is (nil? (target "other" {} {} nil)))
+    (is (nil? (target "m" {:request-thread "root"} {} nil)))
+    (is (nil? (target "m" {:mine? false} {} nil)))
+    (is (nil? (target "m" {:status :stopping} {} nil)))
+    (is (nil? (target "m" {} {:reply "friend"} nil)))
+    (is (nil? (target "m" {} {} {:id "b"})))))

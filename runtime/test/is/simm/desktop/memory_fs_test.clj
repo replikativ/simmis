@@ -1,9 +1,14 @@
 (ns is.simm.desktop.memory-fs-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
             [dvergr.runtime.ctx :as rctx]
             [dvergr.sandbox.mounts :as mounts]
             [dvergr.substrate.systems :as systems]
-            [is.simm.desktop.memory-fs :as memory-fs]))
+            [geschichte.repo :as repo]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.memory-fs :as memory-fs])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 (deftest every-operation-is-checked-when-it-happens
   (let [rights (atom #{:read})
@@ -48,3 +53,28 @@
       (testing "without Git for a Memory with hidden files, whose history has them"
         (is (= {"/memories/team" (mounts/repository "simmis-memory-team" {:working-directory? true :git-read? false})}
                ((memory-fs/provider {:memories (constantly [{:id "team" :native? true :git? false}])}) {:world ::run})))))))
+
+(deftest propose-after-catching-up
+  (let [root (.toFile (Files/createTempDirectory "workspace-" (make-array FileAttribute 0)))
+        bytes #(files/write-bytes "Page.md" %)]
+    (try
+      (files/with-stores root
+        (fn [lookup]
+          (let [memory (lookup (str (random-uuid)))
+                workspace (lookup (str (random-uuid)))
+                shared {"Same.md" (bytes "shared") "Removed.md" (bytes "old")}]
+            (repo/commit-files! memory shared {:message "Published"})
+            ;; Catch-up copies content into a commit of the workspace's own.
+            (repo/commit-files! workspace shared {:message "Caught up"})
+            (repo/commit-files! workspace {"Prior.md" (bytes "submitted")} {:message "First proposal"})
+            (let [basis (files/head memory)
+                  prior (files/head workspace)
+                  before (atom @memory)]
+              (is (not= basis prior))
+              (repo/commit-files! workspace {"Added.md" (bytes "ours") "Removed.md" nil} {:message "Run"})
+              (repo/commit-files! memory {"Later.md" (bytes "theirs")} {:message "Someone else"})
+              (let [change {:basis basis :before before :after (atom @workspace)}
+                    edits #(update-vals (memory-fs/written change %) (fn [b] (when b (files/decode b))))]
+                (is (= {"Added.md" "ours" "Removed.md" nil "Prior.md" "submitted"} (edits basis)))
+                (is (= {"Added.md" "ours" "Removed.md" nil} (edits prior))))))))
+      (finally (run! io/delete-file (reverse (file-seq root)))))))

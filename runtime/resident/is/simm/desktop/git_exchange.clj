@@ -133,11 +133,13 @@
         (into (sorted-set) (concat (keys before) (keys after)))))
 
 (defn difference
-  "The files of the commit `after` that differ in the commit `before`: bytes by
-   path, nil where it has none."
-  [conn before after]
-  (let [new (at conn after)]
-    (into {} (map (fn [[path _ entry]] [path (raw new entry)])) (changed (:tree (at conn before)) (:tree new)))))
+  "The files changed from before to after, as bytes by path or nil for a
+   removal. The two commits can belong to different snapshots."
+  ([conn before after] (difference conn before conn after))
+  ([base before child after]
+   (let [new (at child after)]
+     (into {} (map (fn [[path _ entry]] [path (raw new entry)]))
+           (changed (:tree (at base before)) (:tree new))))))
 
 (def ^:private max-compared "Bytes on both sides." (* 16 1024 1024))
 
