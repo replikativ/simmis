@@ -12,6 +12,7 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
+            [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.instance :as instance]
@@ -341,6 +342,7 @@
                 "/screen" (sharing/control! host token actor (partial call-membership host) data)
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
+                "/github-connection" (credentials/change! host actor data)
                 "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
                 "/mcp" (mcp/handle! mcp data)
                 {:error :invalid}))
@@ -639,6 +641,7 @@
 (defn -main [path port]
   (let [file (io/file path "account.edn")
         account (when (.isFile file) (edn/read-string (slurp file)))
+        credential-key (credentials/load-key (System/getenv "SIMMIS_CREDENTIAL_KEY_FILE"))
         organization (organization/open!)
         invitation (accounts/ensure-admin! organization account)
         id (str (organization/id @organization))
@@ -666,7 +669,7 @@
             (assoc options :organization organization
                    :wake! (fn [actor] (some-> (get @streams actor) channel/invalidate!)))
             (fn [instance]
-              (let [instance (assoc instance :git-sync git)
+              (let [instance (assoc instance :git-sync (assoc git :credential-key credential-key))
                     inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
                     leases (atom {})
                     narrate (local-narrator)

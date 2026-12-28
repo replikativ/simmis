@@ -19,11 +19,11 @@ the Simmis schema or perform a Simmis move. See [link queries and revisions](lin
 To work on a Memory with Git on your own computer, [clone it](git.md). This
 section is about exchanging a Memory with a repository elsewhere.
 
-For a [public GitHub import](git.md#import-a-repository), the owner
+For a [GitHub import](git.md#import-a-repository), the owner
 of an empty Memory without a configured remote can preview a repository at
 `https://github.com/owner/project`. The server contacts GitHub only when the
-owner requests a preview or approves it. This connection never sends credentials
-and cannot push. The same review limits as for a configured remote apply.
+owner requests a preview or approves it. Public access sends no credentials.
+Both public and personal connections are read-only. The same review limits as for a configured remote apply.
 
 With MCP, use `simmis_git-sync` with mode `github`, the URL in `repository` and an
 optional `branch`. The default is a one-time import. To **Keep connected**, set
@@ -36,6 +36,35 @@ in `last-tip`. To disconnect, pass the current `connection` value to mode
 `disconnect`. Each approved pull changes this value. Disconnecting forgets the
 connection and any pending preview, keeping the files and history. If the host
 has since configured a remote for this Memory, it becomes available then.
+
+### Personal GitHub connections
+
+The operator enables this by setting `SIMMIS_CREDENTIAL_KEY_FILE` to a file
+containing exactly 32 random bytes. Provision it once, readable only by the
+server account. Keep it separate from the profile, source tree, room mounts
+and database backups. Back it up securely and use the same key after restarts.
+A missing setting hides personal connections. A malformed file stops startup.
+Losing the key means users must replace their tokens.
+
+Only use this on a host you trust. The server can decrypt tokens. The
+organization database keeps them encrypted with AES-GCM, bound to the
+organization, person, account epoch, connection and revision. Each replacement
+invalidates previous reviews. A saved branch can use the replacement on the
+next preview. A transfer ends the previous owner's access through that Memory,
+even if ownership later returns. Removing the connection or suspending the
+person disables every linked pull. **Disconnect** removes a broken link.
+These actions leave imported history available to Memory readers. Revoke the
+token at GitHub as well to end its use outside Simmis. Historical database
+copies can retain encrypted records.
+
+Use Personal settings to add, replace or remove a token. Never paste one into
+chat, a repository URL or an MCP request. An MCP client acts as its person
+and can use that person's connections. To select one for mode `github`, read
+`credentials` from `simmis_git-status` on the empty Memory. Pass its `id` as
+`credential` and `revision` as `credential-version` in the preview request.
+Approval with `keep` saves a reference for this Memory and branch. Agents in
+a room can read imported files under the usual rules. They cannot use the
+owner's GitHub connection.
 
 ### Configure an upstream
 

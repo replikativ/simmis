@@ -68,6 +68,15 @@
          [:simmis.token/epoch :db.type/long]
          [:simmis.token/created :db.type/instant]
          [:simmis.token/until :db.type/instant]
+         ;; A credential for another service belongs to one person. Only the
+         ;; host can open its envelope. A revision is fresh on each replacement.
+         [:simmis.github/id :db.type/uuid :db.unique/identity]
+         [:simmis.github/person :db.type/ref]
+         [:simmis.github/epoch :db.type/long]
+         [:simmis.github/name :db.type/string]
+         [:simmis.github/revision :db.type/uuid]
+         [:simmis.github/sealed :db.type/string]
+         [:simmis.memory/ownership :db.type/uuid]
          ;; Moves when this person loses rights in this one room, so that being
          ;; removed and added again does not revive work from before.
          [:simmis.membership/id :db.type/uuid :db.unique/identity]
@@ -354,6 +363,43 @@
     (check (and row (= actor (:party/id (:simmis.token/person row)))) :denied)
     {:result token :tx [[:db/retractEntity (:db/id row)]]}))
 
+(defn github-connection [db actor id]
+  (when-let [row (when (uuid? id) (d/entity db [:simmis.github/id id]))]
+    (when (and (can? db actor :signed-in :organization)
+               (= actor (:party/id (:simmis.github/person row)))
+               (= (:simmis.github/epoch row) (:simmis.party/epoch (person db actor) 0)))
+      row)))
+
+(defn github-connections [db actor]
+  (->> (d/q '[:find [?id ...] :in $ ?actor
+              :where [?p :party/id ?actor] [?c :simmis.github/person ?p] [?c :simmis.github/id ?id]] db actor)
+       (keep #(github-connection db actor %))
+       (sort-by :simmis.github/name)
+       (mapv (fn [row] {:id (str (:simmis.github/id row)) :name (:simmis.github/name row)
+                        :revision (str (:simmis.github/revision row))}))))
+
+(defmethod change :save-github [db actor {:keys [command connection revision name sealed]}]
+  (check (can? db actor :signed-in :organization) :denied)
+  (check (string? sealed) :invalid)
+  (if connection
+    (check (and revision (= revision (:simmis.github/revision (github-connection db actor connection)))) :stale)
+    (let [current (github-connections db actor)]
+      (check (and (nil? revision) (< (count current) tokens-each)) :limit)
+      (check (not-any? #{(text name 80)} (map :name current)) :conflict)))
+  {:result (or connection command)
+   :tx [{:simmis.github/id (or connection command) :simmis.github/person [:party/id actor]
+         :simmis.github/epoch (:simmis.party/epoch (person db actor) 0)
+         :simmis.github/name (text name 80) :simmis.github/sealed sealed
+         :simmis.github/revision command}]})
+
+(defmethod change :remove-github [db actor {:keys [connection revision]}]
+  (let [row (github-connection db actor connection)]
+    (check (and row (= revision (:simmis.github/revision row))) :stale)
+    {:result connection :tx [[:db/retractEntity (:db/id row)]]}))
+
+(defn ownership [db memory-id]
+  (or (:simmis.memory/ownership (memory db memory-id)) memory-id))
+
 (defmethod change :change-credit [db actor {:keys [command microdollars]}]
   (check (can? db actor :manage-people :organization) :denied)
   (check (int? microdollars) :invalid)
@@ -586,7 +632,9 @@
     ;; A room's own Memory changes hands with the room.
     (check (not (and (= kind :memory) (some #(= :owner (:grant/permission %)) (memory-grants db id)))) :invalid)
     {:result id
-     :tx (concat [[:db/add (:db/id entity) attr [:party/id person]]]
+     :tx (concat [[:db/add (:db/id entity) attr [:party/id person]]
+                  [:db/add (:db/id (if (= kind :room) (:simmis.room/memory entity) entity))
+                   :simmis.memory/ownership (random-uuid)]]
                  (when (= kind :room)
                    (cons [:db/add (:db/id (:simmis.room/memory entity)) :system/owner [:party/id person]]
                          (map #(membership+ db id %) (distinct [owner person])))))}))
@@ -594,7 +642,7 @@
 (defn- recorded
   "What identifies a command, without anything that could be used to sign in."
   [request]
-  (pr-str (into (sorted-map) (dissoc request :password-hash :invite :secret-hash :until))))
+  (pr-str (into (sorted-map) (dissoc request :password-hash :invite :secret-hash :until :sealed))))
 
 (defn- command [db actor {:keys [command] :as request}]
   (check (uuid? command) :invalid)

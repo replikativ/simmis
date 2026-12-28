@@ -309,6 +309,8 @@
    {:db/ident :simmis.git/url :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
    {:db/ident :simmis.git/ref :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
    {:db/ident :simmis.git/tip :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/credential :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/ownership :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
    {:db/ident :simmis.git/version :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
 
 (defn- connection-row [db]
@@ -319,8 +321,10 @@
   "The tracked upstream tip, which can differ from the Memory's own merge commit."
   [live]
   (when-let [row (connection-row @live)]
-    {:url (:simmis.git/url row) :ref (:simmis.git/ref row)
-     :last-tip (:simmis.git/tip row) :connection (str (:simmis.git/version row))}))
+    (cond-> {:url (:simmis.git/url row) :ref (:simmis.git/ref row)
+             :last-tip (:simmis.git/tip row) :connection (str (:simmis.git/version row))}
+      (:simmis.git/credential row) (assoc :credential (str (:simmis.git/credential row))
+                                         :ownership (:simmis.git/ownership row)))))
 
 (defn disconnect! [live version]
   (locking live
@@ -328,17 +332,20 @@
       (check (and row (= version (str (:simmis.git/version row)))) :stale)
       (d/transact live [[:db/retractEntity (:db/id row)]]))))
 
-(defn record-import! [child actor command {:keys [upstream ref tip] :as review}]
+(defn record-import! [child actor command {:keys [upstream ref tip credential ownership] :as review}]
   ;; Only the disposable workspace gets this metadata. The owner's approval
   ;; publishes it, the files and the receipt in one fast-forward.
-  (when (and upstream (not (d/entity @child [:db/ident :simmis.git/key])))
-    (d/transact child connection-schema))
+  (when upstream
+    (when-let [missing (seq (remove #(d/entity @child [:db/ident (:db/ident %)]) connection-schema))]
+      (d/transact child (vec missing))))
   (d/transact child
     (cond-> [{:file-save/id (parse-uuid command) :file-save/actor actor
               :file-save/revision (parse-uuid (files/head child))
               :file-save/digest (hasch/uuid review)}]
-      upstream (conj {:simmis.git/key :github :simmis.git/url upstream :simmis.git/ref ref
-                      :simmis.git/tip tip :simmis.git/version (parse-uuid command)})))
+      upstream (conj (cond-> {:simmis.git/key :github :simmis.git/url upstream :simmis.git/ref ref
+                              :simmis.git/tip tip :simmis.git/version (parse-uuid command)}
+                       credential (assoc :simmis.git/credential (parse-uuid credential)
+                                         :simmis.git/ownership ownership)))))
   (d/commit-id @child))
 
 (defn exchange!
@@ -357,7 +364,8 @@
                        (incoming! child remote (files/author live actor))
                        (outgoing child remote))
               review (cond-> (assoc (dissoc result :pack) :basis basis :direction direction :checkpoint checkpoint)
-                       (or (:keep remote) (:connection remote)) (assoc :upstream url))]
+                       (or (:keep remote) (:connection remote)) (assoc :upstream url)
+                       (:credential remote) (merge (select-keys remote [:credential :ownership :credential-version])))]
           (cond
             (nil? expected) review
             (not= expected review) (throw (ex-info "Review changed" {:reason :stale}))

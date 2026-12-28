@@ -1,5 +1,5 @@
 (ns is.simm.desktop.memory.git
-  "Git previews from a configured upstream or a public GitHub project."
+  "Git previews from a configured upstream or a GitHub project."
   (:require [clojure.string :as str]
             [is.simm.desktop.review.comparison :as comparison]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -20,17 +20,28 @@
     :denied "Access changed. Reopen Memory settings."
     "Could not complete the exchange. Check the repository and server credentials."))
 
-(defn- github-form [submit! waiting {:keys [url ref]}]
+(defn- github-form [submit! waiting {:keys [url ref credentials]}]
   (el/form {:class "github-import"
             :on-submit (fn [event]
                          (.preventDefault event)
                          (let [form (js/FormData. (.-currentTarget event))
+                               selected (.get form "account")
+                               account (some #(when (= selected (:revision %)) %) credentials)
                                branch (str/trim (.get form "branch"))]
-                           (when-not waiting
+                           (when (and (not waiting) (or (not (seq selected)) account))
                              (submit! (cond-> {:mode "github" :repository (str/trim (.get form "repository"))}
+                                        account (assoc :credential (:id account) :credential-version selected)
                                         (= "keep" (.get form "after")) (assoc :keep true)
                                         (seq branch) (assoc :branch branch))))))}
-    (el/p {} "Import a public branch. Keep it connected to preview updates manually. Nothing is pushed to GitHub.")
+    (el/p {} "Keep the branch connected to preview updates manually. Nothing is pushed to GitHub.")
+    (when credentials
+      (if (seq credentials)
+        (el/label {} "GitHub access"
+          (el/select {:name "account"}
+            (el/option {:value ""} "Public · no credentials")
+            (mapv (fn [{:keys [revision name]}]
+                    (el/option {:key revision :value revision} (str "Personal · " name))) credentials)))
+        (el/p {} "For private repositories, add a GitHub connection in Personal settings.")))
     (el/label {} "GitHub repository URL"
       (el/input {:name "repository" :type "url" :placeholder "https://github.com/owner/project"
                  :ref (fn [^js node] (when (and node url) (set! (.-defaultValue node) url)))
@@ -46,7 +57,7 @@
 
 (defn panel [{:keys [git git-editor waiting]} dispatch! pane {:keys [id room generation]}]
   (when git
-    (let [{:keys [url ref status direction changes review detail reason tip old push? github? keep connection last-tip]} git
+    (let [{:keys [url ref status direction changes review detail reason tip old push? github? keep connection last-tip account]} git
           submit! (fn [fields]
                     (dispatch! [:act (cond-> (assoc fields :op :git-sync :memory id :generation generation)
                                        room (assoc :room room)
@@ -60,7 +71,8 @@
         (el/h3 {} (cond connection "Connected to GitHub" github? "Import from GitHub" :else "Git synchronization"))
         (when url
           (el/p {} (str url " · " (if (= ref "HEAD") "Default branch" (subs ref 11)))))
-        (when connection
+        (when account (el/p {} (str "Personal connection · " account)))
+        (when last-tip
           (el/p {} (str "Read-only · Last imported " (subs last-tip 0 10) " · Check for updates manually.")))
         (case status
           :working (el/p {:role "status"} "Checking repository…")
@@ -101,20 +113,22 @@
             (when-not (= :idle status)
               (el/p {:role "status"}
                 (case status
+                  :disconnected "Personal access is unavailable. Disconnect to remove this link and keep the imported history."
                   :current "Already up to date in this direction."
                   :adopted "Imported into Memory."
                   :pushed "Published to Git."
                   :rejected "The remote rejected the update."
                   :unconfirmed "No confirmation from Git. Preview again to check the branch before retrying."
                   (if (and (or github? connection) (= reason :unavailable))
-                    "Could not read this public repository. Check the URL and branch."
+                    (if account "Check the GitHub connection, repository permissions and branch."
+                      "Could not read this public repository. Check the URL and branch.")
                     (failure reason)))))
             (if github?
               (if (= :adopted status)
                 (el/p {} "To work on this project in a room, open Room settings and choose Attach Memory.")
                 (github-form submit! waiting git))
               (el/div {:class "patch-controls"}
-                (button "Preview pull" "pull")
+                (when-not (= :disconnected status) (button "Preview pull" "pull"))
                 (when connection
                   (el/button {:class "thread-action" :disabled (boolean waiting)
                               :on-click #(when (js/confirm "Disconnect from GitHub? Files and history will stay in this Memory.")

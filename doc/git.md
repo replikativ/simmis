@@ -77,8 +77,17 @@ Commits of an agent name the agent, with an address like
 
 ## Import a repository
 
-To try a public GitHub project, create an empty Memory with **+ Add memory**.
+For a private GitHub project, first add a connection in **Personal settings →
+GitHub connections**. Give it a name and use a
+[fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+with **Contents** set to **Read-only** for just the repositories you need.
+Saving it does not contact GitHub. If the section is missing, the operator can
+[enable personal connections](memory.md#personal-github-connections).
+
+Create an empty Memory with **+ Add memory**.
 Open **Memory settings → Import from GitHub** and paste the repository URL.
+Choose your connection under **GitHub access** for a private project. Public
+access is the default and never uses a saved token.
 Leave the branch blank for the default, or enter a name such as `release/2.x`.
 Choose what happens after import.
 
@@ -105,7 +114,7 @@ rewrite that removes the last imported commit stops the pull. **Disconnect**
 stops tracking the branch and keeps all files and history. A new connection
 requires an empty Memory.
 
-For private repositories or push access, ask the operator to
+For push access or a server-managed connection, ask the operator to
 [configure a remote](memory.md#git-synchronization). For larger projects or
 a repository on your computer, you can also import from a local clone.
 Create a Memory, push the branch you want and accept the proposal. If the
