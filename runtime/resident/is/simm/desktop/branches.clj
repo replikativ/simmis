@@ -425,7 +425,7 @@
   "One proposal with its versions, commits, the files that it changes and whether
    it can be accepted. `:version` selects an earlier one. Texts come for the
    first files, others when `:path` asks for one."
-  [service memory id {:keys [version path]}]
+  [service memory id {:keys [version path tree]}]
   (call service memory {:space (space-of service memory id)}
     (fn [{:keys [conn objects] :as repository}]
       (let [proposal (find! repository id)
@@ -447,6 +447,7 @@
                        :commit-count (count commits)
                        :changes (exchange/changes conn base {:after after :strict? false :only path
                                                               :max-text (if path (* 2 1024 1024) shown-text)}))
+          tree (assoc :tree (vec (sort (keys (hidden/tree-at conn after)))))
           (:simmis.proposal/parent proposal)
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))
@@ -492,6 +493,41 @@
     (first (remove #(or (taken %) (seq (proposals-of @conn %)))
                    (cons name (map #(str name "-" %) (iterate inc 2)))))))
 
+(defn- record-version! [{:keys [objects] :as repository} actor branch old {:keys [oid paths bytes]} given]
+  (let [update {:ref (str "refs/heads/" branch) :old old :new oid}
+        result (receive/update-refs! objects [update] {:pack (ByteArrayInputStream. bytes) :max-pack-bytes max-pack})]
+    (check (= [update] (:updates result)) :unavailable)
+    (let [{:keys [id event]} (settle! repository branch oid actor (assoc given :paths paths))]
+      (assoc (summary (find! repository id)) :event event))))
+
+(defn edit!
+  "Edit in the source repository, so a private proposal stays private. Build
+   the commit outside the host fence, then recheck rights before publishing."
+  [service memory space actor {:keys [proposal version path mode command text] oid :tip} fence!]
+  (call service memory {:space space}
+    (fn [{:keys [conn] :as repository}]
+      (let [prior (find! repository proposal)
+            child? (= mode "child")
+            id (hasch/uuid [::child actor proposal command])
+            parent (:simmis.proposal/id prior)
+            shown (some #(when (= version (:simmis.version/number %)) %) (versions prior))]
+        (check (and shown (= oid (:simmis.version/oid shown))) :stale)
+        (if-let [existing (and child? (proposal-at repository id))]
+          (assoc (summary existing) :event :current)
+          (let [_ (check (open? prior) :decided)
+                _ (check (or child? (= oid (tip prior))) :stale)
+                from (commit-of conn oid)
+                bytes (files/write-bytes path text)
+                _ (check (hidden/read-at conn (:geschichte.commit/id from) path) :missing)
+                message (str "Edit " path)
+                commit (commit-aside! repository from nil {path bytes}
+                                      {:message message :author (files/author conn actor)})
+                branch (if child? (free-branch conn (str "edit/" id)) (:simmis.proposal/branch prior))]
+            (check commit :invalid)
+            (fence! #(record-version! repository actor branch (when-not child? oid) commit
+                                      (when child? {:id id :parent parent :room (:simmis.proposal/room prior)
+                                                    :title (shorten message 100)})))))))))
+
 (defn propose!
   "Commit `files`, bytes or nil by path, to a branch of the review repository.
    They are changes to the commit `from`: `{:revision id}` of the Memory, or
@@ -518,13 +554,9 @@
             continue? (and prior (open? prior) (= oid (tip prior)))
             branch (if continue? (:simmis.proposal/branch prior) (free-branch conn branch))]
         (when-let [{:keys [oid paths bytes]} (commit-aside! repository start (when-not (= "empty" onto) (some-> onto parse-uuid)) files {:message message :author author})]
-          (let [update {:ref (str "refs/heads/" branch) :old (when continue? (tip prior)) :new oid}
-                result (receive/update-refs! objects [update] {:pack (ByteArrayInputStream. bytes) :max-pack-bytes max-pack})]
-            (check (= [update] (:updates result)) :unavailable)
-            (let [{:keys [id event]} (settle! repository branch oid actor
-                                              (cond-> (assoc given :paths paths)
-                                                continue? (dissoc :title :text)))]
-              (assoc (summary (find! repository id)) :event event)))))))))
+          (record-version! repository actor branch (when continue? (tip prior))
+                           {:oid oid :paths paths :bytes bytes}
+                           (cond-> given continue? (dissoc :title :text)))))))))
 
 (defn pushed!
   "Record what a push did to the branches of `repository`, which `call` gave to

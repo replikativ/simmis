@@ -520,3 +520,40 @@
                (is (:receipt (decide host owner two "rejected")))
                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stale" (read-one)))
                (is (= :stale (refusal owner b)))))))))))
+
+(deftest a-person-can-edit-and-build-on-a-pinned-file
+  (c/with-rooms {:peers ["Ben"]}
+    (fn [{:keys [open owner] [ben] :peers}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               path "Park.scene.js"
+               _ (save! host owner memory "Report.md" "Inherited")
+               _ (save! host owner memory path "published")
+               first-version (git-server/propose! host owner memory
+                               {:branch "park" :room c/room :message "Park"
+                                :author (files/author conn owner) :from {:revision (files/head conn)}
+                                :files {path (files/write-bytes path "one")}})
+               address {:memory memory :proposal (:id first-version) :version 1}
+               edit (assoc address :tip (:tip first-version) :path path :command (c/id) :mode "version" :text "two")
+               send! #(ops/invoke! host %1 :edit-proposal %2)
+               read! #(get-in (ops/invoke! host owner :read-proposal (assoc % :tree true)) [:proposal])
+               proposed #(->> (:changes (read! %)) (filter (comp #{path} :path)) first :after)]
+           (is (every? (set (:tree (read! address))) [path "Report.md"]))
+           (is (= :denied (:error (send! ben edit))))
+           (is (= :missing (:error (send! owner (assoc edit :path "Missing.js")))))
+           (is (= :stale (:error (send! owner (assoc edit :tip "other")))))
+           (is (= 2 (get-in (send! owner edit) [:receipt :version])))
+           (is (= :stale (:error (send! owner (assoc edit :command (c/id) :text "late")))))
+           (is (= "one" (proposed address)))
+           (is (= "two" (proposed (assoc address :version 2))))
+           (let [request (assoc edit :mode "child" :command (c/id) :text "alternative")
+                 receipt (:receipt (send! owner request))
+                 child (assoc address :proposal (:proposal receipt))]
+             (is (some? receipt))
+             (is (= receipt (:receipt (send! owner request))))
+             (is (not= (:proposal address) (:proposal child)))
+             (is (= (:proposal address) (get-in (read! child) [:builds-on :id])))
+             (is (= "alternative" (proposed child)))
+             (is (= :parent (:error (decide host owner (assoc receipt :id (:proposal receipt)) "accepted"))))
+             (is (= "published" (source host memory path))))))))))

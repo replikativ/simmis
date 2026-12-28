@@ -174,6 +174,9 @@ file would be exported from, so every part of the tree has a place in the text:
   A link to a proposed file keeps its path and version across pushes. Opening the
   link reads that version with current permissions. `layout_test/proposed-files-keep-the-path-and-version`,
   `session_test/proposal-file-tabs-stay-on-the-selected-version`
+  The author or reviewer may revise the current tip. A contributor can build on a
+  visible version in the same repository. The original must be accepted first.
+  `git_server_test/a-person-can-edit-and-build-on-a-pinned-file`
 * **D4 Planned** One function answers "Is this decided, and if not, what is missing?".
   Proposals and actions both ask it. At first it knows only D2.
 * **D5 Planned** A room can write down how it decides: who has to agree to which kind of change,

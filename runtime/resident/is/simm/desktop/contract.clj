@@ -17,7 +17,7 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
-(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal})
+(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :edit-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
@@ -126,10 +126,15 @@
                             :seconds {:type "integer" :minimum 1 :maximum 60}
                             :inputs (assoc text-field :maxLength 20000)})
                     [:memory :generation :path :proposal :version :tip :batch]]
-   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first." :signed-in
+   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With tree=true, include the visible file paths of the selected version. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first." :signed-in
                    {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
                      :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}
-                     :effects {:type "boolean"}} [:memory :proposal]]
+                     :effects {:type "boolean"} :tree {:type "boolean"}} [:memory :proposal]]
+   :edit-proposal ["Edit an existing text file at the exact version and tip of an open proposal. Use mode version to advance its current head, or child to open a dependent proposal. This never writes main." :signed-in
+                   {:command id-field :memory id-field :proposal id-field :version {:type "integer" :minimum 1}
+                    :tip (assoc text-field :maxLength 40) :mode {:type "string" :enum ["version" "child"]}
+                    :path (assoc text-field :maxLength 512) :text {:type "string" :maxLength 262144}}
+                   [:command :memory :proposal :version :tip :mode :path :text]]
    :decide-proposal ["Accept, reject or withdraw a proposal. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or for withdrawing to be its author." :signed-in
                      {:command id-field :memory id-field :proposal id-field :tip (assoc text-field :maxLength 40)
                       :decision {:type "string" :enum ["accepted" "rejected" "withdrawn"]}}

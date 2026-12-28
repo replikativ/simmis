@@ -541,3 +541,14 @@
     (is (empty? (:browsers (session/interests state))))
     (is (= 1 (get-in (session/proposal-requests (assoc-in state [:enquiries :proposals 0 :version] 3))
                      [file :version])))))
+
+(deftest saving-a-proposed-file-only-retires-the-submitted-draft
+  (let [pane (layout/proposal-files (layout/proposal-tab "m" "id") 2 "City.scene.js")
+        cmd {:op :edit-proposal :command "edit"}
+        submitted {:draft {:text "new" :saved "old"}}
+        q {:editors {pane submitted} :waiting cmd :origin pane :submitted-editor submitted}
+        finish #(session/finish-command % cmd {:receipt {:proposal "child"}} false)]
+    (is (session/unsaved? q pane))
+    (is (not (session/unsaved? (finish q) pane)))
+    (is (session/unsaved? (finish (assoc-in q [:editors pane :draft :text] "more")) pane))
+    (is (session/unsaved? (session/finish-command q cmd {:error :stale} false) pane))))

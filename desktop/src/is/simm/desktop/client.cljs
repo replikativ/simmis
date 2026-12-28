@@ -223,6 +223,11 @@
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
+                             (when (and attached (= :edit-proposal (:op cmd)) (get-in reply [:receipt :proposal])
+                                        (= attached (layout/focused (:layout @state))))
+                               (let [{:keys [memory proposal version]} (:receipt reply)]
+                                 (dispatch! [:layout :open (layout/proposal-files (layout/proposal-tab memory proposal)
+                                                                                version (:path cmd))])))
                              (when (and (not error) (= :import-transcript (:op cmd))
                                         (= (:command cmd) (get-in @state [:capture :ticket])))
                                (swap! state assoc-in [:capture :shared?] true))
@@ -255,7 +260,8 @@
                          (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
                              (done! nil))))))))
             (read-proposal! [pane request]
-              ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal)
+              ((:send! transport) (:token @link) (cond-> (assoc (dissoc request :row) :op :read-proposal)
+                                                   (layout/resource pane) (assoc :tree true))
                (fn [result]
                  (when (= request (get (session/proposal-requests @state) pane))
                    (swap! state assoc-in [:enquiries :opened pane] {:request request :data result})

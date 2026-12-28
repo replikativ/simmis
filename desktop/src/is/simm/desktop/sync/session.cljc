@@ -44,7 +44,7 @@
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     ;; The next look at the job or the proposal says what became of these.
-    (#{:git-sync :decide-proposal} op) nil
+    (#{:git-sync :decide-proposal :edit-proposal} op) nil
     (nil? command) cmd
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (or (file-writes op) (book-writes op) (= :file-receipt op))
@@ -108,6 +108,9 @@
       (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
       (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
       (assoc :undo (undoable cmd receipt))
+      (and (nil? error) origin (= :edit-proposal (:op cmd)) (:proposal receipt)
+           (= (:submitted-editor q) (get-in q [:editors origin])))
+      (update :editors dissoc origin)
       (and (nil? error) origin (= :propose-file (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})

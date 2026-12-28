@@ -419,7 +419,8 @@
                 thread (when (and enter? (speaker/lookup-message (:control desk) (thread row))) (str (thread row)))]
             {:proposal
              (-> (named host (placed host actor (assoc found :space (:space row) :memory memory)))
-                 (assoc :decide? (access/memory-can? host actor :decide memory)
+                 (assoc :propose? (access/memory-can? host actor :propose memory)
+                        :decide? (access/memory-can? host actor :decide memory)
                         :mine? (= actor (:author found)))
                  (dissoc :thread)
                  (update :versions (partial mapv #(cond-> (assoc % :by-name (person host (:by %))) (not enter?) (dissoc :run))))
@@ -431,6 +432,25 @@
                                                     (:memories (organization/directory @(:organization host) (access/id actor))))
                                               (:space row))))
                  (merge (when enter? (people-and-agents desk actor thread row))))}))))))
+
+(defn edit!
+  [{:keys [fence branches notify!] :as host} actor {:keys [memory proposal mode command] :as request}]
+  (let [{:keys [space author] :as row} (branches/row branches memory proposal)
+        may! #(require! (and row (may-read? host actor memory row)
+                             (access/memory-can? host actor :propose memory)
+                             (or (= mode "child") (= actor author)
+                                 (access/memory-can? host actor :decide memory))) :denied)
+        _ (may!)
+        {:keys [event id version tip] :as made}
+        (branches/edit! branches memory space actor request
+                        (fn [publish!] (locking fence (may!) (publish!))))]
+    (when-not (= event :current)
+      (locking fence
+        (tell-room! host memory made [event version nil]
+                    (str (person host actor) (if (= event :opened) " opened this proposal."
+                                               (str " saved version " version ".")))))
+      (notify!))
+    {:receipt {:command command :memory memory :proposal id :version version :tip tip}}))
 
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen."

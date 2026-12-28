@@ -393,22 +393,51 @@
             (el/element :code {:class "playtest-pin"} (pr-str (:playtest target)))
             (scene/view {:path playing} target dispatch!)))))))
 
+(defn- proposal-tree [pane version tree dispatch!]
+  (el/details {:class "branch-index"}
+    (el/summary {} (str "All files · " (count tree)))
+    (mapv (fn [path]
+            (el/div {:key path :class "proposal-path"}
+              (ui/jump dispatch! (layout/proposal-files pane version path) path))) tree)))
+
+(defn- proposal-editor [{:keys [pane waiting editor]} {:keys [id memory shown version mine? decide? propose? status]} dispatch!]
+  (let [{:keys [path]} (layout/resource pane)
+        {:keys [text] :as draft} (:draft editor)
+        enabled? (and (not waiting) propose? (= :open status) (session/changed? draft))
+        submit! (fn [mode]
+                  (dispatch! [:act {:op :edit-proposal :memory memory :proposal id :version (:number shown)
+                                    :tip (:oid shown) :path path :mode mode :text text} pane]))]
+    (el/div {}
+      (el/textarea {:class "branch-editor" :value text :spellcheck "false" :aria-label "Proposed text"
+                    :maxlength 262144 :disabled (boolean waiting)
+                    :on-input #(dispatch! [:editor pane (assoc-in editor [:draft :text] (.. % -target -value))])})
+      (el/div {:class "file-toolbar"}
+        (when (and (= version (:number shown)) (or mine? decide?))
+          (el/button {:disabled (not enabled?) :on-click #(submit! "version")} "Save new version"))
+        (el/button {:disabled (not enabled?) :on-click #(submit! "child")} "Build on this")
+        (el/button {:disabled (boolean waiting)
+                    :on-click #(when (or (not (session/changed? draft)) (js/confirm "Discard your changes?"))
+                                 (dispatch! [:editor pane {}]))} "Cancel"))
+      (el/p {:class "team-note"} "Build on this opens a separate proposal. The original keeps its version."))))
+
 (defn- branch-files [{:keys [pane editor source] :as state}
                      {:keys [title memory id changes status shown] :as proposal} mount dispatch!]
   (let [{:keys [path version]} (layout/resource pane)
         target {:memory memory :proposal id :version version :path path :side "after"}
         entry (some #(when (= path (:path %)) %) changes)
         removed? (= :removed (:change entry))
-        playable? (and (scene/scene? path) (string? source) (:room mount) (= :open status))
+        editable? (and (:propose? proposal) (= :open status) (string? source) (<= (count source) 262144))
+        playable? (and (not (:draft editor)) (scene/scene? path) (string? source) (:room mount) (= :open status))
         playing? (and playable? (:playtest editor))]
     (el/div {:class "review-content branch-files" :key (layout/route pane)}
       (el/h2 {} title)
       (el/div {:class "file-toolbar"}
-        (el/strong {} (str "Version " version " · Read only"))
+        (el/strong {} (str "Version " version (when-not editable? " · Read only")))
         (ui/jump dispatch! (layout/base pane) "Review proposal")
         (when mount (ui/jump dispatch! (:pane mount) "Open main")))
       (versions proposal state dispatch!)
       (file-index pane version changes (or (nil? entry) removed? (= :unavailable source)) dispatch!)
+      (proposal-tree pane version (:tree proposal) dispatch!)
       (when path
         (el/div {:class "review-file"}
           (el/div {:class "file-toolbar"}
@@ -419,9 +448,12 @@
               (el/div {:class "page-mode" :role "group" :aria-label "Show"}
                 (el/button {:aria-pressed (boolean (not playing?)) :on-click #(dispatch! [:editor pane {}])} "Source")
                 (el/button {:aria-pressed (boolean playing?) :on-click #(dispatch! [:editor pane {:playtest path}])} "Playtest")))
+            (when (and editable? (not playing?) (not (:draft editor)))
+              (el/button {:on-click #(dispatch! [:editor pane {:draft {:text source :saved source}}])} "Edit file"))
             (when-not (or removed? (= source :unavailable))
               (icons/tool :download "Download file" #(dispatch! [:download target]))))
           (cond
+            (:draft editor) (proposal-editor state proposal dispatch!)
             removed? (el/p {} "This file was deleted in this version.")
             playing? (scene/view {:path path} (playtest-target mount id shown) dispatch!)
             (media/kind path) (media/view target dispatch!)

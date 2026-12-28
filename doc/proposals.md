@@ -12,10 +12,22 @@ opens the same path on the selected branch. From the file list, choose a
 filename under **changed files**. If the path is missing or unchanged,
 the list opens so you can pick a file the proposal changed.
 
-A file opens read-only. Its link keeps the proposal, version and path even
+**All files** includes files inherited from the base. A link keeps the proposal, version and path even
 after another push. Use the version buttons to see the same path in another
 version. For an open scene in a room, switch between **Source** and **Playtest**.
 Choose **Review proposal** to see the comparison and decide.
+
+With permission to propose, open **Edit file** on a text file in an open proposal.
+**Build on this** saves the edit in a separate proposal based on exactly the
+version shown. It has its own thread and needs the original accepted first.
+The author and reviewers can also **Save new version** on the latest version.
+If the branch moved while you typed, the save is refused and your text stays
+in its tab. Neither action writes main. Both keep the original repository’s
+visibility rules. A shared Git branch is visible to everyone who reads the Memory.
+
+MCP clients use `simmis_read-proposal` with `tree=true` for paths, then
+`simmis_edit-proposal` with the memory, proposal, version, tip, path,
+replacement text, command UUID and mode `child` or `version`.
 
 ## Review
 
