@@ -141,6 +141,35 @@ jobs:
           no_output_timeout: 10m
       - cache-dependencies
 
+  container:
+    machine:
+      image: ubuntu-2204:current
+    resource_class: large
+    steps:
+      - checkout
+      - run:
+          name: Build the container, and the one with a REPL
+          command: docker compose build && docker compose -f compose.yaml -f deploy/dev.yaml build
+          no_output_timeout: 15m
+      - run:
+          name: Start it, keep strangers out, and restart it behind its proxy
+          command: |
+            docker compose up -d
+            answers() { timeout 240 sh -c 'until curl -sf -m 3 -o /dev/null http://127.0.0.1:47295/; do sleep 2; done' || { docker compose logs --tail 60; exit 1; }; }
+            answers
+            curl -sf -o /dev/null http://127.0.0.1:47295/js/app.js
+            test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: other.example' http://127.0.0.1:47295/)" = 403
+            docker compose restart simmis && answers
+            docker compose logs simmis | grep -q 'Simmis desktop closed'
+            docker compose down
+      - run:
+          name: Run programs of agents in gVisor, without rights on the computer
+          command: |
+            docker compose -f compose.yaml -f deploy/dev.yaml run --rm -T --no-deps -e DVERGR_HOME=/tmp/dvergr simmis bash -c '
+              set -e; ! cat /etc/shadow; umask 077; mkdir /tmp/dvergr; cd runtime
+              clojure -J-Xmx3g -M:test:machines:machines-test -e "(require (quote is.simm.desktop.machines-test)) (let [r (clojure.test/run-tests (quote is.simm.desktop.machines-test))] (shutdown-agents) (System/exit (if (clojure.test/successful? r) 0 1)))"'
+          no_output_timeout: 10m
+
 workflows:
   verify:
     jobs:
@@ -149,3 +178,4 @@ workflows:
       - resident-desktop
       - browser
       - scenes
+      - container

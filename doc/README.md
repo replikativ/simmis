@@ -22,7 +22,7 @@
 
 | I want to… | Guide |
 |---|---|
-| Install Simmis with https, and programs for agents | [Server](deploy.md) |
+| Run Simmis in a container, here or on a server with https, and develop in it | [Container](deploy.md) |
 | Limit memory, back up or restore, choose settings | [Desktop](desktop.md) |
 
 ## Build on Simmis

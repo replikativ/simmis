@@ -1,5 +1,5 @@
 {:deps {:aliases [:build]}
- :http {:host "127.0.0.1"}
+ :http {:host #shadow/env ["SIMMIS_LISTEN" "127.0.0.1"]}
  :builds {:watch {:target :browser
                   :output-dir "target/watch/js"
                   :asset-path "/js"

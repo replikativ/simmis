@@ -1,0 +1,23 @@
+{
+	servers {
+		# Whom we believe that they forward for somebody else
+		trusted_proxies static {$TRUSTED}
+	}
+}
+
+{$SITE} {
+	@localhost host localhost
+	redir @localhost http://127.0.0.1:{$PORT}{uri}
+	encode gzip
+	# The live connection of 3D scenes
+	handle_path /live/* {
+		reverse_proxy simmis:47297
+	}
+	handle {
+		reverse_proxy simmis:{$PORT} {
+			# Simmis limits guessing of passwords by it
+			header_up X-Forwarded-For {client_ip}
+			flush_interval -1
+		}
+	}
+}

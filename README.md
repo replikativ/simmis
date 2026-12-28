@@ -6,9 +6,20 @@ Imagine a shop deciding how much stock to order. The team keeps supplier notes a
 
 **Local evaluation only.** Use fictional data and a fresh profile. Existing alpha profiles are unsupported.
 
+## Start with Docker
+
+On Linux, with Docker Compose:
+
+```sh
+docker compose up -d --build
+docker compose exec simmis cat /data/simmis/desktop/account.edn
+```
+
+The second command shows the generated admin account. Open [Simmis](http://127.0.0.1:47295/) after about a minute and sign in with it. Agents can run Python and Node.js in sandboxes there. [Run Simmis in a container](doc/deploy.md) has the settings, how to **develop with a Clojure REPL in the running server**, and how to put it on a server with https.
+
 ## Start locally
 
-Use Linux, JDK 22, Clojure CLI, Node 22 or newer, npm, Git, OpenSSL and `flock`. From the repository root, run
+Without a container, agents run no Python or Node.js. Use Linux, JDK 22, Clojure CLI, Node 22 or newer, npm, Git, OpenSSL and `flock`. From the repository root, run
 
 ```sh
 npm ci --prefix desktop
@@ -19,7 +30,6 @@ The first build and JVM startup can take several minutes. The launcher prints th
 
 - **Restart** with `./scripts/desktop.sh --built` to reuse the compiled browser bundle. Omit `--built` after changing the frontend.
 - **Keep or isolate your work.** The default profile is `~/.local/state/simmis/desktop`. Set `XDG_STATE_HOME` to choose another state directory. Only one host can open each profile at a time.
-- **Run it on a server**, with https and programs for agents, in [a container](doc/deploy.md).
 - **Change ports** with `SIMMIS_DESKTOP_PORT`. Set it to `0` to pick a free port and use the URL the server prints. Keep the host on loopback.
 
 ## Try it without a model account
