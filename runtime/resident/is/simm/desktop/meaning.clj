@@ -14,6 +14,7 @@
             [geschichte.content :as content]
             [geschichte.repo :as repo]
             [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.kondo :as kondo]
             [hasch.core :as hasch]
             [lesart.clojure :refer [clojure-file?]]
             [lesart.core :as lesart]))
@@ -201,7 +202,7 @@
    in the one `before`, both `{:files {path id} :read f}`: `:rows` with the `:check`,
    `:path`, `:line` and `:code`, what each check is `:about`, and the places that are
    `:unread`. Or why there is no answer as `:refused`: the program is `:too-much`, the
-   checks took `:too-long`, or the `:settings` in its lesart.edn are wrong. Tests do not count."
+   checks took `:too-long`, or the `:settings` in its lesart.edn are wrong. Test files count for :lint only."
   [[before after]]
   (let [[before after] [(code-of before before) (code-of after before)]
         key [(:files before) (:files after)]
@@ -210,7 +211,12 @@
         (when (= (:files before) (:files after)) {:rows [] :about {}})
         (locking found-in
           (or (known)
-              (let [{:keys [refused] :as found} (find-new before after)]
+              (let [analysis (try (find-new before after)
+                                  (catch InterruptedException e (throw e))
+                                  (catch Exception _ {:refused :unavailable}))
+                    lint (kondo/compare-versions before after)
+                    found (cond-> analysis (or (:refused lint) (seq (:rows lint))) (assoc :lint lint))]
                 ;; It can be done in time when there is less else to do.
-                (when-not (= :too-long refused) (swap! found-in #(vec (take 32 (cons [key found] %)))))
+                (when-not (some #{:too-long :unavailable} [(:refused analysis) (:refused lint)])
+                  (swap! found-in #(vec (take 32 (cons [key found] %)))))
                 found))))))
