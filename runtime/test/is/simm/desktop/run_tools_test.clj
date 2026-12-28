@@ -325,17 +325,26 @@
       (fn [open agent]
         (open
           (fn [{:keys [owner] :as host} call]
-            (let [conn ((:file-conn host) c/memory) results (atom [])]
+            (let [conn ((:file-conn host) c/memory) results (atom [])
+                  first-hire (promise) proceed (promise)]
               (is (:receipt (files/save! conn "owner" {:command (uuid) :path "Rules.md" :text "Count twice." :basis (files/head conn)})))
               (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
               (with-redefs [ops/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
                 (with-model (fn [{:keys [step] seen :results}]
                               (reset! results seen)
+                              (when (= 1 step)
+                                (deliver first-hire true)
+                                (deref proceed 60000 nil))
                               (if-let [[_ code] (get steps step)]
                                 (tool-call "clojure_eval" {:code code} 0)
                                 "Done"))
                   (is (:receipt (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Try it"})))
-                  (join! host 120000)))
+                  (try
+                    (is (= true (deref first-hire 60000 :timeout)))
+                    (let [live (first (:runs (turn/view host owner)))]
+                      (is (= :running (:status live)))
+                      (is (= 1 (count (get-in live [:family :children])))))
+                    (finally (deliver proceed true) (join! host 120000)))))
               (let [entry (first (:runs (turn/view host owner)))
                     tree (:family entry)]
                 (is (= 5 (count (:children tree))))
