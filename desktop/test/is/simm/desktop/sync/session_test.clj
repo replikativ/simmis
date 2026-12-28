@@ -3,6 +3,20 @@
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]))
 
+(deftest a-selected-block-is-the-same-one-after-saving
+  (let [section {:from 10 :to 20 :kind :List :groups ["a" "b"] :items [{:from 10 :to 14 :id "i"} {:from 15 :to 20}]}
+        saved [{:from 0 :to 5 :groups []} (assoc section :from 30 :to 40 :items [{:from 30 :to 34 :id "i"} {:from 35 :to 40}])]
+        chosen (assoc section :id "b" :basis "old" :destination "Other.md")
+        follow #(session/follow-block % "new" saved)]
+    (is (= {:from 30 :to 40 :id "b" :basis "new" :destination "Other.md"}
+           (select-keys (follow chosen) [:from :to :id :basis :destination])))
+    (is (= 30 (:item (follow (assoc chosen :item 10)))))
+    (testing "a place without an identity has to be selected again"
+      (doseq [block [(dissoc chosen :id) (assoc chosen :item 15) (assoc chosen :id "gone")]]
+        (is (= block (follow block)))))
+    (is (= chosen (session/follow-block chosen "old" saved)))
+    (is (= chosen (session/follow-block chosen nil nil)))))
+
 (deftest draft-lifetime-follows-the-pane
   (let [pane (layout/pane :memory "studio")
         copy (assoc pane 2 1)
