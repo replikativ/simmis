@@ -47,7 +47,7 @@
        "Use relative paths for project work. Use /scratch/ only for private working files. "
        "Absolute paths outside /memories are private and never submitted for review.\n\n"
        "The Memory marked project holds shared code. Read its AGENTS.md if present. "
-       "Use /memories/<id>/src/ for shared Clojure. Import and adoption do not execute code. "
+       "Use /memories/<id>/src/ for shared Clojure. Import does not run the project. A Memory can require SCI tests of proposals. "
        "To test trusted source in this assignment, explicitly use clojure_eval with "
        "(load-string (slurp \"/memories/<id>/src/example.clj\")) using the actual path. "
        "Check tool results before claiming a change.\n\n"

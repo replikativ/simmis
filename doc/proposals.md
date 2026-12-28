@@ -21,7 +21,10 @@ has that uses these, and first what still uses something that the proposal
 removes. See [what uses this?](code.md) for how that is found.
 
 **Checks** lists what was [found in the Clojure code](code.md#what-checks-find) of the
-proposal and is not in `main`. It informs you and decides nothing.
+proposal and is not in `main`. These findings are advice. A Memory can also
+[require SCI tests](code.md#required-tests) before anyone accepts a proposal. The page
+shows how the latest version did with the current Memory. The server runs the tests
+again when you accept, even when you accept from another client.
 
 If the agent [ran programs](room-agents.md#let-agents-run-python-or-nodejs) on
 exactly these files, for example the tests, the page lists them with their
@@ -56,6 +59,10 @@ offered for proposals made in Simmis, not for branches that people pushed. A
 model marked “once” is used for this request only. In the thread, a message that
 begins with the name of an agent, such as `@mira cite the original invoice`,
 also asks for the next version if the composer says **Request changes**.
+
+When you choose **Request changes**, the agent also gets the latest available failure
+report for that version and Memory. Test output is untrusted. A failure by itself never
+starts a paid Run.
 
 The agent gets your request, the paths, the thread and the
 [latest of the room's conversation](room-agents.md#what-an-assistant-knows-of-the-conversation).

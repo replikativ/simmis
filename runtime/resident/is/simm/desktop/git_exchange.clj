@@ -245,14 +245,15 @@
         revision))))
 
 (defn try-incoming!
-  "Whether the commit `theirs`, which `child` already has, can be merged into its
-   main branch and into the Memory `db`. Leaves out what cannot fail. Nil if main
+  "The trial merge revision of `theirs`, which `child` already has, after checking
+   the files against the Memory `db`. Leaves out what cannot fail. Nil if main
    has it. `child` is a private fork."
   [child db theirs merging]
   (let [before (:geschichte.commit/id (repo/head-commit child))]
     (when (or (nil? before) (merge! child theirs merging))
-      (run! identity (incoming-facts child db before theirs (if before (:geschichte.commit/id (repo/head-commit child)) theirs)))
-      true)))
+      (let [revision (if before (:geschichte.commit/id (repo/head-commit child)) theirs)]
+        (run! identity (incoming-facts child db before theirs revision))
+        revision))))
 
 (defn prepare-incoming! [child incoming merging]
   (let [before (:geschichte.commit/id (repo/head-commit child))]

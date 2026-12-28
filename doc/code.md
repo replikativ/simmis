@@ -36,6 +36,46 @@ one in `main` counts, so that a proposal cannot turn off the check that would fi
 This takes a few seconds, or a minute for 10,000 lines that nobody has looked at
 yet. More than about 100,000 lines are too much. Nothing found is no proof either.
 
+## Required tests
+
+For project code, keep the expected behavior and edge cases in a short specification
+such as `SPEC.md`. Name the test for each important rule. When fixing a mistake,
+add an example that fails before the fix. Run new tests yourself before proposing them.
+
+Suppose `src/shop.clj` defines `shop/total`. Put this in `test/shop_test.clj`.
+
+```clojure
+(ns shop-test
+  (:require [clojure.test :refer [deftest is]]
+            [shop :as shop]))
+
+(deftest empty-order
+  (is (= 0 (shop/total []))))
+```
+
+To require this test, put the following in `simmis-checks.edn` at the root of the Memory.
+
+```clojure
+{:sci [shop-test]}
+```
+
+Once both files are on `main`, proposals must pass the suite. The server reads
+the settings and registered tests from `main` and loads source from the prospective
+merge under `src/`. It looks for `.clj` then `.cljc`, turning dots into directories
+and hyphens into underscores. Changes to the required tests take effect on the
+next proposal. Review those changes carefully. To retire a requirement, remove
+the corresponding name or delete the settings file. Fix broken settings directly
+in the Memory if they prevent every proposal from passing.
+
+Each run uses a fresh SCI sandbox with Clojure and `clojure.test`. It has no
+room tools, Office functions, network or mounted files. It needs no simVisor.
+Keep the suite small. There are at most 32 namespaces, 4 KiB of settings, three
+seconds and 64 MiB of cumulative allocations for evaluation. Missing namespaces,
+errors, an empty suite or a namespace without passing assertions block acceptance.
+The report shows up to 4096 characters. Avoid printing sensitive data.
+These checks help catch mistakes. The tests and the code they exercise share
+an interpreter, so a pass cannot establish that unfamiliar code is trustworthy.
+
 ## Ask an agent
 
 Ask it what breaks if you change something. In `clojure_eval` it has
