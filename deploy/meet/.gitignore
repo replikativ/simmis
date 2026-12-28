@@ -1,5 +1,6 @@
 # Secrets, and what people said
 /.env
 /simmis.env
+/transcriber.properties
 /transcripts
 /models

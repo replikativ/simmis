@@ -50,6 +50,19 @@
                   (do! host sam :change-issue {:room room :issue issue :basis (some #(when (= issue (:id %)) (:version %)) (mapcat :rows (:rooms (ops/invoke! host sam :issues {})))) :title "Book trains"})
                   (ask! sam "What is left?" {:context-digest digest})
                   (is (str/includes? (last-task) "Open issues: Book trains"))))
+              (testing "it knows what is said in a call, which refuses no waiting request either"
+                (let [conference (str (random-uuid)) route #(when (= % room) conference)
+                      say #(ops/hear! host route {:conference conference :at (System/currentTimeMillis) :who "Kim" :text %})
+                      ask {:room room :agent agent :text "What did we agree?"}]
+                  (ops/call-presence! host room kim :joined)
+                  (say "We take the quieter warehouse")
+                  (let [digest (get-in (ops/invoke! host sam :model-context ask) [:context :digest])]
+                    (say "From March")
+                    (ask! sam "What did we agree?" {:context-digest digest}))
+                  (is (str/includes? (last-task) "Kim: We take the quieter warehouse"))
+                  (is (str/includes? (last-task) "Kim: From March"))
+                  (is (str/ends-with? (last-task) "What did we agree?"))
+                  (ops/call-presence! host room kim :finished)))
               (testing "in a thread it knows the thread and what goes on around it"
                 (ask! sam "And the hotel?" {:thread side :route "rehearsal"})
                 (is (str/includes? (last-task) (str "in the thread that starts with message " side)))

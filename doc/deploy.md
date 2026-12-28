@@ -192,6 +192,24 @@ For the finished text to come into the room, add `deploy/meet/simmis.yaml` to th
 read the transcripts of all calls of this Jitsi, so do this for one instance only. The files stay in
 `deploy/meet/transcripts` until you delete them.
 
+To see what is said while people still speak, also name the Simmis that shows it:
+
+```sh
+./setup.sh https://meet.example.com 203.0.113.7 transcription https://simmis.example.com
+```
+
+The transcriber then sends each finished sentence there. Its address ends in the secret `SIMMIS_CALL_SPEECH_SECRET` of
+`simmis.env`, because the transcriber cannot send it in another way. If your web server keeps a log of requests, turn that off for
+`/calls/speech/`. The proxy of `deploy/https.yaml` keeps none. To add this to calls that you have already, write the secret into
+the `.env` of Simmis, and this line into `deploy/meet/transcriber.properties`:
+
+```properties
+org.jitsi.jigasi.transcription.SEND_JSON_REMOTE_URLS=https://simmis.example.com/calls/speech/<the secret>
+```
+
+Jitsi [plans to remove](https://jitsi.github.io/handbook/docs/devops-guide/transcription/) this transcriber for one that
+gets the sound from its video bridge. We stay with the version in `compose.yaml` until that is ready for one's own server.
+
 ### Keep it safe
 
 The versions of Jitsi are written in `compose.yaml`. After an update of Simmis run `docker compose up -d` in `deploy/meet`, which

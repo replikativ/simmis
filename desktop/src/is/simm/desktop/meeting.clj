@@ -35,6 +35,28 @@
             {:src (str (.resolve uri (str "/" conference)) "?jwt=" token
                        "#config.disableDeepLinking=true")}))))))
 
+(def speech-path "Where the transcriber sends what is said. The secret follows." "/calls/speech/")
+
+(defn speech-secret [env]
+  (when-let [secret (not-empty (env "SIMMIS_CALL_SPEECH_SECRET"))]
+    (when-not (re-matches #"[A-Za-z0-9_-]{32,}" secret)
+      (throw (ex-info "SIMMIS_CALL_SPEECH_SECRET needs 32 letters or digits or more" {})))
+    secret))
+
+(defn listener
+  "Answers the status for a request of the transcriber to `uri`, whose body `read` gives.
+   It cannot send a header, so the secret is in the address."
+  [secret hear!]
+  (fn [^String uri read]
+    (if-not (java.security.MessageDigest/isEqual (.getBytes (subs uri (count speech-path)) "UTF-8") (.getBytes ^String secret "UTF-8"))
+      404
+      (try (some-> (read) transcript/sentence hear!)
+           200
+           ;; Never print what somebody said.
+           (catch Exception e
+             (log/debug ::speech "A sentence of a call was refused" {:reason (or (:reason (ex-data e)) (class e))})
+             403)))))
+
 (defn- candidates [root]
   ;; Jigasi writes transcript*.json into a per-conference directory. Never
   ;; follow mounts supplied as links or route from filenames or utterances.
