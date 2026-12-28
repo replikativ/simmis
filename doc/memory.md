@@ -74,7 +74,8 @@ Use **All files → Upload file** to save a revision in a writable Memory.
 Open a file and choose **Download file** to get that exact revision.
 A Memory accepts any kind of file, including source code. A file can be up to
 16 MiB, Office documents up to 4 MiB. Text of up to 256 KiB in UTF-8 can be
-shown, edited, compared and searched. Everything else is kept as it is, to
+shown, edited, compared and searched. Text in UTF-16 or Windows-1252, as
+older Windows programs write it, is only shown. Everything else is kept as it is, to
 download. PDFs, pictures, video and sound open in the browser, as
 far as it knows their format. A note shows a picture of its Memory with
 `![caption](picture.png)` or `![[picture.png]]`. Pictures from the web are not
@@ -162,7 +163,8 @@ the newer revision and counts the cells that changed in both.
 Saving writes only what changed, and the results that depend on it, into the
 original file. The rest stays as it was. Notes, links, choice lists,
 conditional formatting and pictures are shown but cannot be edited. Pivot
-tables and macros stay in the file and are not shown. A formula shows one
+tables stay in the file and are not shown. Workbooks with macros (`.xlsm`) open like others. **Macros** above the
+cells shows their code, and a proposal shows what changes in it. Simmis never runs them, and they stay in the file when you edit cells. A formula shows one
 value and does not spill. When a result differs from the one Excel stored, the
 grid says so.
 
@@ -188,6 +190,19 @@ Agents use `office/simulate`, which leaves the file alone, and
 Agents make the same changes with `simmis.office/edit`, which takes the
 commands the editor uses. The editor is a separate script, `sheet.js`, loaded
 when the first workbook opens.
+
+### Read scripts and macros from Windows
+
+An agent can read them and write the same in Clojure, which runs in its sandbox:
+
+```clojure
+(office/macros (fs/read-all-bytes "/memories/team/Orders.xlsm"))
+;; [{:name "Module1" :text "Sub Report() …"}], also of .docm, .pptm, .xls, .doc and .ppt
+(office/text (fs/read-all-bytes "/memories/team/report.vbs"))
+;; {:text "…" :encoding "UTF-16"}, or nil if this looks like no text
+```
+
+Files in UTF-8 are read as usual, with `slurp`. Windows-1252 is a guess, since such files do not say what they are in.
 
 ## Review Office files
 

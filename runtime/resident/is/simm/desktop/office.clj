@@ -2,14 +2,18 @@
   "Office files use Geschichte's semantic reader and normal Memory commits.
    Editors operate on caller-owned bytes. They never open a path or run formulas."
   (:require [clojure.string :as str]
+            [is.simm.desktop.legacy :as legacy]
             [is.simm.desktop.package :as package]
             [geschichte.code :as code]
             [lesart.office :as reader]))
 
 (def ^:private options {:readers [(reader/reader)]})
 (def max-bytes package/max-bytes)
-(defn format-of [path]
-  (some->> path (re-find #"(?i)\.(xlsx|docx|pptx|odt|ods|odp)$") second str/lower-case keyword))
+(defn format-of
+  "A workbook with macros is a workbook. Editing it keeps them."
+  [path]
+  (let [format (some->> path (re-find #"(?i)\.(xlsx|xlsm|docx|pptx|odt|ods|odp)$") second str/lower-case keyword)]
+    (if (= :xlsm format) :xlsx format)))
 (defn office? [path] (boolean (format-of path)))
 
 (defn- check [ok reason]
@@ -40,12 +44,33 @@
 (defn- excerpt [s]
   (if (and s (> (count s) 240)) (str (subs s 0 240) "…") s))
 
+(defn- macros
+  "Of a file that is shown. One can still open it if they cannot be read."
+  [raw]
+  (try (legacy/macros raw)
+       (catch clojure.lang.ExceptionInfo _ [{:name "unreadable" :text "The macros of this file cannot be read."}])))
+
+(defn- shortened [text]
+  (if (< 20000 (count text))
+    (str (subs text 0 20000) "\n… " (- (count text) 20000) " more characters. Download the file to read them.")
+    text))
+
+(defn- macro-changes
+  "Compares whole macros and shows them shortened. Unreadable ones always count as changed."
+  [before after]
+  (let [by-name #(into {} (map (juxt :name :text)) (some-> % macros))
+        was (by-name before) now (by-name after)]
+    (vec (for [name (sort (into (set (keys was)) (keys now)))
+               :when (or (= "unreadable" name) (not= (was name) (now name)))]
+           {:kind :macro :name (str "Macro " name) :before (some-> (was name) shortened) :after (some-> (now name) shortened)}))))
+
 (defn preview [path raw]
   (let [forms (read! path raw)
         format (format-of path)
         runs (when (#{:docx :pptx :odt :odp} format)
                (take 300 (filter #(<= (count (:text %)) 8192) (package/runs raw))))]
     {:format format
+     :macros (when (= :xlsx format) (not-empty (mapv #(update % :text shortened) (macros raw))))
      :runs (when runs (->> runs
                       (reductions (fn [[n _] run] [(+ n (count (:text run))) run]) [0 nil])
                       rest (take-while #(<= (first %) 32768)) (mapv second)))
@@ -59,7 +84,8 @@
   (let [report (code/diff path before after options)]
     (when (and report (empty? (:errors report)))
       {:office (-> (select-keys report [:moves :parts])
-                   (assoc :changes (mapv #(select-keys % [:kind :name :was :before :after]) (:changes report))
+                   (assoc :changes (into (mapv #(select-keys % [:kind :name :was :before :after]) (:changes report))
+                                         (when (= :xlsx (format-of path)) (macro-changes before after)))
                           :affected (mapv #(select-keys % [:name :text]) (:affected report))))})))
 
 (defn inspect
