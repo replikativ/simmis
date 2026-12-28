@@ -307,10 +307,10 @@ the others follow. An organization is such a room together with the rooms that f
 * **A9** A failed revision leaves the preceding proposal and its thread available after restart.
   The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
   `run_proposals_test/a-failed-revision-keeps-the-last-proposal`
-* **A10 Planned** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
+* **A10** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
   Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
-  The mounted file review and version check need a Dvergr release.
+  `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`
 
 ## Money
 
