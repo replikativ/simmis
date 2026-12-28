@@ -2887,12 +2887,42 @@
                             (proposed host run))))]
           (save "test/shop_test.clj" "(ns shop-test (:require [clojure.test :refer [deftest is]] [shop]))
                                       (deftest invoice (is (= 42 shop/total)))")
-          (save "simmis-checks.edn" "{:sci [shop-test]}")
+          ;; The project's policy alone cannot spend the owner's credit.
+          (save "simmis-checks.edn" "{:checks {:total {:runner :sci :namespaces [shop-test] :required true}}
+                                      :repair {:automatic true :max-attempts 2}}")
           (let [p (propose req 41)]
-            (is (= :failed (get-in p [:merge :sci :status])))
+            (is (= :failed (get-in p [:merge :results 0 :status])))
             (is (= 1 (count (:turns @(:state host)))))
             (is (str/includes? (second @seen) "SPEC.md"))
             (let [next-version (propose (assoc req :command (uuid) :review (:id p) :text "Fix the total") 42)]
               (is (str/includes? (first @seen) "expected: (= 42 shop/total)"))
               (is (= (:id p) (:id next-version)))
-              (is (= :passed (get-in next-version [:merge :sci :status])))))))))))
+              (is (= :passed (get-in next-version [:merge :results 0 :status])))))))))))
+
+(deftest bounded-automatic-repair
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [conn ((:file-conn host) c/memory)
+              save #(files/save! conn (:owner host) {:command (uuid) :basis (files/head conn)
+                                                     :path %1 :text %2})
+              seen (atom [])]
+          (save "test/shop_test.clj" "(ns shop-test (:require [clojure.test :refer [deftest is]] [shop]))
+                                      (deftest invoice (is (= 42 shop/total)))")
+          (save "simmis-checks.edn" "{:checks {:total {:runner :sci :namespaces [shop-test] :required true}}
+                                      :repair {:automatic true :max-attempts 1}}")
+          (with-model
+            (fn [{:keys [step task]}]
+              (if (zero? step)
+                (let [n (count (swap! seen conj task))]
+                  (tool-call "write_file" {:path "src/shop.clj" :content (str "(ns shop) (def total " n ")")} 0))
+                "Ready"))
+            (let [run (get-in (call :ask-model (assoc req :repair 2)) [:receipt :run])]
+              (dotimes [_ 3] (join! host))
+              (is (= 2 (count @seen)))
+              (is (str/includes? (str (second @seen)) "expected: (= 42 shop/total)"))
+              (let [p (proposed host run)]
+                (is (= 2 (:version p)))
+                (is (= :open (:status p)))
+                (is (= :failed (get-in p [:merge :failure :status]))))))))))))
