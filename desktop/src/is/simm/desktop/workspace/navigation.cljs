@@ -110,9 +110,10 @@
         section
         (fn [title op items]
           (let [can? (and version (some #{(str "simmis_" (name op))} actions))
-                render (fn [{:keys [id title pane personal? native native? room]}]
-                         (let [expanded (get-in enquiries [:trees pane])
-                               open? (:open? expanded)
+                render (fn [{:keys [id title pane personal? native native? room] :as item}]
+                         (let [conversation? (layout/conversation-memory? item)
+                               expanded (get-in enquiries [:trees pane])
+                               open? (and (not conversation?) (:open? expanded))
                                peer (cond native (layout/pane :memory id)
                                           native? (layout/pane :room room))
                                self (or pane (layout/pane :room id))
@@ -123,13 +124,13 @@
                              (el/div {:class (str "directory-row" (when (or (= :root target) (= self paired)) " related-resource"))
                                       :on-pointerenter #(dispatch! [:related :pair-hover peer])
                                       :on-pointerleave #(dispatch! [:related :pair-hover nil])}
-                               (when pane
+                               (when (and pane (not conversation?))
                                  (el/button {:class "branch-toggle" :aria-expanded (boolean open?)
                                              :aria-label (str "Browse " title)
                                              :on-click #(dispatch! [:tree pane (assoc expanded :open? (not open?))])}
                                    (if open? "▾" "▸")))
                                (link self title peer)
-                               (when (and can? (not personal?))
+                               (when (and can? (not personal?) (not conversation?))
                                  (el/button {:class "add-child" :title (str (if pane "Add child Memory under " "Add child under ") title)
                                              :aria-label (str (if pane "Add child Memory under " "Add child under ") title)
                                              :on-click #(dispatch! [:create [op id]])} "+")))
@@ -144,7 +145,7 @@
                                                    (some-> (:room-title %) matches?)
                                                    (some (fn [m] (and (:native? m) (matches? (:title m))))
                                                          (:memories %))) items)))
-                     (when can? (create dispatch! waiting op (remove :personal? items) creating (select-keys enquiries [:room-model :catalog])))))))]
+                     (when can? (create dispatch! waiting op (filterv #(not (or (:personal? %) (layout/conversation-memory? %))) items) creating (select-keys enquiries [:room-model :catalog])))))))]
     (el/div {:class "directory"}
       (when (and waiting (not working?) (#{:create-room :create-memory :rename-memory :link-memory} (:op waiting)))
         (el/button {:on-click #(dispatch! [:act :retry])} "Retry directory change"))
@@ -178,7 +179,7 @@
 (defn- picker [{:keys [directory owned pane waiting editor]} attached change! dispatch!]
   (let [{:keys [query permission] :or {query "" permission "read"}} (:mount editor)
         update! #(dispatch! [:editor pane (assoc-in editor [:mount %1] %2)])
-        choices (for [{:keys [id title]} (concat (filter #(and (:native? %) (:rename? %)) (paths directory)) owned)
+        choices (for [{:keys [id title]} (concat (filter #(and (:native? %) (:rename? %)) (paths directory)) (remove layout/conversation-memory? owned))
                       :when (and (not (attached id))
                                  (str/includes? (str/lower-case title) (str/lower-case query)))]
                   [id title])]

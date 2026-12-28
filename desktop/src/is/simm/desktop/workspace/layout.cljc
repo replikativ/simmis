@@ -3,13 +3,13 @@
    Shared paths include the attachment generation, never an access token."
   (:require [clojure.string :as str]))
 
-(def titles {:mail "Mail" :search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
+(def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
                          :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :issues "Issues" :proposals "Proposals"
                          :proposal "Proposal"})
 
 (def perspectives [:feed :inbox :issues :proposals :history :accounting])
 (def home :inbox)
-(def ^:private fixed-tabs (conj perspectives :mail :search :settings :organization :system))
+(def ^:private fixed-tabs (conj perspectives :search :settings :organization :system))
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
 (defn room [tab] (when (and (vector? tab) (not= :proposal (kind tab))) (second tab)))
@@ -78,11 +78,12 @@
 (defn showing [layout] (mapv :selected (:columns layout)))
 (defn focused [layout] (get (showing layout) (:focus layout)))
 (defn interests [layout]
-  (let [visible (remove memory-settings? (showing layout))]
+  (let [visible (remove memory-settings? (showing layout))
+        shared (distinct (keep document (remove #(= "owned" (room %)) visible)))]
     (cond-> {:rooms (->> visible
                          (keep #(when-not (or (thread %) (document %)) (room %)))
                          distinct sort vec)}
-      (some document visible) (assoc :documents (vec (distinct (keep document visible)))))))
+      (seq shared) (assoc :documents (vec shared)))))
 
 (def ^:private themes {:system :light :light :dark :dark :system})
 (defn- stack [k] {:tabs [k] :selected k :height 36})
@@ -121,21 +122,27 @@
     (:organization settings) (conj :organization)
     (:system settings) (conj :system)))
 
-(defn visible-perspectives [settings]
-  (cond-> perspectives (some :connected? (get-in settings [:personal :mail])) (conj :mail)))
+(defn conversation-memory? [memory]
+  (boolean (some #{:conversations} (:capabilities memory))))
+
+(defn conversation-memory [owned tab]
+  (when (= "owned" (room tab))
+    (let [[_ id generation] (document tab)]
+      (some #(when (and (= id (:id %)) (= generation (:generation %)) (conversation-memory? %)) %) owned))))
 
 (defn reconcile
   ([layout directory] (reconcile layout directory []))
   ([layout directory owned] (reconcile layout directory owned nil))
   ([layout directory owned settings]
-   (let [tabs (into (conj (visible-perspectives settings) :settings :search) (management-tabs settings))
+   (let [tabs (into (conj perspectives :settings :search) (management-tabs settings))
          destinations (into (set (map #(attachment "owned" %) owned)) (mapcat (fn [{:keys [id memories]}]
                                                                                 (cons (pane :room id) (map #(attachment id %) memories))) directory))]
      (normalize layout
                 #(or (some #{%} tabs)
                      ;; Its page says so if one is gone.
                      (and (= :proposal (kind %)) (known %))
-                     (and (room %) (known %) (destinations (assoc (base %) 2 0))))))))
+                     (and (room %) (known %) (destinations (assoc (base %) 2 0))
+                          (not (and (resource %) (conversation-memory owned %)))))))))
 
 (defn- toggle [s k] ((if (contains? s k) disj conj) s k))
 (defn- remove-tab [column k]

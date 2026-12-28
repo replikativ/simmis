@@ -161,3 +161,18 @@
     (is (= 17 (count (:bounds pinned))))
     (is (= (dissoc grants (path 0) (path 1)) current))
     (is (empty? (authority/restrict grants catalog {})))))
+
+(deftest conversation-targets-stay-out-of-file-workspaces
+  (let [target ["mail" :conversations]
+        catalog (-> (directory)
+                    (assoc-in [:rooms "studio" :links target] {:generation 3 :ceiling #{:read}})
+                    (assoc-in [:memories "mail"] {:title "Private correspondence"}))
+        user (assoc-in (get (scopes catalog) owner) [:grants ["studio" target]]
+                       {:epoch 1 :revision 1 :rights #{:read}})
+        scope (discovery/scope "studio" assignment 1 {owner user})
+        seen (atom #{})
+        view (discovery/catalog catalog user "studio" #(do (swap! seen conj %) nil))]
+    (is (nil? (get-in scope [:grants ["studio" target]])))
+    (is (not (contains? (:bounds view) target)))
+    (is (= #{"studio" "team"} @seen))
+    (is (= #{"studio" "team"} (set (map (comp first :target) (memory/file-paths catalog user "studio")))))))

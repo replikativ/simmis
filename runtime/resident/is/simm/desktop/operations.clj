@@ -883,7 +883,7 @@
              (mapv (fn [{[id] :target}]
                      ;; Git would show hidden files.
                      {:id id :native? (= id (native catalog room)) :git? (not (hidden/some? ((:file-conn host) id)))})
-                   (memory/paths catalog scope {:room room})))))))
+                   (memory/file-paths catalog scope room)))))))
    :allowed?
    (fn [{:keys [run-id room-id]} id action]
      (boolean
@@ -1027,7 +1027,7 @@
         control (:control desk)
         memories (locking (:fence host)
                    (let [{:keys [catalog scope]} (directory-view host (:owner desk))]
-                     (mapv (comp first :target) (memory/paths catalog scope {:room room}))))]
+                     (mapv (comp first :target) (memory/file-paths catalog scope room))))]
     (memory-fs/attach! control (:file-conn host) memories)
     (let [w ((if fresh? ws/open! ws/default!) control endpoint)]
       (memory-fs/reach! control w memories)

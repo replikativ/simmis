@@ -16,7 +16,7 @@
 (defn- title [names tab]
   (or (nav/label names tab) (layout/titles (layout/kind tab))))
 
-(defn- hint [{:keys [directory pending]} tab]
+(defn- hint [{:keys [directory pending owned]} tab]
   (let [room (nav/room-info directory (layout/room tab))
         memory (some #(when (= tab (layout/attachment (:id room) %)) %) (:memories room))]
     (case (layout/kind tab)
@@ -24,12 +24,11 @@
                  (count (:memories room)) (if (= 1 (count (:memories room))) " attached Memory" " attached Memories")
                  (when-let [m (some #(when (:default? %) %) (:memories room))]
                    (str "\nDefault · " (:title m))))
-      :memory (if room
-                (str "Memory in " (:title room) "\n" (nav/access-label memory))
-                "Personal Memory · Browse files and revisions")
+      :memory (cond room (str "Memory in " (:title room) "\n" (nav/access-label memory))
+                    (layout/conversation-memory owned tab) "Private Memory · Read and search conversations"
+                    :else "Personal Memory · Browse files and revisions")
       :proposals (str pending " awaiting review · Compare changes and see past decisions.")
       :history "Follow room events, branches and decisions over time."
-      :mail "Read and search your private mailbox."
       :accounting "Review journals, account balances and reporting periods."
       :feed "Browse updates across your rooms."
       :inbox "See what needs your attention."
@@ -51,7 +50,7 @@
                        (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e))
                          (.preventDefault e)
                          (dispatch! [:layout (if (.-shiftKey e) :alongside :open) tab])))}
-      (icon (layout/kind tab))
+      (icon (if (layout/conversation-memory (:owned enquiries) tab) :mail (layout/kind tab)))
       (el/span {} (or caption (title names tab)))
       (when (and (= tab :proposals) (pos? pending))
         (el/strong {:class "nav-count" :title "Waiting for your review"} (str pending))))))

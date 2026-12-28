@@ -437,7 +437,6 @@
         config {actor [(assoc (select-keys sample-mail [:address :provider :folder]) :file (str file))]}
         host {:fence (Object.) :organization (atom nil)}
         revision (random-uuid)
-        request {:connection (str revision)}
         wakes (atom [])]
     (try
       (spit file (json/write-value-as-string sample-mail))
@@ -447,11 +446,11 @@
         (let [host (assoc host :mail service)
               source (str (get-in service [:sources actor 0 :id]))
               k [actor source]
-              request (assoc request :selection source)
+              request {:memory source :generation 1 :conversations? true}
               refresh #(#'mail/refresh! host k)
               read-copy #(mail/observe host actor request nil)]
-          (with-redefs [organization/mail-connection (fn [_ _ _] {:connected? true :revision revision})]
-            (swap! (:cache service) assoc k (assoc request :last-read (System/currentTimeMillis)))
+          (with-redefs [organization/mail-connection (fn [_ _ _] {:connected? true :revision revision :generation 1})]
+            (swap! (:cache service) assoc k {:connection (str revision) :last-read (System/currentTimeMillis)})
             (refresh)
             (is (= 2 (count (:rows (read-copy)))))
             (refresh)
@@ -481,45 +480,57 @@
                 invite (post "/command" owner {:op :add-person :command (str (random-uuid))
                                                :name "Kim" :email "kim@example.invalid"})
                 other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
-                observe #(post "/observe" %1 {:mail %2})
+                observe #(post "/observe" %1 {:browsers {"tab" %2}})
+                response [:browsers "tab" :data]
+                owned #(filterv :private? (:owned (post "/observe" % {})))
                 settings #(get-in (post "/observe" % {}) [:settings :personal :mail])
                 [offer office] (settings owner)
                 select! #(post "/mail-connection" %1 (assoc (select-keys %2 [:selection :revision]) :connect %3))]
             (is (some? other))
             (is (= false (:connected? offer)))
-            (is (nil? (:mail (observe owner {}))))
+            (is (empty? (owned owner)))
             (is (nil? (settings other)))
             (is (= :stale (:error (select! other offer true))))
             (is (true? (:changed (select! owner offer true))))
             (is (true? (:changed (select! owner office true))))
             (let [[active second-account] (settings owner)
-                  scope {:selection (:selection active) :connection (:revision active)}
-                  work-scope {:selection (:selection second-account) :connection (:revision second-account)}
+                  scope {:memory (:selection active) :generation (:generation active) :conversations? true}
+                  work-scope {:memory (:selection second-account) :generation (:generation second-account) :conversations? true}
                   load-list (fn [scope]
                               (loop [n 40]
                                 (let [reply (observe owner scope)]
                                   (if (and (pos? n) (or (= :changed (:error reply))
-                                                        (= :loading (get-in reply [:mail :data :error]))))
+                                                        (= :loading (get-in reply (conj response :error)))))
                                     (do (Thread/sleep 25) (recur (dec n)))
-                                    (get-in reply [:mail :data])))))
+                                    (get-in reply response)))))
                   listing (load-list scope)
                   work-list (load-list work-scope)
                   work-detail (assoc work-scope :thread "pair" :revision (:revision work-list))
                   detail (assoc scope :thread "pair" :revision (:revision listing))
-                  read-mail #(get-in (observe owner %) [:mail :data])]
+                  read-mail #(get-in (observe owner %) response)]
               (is (:connected? active))
+              (is (= #{(:memory scope) (:memory work-scope)} (set (map :id (owned owner)))))
+              (is (every? #(and (:read-only? %) (some #{:conversations} (:capabilities %))
+                                (not (or (:git %) (:book %) (:manage? %) (:rename? %)))) (owned owner)))
+              (is (empty? (owned other)))
+              (is (empty? (filter :private? (:owned (post "/command" owner {:op :rooms})))))
+              (is (= :denied (:error (post "/command" owner (assoc (dissoc scope :conversations?) :op :files)))))
+              (is (= :denied (:error (read-mail (assoc scope :room "borrowed")))))
+              (let [both (:browsers (post "/observe" owner {:browsers {"a" detail "b" work-detail}}))]
+                (is (= ["Private agenda" "Work agenda"]
+                       (mapv #(get-in both [% :data :messages 0 :text]) ["a" "b"]))))
               (is (= "Work agenda" (get-in (read-mail work-detail) [:messages 0 :text])))
-              (is (= :changed (:error (read-mail (assoc detail :selection (:selection second-account))))))
+              (is (= :changed (:error (read-mail (assoc detail :memory (:selection second-account))))))
               (is (= :changed (:error (read-mail (assoc work-detail :revision (:revision listing))))))
               (is (= "Private agenda" (get-in (read-mail detail) [:messages 0 :text])))
               (is (= [2 1] (mapv :count (:rows listing))))
               (is (not (str/includes? (pr-str listing) "SGk=")))
               (is (= ["pair"] (mapv :thread (:rows (read-mail (assoc scope :query "AGENDA"))))))
               (is (= :changed (:error (read-mail (assoc detail :revision "stale")))))
-              (is (= :changed (:error (read-mail (assoc detail :connection "old")))))
+              (is (= :denied (:error (read-mail (update detail :generation inc)))))
               (is (= {:unchanged? true}
-                     (get-in (post "/observe" owner {:mail detail :mail-head (:revision listing)}) [:mail :data])))
-              (is (nil? (:mail (observe other detail))))
+                     (get-in (post "/observe" owner {:browsers {"tab" detail} :heads {"tab" (:revision listing)}}) response)))
+              (is (= :denied (get-in (observe other detail) (conj response :error))))
               (let [messages (:messages (read-mail detail))]
                 (is (= ["a" "b"] (mapv :id messages)))
                 (is (= "SGk=" (get-in messages [0 :attachments 0 :data])))
@@ -529,15 +540,18 @@
                       response (with-redefs [server/encode
                                              (fn [exchange value]
                                                (let [out (encode exchange value)]
-                                                 (when (get-in value [:mail :data :messages])
+                                                 (when (get-in value (conj response :messages))
                                                    (select! owner active false))
                                                  out))]
                                  (observe owner detail))]
                   (is (= :changed (:error response)))
-                  (is (nil? (:mail response)))))
-              (is (nil? (:mail (observe owner detail))))
+                  (is (nil? (:browsers response)))))
+              (is (= :denied (:error (read-mail detail))))
               (is (= :stale (:error (select! owner offer true))))
               (is (= [false true] (mapv :connected? (settings owner))))
+              (is (= [(:memory work-scope)] (mapv :id (owned owner))))
+              (is (:changed (select! owner (first (settings owner)) true)))
+              (is (= :denied (:error (read-mail detail))))
               (is (= "Work agenda" (get-in (read-mail work-detail) [:messages 0 :text]))))))
         (private-mail file work))
       (finally (io/delete-file file) (io/delete-file work)))))

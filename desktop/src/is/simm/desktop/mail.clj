@@ -1,6 +1,6 @@
 (ns is.simm.desktop.mail
   "A private read-only folder. The importer publishes a bounded file outside
-   Memories. Only the signed-in person's desktop can subscribe to its contents."
+   file Memories. Only the signed-in person's desktop can subscribe to its contents."
   (:require [clojure.string :as str]
             [hasch.core :as hasch]
             [is.simm.desktop.organization :as org]
@@ -42,9 +42,9 @@
                                    :attached? (boolean (some (comp seq :attachments) ms))))))))))
 
 (defn- offer [db actor {:keys [id] :as source}]
-  (let [{:keys [revision connected?]} (org/mail-connection db (parse-uuid actor) id)]
+  (let [{:keys [revision connected? generation]} (org/mail-connection db (parse-uuid actor) id)]
     (assoc (select-keys source [:address :folder :provider])
-           :selection (str id) :revision (some-> revision str) :connected? (boolean connected?))))
+           :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
 (defn settings [{:keys [mail organization]} actor]
   (when-let [sources (get-in mail [:sources actor])]
@@ -56,20 +56,33 @@
 (defn- current [{:keys [mail organization]} actor selection]
   (some->> (source mail actor selection) (offer @organization actor)))
 
-(defn snapshot-revision [mail actor request]
-  (get-in @(:cache mail) [[actor (:selection request)] :snapshot :revision]))
+(defn memories
+  "Project only connected offers into the owner's desktop directory. Keep
+   addresses out of the file catalog consumed by Git, MCP and room agents."
+  [offers]
+  (for [{:keys [selection generation address folder provider connected?]} offers :when connected?]
+    {:id selection :generation generation :title (str address " · " folder)
+     :capabilities [:conversations :search :attachments] :provider provider
+     :permission "read" :read-only? true :private? true}))
+
+(defn snapshot-revisions [mail actor browsers]
+  (let [cache @(:cache mail)]
+    (into {} (for [[pane request] (take 3 (when (map? browsers) browsers))
+                   :when (:conversations? request)]
+               [pane (get-in cache [[actor (:memory request)] :snapshot :revision])]))))
 
 (defn observe
   "Under the host fence. Subscribe only to the selected folder."
-  [{:keys [mail] :as host} actor {:keys [selection] :as request} previous]
-  (let [{:keys [connected? revision]} (current host actor selection)
+  [{:keys [mail] :as host} actor {:keys [memory generation] :as request} previous]
+  (let [{:keys [connected? revision] :as offer} (current host actor memory)
         cache (:cache mail)
-        k [actor selection]
+        k [actor memory]
         entry (get @cache k)
         snapshot (:snapshot entry)]
-    (when connected?
+    (if-not (and connected? (true? (:conversations? request)) (pos-int? generation) (= generation (:generation offer))
+                 (every? #{:memory :generation :conversations? :thread :query :revision} (keys request)))
+      {:error :denied}
       (cond
-        (not= revision (:connection request)) {:error :changed}
         (not= revision (:connection entry))
         (do (swap! cache assoc k {:connection revision :last-read (System/currentTimeMillis)})
             ((:refresh! mail) k)
