@@ -17,7 +17,7 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
-(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :decide-proposal})
+(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :edit-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
@@ -28,7 +28,7 @@
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
 (def create-fields {:command id-field :parent id-field :title (assoc text-field :maxLength 80)})
 
-(def model-fields {:thread id-field :review id-field :stack {:type "boolean"}
+(def model-fields {:thread id-field :review id-field :stack {:type "boolean"} :repair {:type "integer" :minimum 1 :maximum 2}
                    :activation id-field :messages text-field
                    :agent id-field :route text-field :direct id-field
                    :text text-field :message id-field :handoff id-field :continue-from id-field :citation text-field})
@@ -64,6 +64,21 @@
              :chart (assoc text-field :maxLength 20) :data cells :title words :at cells :remove-chart {:type "integer" :minimum 0 :maximum 1000}
              :series {:type "array" :minItems 1 :maxItems 50 :items (object {:name reference :name-ref reference :categories reference :values reference} [:values])}}
             [:sheet])))
+
+(def batch-fields
+  {:batch {:type "string" :enum ["start" "status" "cancel" "resume"]}
+   :batch_id id-field :attempt id-field
+   :workers {:type "integer" :minimum 1 :maximum 2}
+   :repetitions {:type "integer" :minimum 1 :maximum 100000}
+   :seed {:type "integer" :minimum 0 :maximum 2147483647}})
+
+(def batch-guide
+  (str "For the room owner, batch=start repeats a pinned playtest in the background from init, "
+       "using consecutive seeds and the same inputs. Supply proposal, version, tip, path, seed, repetitions, "
+       "seconds (integer 1–60), optional inputs JSON and workers (1 or 2). Same settings return the existing job. "
+       "With that pin and path use batch=status and batch_id for progress and final metric means. "
+       "Use batch=cancel or resume with batch_id and attempt. Resume a stopped batch from its saved seed. "
+       "It does not change a live copy or accept a proposal."))
 
 (def ^:private operations
   {:create-room ["Create a room only you can open, with its own Memory. The command id becomes the room id. Optional parent groups rooms without sharing access." :create-room
@@ -104,10 +119,22 @@
                   [:command :name]]
    :revoke-token ["End one of your access tokens at once." :signed-in
                   {:command id-field :token id-field} [:command :token]]
-   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first. With findings=true, read instead what checks find in its Clojure code that they did not find before, such as text from a request that names a file. That can take a minute." :signed-in
+   :simulation-job [batch-guide :admin
+                    (merge batch-fields file-fields
+                           {:proposal id-field :version {:type "integer" :minimum 1} :tip text-field
+                            :path (assoc text-field :maxLength 512)
+                            :seconds {:type "integer" :minimum 1 :maximum 60}
+                            :inputs (assoc text-field :maxLength 20000)})
+                    [:memory :generation :path :proposal :version :tip :batch]]
+   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With tree=true, include the visible file paths of the selected version. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first. With findings=true, read instead what checks find in its Clojure code that they did not find before, such as text from a request that names a file. That can take a minute." :signed-in
                    {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
                      :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}
-                     :effects {:type "boolean"} :findings {:type "boolean"}} [:memory :proposal]]
+                     :effects {:type "boolean"} :tree {:type "boolean"} :findings {:type "boolean"}} [:memory :proposal]]
+   :edit-proposal ["Edit an existing text file at the exact version and tip of an open proposal. Use mode version to advance its current head, or child to open a dependent proposal. This never writes main." :signed-in
+                   {:command id-field :memory id-field :proposal id-field :version {:type "integer" :minimum 1}
+                    :tip (assoc text-field :maxLength 40) :mode {:type "string" :enum ["version" "child"]}
+                    :path (assoc text-field :maxLength 512) :text {:type "string" :maxLength 262144}}
+                   [:command :memory :proposal :version :tip :mode :path :text]]
    :decide-proposal ["Accept, reject or withdraw a proposal. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or for withdrawing to be its author." :signed-in
                      {:command id-field :memory id-field :proposal id-field :tip (assoc text-field :maxLength 40)
                       :decision {:type "string" :enum ["accepted" "rejected" "withdrawn"]}}
@@ -255,20 +282,21 @@
    :recover ["Resume your recorded room creation (without room) or local addressed post after interruption." :signed-in
              {:command id-field} [:command]]
    :receipt ["Check your own command after an interruption. Omit room for changes to rooms, Memories and people." :signed-in {:command id-field} [:command]]
-   :ask-model ["With thread, supply a public thread root ID to focus a new Run on that conversation. With review, the id of a proposal made in this room, supply text and agent to request its next version. Set stack=true for a separate proposal that builds on it. Omit route for a direct text request using the effective room or assignment model. Specify route for a one-off dispatch. Supply text OR message (your contextual invitation). For manual wiki synthesis instead supply activation, messages (one to six space-separated own post IDs), and the assignment’s current route. Optional handoff quotes another assignment’s published reply from this room. Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Ordinary assignments can query all room data including past messages and Run traces. The provider can receive query results. The owner pays. Other people can only start agents whose ask setting is room, with text, optionally thread, and the agent's own model. Set unaddressed when the message names nobody, so that the agent may stay silent." :ask
-               (assoc model-fields :command id-field :context-digest id-field :unaddressed {:type "boolean"}) [:command :agent]]
+   :ask-model ["With thread, supply a public thread root ID to focus a new Run on that conversation. With review, the id of a proposal made in this room, supply text and agent to request its next version. Set stack=true for a separate proposal that builds on it. Only the owner can set repair to 1 or 2 on a text request without stack to authorize that many additional paid Runs if the Memory enables automatic repair. Omit route for a direct text request using the effective room or assignment model. Specify route for a one-off dispatch. Supply text OR message (your contextual invitation). For manual wiki synthesis instead supply activation, messages (one to six space-separated own post IDs), and the assignment’s current route. Optional handoff quotes another assignment’s published reply from this room. Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Ordinary assignments can query all room data including past messages and Run traces. The provider can receive query results. The owner pays. Other people can only start agents whose ask setting is room, with text, optionally thread, and the agent's own model. Only the owner may include helper-reserve, additional microdollars to hold at admission for concurrent hires within existing limits. Set unaddressed when the message names nobody, so that the agent may stay silent." :ask
+               (assoc model-fields :command id-field :context-digest id-field :unaddressed {:type "boolean"}
+                      :helper-reserve {:type "integer" :minimum 1 :maximum 1000000000000}) [:command :agent]]
    :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives only ids, offered rights and counts." :admin
                     {:agent id-field} [:agent]]
    :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. Pass context.digest as context-digest to pin the request." :ask
                    (assoc model-fields :unaddressed {:type "boolean"}) [:agent]]
-   :steer-model ["Add a message to a running task. The agent reads it before its next model step, with any others added since the last one. If it has just written its answer, it takes one more step and posts one complete answer. A message stays unread if the Run stops, fails or has no steps or credit left. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
+   :steer-model ["Add a message to a running task. This wakes a coordinator waiting for helpers. The agent reads it before its next model step, with any others added since the last one. If it has just written its answer, it takes one more step and posts one complete answer. A message stays unread if the Run stops, fails or has no steps or credit left. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
                  {:command id-field :run id-field :text text-field} [:command :run :text]]
    :stop-model ["Request cancellation of the active room Run, as its owner or the person it works for. Poll model-run until terminal." :ask
                 {:command id-field :run id-field} [:command :run]]
    :refresh-workspace ["Discard the named idle assignment fork and interpreter. The next hire opens a fresh fork. Use models.position and models.workspaces[agent]." :admin
                        {:command id-field :agent id-field :workspace id-field :basis {:type "integer" :minimum 0}}
                        [:command :agent :workspace :basis]]
-   :model-run ["Read a room Run and settlement. Set family to include up to 31 owned descendants." :admin {:run id-field :family {:type "boolean"}} [:run]]
+   :model-run ["Read a room Run and settlement. waiting-for-helpers? marks a parked coordinator. Set family to include up to 31 owned descendants." :admin {:run id-field :family {:type "boolean"}} [:run]]
    :run-step ["Read one step of a room Run in full: a tool call's input and result, or a thought. Take run and step from a message's model-run. Refused unless you may read every Memory the Run could use." :read
               {:run id-field :step id-field} [:run :step]]
    :add-agent ["Add an owner-defined local agent to this room. Handle omits @. Use workspace agent-version as basis." :manage-agents
@@ -310,7 +338,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:simulation-job :change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

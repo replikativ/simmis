@@ -9,6 +9,7 @@
             [clojure.string :as str]
             [replikativ.logging :as log]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.batches :as batches]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -885,7 +886,7 @@
           state @(:state desk)
           turn (get-in state [:turns (str (:run p))])
           hired? (not= :all (:access p))
-          scope (cond-> (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn :hired? hired?)
+          scope (cond-> (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn :hired? hired? :initiator initiator)
                   hired? (update-in [:scope :grants] handed-over room (:access p)))]
       (if-let [id (get-in turn [:maintenance :memory])]
         (do
@@ -983,23 +984,90 @@
               true)
             (catch clojure.lang.ExceptionInfo _ false))))))})
 
+(defn- proposed-world [host room memory generation path pin principals!]
+  (let [{:keys [proposal version tip]} pin
+        read-pair (git-server/playtest-source host memory path pin principals!)]
+    (fn [] (assoc (read-pair) :key [room memory generation path :playtest proposal version tip]))))
+
+(defn playtest-source
+  "The room's live connection follows the version a reviewer opened."
+  [host actor {:keys [room memory generation path playtest]}]
+  (require! (and (string? room) (string? memory) (nat-int? generation) (map? playtest)) :invalid)
+  (proposed-world host room memory generation path playtest
+                  (fn []
+                    (let [{:keys [catalog scope]} (directory-view host actor)
+                          basis (memory/admit catalog scope room [memory :main] :read)]
+                      (require! (= generation (:generation basis)) :stale)
+                      [actor]))))
+
+(defn- simulation-job!
+  "The owner may commission a finite computation, directly or through their
+   active assignment. It has no workspace or agent rights once admitted."
+  [host actor {:keys [room memory generation path batch seconds repetitions seed] :as args}]
+  (let [[_ _ props required] (get (catalog) :simulation-job)
+        _ (require! (contract/valid? (contract/object props required) args) :invalid)
+        pin (select-keys args [:proposal :version :tip])
+        authority (fn []
+                    (locking (:fence host)
+                      (let [desk (room-host host room)
+                            version (when desk (access/management-version desk actor))]
+                        (require! (and version (= actor (:owner desk))) :denied)
+                        (let [{:keys [catalog scope]} (directory-view host actor)
+                              grant (memory/admit catalog scope room [memory :main] :read)]
+                          (require! (= generation (:generation grant)) :stale)
+                          [version grant]))))
+        basis (authority)
+        source (proposed-world host room memory generation path pin
+                               (fn [] (require! (= basis (authority)) :stale) [actor]))
+        {:keys [key text]} (source)
+        start? (= "start" batch)
+        inputs (when start?
+                 (require! (and seconds repetitions seed) :invalid)
+                 (try (or (world-tools/inputs-of args) [])
+                      (catch clojure.lang.ExceptionInfo _ (require! false :invalid))))
+        _ (require! (every? #(< (:at %) seconds) inputs) :invalid)
+        request (cond-> (assoc (select-keys args [:batch_id :attempt :workers :seed :seconds :repetitions]) :action batch)
+                  start? (assoc :inputs inputs))]
+    (require! (or start? (not (contains? args :inputs))) :invalid)
+    (require! (:batches host) :unavailable)
+    {:job (batches/execute! (:batches host)
+                            {:scope {:key key :playtest pin :actor actor :basis basis}
+                             :control (:control (room-host host room)) :actor actor :text text
+                             :authorize! source}
+                            request)}))
+
 (defn- simulations
-  "Finds the simulation of a room for a tool call (`world-tools/bind!`). The Run may
-   read the Memory with its rules, and people have it in the room of the Run."
+  "Finds the simulation of a room for a tool call. Check the Run's grant even
+   when the rules come from a proposal instead of the published Memory."
   [host]
-  (fn [{:keys [control-room run-id]} memory path]
+  (fn [{:keys [control-room run-id playtest]} memory path]
     (let [control-id (:id control-room)]
       (when (room-of host control-id)
-        (let [{:keys [room generation name actor run]}
-              (locking (:fence host)
-                (let [{:keys [catalog scope room turn actor]} (run-scope host control-id run-id)
-                      {:keys [state]} (room-host host room)]
-                  {:room room :generation (:generation (memory/admit catalog scope room [memory :main] :read))
-                   :name (get-in @state [:roster (:agent turn) :name] "Agent") :actor actor :run (parse-uuid (:run turn))}))
-              conn ((:file-conn host) memory)
-              snapshot (atom @conn)]
-          {:service (:worlds host) :key [room memory generation path] :text (files/source snapshot path (files/head snapshot))
-           :name name :actor (str actor) :run run})))))
+        (let [admit (fn []
+                      (let [{:keys [catalog scope room turn actor initiator]} (run-scope host control-id run-id)
+                            {:keys [state owner]} (room-host host room)]
+                        {:room room :generation (:generation (memory/admit catalog scope room [memory :main] :read))
+                         :name (get-in @state [:roster (:agent turn) :name] "Agent") :actor (str actor)
+                         :run (parse-uuid (:run turn)) :owner owner
+                         :initiator initiator}))
+              {:keys [room generation] :as access} (locking (:fence host) (admit))]
+          (merge {:service (:worlds host)} (select-keys access [:name :actor :run])
+                 (if playtest
+                   (let [source (proposed-world host room memory generation path playtest
+                                                (fn []
+                                                  (require! (= access (admit)) :stale)
+                                                  [(:owner access) (:initiator access)]))]
+                     (assoc (source) :batch!
+                            (fn [request]
+                              (locking (:fence host)
+                                (let [{:keys [hired? turn]} (run-scope host control-id run-id)]
+                                  (require! (and (= access (admit)) (not hired?) (not (:maintenance turn))
+                                                 (= (:owner access) (:initiator access))) :denied)))
+                              (:job (simulation-job! host (:initiator access)
+                                                     (assoc request :room room :memory memory
+                                                            :path path :generation generation))))))
+                   (let [snapshot (atom @((:file-conn host) memory))]
+                     {:key [room memory generation path] :text (files/source snapshot path (files/head snapshot))}))))))))
 
 (defn- programs-of
   "What a live Run of host's rooms may start, and the assignment's Run that it belongs
@@ -1245,6 +1313,10 @@
                         (assoc :discover #(agent-catalog host actor room %))
                         (= :ask-model op)
                         (assoc :wiki-cursor (::cursor host)
+                               :repair-from (::repair-from host)
+                               :repair! (fn [from request]
+                                          (invoke! (assoc host ::repair-from from) actor :ask-model
+                                                   (assoc request :room room)))
                                :approved-summary (fn [memory item]
                                                    (let [s @(:state target)]
                                                      (when (= memory (get-in s [:turns (:last-run item) :maintenance :memory]))
@@ -1272,7 +1344,7 @@
    outside the fence, which it enters by itself to check what the person may do
    and to publish."
   [op]
-  (or (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
+  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
 
 (defn- suggest!
   "Make a person's edit a proposal. The room checks it, then it is committed to a
@@ -1291,7 +1363,9 @@
     (let [[_ _ props required] (get (catalog) op)]
       (require! (contract/valid? (contract/object props required) args) :invalid)
       (case op
+        :simulation-job (simulation-job! host actor args)
         :read-proposal (git-server/read! host actor args)
+        :edit-proposal (git-server/edit! host actor args)
         :decide-proposal (git-server/decide! host actor args)
         (:wiki-note :propose-file) (suggest! host actor op args)))
     (catch Exception e

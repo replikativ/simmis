@@ -9,9 +9,9 @@
 
    Rules are pure, so what people did is the truth and a saved state only saves
    time. For that a run from a saved state must go exactly like the one that saved
-   it. Equal maps can still list their entries in another order. So whoever saves
-   goes on with the state as it would be read, and does the same at each multiple
-   of `every`, saved or not. `pack` gives that state.
+   it. Equal maps can still list their entries in another order. Every tick can
+   become the start of a copy. `after-step` gives live and replayed rules the
+   same data they would see after opening that copy. Only checkpoints write it.
 
    A state is stored in parts named by their content, one for each large value of
    the outermost map. A part that didn't change is stored once. One writer."
@@ -90,6 +90,14 @@
      {:state read :root id :parts (mapv second (:parts split)) :blobs (assoc (:blobs split) id root)
       :known (into {} (for [[key id] (:parts split)] [key [(get read key) id (get-in split [:blobs id])]]))})))
 
+(defn after-step
+  "The state that the next tick and every viewer will see. An unchanged
+   world is already in storage order. Reuse unchanged parts of other worlds."
+  [before known after]
+  (if (identical? before after)
+    {:state before :known known}
+    (select-keys (pack after known) [:state :known])))
+
 (defn- write-blobs! [store blobs]
   (doseq [[id bytes] blobs]
     (k/bassoc store id bytes blocking)))
@@ -141,6 +149,18 @@
                                        (cond-> {:act/n (+ (* tick most) i) :act/value (pr-str value) :act/at (java.util.Date.)}
                                          actor (assoc :act/actor (str actor))))
                                      acts))))
+
+(defn recent-inputs
+  "Counts for the last n ticks that took inputs, oldest first. Read only
+   the ordered numbers, never the input values or the people who sent them."
+  [conn tick n]
+  (->> (d/rseek-datoms @conn :avet :act/n (dec (* most (inc tick))))
+       (take-while #(= :act/n (:a %)))
+       (map #(quot (:v %) most))
+       (partition-by identity)
+       (take n)
+       (map (fn [ticks] {:tick (first ticks) :recorded (count ticks)}))
+       reverse vec))
 
 (defn acts
   "What was done after one tick up to another: `{:tick :value :actor :at}` in order."
@@ -264,8 +284,7 @@
        (let [next (inc tick)
              {:keys [failure] :as after}
              (when (< tick end)
-               (try (let [state (advance next state (mapv :value (get todo next)))]
-                      (if (zero? (mod next every)) (pack state known) {:state state :known known}))
+               (try (after-step state known (advance next state (mapv :value (get todo next))))
                     (catch Throwable e {:failure e})))]
          (if (and after (not failure))
            (recur next (:state after) (:known after) (conj past (:state after)))
@@ -274,3 +293,26 @@
 
 (defn same? "Whether two states would be stored as the same bytes." [a b]
   (Arrays/equals (bytes-of a) (bytes-of b)))
+
+;; A batch has a separate clock from a live simulation. Commit the next
+;; seed and its accumulated figures in one transaction, never one without
+;; the other. One host owns the writer, as for a live simulation.
+(defn open-batches! [place]
+  (let [config (assoc (config place) :value-caps {:max-bytes-length 0})]
+    (when-not (d/database-exists? config) (d/create-database config))
+    (let [conn (d/connect config)]
+      (try
+        (when-not (d/entity @conn [:db/ident :batch/id])
+          (d/transact conn [{:db/ident :batch/id :db/valueType :db.type/uuid
+                             :db/cardinality :db.cardinality/one :db/unique :db.unique/identity}
+                            {:db/ident :batch/progress :db/valueType :db.type/bytes
+                             :db/cardinality :db.cardinality/one}]))
+        conn
+        (catch Throwable e (d/release conn) (throw e))))))
+
+(defn batch [conn id]
+  (some-> (d/entity @conn [:batch/id id]) :batch/progress boring/decode))
+
+(defn checkpoint! [conn {:keys [id] :as progress}]
+  (d/transact conn [{:batch/id id :batch/progress (bytes-of progress)}])
+  progress)

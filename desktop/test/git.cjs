@@ -67,6 +67,18 @@ async function check() {
     await button(page,'Version 1').click();
     await page.getByText('OPEN = range(9, 17)').waitFor();
     assert.ok(await button(page,'Accept').isDisabled());
+    await page.locator('.review-index summary').click();
+    await page.getByRole('link',{name:'hours.py',exact:true}).click();
+    const source = page.locator('pre.proposal-source');
+    await source.waitFor();
+    assert.equal(await source.textContent(),'OPEN = range(9, 17)\n');
+    assert.match(admin.url(),/!1!hours\.py$/);
+    await button(page,'Version 2').click();
+    await page.locator('pre.proposal-source',{hasText:'OPEN = range(8, 17)'}).waitFor();
+    await admin.reload();
+    await source.waitFor();
+    assert.equal(await source.textContent(),'OPEN = range(8, 17)\n');
+    await page.getByRole('link',{name:'Review proposal'}).click();
     await button(page,'Version 2').click();
     await page.getByText('OPEN = range(8, 17)').waitFor();
     await button(page,'Accept').click();

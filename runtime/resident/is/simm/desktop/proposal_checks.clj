@@ -1,25 +1,50 @@
 (ns is.simm.desktop.proposal-checks
-  "Required tests of a proposed merge. Only main supplies the suite and its
-   tests. Each evaluation gets a new Dvergr base context without room tools."
+  "Checks of a proposed merge. Only main supplies the policy and registered
+   tests. Each SCI suite gets a new Dvergr base context without room tools."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
             [dvergr.sandbox :as sandbox]
-            [is.simm.desktop.files :as files])
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.kondo :as kondo]
+            [is.simm.desktop.meaning :as meaning])
   (:import [java.io PushbackReader StringReader]))
 
 (def settings "simmis-checks.edn")
 
-(defn- suite [raw]
+(defn- suite? [names]
+  (and (vector? names) (<= 1 (count names) 32)
+       (every? #(and (simple-symbol? %)
+                     (re-matches #"[a-zA-Z][\w-]*(?:\.[a-zA-Z][\w-]*)*" (str %))) names)
+       (apply distinct? names)))
+
+(defn- valid-check? [[id {:keys [runner required namespaces] :as spec}]]
+  (and (simple-keyword? id) (re-matches #"[a-z][a-z0-9-]{0,39}" (name id))
+       (map? spec)
+       (= (set (keys spec)) (cond-> #{:runner :required} (= runner :sci) (conj :namespaces)))
+       (case runner
+         :sci (and (boolean? required) (suite? namespaces))
+         :clj-kondo (or (= :errors required) (false? required))
+         :lesart (boolean? required)
+         false)))
+
+(defn- policy [raw]
   (when-let [text (when (<= (alength ^bytes raw) 4096) (files/decode raw))]
     (with-open [r (PushbackReader. (StringReader. text))]
-      (let [{:keys [sci] :as config} (edn/read r)]
-        (when (and (= #{:sci} (set (keys config)))
-                   (vector? sci) (<= 1 (count sci) 32)
-                   (every? #(and (simple-symbol? %)
-                                 (re-matches #"[a-zA-Z][\w-]*(?:\.[a-zA-Z][\w-]*)*" (str %))) sci)
-                   (apply distinct? sci)
-                   (= ::end (edn/read {:eof ::end} r)))
-          sci)))))
+      (let [eof (Object.)
+            m (edn/read r)
+            ;; Short form for a single required suite.
+            {:keys [checks repair] :as config}
+            (if (and (map? m) (= #{:sci} (set (keys m))))
+              {:checks {:tests {:runner :sci :required true :namespaces (:sci m)}}} m)]
+        (when (and (map? config) (every? #{:checks :repair} (keys config))
+                   (map? checks) (<= 1 (count checks) 3)
+                   (every? valid-check? checks)
+                   (apply distinct? (map :runner (vals checks)))
+                   (or (not (contains? config :repair))
+                       (and (map? repair) (= #{:automatic :max-attempts} (set (keys repair)))
+                            (boolean? (:automatic repair)) (#{1 2} (:max-attempts repair))))
+                   (identical? eof (edn/read {:eof eof} r)))
+          config)))))
 
 (defn- loader [main merged tests]
   (fn [{lib :namespace}]
@@ -73,13 +98,47 @@
 
       :else {:status :failed :report stdout})))
 
-(defn check
-  "Each reader takes a relative path and returns bytes or nil. No configuration
-   means no execution. Invalid settings and incomplete runs never count as passes."
-  [main merged]
+(defn- static-result [runner views]
+  (let [lint? (= runner :clj-kondo)
+        {:keys [rows refused unread light?]}
+        (if lint? (apply kondo/compare-versions @views) (meaning/findings @views))
+        issues (if lint? (filter #(= :error (:level %)) rows) rows)]
+    (cond
+      (or refused (seq unread) light?)
+      {:status :error :report (str (name runner) " could not complete the checks ("
+                                  (name (or refused (if light? :partial :unreadable))) ").")}
+      (seq issues)
+      {:status :failed :report (str/join "\n" (for [{:keys [path line check code]} (take 6 issues)]
+                                               (str (subs path 0 (min 200 (count path))) ":" line
+                                                    " " (name check) " " code)))}
+      :else {:status :passed})))
+
+(defn- run-check [main merged views [id {:keys [runner required namespaces]}]]
+  (let [start (System/nanoTime)
+        result (try
+                 (if (= :sci runner)
+                   (run-suite main merged namespaces)
+                   (static-result runner views))
+                 (catch InterruptedException e (throw e))
+                 (catch Exception _ {:status :error :report "The check could not finish."}))]
+    (assoc result :id id :runner runner :required (boolean required)
+           :ms (quot (- (System/nanoTime) start) 1000000))))
+
+(defn evaluate
+  "Only main names the checks. The two readers supply test and source files.
+   Static checks open both trees lazily. An advisory result never blocks."
+  [main merged views]
   (when-let [raw (main settings)]
-    (if-let [tests (try (suite raw) (catch Exception _ nil) (catch StackOverflowError _ nil))]
-      (try (run-suite main merged tests)
-           (catch InterruptedException e (throw e))
-           (catch Exception _ {:status :error :report "The test runner could not finish."}))
-      {:status :invalid :report "Expected {:sci [example-test]} in simmis-checks.edn on main."})))
+    (if-let [{:keys [checks repair]} (try (policy raw) (catch Exception _ nil) (catch StackOverflowError _ nil))]
+      (let [results (mapv (partial run-check main merged views) (sort-by key checks))
+            blocked (filter #(and (:required %) (not= :passed (:status %))) results)
+            ;; Explain why automatic retries stopped even if another check
+            ;; also reported an ordinary assertion or lint failure.
+            stopped (first (remove #(= :failed (:status %)) blocked))]
+        (cond-> {:results results}
+          (seq blocked) (assoc :failure (or stopped (first blocked)))
+          (and (:automatic repair) (seq blocked) (not stopped))
+          (assoc :attempts (:max-attempts repair))))
+      (let [bad {:id :settings :runner :settings :required true :status :invalid
+                 :report "Check simmis-checks.edn on main. Expected a test suite or a map of named checks."}]
+        {:results [bad] :failure bad}))))

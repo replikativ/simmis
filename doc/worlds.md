@@ -16,6 +16,7 @@ simulation. It moves while somebody watches. For an example copy
 
 | Control | Effect |
 |---|---|
+| **Full screen** | Fills your screen with the scene, including in a playtest. **Controls** shows the toolbar. **Exit full screen** or Esc returns to the same view and copy. Available when the browser permits it. |
 | **Pause** | Stops the simulation for everybody who sees it. |
 | Slider and **Live** | Look back up to five minutes. The others stay where they are. |
 | **Try something from here** | Goes on in a copy, from the time you look at. The original stays as it is. |
@@ -30,6 +31,10 @@ once a minute and when the last person leaves. If the server is killed, the
 simulation goes on from the last thing somebody did, or from the last saved state if
 that is later. After that you can only look back as far as the last saved state.
 
+A copy can begin at any tick. After each step, the simulation puts changed
+state in the same order it will have on disk. If the order of a queue or a
+list of destinations matters to the model, keep it in a vector.
+
 Rules decide everything else, so other rules begin another simulation. If you
 bring the earlier rules back, you find the earlier simulation again. The same rules
 in another room or Memory are another simulation too.
@@ -38,6 +43,103 @@ Simulations live in the folder `simulations` of the server's data, one small
 database each. They clear themselves while they run and when the last person
 leaves. What people did, the saved states and the originals stay. Nothing deletes
 the simulations of earlier rules yet.
+
+## Copies and proposals
+
+Use a copy to play under the same rules with different decisions. Other people
+in the room can join by choosing that copy. A copy gives no privacy from
+the other participants.
+
+To test changes to the files together, open an **open proposal**, choose a
+version and click **Playtest** by a changed model or scene. Everyone who
+can read the proposal and opens that version in the same room shares its
+simulation. Both files come from that commit, including an unchanged sibling.
+The first visit starts from the model’s initial state. Each version has its
+own history and copies, even for a scene-only edit. Switching versions leaves
+the playtest. You can rejoin an older version while the proposal is open.
+
+Accepting, rejecting or withdrawing closes playtests on the next access check.
+Accepting publishes the files. Playtest state and decisions stay separate.
+An agent can also try draft rules on its own with `simmis_world`.
+
+The server advances each watched copy ten times a second. Kabel carries inputs
+and complete views. A slow connection can skip a view. The scene can draw
+between views. What a viewer reports about their position belongs to the
+connection. Put any movement that has consequences in the model's inputs and
+state. A player starts watching once the browser connects. Reconnecting
+retires the previous connection and any actions still waiting to enter the
+simulation. Closing the live connection service releases its viewers even
+if the simulation service stays up.
+
+A paused copy queues up to 64 inputs across its viewers. Further inputs
+are skipped so **Continue** can still get through. If the rules fail on
+a step, the simulation pauses and discards that step’s inputs. Check the
+scene after reconnecting or seeing a warning before repeating an action.
+
+## Repeat a playtest in the background
+
+The room owner can ask the room agent to start a batch. Give it the model
+path and the proposal ID, version and tip shown in the playtest. For example,
+ask it to run 64 repetitions of 10 seconds starting at seed 7, add a shop at
+second 2 each time and report the means. Each repetition begins at `init`.
+Seeds run from 7 through 70. The batch leaves the shared world alone. Closing
+the browser or ending the conversation lets it continue.
+
+Use the agent's `simmis_simulation` tool or the MCP command
+`simmis_simulation-job`. MCP takes the room, memory and generation separately
+and a Memory-relative model path. Both take the same playtest fields on every call.
+
+| batch | Other fields |
+|---|---|
+| start | seed, repetitions, seconds, optional inputs as in a trial, optional workers |
+| status | batch_id |
+| cancel | batch_id, attempt |
+| resume | batch_id, attempt, optional workers |
+
+Save the receipt. Sending the same start request returns the same experiment.
+The first seed is between 0 and 2147483647. Choose 1–100000 repetitions of
+1–60 whole seconds. The host has two worker slots for batches. Each batch
+uses one by default. A busy host refuses the request until slots are available.
+Parallel workers return the same seed order. They cannot accelerate a single
+long step. A batch needs 1–32 distinct, finite numeric metrics from the final view.
+
+`done` counts saved repetitions. The host saves every eight and at the end.
+After cancellation or a server restart check status. Once the old attempt has
+stopped, resume it explicitly. An unfinished group may be computed again.
+Only a completed batch with `settled?` true returns `means`. Keep the original
+inputs with the input ID. Access ends when the proposal closes or the grant
+changes. A revision has a separate pin. A resumed batch requires the original
+model and engine version. Nothing is accepted or applied to a running world.
+
+These are sample means under the rules. Repetition cannot measure model bias
+or improve a deterministic answer. Use matched seeds to compare two proposals.
+
+## Let an agent inspect a copy
+
+Tell an agent which simulation and copy to inspect and what to check.
+For example, “In copy 4, which trees did we flag? Does the map agree with
+the shop counts?” It can read fields of the model's public view at one tick
+with `simmis_simulation`. This also works when nobody is playing. Reading
+a saved copy counts as opening it for the 30-day rule. The agent does not
+join, advance the clock or create a copy.
+
+To check what changed, ask for the last few ticks with recorded inputs.
+For example, “Did the shop open and close again? Compare the local choices
+around the last two changes in copy 4.” With `recent` set to 2 the agent sees
+counts for up to two ticks, oldest first, with the selected fields before and
+after each tick. It can request up to eight. Counts survive closing the copy.
+Earlier views can be missing after a pause or when everyone has left. An
+input can have no effect, and the model can change on its own. The history
+cannot establish what someone saw or tried to do.
+
+For a playtest, give the agent the proposal ID, version and tip shown above
+the scene, along with the file path and copy. The camera draws the scene
+from that version. For a published simulation it uses the agent’s workspace
+scene, which can include draft edits. The camera has no
+players' positions, personal controls or earlier frames. Its image can differ
+from what somebody sees on their screen. Asking the model to interpret it
+costs a model call. The camera keeps the original PNG for measurement. The
+model may receive a smaller JPEG of the same dimensions.
 
 ## Let an agent build one
 

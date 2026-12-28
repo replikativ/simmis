@@ -1,0 +1,299 @@
+# Agent workflows that keep running
+
+Design and acceptance cases for [A1–A10](spec.md#agents). The [review program](../runtime/resident/is/simm/rooms/review.clj)
+runs today from Clojure. The live question protocol is a change to Dvergr under test.
+The desktop still depends on Dvergr 0.2.450. The integration steps below require a release.
+
+## One project, many bounded Runs
+
+Consider the caption “The new shop brought three new customers to the area.”
+The editor knows three people chose the shop. The auditor sees two switches from
+existing shops and a third from a category that includes people who bought nothing.
+The auditor needs the previous and current totals for the same population. A
+coordinator can answer immediately. Getting a city data partner to approve a
+new source might take a week. These waits have different owners.
+
+| Lifetime | Owner | What can change it |
+|---|---|---|
+| The maintained simulation and evidence | Simmis Memory and its reviewers | A proposal, under the normal publication rules |
+| Which revision still needs review | An approved room program | An authorized event and a committed state transition |
+| This period of paid work | One Simmis assignment admitted by `model_turn/command!` | A person or approved activity, with a payer and current rights |
+| One helper and its work | Dvergr Run family | A bounded hire, live question, completion, settlement or cancellation |
+| One language model call | The selected provider through Dvergr | A reservation, dispatch and reconciliation |
+| A simulated shopper | The simulation | Its rules and recorded inputs alone |
+
+Keep one active coordinator per room (A3). It can run helpers concurrently.
+A waiting room program consumes no language model turns. The paid family can
+finish. On the next event, the program may request a fresh admission through
+the normal gate. Never persist a Run handle as the identity of a project.
+A suggestion is not permission to start a recurring activity (A4, A5).
+
+## Fund parallel work
+
+On `simmis_ask-model`, the room owner can include `helper-reserve` in microdollars.
+The usual opening hold covers a coordinator call. The optional amount adds room for
+overlapping child wallets. For example, six independent tasks with a grant of
+7,000,000 microdollars each request an extra 42,000,000. Size each grant for
+the provider’s dispatch bound, which can exceed the eventual charge. Each hire
+still needs an explicit resource grant and access policy.
+
+The hold is capped by available credit and the monthly room limit. A request
+can start with a smaller hold. Check individual Run outcomes before using the
+results. The hold does not increase the spending limit or guarantee a provider
+slot. Later refills cover the coordinator. Settlement releases unused credit.
+
+## What parity means
+
+These are workflow behaviors to test. The named products expose different subsets.
+
+| Reference behavior | Native mechanism | Acceptance boundary |
+|---|---|---|
+| [Codex delegation](https://developers.openai.com/codex/subagents/) and [active turn steering](https://developers.openai.com/codex/app-server/) | Roster, hire, inspect, cancel, follow-up and Simmis steering | See the actual child and its limits. A steering receipt cannot certify the next answer incorporated it. |
+| [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) and [experimental teams](https://code.claude.com/docs/en/agent-teams) | Private working context and explicit grants. Dvergr R12 adds live parent and child messages. | A blocked helper can ask and resume. Direct teammate chat and shared task claiming remain open. |
+| [OpenCode child sessions](https://opencode.ai/docs/agents/) | Completion delivered to the coordinator, then a follow-up using the completed handle | A second round retains context while the handle lives. A later room activation needs durable evidence. |
+| Continuous monitoring | One Spindel task for a reviewed room program, with a durable cursor and state | Reopening an acknowledged request recovers it without a second dispatch. Unknown paid work needs reconciliation. |
+| Team review | A reviewer sees a particular revision and names it in the verdict | A later edit invalidates that verdict. Human publication remains separate. |
+
+The [Codex control interface](https://github.com/openai/codex/blob/dcfcefa/codex-rs/core/src/agent/api.rs)
+separates sending, taking messages, watching for changes and interrupting
+work. Dvergr can expose equivalent observations from its log and tasks.
+A new provider should pass the same tests. Record separately which features the
+native harness supplies and which a remote session can actually perform.
+
+## A small live protocol
+
+Dvergr owns the durable control Room, Run family, effect boundary and model
+step. The candidate change to its specification is R12. An SCI or model helper can
+send progress to its immediate parent or ask one outstanding question.
+An SCI program awaits a position in its inbox or a child result. Model
+helpers suspend between calls for up to 30 seconds. The parent can send to a live direct child by handle. A question has
+a UUID. Only a matching reply from the parent satisfies it. An ordinary note
+does not. A coordinator expecting questions should yield its turn. Blocking
+inside a tool on the helper's terminal result prevents it answering.
+
+A bounded wait ends with a reply, timeout or owner cancellation. The host
+does not inject a tool result into an in-flight provider request. If the
+helper has finished, use a follow-up or a new assignment. Room history
+retains the messages. A cold start does not reanimate an interrupted Run,
+assume that text was acted upon, or replay a paid request (A2).
+
+Treat messages as data. Never derive identity, permissions, payer, approval,
+or an instruction to execute code from a model's text. An authorized sender
+can still disclose information by quoting it. Give helpers only the evidence
+needed for the job and restrict destinations to approved routes. Use a
+Memory reference including generation and revision for large artifacts.
+Apply existing visibility checks to every observation. A UI should display
+who is waiting on whom and the current revision without exposing a private
+model conversation.
+
+## Hand a Run to a room agent
+
+One Simmis instance owns the profile. A signed-in person can start work in the
+desktop, inspect it over MCP and steer it from the system REPL. Every surface
+uses the same operations, room, principal and Run ID. Do not open the profile
+again in another JVM. A system REPL has host privileges. Give an external
+supervisor a scoped MCP session and keep the host REPL local.
+
+| Operation | MCP name | What to check |
+|---|---|---|
+| Preview the request | `simmis_model-context` | Pin the context digest and choose an offered model. |
+| Assign the work | `simmis_ask-model` | Save the command ID and returned Run ID. Retry a lost receipt with the same command. |
+| Inspect | `simmis_model-run` | An owner can request `family` to see the Run tree. Check the limit flag, status, guidance and settlement. |
+| Correct | `simmis_steer-model` | Only the original asker can steer. Keep the command ID and verify the step, then check the actual answer. |
+| Stop | `simmis_stop-model` | The owner or asker requests a stop. Confirm terminal status and settlement. |
+
+In the system REPL, use the running instance's host and the authenticated actor.
+For example, with a room ID, agent ID and configured route, an owner can write
+
+```clojure
+(require '[is.simm.desktop.operations :as ops])
+(defn call [op args]
+  (let [result (ops/invoke! host actor op (assoc args :room room))]
+    (when (:error result) (throw (ex-info "Room refused" result)))
+    result))
+(def brief {:agent agent :route route :text "Check the simulation evidence."})
+(def digest (get-in (call :model-context brief) [:context :digest]))
+(def request (assoc brief :command (str (random-uuid)) :context-digest digest))
+(def id (get-in (call :ask-model request) [:receipt :run]))
+(call :model-run {:run id :family true})
+(def correction {:run id :command (str (random-uuid)) :text "Use the paired sample."})
+(call :steer-model correction)
+```
+
+With the Dvergr change, `:waiting-for-helpers?` appears on the live receipt
+when the coordinator parks. A newly journaled steering command signals that
+Run. Its ordinary host callback supplies any unread guidance before the next
+model call. Waking neither interrupts provider work nor overrides limits.
+The flag can disappear at any time. Retry the same command to resolve an
+uncertain acknowledgement. Giving a new command ID means new input.
+
+The Vancouver REPL exercise used an Astra subscription coordinator and two
+nested, pinned SCI Runs. The counter asked the analyst for a baseline. The
+analyst asked Astra and both programs waited with `agent/message-at`.
+An owner-side supervisor committed the outstanding question, used
+`resident/replace!` to change the evidence rule, rejected a mismatched
+revision and computed a correction from paired data. It sent that correction
+via the in-process MCP handler. Retrying the same command from the REPL
+produced one guidance entry. The replies carried the new code through both
+levels. All three Runs completed and settled. The supervisor was local to
+the exercise. This tested neither a remote transport nor autonomous changes
+to an active model's code.
+
+## One thread, two decisions
+
+For a Vancouver project, keep a plan in a Memory. Link to a milestone such as
+“Check whether Broadway riders switched routes” by its block identity (B4–B5).
+Give the milestone a room thread. A plan can span many threads and proposals.
+Use [the usual proposal controls](proposals.md#discuss-and-ask-for-changes).
+
+1. Ask the coordinator to compare the same riders in two scenarios. Give a
+   counter read access to the inputs. Let a writer change the analysis in its
+   own fork. A helper that only returns a count can discard its files.
+2. The coordinator reviews the writer's work while both branches exist.
+   It can discard it or merge the reviewed changes **into its own fork**.
+   Resolve the helpers before finishing. Keep their working notes and logs
+   private. The room needs the evidence, unresolved questions and proposal.
+3. A successful Run can produce one proposal per changed Memory. When a
+   top-level request creates a single new proposal, it uses the request's
+   thread. If the agent continues its open proposal in the same Memory,
+   the next version keeps the original thread, even when you started a
+   new conversation. Keep the proposal ID, version and tip with each
+   request. Check the whole version before deciding. A thread gives no
+   additional access.
+4. **Comment** discusses the evidence without hiring anyone. **Request changes**
+   asks for another version. **Build on this** could add a map that needs
+   the analysis and can be accepted separately after it. Only a person with
+   D2 rights can accept a version into the shared Memory (D3). A helper's
+   merge and the coordinator's verdict confer no such right.
+
+In the Dvergr change under test, the coordinator can use the following SCI
+forms for a writer that needs no conversation. Here `folder` is the absolute
+mount of the analysis Memory. A conversational helper needs the live message
+loop above instead of waiting inside a tool.
+
+```clojure
+(require '[dvergr.agent :as agent] '[dvergr.room :as room])
+(def h (agent/hire! team :writer {:task brief :access {folder :fork}
+                                  :settlement :review}))
+(def result @(agent/result h))
+;; Continue only on :completed with :run/settlement-status :review.
+(def fork (:run/world result))
+(def reviewed (room/review fork))
+(agent/read-file h (str folder "/Rules.md"))
+;; After checking the diff, pending edits and evidence, choose one.
+(if approved?
+  (room/merge! (agent/room-id) fork (:state reviewed))
+  (room/discard! fork))
+(agent/observe (agent/run-id h))
+```
+
+The optional third argument pins the helper's state. Keep the token from
+**before** inspection. A refusal requires another review. Check the actual
+settlement. Pending mounted edits appear as counts by repository. Inspect
+known paths with the hirer's current grants. If the review cannot account for
+every change, discard or ask for a narrower attempt. This policy belongs to
+the coordinator. A general two-argument merge remains available.
+
+For work that takes days, finish a coherent proposal before commissioning
+expensive checks. If a revision runs out of credit, its own edits disappear.
+The previous proposal is still there after restart (A9). A retained helper
+fork is temporary (Dvergr F6a and F11). A durable draft that a person and
+an agent can both edit is still planned (C6).
+
+For continuous work, let the approved room program below track which
+milestone needs review. Bind the assignment to the proposal ID and tip, input
+versions, scenario, seed and check revision. Supersede the assignment when
+any of those change. Admit a fresh bounded Run for the next authorized
+request. Never replay an uncertain paid call (A2). Propose simulation source
+and reproducible evidence. Alternative simulated histories stay separate
+(S3–S4).
+
+## Continuous review in the REPL
+
+The [test](../runtime/test/is/simm/rooms/review_test.clj) opens a resident on a
+Datahike store, supersedes an assignment, closes the resident and reopens it.
+The event ID belongs to the host. A duplicate returns the saved result. The
+current state may have advanced since that receipt. Consult the current state
+before acting. An assignment names a reviewer Run and an opaque basis. In
+production bind that basis to the reviewed artifact, scenario, input data,
+rules, seed and evaluation revision. The example has no dispatch or publication
+capability and trusts its host to supply authorized events.
+
+| Input | Precondition | Committed result |
+|---|---|---|
+| Assign | Names the current request, or none for the first assignment | New request ID, Run and basis. Prior acknowledgement and verdict cleared. |
+| Acknowledge | Current request, Run and basis, still assigned | Reviewer acknowledged this revision |
+| Verdict | Same triple and acknowledged | Pass or revise |
+| Cancel | Host authorized the stop | Closed to later work |
+
+Acknowledge is a distinct action. In the production adapter the host must
+associate it with the actual reviewer Run and the delivered revision.
+A provider's successful HTTP response proves neither acknowledgement nor approval.
+The example models one review per workflow. It does not adjudicate competing
+reviewers, process access revocation or automatically retire an active Run.
+
+## Two execution modes, independent of how calls are paid for
+
+**Dvergr owns the loop.** This is the first path to ship. Dvergr chooses
+a model per agent, presents permitted tools and accounts for each step.
+A coordinator on a personal Codex subscription and a helper on a direct
+API can use exactly the same Run protocol. The model must implement the
+required tools reliably. Use a full model ID for an explicitly registered
+OpenAI-compatible service. Dvergr also has direct Anthropic, OpenAI and
+Fireworks adapters. The Simmis [route catalog](../runtime/resident/is/simm/desktop/models.clj)
+filters provider-wide offerings for tool support and positive output pricing.
+Explicit IDs still require actual model and provider resolution. Establish a
+compute allowance for zero-price local models before offering them unattended.
+Subscription list-price accounting is a budget convention, separate from
+an invoice or a provider's quota.
+
+**An external harness owns a session.** Dvergr already distinguishes
+[Claude Code text mode and MCP relay mode](https://github.com/replikativ/dvergr/blob/7f875110/doc/agent-harness.md#who-runs-the-tool-loop).
+In relay mode a single invocation can do several model steps. The new wait
+starts when control returns to Dvergr. Test that boundary separately before
+promising live steering inside a CLI invocation.
+
+For full session integration, treat the worker as a bounded session with
+an external ID, capability declaration, allowed tools, cancellation contract
+and artifact return. A Codex app server, an unmodified Claude Code session
+or an OpenCode instance could implement that proposed interface. A CLI
+used as a model transport alone does not provide session parity. An external worker's private subtasks cannot be counted as native
+Runs unless the host actually admits them. Refuse recursive delegation when
+its effects or cost cannot be contained. Integrate a future Antigravity
+adapter on demonstrated capabilities only.
+
+**Admission policy.** Pin the provider, exact model, execution mode, authority
+and price basis before a hire. The effective set must be the intersection of
+instance, payer, assignment and parent grants. Dvergr already has provider,
+tool and program restrictions. Simmis's visible model menu by itself does
+not establish a per-child model allowlist. Prove enforcement on the child
+dispatch path before exposing mixed teams to customers. A route change
+requires a fresh admission. Never silently switch a subscription to a paid API.
+Keep credentials with the authorized provider client. Distinguish individual
+sign-in from service-funded deployment. Check [OpenAI authentication](https://developers.openai.com/codex/auth/)
+and [Anthropic's integration terms](https://code.claude.com/docs/en/legal-and-compliance)
+for each deployment.
+
+## Landing order
+
+1. Release the Dvergr mount correction, F12 and R12 with custody, cancellation,
+   timeout, effect and delivery tests. Keep the room bus and Run ledger as
+   the only durable message and execution histories.
+2. Pin the release in Simmis. Exercise the subscription coordinator and
+   direct API helper in the same instance. Reject unapproved child routes
+   before spending. Test a tool-capable open-weight model and Claude Code
+   separately, including missing usage, rejection and cancellation.
+3. Bind reviewed room programs to approved activities. Admit each new
+   occurrence once through A1. Stop on changed authority, exhausted credit,
+   deadline, unanswered review or unknown dispatch. Recover through receipts.
+4. Expose the same scoped controls through operations, MCP and Room Activity.
+   Test a second user, revoked access, a crash during delivery and stale
+   evidence before inviting collaborators. Consider explicit sibling routes
+   only when the coordinator relay is a measured bottleneck.
+
+The release test is a single Vancouver revision. Ask for missing denominators,
+change the evidence while work is outstanding, restart the room, reject the
+old verdict, and accept the new one only after acknowledgement. Check the
+actual Run IDs, published result, settlement, credit and absence of work after
+cancellation. A caption passing this exercise still needs a scientifically
+credible simulation and human review before it is sold.

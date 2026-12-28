@@ -30,6 +30,7 @@
 |---|---|
 | Know what always holds, and what is planned | [Specification](spec.md) |
 | Connect an external agent to a running desktop | [MCP](mcp.md) |
+| Design a team and test a review across Runs | [Agent workflows](agent-workflows.md) |
 | Run Clojure code in a room and supply its effects | [Room programs](room-programs.md) |
 | Automate recurring work and understand what survives a restart | [Workflows](workflows.md) |
 | Compare ways of working of agents and rooms from Clojure | [Experiments](experiments.md) |

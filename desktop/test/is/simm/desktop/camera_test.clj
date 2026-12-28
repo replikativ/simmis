@@ -26,8 +26,19 @@
   (when (camera/available?)
     (let [{:keys [problems] :as far} (take! pond)]
       (is (empty? problems))
+      (is (nil? (:html-text far)))
       (is (pos? (yellow far)) "ducks")
       (is (> (yellow (take! pond {:from [0 60 1] :at [0 0 0]})) 0) "from above"))))
+
+(deftest html-text-comes-from-the-last-frame
+  (when (camera/available?)
+    (let [label (scene "  const button = document.createElement('button'); document.body.append(button);"
+                       "  world.onFrame(f => { button.textContent = 'Tick ' + f.tick; });")
+          sample (scene "  document.body.append('x'.repeat(2000));")]
+      (is (= "Tick 20" (:html-text (take! label))))
+      (is (= (str (apply str (repeat 1023 "x")) "…") (:html-text (take! sample))))))
+  (let [prefix (apply str (repeat 1022 "a"))]
+    (is (= (str prefix "…") (#'camera/html-sample (str prefix "🌲🌲"))))))
 
 (deftest a-broken-scene-says-where
   (when (camera/available?)

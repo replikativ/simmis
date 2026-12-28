@@ -8,9 +8,10 @@
             [dvergr.tools :as tools]
             [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.worlds :as worlds]
+            [jsonista.core :as json]
             [muschel.fs.virtual :as virtual])
   (:import [java.awt.image BufferedImage]
-           [java.io ByteArrayOutputStream]
+           [java.io ByteArrayInputStream ByteArrayOutputStream]
            [javax.imageio ImageIO]))
 
 (def guide (:content ((:execute world-tools/tool) {} {})))
@@ -58,6 +59,7 @@
   [camera f & {:keys [rules] :or {rules (example "clojure")}}]
   (world-tools/register!)
   (let [filesystem (virtual/make {"/memories/m/pond.model.clj" rules "/memories/m/pond.scene.js" (example "js")})
+        previous @world-tools/camera
         jobs (atom [])
         ctx {:filesystem filesystem :cwd "/memories/m" :actor :ada :model-policy {:model "claude-code-sonnet-5-6"}
              :tools (tools/normalize-tools #{world-tools/tool-key})}]
@@ -66,7 +68,7 @@
               (let [{:keys [type content error]} (tools/execute "simmis_world" input ctx)]
                 (if (= :success type) (edn/read-string {:default (fn [_ v] v)} content) error)))
             jobs)
-         (finally (reset! world-tools/camera nil)))))
+         (finally (reset! world-tools/camera previous)))))
 
 (deftest an-agent-tries-its-draft
   (with-tool (fn [_] {:png (png true) :problems ["A warning"]})
@@ -93,7 +95,7 @@
         token (world-tools/bind! (fn [{:keys [actor]} memory path]
                                    (swap! asked conj [actor memory path])
                                    (if (= memory "secret") (throw (ex-info "denied" {:reason :denied}))
-                                       {:service service :key ["room" memory 1 path] :text @text :name "mira" :actor "m1" :run run})))
+                                       {:service service :key [(str run) memory 1 path] :text @text :name "mira" :actor "m1" :run run})))
         call {:path "pond.scene.js" :title "More bread" :seconds 20
               :inputs "[{\"at\": 0, \"value\": {\"type\": \"bread\", \"x\": 3, \"z\": 3}}]"}]
     (try
@@ -126,18 +128,126 @@
             (is (nil? (world-tools/tried run))))))
       (finally (world-tools/unbind! token) (worlds/close! service)))))
 
+(deftest observing-a-copy-reads-only-its-public-view
+  (world-tools/register!)
+  (let [service (worlds/service nil) run (random-uuid)
+        code (rules "(defn step [s inputs _] (update s :n + (count inputs)))"
+                    "(defn view [s] {:flags [(:n s)] :on false :empty nil :large (vec (range 2000))})")
+        published (atom code)
+        pin {:proposal (str (random-uuid)) :version 2 :tip (apply str (repeat 40 "a"))}
+        token (world-tools/bind!
+               (fn [{:keys [playtest]} memory path]
+                 (when-not (= "m" memory) (throw (ex-info "denied" {:reason :denied})))
+                 (let [key [(str run) memory 1 path]]
+                   (merge {:service service :name "mira" :actor "m1" :run run}
+                          (if (= pin playtest)
+                            {:key (into key [:playtest (:proposal pin) (:version pin) (:tip pin)])
+                             :text (str/replace code "{:n 1}" "{:n 8}") :code "version two"}
+                            {:key key :text @published})))))
+        ctx {:filesystem (virtual/make {"/memories/m/lab.model.clj" code "/memories/m/lab.scene.js" "draft scene"})
+             :cwd "/memories/m" :actor :ada :tools (tools/normalize-tools world-tools/tool-keys)}
+        input {:path "lab.scene.js" :observe "[\"flags\",\"on\",\"empty\",\"n\"]"}
+        call (fn [m]
+               (let [{:keys [type content error]} (tools/execute "simmis_simulation" m ctx)]
+                 (if (= :success type) (edn/read-string content) error)))
+        observe #(call (merge input %))]
+    (try
+      (is (= {:copy 0 :tick 0 :hz worlds/hz :view {"flags" [1] "on" false "empty" nil} :missing ["n"]}
+             (observe {})))
+      (is (nil? (world-tools/tried run)))
+      (is (= 1 (:id (call {:path "lab.model.clj" :title "Add one" :seconds 1
+                           :inputs "[{\"at\":0,\"value\":{}}]"}))))
+      (testing "the camera sees the same tick through the workspace scene, without other viewers"
+        (let [jobs (atom [])]
+          (with-redefs [world-tools/camera (atom (fn [job] (swap! jobs conj job) {:png (png true) :html-text "Hello"}))]
+            (is (= [2] (get-in (observe {:copy 1}) [:view "flags"])))
+            (is (empty? @jobs))
+            (let [result (observe {:copy 1 :picture true})
+                  [{:keys [code frames]}] @jobs
+                  frame (json/read-value (first frames) json/keyword-keys-object-mapper)]
+              (is (= "draft scene" code))
+              (is (= "Hello" (get-in result [:scene :html-text])))
+              (is (= 1 (:branch frame) (:copy result)))
+              (is (= worlds/hz (:tick frame) (:tick result)))
+              (is (= [2] (get-in frame [:state :flags])))
+              (is (= [1] (mapv :id (:branches frame))))
+              (is (= [{} [] false] ((juxt :seen :viewers :live) frame)))))))
+      (testing "a playtest uses its own rules, camera and copies, even with a different workspace"
+        (let [seen (atom nil)]
+          (with-redefs [world-tools/camera (atom (fn [job] (reset! seen (:code job)) {:png (png true)}))]
+            (let [result (observe (assoc pin :picture true))]
+              (is (= pin (:playtest result)))
+              (is (= [8] (get-in result [:view "flags"])))
+              (is (= "version two" @seen)))
+            (is (re-find #"no copy" (observe (assoc pin :copy 1))))
+            (is (re-find #"cannot inspect" (observe (assoc pin :version 3))))
+            (is (re-find #"requires observe" (observe (dissoc pin :tip))))
+            (is (re-find #"requires observe" (call (assoc pin :path "lab.model.clj" :seconds 2))))
+            (is (re-find #"separately" (observe (assoc pin :inputs "[]")))))))
+      (is (= :reads ((:effect world-tools/room-tool) {:picture true})))
+      (is (= :model/call (:effect ((:effect world-tools/room-tool) {"question" "Which shop?"}))))
+      (testing "only recorded counts survive when the earlier frames have gone"
+        (is (= [] (:recent (observe {:recent 2}))))
+        (is (= [] (:recent (observe (assoc pin :recent 2)))))
+        (is (= [{:tick 1 :recorded 1 :before nil :after nil}]
+               (:recent (observe {:copy 1 :recent 2}))))
+        (is (re-find #"only with observe" (call {:path "lab.model.clj" :recent 1 :seconds 1 :title "X"}))))
+      (is (= 0 (:tick (observe {}))))
+      (is (= 1 (count (world-tools/tried run))))
+      (is (= input (tool-schema/input-entity->args (tool-schema/tool-input->entity world-tools/room-tool input))))
+      (doseq [[pattern changes] [[#"4096" {:observe "[\"large\"]"}]
+                                 [#"recent" {:recent 0}] [#"recent" {:recent 9}]
+                                 [#"observe" {:observe "[]"}] [#"observe" {:observe "bad"}]
+                                 [#"observe" {:inputs "[]"}] [#"observe" {:seconds 1}]
+                                 [#"no copy" {:copy 5}] [#"denied" {:path "/memories/other/lab.model.clj"}]]]
+        (is (re-find pattern (str (observe changes)))))
+      (testing "a live observation shows just the requested public fields around the change"
+        (let [key [(str run) "m" 1 "lab.model.clj"] ready (promise) changed (promise)]
+          (worlds/join! service key code "watcher" {:name "Reader" :actor "private-id"}
+                        (fn [_ frame]
+                          (case (get-in frame [:state :flags])
+                            [1] (deliver ready true)
+                            [2] (deliver changed (:tick frame))
+                            nil)))
+          (is (deref ready 5000 false))
+          (is (worlds/act! service key "watcher" {:op :input :n 1 :value {:private "secret"}}))
+          (let [tick (deref changed 5000 nil)]
+            (is (some? tick))
+            (is (= [{:tick tick :recorded 1 :before {"flags" [1]} :after {"flags" [2]}}]
+                   (:recent (observe {:recent 1 :observe "[\"flags\"]"})))))
+          (worlds/leave! service key "watcher")))
+      (reset! published (str code "\n"))
+      (is (re-find #"other rules" (observe {})))
+      (finally (world-tools/forget! run) (world-tools/unbind! token) (worlds/close! service)))))
+
 (deftest a-model-sees-its-earlier-calls-as-they-were
   (let [input {:path "a.model.clj" :seconds 3.0 :question "?" :from "[0, 9, 0]"
                :inputs "[{\"at\": 5, \"value\": {\"type\": \"bread\"}}]"}]
     (is (= input (tool-schema/input-entity->args (tool-schema/tool-input->entity world-tools/tool input))))))
 
+(deftest a-detailed-picture-needs-fewer-bytes-for-vision
+  (let [image (BufferedImage. 400 300 BufferedImage/TYPE_INT_ARGB)
+        pixels (.getData ^java.awt.image.DataBufferInt (.getDataBuffer (.getRaster image)))
+        random (java.util.Random. 7)
+        out (ByteArrayOutputStream.)]
+    (dotimes [i (alength pixels)] (aset-int pixels i (bit-or -16777216 (.nextInt random 16777216))))
+    (ImageIO/write image "png" out)
+    (let [original (.toByteArray out)
+          [encoded mime] (#'world-tools/for-vision original image)
+          shown (ImageIO/read (ByteArrayInputStream. encoded))]
+      (is (= "image/jpeg" mime))
+      (is (< (alength encoded) (alength original)))
+      (is (= [400 300] [(.getWidth shown) (.getHeight shown)])))))
+
 (deftest a-picture-is-looked-at-only-when-asked
   (let [asked (atom [])]
     (with-redefs [vision/describe (fn [_ mime opts] (swap! asked conj [mime (:model opts) (:prompt opts)]) "Twelve ducks.")
                   registry/supports? (fn [_ capability] (= :vision capability))]
-      (with-tool (fn [_] {:png (png true)})
+      (with-tool (fn [_] {:png (png true) :html-text "Feed ducks"})
         (fn [attempt! _]
-          (is (nil? (:seen (:scene (attempt! {:path "pond.model.clj" :seconds 2})))))
+          (let [scene (:scene (attempt! {:path "pond.model.clj" :seconds 2}))]
+            (is (= "Feed ducks" (:html-text scene)))
+            (is (nil? (:seen scene))))
           (is (empty? @asked))
           (is (= "Twelve ducks." (:seen (:scene (attempt! {:path "pond.model.clj" :seconds 2 :question "How many ducks?"})))))
           (let [[[mime model prompt]] @asked]

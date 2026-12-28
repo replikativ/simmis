@@ -24,6 +24,8 @@
 (defn document [tab]
   (when (and (vector? tab) (= 5 (count (base tab)))) [(room tab) (nth tab 3) (nth tab 4)]))
 (defn address [tab resource] (conj (assoc (base tab) 2 0) resource))
+(defn proposal-files [tab version path]
+  (address tab (cond-> {:version version} path (assoc :path path))))
 (defn settings-tab [tab] (address tab {:settings true}))
 (defn memory-settings? [tab] (and (= :memory (kind tab)) (:settings (resource tab))))
 (defn attachment [room {:keys [id generation native?]}]
@@ -47,8 +49,11 @@
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
 (defn- uuid-text? [x] (and (string? x) (re-matches #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}" x)))
 (defn- valid-target? [tab]
-  (let [{:keys [thread anchor execution path revision block fragment] :as t} (resource tab)]
-    (or (nil? t) (= t {:settings true})
+  (let [{:keys [thread anchor execution path revision block fragment version] :as t} (resource tab)]
+    (or (nil? t) (and (not= :proposal (kind tab)) (= t {:settings true}))
+        (and (= :proposal (kind tab)) (pos-int? version) (<= version 999999999)
+             (or (= t {:version version})
+                 (and (= t {:version version :path path}) (string? path) (<= 1 (count path) 512))))
         (and (= :memory (kind tab)) (= t {:revision revision}) (uuid-text? revision))
         (case (kind tab)
           :room (and (= 1 (count t)) (every? #{:thread :anchor :execution} (keys t))
@@ -62,7 +67,7 @@
           false))))
 (defn- known [tab]
   (or (some #{tab} fixed-tabs)
-      (and (= :proposal (kind tab)) (vector? tab) (= 4 (count tab)) (= 0 (nth tab 2))
+      (and (= :proposal (kind tab)) (vector? tab) (valid-target? tab) (= 4 (count (base tab))) (= 0 (nth tab 2))
            (uuid-text? (nth tab 1)) (uuid-text? (nth tab 3)))
       (and (vector? tab) (valid-target? tab) (#{3 5} (count (base tab))) (#{:room :memory} (kind tab))
            (id? (room tab)) (nat-int? (nth tab 2)) (<= (nth tab 2) 9999)
@@ -239,7 +244,9 @@
 
 (defn route [tab]
   (cond
-    (= :proposal (kind tab)) (str "proposal." (nth tab 1) "." (nth tab 3))
+    (= :proposal (kind tab)) (str "proposal." (nth tab 1) "." (nth tab 3)
+                                 (when-let [{:keys [version path]} (resource tab)]
+                                   (str "!" version (when path (str "!" path)))))
     (room tab)
     (str (name (kind tab)) "." (room tab)
          (when-let [[_ id generation] (document tab)] (str "." id "." generation))
@@ -258,9 +265,10 @@
 (defn href [layout] (link (focused layout)))
 (defn from-url [layout workspace]
   (if-let [k (or (some #(when (= (name %) workspace) %) fixed-tabs)
-                 (when-let [[_ memory id] (and (string? workspace)
-                                               (re-matches #"proposal\.([a-f0-9-]{36})\.([a-f0-9-]{36})" workspace))]
-                   (proposal-tab memory id)))]
+                 (when-let [[_ memory id version path]
+                            (and (string? workspace)
+                                 (re-matches #"proposal\.([a-f0-9-]{36})\.([a-f0-9-]{36})(?:!([1-9][0-9]{0,8})(?:!(.+))?)?" workspace))]
+                   (cond-> (proposal-tab memory id) version (proposal-files (parse-long version) path))))]
     (step layout [:open k])
     (let [[root item path] (when (string? workspace) (str/split workspace #"!" 3))]
       (if-let [[_ dest id source gen copy]

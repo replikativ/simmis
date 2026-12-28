@@ -92,12 +92,19 @@
 (defn- world-of [state] (get-in state [:cells :world]))
 
 (defn- start [{:keys [init]} seed]
-  (state-of 0 (init {:random (luck seed 0)})))
+  (let [{:keys [state known]} (store/pack (init {:random (luck seed 0)}))]
+    (assoc (state-of 0 state) :known known)))
 
-(defn- advance [{:keys [step]} seed state inputs]
-  (let [t (inc (:tick state))]
-    (dynamics/step transition {:step step} state
-                   {:inputs inputs :clock {:tick t :dt dt :random (luck seed t)}})))
+(defn- step-world [{:keys [step]} seed tick world inputs]
+  (world-of (dynamics/step transition {:step step} (state-of (dec tick) world)
+                           {:inputs inputs :clock {:tick tick :dt dt :random (luck seed tick)}})))
+
+(defn- advance [rules seed state inputs]
+  (let [tick (inc (:tick state))
+        before (world-of state)
+        after (step-world rules seed tick before inputs)
+        {:keys [state known]} (store/after-step before (:known state) after)]
+    (assoc (state-of tick state) :known known)))
 
 (defn- root [e] (last (take-while some? (iterate ex-cause e))))
 (defn- reason [^Throwable e] (or (ex-message e) (.getSimpleName (class e))))
@@ -121,7 +128,7 @@
   (let [conn (if branch (store/open-copy! main branch) main)]
     (try
       (let [{:keys [tick state running? known past failure]}
-            (store/resume conn (fn [tick world inputs] (world-of (advance rules seed (state-of (dec tick) world) inputs))))
+            (store/resume conn (partial step-world rules seed))
             begins (- tick (dec (count past)))]
         (assoc b :conn conn :state (state-of tick state) :known known :saved [tick running?]
                :past (into [] (map-indexed (fn [i world] (state-of (+ begins i) world))) past)
@@ -184,14 +191,14 @@
     ;; Cut rarely, so that most ticks only append.
     (if (> (count past) (* 2 kept)) (into [] (subvec past (- (count past) kept))) past)))
 
-(defn- seen [b inputs]
-  (update b :seen #(reduce (fn [seen {:keys [viewer n]}] (update seen viewer (fnil max 0) n)) % inputs)))
+(defn- note-inputs [b outcome inputs]
+  (update b outcome #(reduce (fn [numbers {:keys [viewer n]}] (update numbers viewer (fnil max 0) n)) % inputs)))
 
 (defn- tick-branch
   "One tick further. If the rules fail with what people did, that is forgotten.
    So a simulation never meets again what stopped it."
   [{:keys [rules seed written]} {:keys [conn state inputs known] :as b}]
-  (let [go! #(advance rules seed state (mapv :value inputs))
+  (let [go! #(advance rules seed (assoc state :known known) (mapv :value inputs))
         next (try (try (go!)
                        ;; Perhaps only this computer was busy.
                        (catch clojure.lang.ExceptionInfo e (if (= ::slow (:type (ex-data (root e)))) (go!) (throw e))))
@@ -202,21 +209,20 @@
                (try (store/record! conn (:tick next) inputs) nil
                     (catch Throwable e (str "What you did could not be saved. " (reason e)))))]
     (cond
-      (:failed next) (-> (stop b (str "The rules stopped: " (:failed next))) (seen inputs) (assoc :taken (count inputs)))
+      (:failed next) (-> (stop b (str "The rules stopped: " (:failed next)))
+                         (note-inputs :ignored inputs) (assoc :taken (count inputs)))
       kept (assoc (stop b kept) :taken 0)
       :else
-      (let [b (-> b (seen inputs) (assoc :taken (count inputs)))
-            go (fn [b state] (assoc b :state state :past (remember (:past b) state)))]
+      (let [state (dissoc next :known)
+            b (-> b (note-inputs :seen inputs)
+                  (assoc :taken (count inputs) :state state :known (:known next))
+                  (update :past remember state))]
         (if (pos? (mod (:tick next) store/every))
-          (go b next)
-          ;; Go on with the state as it will be read, even if the disk is full.
+          b
           (try
-            (let [{:keys [state] :as packed} (store/pack (world-of next) known)
-                  b (go (assoc b :known (:known packed)) (state-of (:tick next) state))]
-              (try (assoc b :known (:known (store/save! conn {:tick (:tick next) :state state :known (:known packed)}))
-                          :saved [(:tick next) true])
-                   (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))
-            (catch Throwable e (stop (go b next) (reason e)))))))))
+            (let [saved (store/save! conn {:tick (:tick next) :state (world-of state) :known (:known next)})]
+              (assoc b :known (:known saved) :saved [(:tick next) true]))
+            (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))))))
 
 (defn- looking-at
   "The branch and tick a viewer sees. Without a tick they follow the present."
@@ -245,8 +251,9 @@
     {:branch id :name name :tick (or look (get-in b [:state :tick])) :hz hz
      :running running? :failure (or (:failure b) failure)
      :live (nil? look) :first (:tick (first past)) :last (:tick (peek past))
-     ;; Up to which number the inputs of each viewer were taken, and are on disk.
-     :seen seen
+     ;; Only the present has delivery information. A replay has no viewers' queues.
+     :seen (if look {} seen)
+     :ignored (if look {} (or (:ignored b) {}))
      :full (>= (dec (count branches)) max-copies)
      :branches (mapv (fn [[id b]] (cond-> {:id id :name (:name b) :from (:from b) :by (:by b) :kept (:kept? b)}
                                     (:state b) (assoc :tick (get-in b [:state :tick]) :metrics (get-in views [id :state :metrics]))))
@@ -284,7 +291,8 @@
            {:conn (:conn copy) :known (:known copy) :saved [tick true] :running? true :failure nil
             :state state :past (conj (pop past) state)
             ;; What was done before this and waits for the next tick belongs to both.
-            :inputs (if look [] (:inputs b)) :seen (:seen b)})))
+            :inputs (if look [] (:inputs b))
+            :seen (if look {} (:seen b)) :ignored (if look {} (:ignored b))})))
 
 (defn- make-copy! [worlds key viewer]
   (let [world (get @worlds key)
@@ -370,7 +378,7 @@
     (-> (dissoc after :taken)
         (assoc :inputs (vec (drop taken (:inputs now)))
                :running? (and (:running? now) (:running? after))
-               :seen (merge-with max (:seen now) (:seen after))))
+               :ignored (merge-with max (:ignored now) (:ignored after))))
     now))
 
 (defn- close-world! [{:keys [main branches written collecting] :as world}]
@@ -488,7 +496,7 @@
     (update-in w [:branches branch]
                #(if (< (count (:inputs %)) max-inputs)
                   (update % :inputs conj {:viewer viewer :n n :actor actor :value (assoc value :by name)})
-                  (assoc-in % [:seen viewer] n)))))
+                  (update-in % [:ignored viewer] (fnil max 0) n)))))
 
 (defn- order-for [w viewer branch order]
   (cond-> w (pos? branch) (assoc-in [:viewers viewer :order] order)))
@@ -541,7 +549,7 @@
 (defn- failure [phase tick ^Throwable e]
   (let [{:keys [line column]} (ex-data e)
         names (when line (into [] (comp (keep :name) (distinct) (take 6)) (sci/stacktrace e)))]
-    (cond-> {:in phase :message (let [root (root e)]
+    (cond-> {:in (if (= ::store/not-data (:type (ex-data e))) :save phase) :message (let [root (root e)]
                                   (or (ex-message e) (ex-message root) (.getSimpleName (class root))))}
       tick (assoc :second (/ tick (double hz)))
       line (assoc :line line :column column)
@@ -566,6 +574,27 @@
         (coll? x) (every? plain? x)
         (instance? Double x) (Double/isFinite x)
         :else (or (nil? x) (string? x) (keyword? x) (number? x) (boolean? x))))
+
+(defn sample
+  "One repetition for a batch. A fresh interpreter per seed keeps one run's
+   definitions out of the next. Use the live clock, state packing and luck.
+   Only final public numeric metrics leave this calculation."
+  [text seed seconds inputs]
+  (let [rules (interpreter text)
+        events (group-by #(inc (long (* hz (:at %)))) inputs)
+        end (* hz seconds)]
+    (loop [s (start rules seed)]
+      (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+      (if (< (:tick s) end)
+        (recur (advance rules seed s (mapv #(assoc (:value %) :by "Agent") (events (inc (:tick s))))))
+        (let [metrics (:metrics ((:view rules) (world-of s)))]
+          (when-not (and (map? metrics) (<= 1 (count metrics) 32)
+                         (every? (fn [[k v]] (and (or (keyword? k) (string? k))
+                                                 (<= 1 (count (name k)) 80)
+                                                 (number? v) (Double/isFinite (double v)))) metrics)
+                         (= (count metrics) (count (set (map name (keys metrics))))))
+            (throw (ex-info "A batch needs 1 to 32 distinct finite numeric metrics" {:reason :invalid})))
+          (into (sorted-map) (map (fn [[k v]] [(name k) (double v)])) metrics))))))
 
 (defn trial
   "Run rules for some seconds of their time, as fast as they go, and say how
@@ -595,9 +624,7 @@
                     last? (>= tick ticks)
                     late? (> (System/currentTimeMillis) until)]
                 (when (or last? late? (zero? (mod tick every)) (> tick (- ticks 3)))
-                  (let [_ (vreset! phase :save)
-                        _ (store/pack (world-of state))
-                        view (shown rules state)
+                  (let [view (shown rules state)
                         _ (when-not (plain? view)
                             (throw (ex-info "view must give plain data: maps, vectors, text, finite numbers, true, false or nil" {})))
                         text (json/write-value-as-string (frame (world state seen) {0 {:state view}} [0 nil] {:state view}))]
@@ -652,6 +679,43 @@
       (let [{:keys [branch conn] :as b} (load-branch world b)]
         (try (f b) (finally (when branch (store/close! conn))))))))
 
+(defn- input-history [rules past counts]
+  ;; Past is an immutable slice from this copy. Run view outside the world lock.
+  (let [first-tick (:tick (first past))
+        show (memoize
+              (fn [tick]
+                (when-let [state (get past (- tick first-tick))]
+                  (:state (viewed rules state)))))]
+    (mapv (fn [{:keys [tick] :as row}]
+            (assoc row :before (show (dec tick)) :after (show tick)))
+          counts)))
+
+(defn observe
+  "The public view of one immutable tick, optionally with the last few ticks
+   that took inputs. Opening a saved copy counts as use. No viewer joins,
+   no inputs are queued and no new copy is made."
+  ([service key text copy] (observe service key text copy nil))
+  ([service key text copy recent]
+   (when (and (some? recent) (not (and (pos-int? recent) (<= recent 8))))
+     (throw (ex-info "recent must be 1 to 8" {:type ::invalid})))
+   (let [[rules branch past counts]
+         (with-world service key text
+           (fn [world]
+             (with-branch world copy
+               (fn [{:keys [conn state past] :as b}]
+                 [(:rules world) (select-keys b [:id :name :state :failure :running?])
+                  past (when recent (store/recent-inputs conn (:tick state) recent))]))))
+         {:keys [state failure]} branch
+         result (viewed rules state)
+         tick (:tick state)
+         ;; A detached frame of this copy alone. Never include who is there,
+         ;; their positions, input acknowledgements or other copies.
+         snapshot {:branches {copy (assoc branch :past [state] :seen {})} :viewers {}}]
+     (if-let [problem (or failure (:failure result))]
+       {:copy copy :tick tick :hz hz :failure problem}
+       (cond-> {:copy copy :tick tick :hz hz :frame (frame snapshot {copy result} [copy tick] result)}
+         recent (assoc :recent (input-history rules past counts)))))))
+
 (defn- run-on
   "Go on for some ticks as fast as it goes, exactly as a simulation would.
    `inputs` are values by tick. Gives the end and the `:figures` on the way."
@@ -671,8 +735,8 @@
                 _ (vreset! at (- t tick))
                 _ (when (> (System/currentTimeMillis) (long until))
                     (throw (ex-info (str "Stopped after " (quot trial-ms 1000) " s of computing. Try fewer seconds.") {})))
-                world (world-of (advance rules seed (state-of t world) (get inputs next [])))
-                {world :state known :known} (if (zero? (mod next store/every)) (store/pack world known) {:state world :known known})]
+                after (advance rules seed (assoc (state-of t world) :known known) (get inputs next []))
+                world (world-of after) known (:known after)]
             (recur next world known
                    (cond-> found (or (= next end) (zero? (mod (- next tick) every))) (conj (figures next world)))))))
       (catch Throwable e {:failure (failure @phase @at e)}))))
@@ -694,8 +758,7 @@
             (with-branch world (if start? 0 copy)
               (fn [{:keys [state]}]
                 (let [state (if start? (start rules seed) state)]
-                  ;; Go on from the state as the copy will have it.
-                  {:rules rules :seed seed :tick (:tick state) :state (:state (store/pack (world-of state)))})))))
+                  {:rules rules :seed seed :tick (:tick state) :state (world-of state)})))))
         inputs (group-by #(+ tick (min ticks (max 1 (inc (long (* hz (double (:at %)))))))) inputs)
         given (update-vals inputs (fn [all] (mapv #(assoc (:value %) :by name) all)))
         [with without] (together [#(run-on world world given ticks until)

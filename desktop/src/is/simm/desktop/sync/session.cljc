@@ -44,7 +44,7 @@
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     ;; The next look at the job or the proposal says what became of these.
-    (#{:git-sync :decide-proposal} op) nil
+    (#{:git-sync :decide-proposal :edit-proposal} op) nil
     (nil? command) cmd
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (or (file-writes op) (book-writes op) (= :file-receipt op))
@@ -108,6 +108,9 @@
       (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
       (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
       (assoc :undo (undoable cmd receipt))
+      (and (nil? error) origin (= :edit-proposal (:op cmd)) (:proposal receipt)
+           (= (:submitted-editor q) (get-in q [:editors origin])))
+      (update :editors dissoc origin)
       (and (nil? error) origin (= :propose-file (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})
@@ -344,7 +347,9 @@
                                 [(panes/route pane) base])))))
 
 (defn- proposal-target [q pane]
-  (merge (panes/proposal pane) (select-keys (get-in q [:editors pane]) [:version])))
+  (when-let [proposal (panes/proposal pane)]
+    (merge proposal (select-keys (get-in q [:editors pane]) [:version])
+           (select-keys (panes/resource pane) [:version]))))
 
 (defn proposal-requests
   "What to read for each proposal that is showing, by pane, with the row that
@@ -407,12 +412,12 @@
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
-      :proposal (let [{:keys [request data files effects findings]} (get-in q [:opened pane])]
+      :proposal (let [{:keys [request data files effects source findings]} (get-in q [:opened pane])]
                   (assoc (select-keys q [:proposals :directory :owned :waiting :working? :issue :recovered])
                          :editor editor
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
-                         :files files :effects effects :findings findings))
+                         :files files :effects effects :source source :findings findings))
       :search (let [request (get-in q [:editors :search])]
                 {:request request :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})

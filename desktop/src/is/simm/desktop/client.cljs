@@ -23,6 +23,9 @@
             [taoensso.trove :as trove]
             [taoensso.trove.console :as console]))
 
+(defn- remember-mode []
+  (some-> (.querySelector js/document "meta[name=simmis-remember]") .-content))
+
 (defn- login [{:keys [busy? notice join]} dispatch!]
   (el/div {:class "landing-container"}
     (el/div {:class "landing-hero"}
@@ -36,13 +39,18 @@
                              (let [data (js/FormData. (.-currentTarget e))]
                                (dispatch! [:login (if join
                                                     {:invitation join :password (.get data "password")}
-                                                    {:email (.get data "email") :password (.get data "password")})])))}
+                                                    (cond-> {:email (.get data "email") :password (.get data "password")}
+                                                      (.has data "remember") (assoc :remember true)))])))}
         (when-not join
           (el/label {:class "login-field"} "Email"
             (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"})))
         (el/label {:class "login-field"} "Password"
           (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
                      :autocomplete (if join "new-password" "current-password")}))
+        (when (and (not join) (remember-mode))
+          (el/label {}
+            (el/input {:type "checkbox" :name "remember"})
+            " Stay signed in on this device for this session"))
         (when notice (el/p {:role "alert" :class "login-error"} notice))
         (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} (if join "Join" "Sign in"))))))
 
@@ -84,6 +92,12 @@
 ;; Shadow replaces view functions in place. Trigger a fresh projection
 ;; without mounting a second world, transport, or page event listener.
 (defonce ^:private refresh-view (atom nil))
+
+(defn- proposal-source [document]
+  (try
+    (let [text (.decode (js/TextDecoder. "utf-8" #js {:fatal true}) (transfer/buffer document))]
+      (if (str/includes? text "\u0000") :binary text))
+    (catch :default _ :binary)))
 
 (defn reload! []
   (when-let [refresh @refresh-view] (refresh)))
@@ -209,6 +223,11 @@
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
+                             (when (and attached (= :edit-proposal (:op cmd)) (get-in reply [:receipt :proposal])
+                                        (= attached (layout/focused (:layout @state))))
+                               (let [{:keys [memory proposal version]} (:receipt reply)]
+                                 (dispatch! [:layout :open (layout/proposal-files (layout/proposal-tab memory proposal)
+                                                                                version (:path cmd))])))
                              (when (and (not error) (= :import-transcript (:op cmd))
                                         (= (:command cmd) (get-in @state [:capture :ticket])))
                                (swap! state assoc-in [:capture :shared?] true))
@@ -228,7 +247,7 @@
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
                            (refresh!)
                            (when done! (done! reply))))))))))
-            (read-file! [{:keys [path revision proposal side] :as target} done!]
+            (read-file! [{:keys [path revision proposal side] :as target} done! & [failed!]]
               (let [cmd (if proposal
                           (-> (select-keys target [:memory :proposal :version :path :side]) (assoc :op :read-proposal))
                           (assoc target :op :files :download true))]
@@ -237,25 +256,32 @@
                    (if (and (:base64 document) (= path (:path document))
                             (= side (:side document)) (or proposal (nil? revision) (= revision (:revision document))))
                      (done! document)
-                     (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
-                         (done! nil)))))))
+                     (if failed! (failed!)
+                         (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
+                             (done! nil))))))))
             (read-proposal! [pane request]
-              ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal)
+              ((:send! transport) (:token @link) (cond-> (assoc (dissoc request :row) :op :read-proposal)
+                                                   (layout/resource pane) (assoc :tree true))
                (fn [result]
                  (when (= request (get (session/proposal-requests @state) pane))
                    (swap! state assoc-in [:enquiries :opened pane] {:request request :data result})
-                   ;; The page need not wait for what the changes mean.
                    (when (:proposal result)
-                     ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :effects true)
-                      (fn [{:keys [effects]}]
-                        (swap! state update-in [:enquiries :opened pane]
-                               #(cond-> % (= request (:request %)) (assoc :effects (or effects :unavailable)))))))
-                   (when (session/checkable? (:proposal result))
-                     (swap! state assoc-in [:enquiries :opened pane :findings] :running)
-                     ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :findings true)
-                      (fn [{:keys [findings]}]
-                        (swap! state update-in [:enquiries :opened pane]
-                               #(cond-> % (= request (:request %)) (assoc :findings (or findings :unavailable)))))))))))
+                     (let [target (dissoc request :row)
+                           put! (fn [k v]
+                                  (swap! state update-in [:enquiries :opened pane]
+                                         #(cond-> % (= request (:request %)) (assoc k v))))]
+                       (if-let [{:keys [path]} (layout/resource pane)]
+                         ;; Comparison text may be abbreviated or absent. Read the pinned bytes.
+                         (when (and path (not (media/kind path)))
+                           (read-file! (assoc target :path path :side "after")
+                                       #(put! :source (proposal-source %)) #(put! :source :unavailable)))
+                         (do
+                           ((:send! transport) (:token @link) (assoc target :op :read-proposal :effects true)
+                            (fn [{:keys [effects]}] (put! :effects (or effects :unavailable))))
+                           (when (session/checkable? (:proposal result))
+                             (put! :findings :running)
+                             ((:send! transport) (:token @link) (assoc target :op :read-proposal :findings true)
+                              (fn [{:keys [findings]}] (put! :findings (or findings :unavailable)))))))))))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))
@@ -276,7 +302,7 @@
                            ((:login! transport) x
                             (fn [result]
                               (if (:token result) (enter! (cond-> result (:dev-login x) (assoc :dev? true)))
-                                (reset! state (cond-> {:notice (refusal (:error result))}
+                                (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
                 :password ((:password! transport) (:token @link) x
@@ -526,5 +552,7 @@
           (do (.replaceState js/history nil "" "/") (reset! state {:join joining}))
           (if-let [session (read-item js/sessionStorage session-key)]
             (enter! session)
-            (when (and dev-login (not (read-item js/sessionStorage signed-out-key)))
-              (dispatch! [:login {:dev-login dev-login}]))))))))
+            (when-not (read-item js/sessionStorage signed-out-key)
+              (cond
+                dev-login (dispatch! [:login {:dev-login dev-login}])
+                (= "resume" (remember-mode)) (dispatch! [:login {:resume true}])))))))))

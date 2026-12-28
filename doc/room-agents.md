@@ -236,8 +236,11 @@ agent hands it over by name:
 ```
 
 With `:read` the helper can only read it. With `:fork` it can also write, in a
-fork of its own: its changes reach the agent's fork when the helper's Run ends,
-or vanish with `:settlement :discard`. Forks share their content, so handing over
+fork of its own. By default a successful helper merges into the agent's fork.
+Use `:settlement :discard` to throw the changes away or `:settlement :review` to
+keep them for a decision while the agent runs. [Inspecting the helper's Memory
+files and merging that exact version](agent-workflows.md#one-thread-two-decisions)
+requires the upcoming Dvergr changes. Forks share their content, so handing over
 a large Memory costs no more than a small one. Nothing reaches the Memory itself
 without the review that the agent's own changes go through. A helper never gets
 more than the agent has, and only while the agent's Run lives. The name and

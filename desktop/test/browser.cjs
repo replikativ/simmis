@@ -2482,6 +2482,24 @@ async function creditAndBooks(page) {
     await open(page);
     await page.getByText('Online', {exact: true}).waitFor();
     console.log('Initial subscription recovered after a disconnect');
+    if (process.argv.includes('--scene')) {
+      const uuid = require('node:crypto').randomUUID;
+      const ref = {room:STUDIO, memory:STUDIO_FILES, generation:GENERATION};
+      const base = 'Test' + uuid();
+      function save(path, text) {
+        const basis = mcp([['files',ref]],true)[0].head;
+        assert.ok(mcp([['save-file',{...ref,path,text,basis,command:uuid()}]],true)[0].receipt);
+      }
+      save(base+'.model.clj', '(ns town) (defn init [_] {}) (defn step [s _ _] s) (defn view [s] s)');
+      save(base+'.scene.js', 'export default function(world){world.onFrame(() => document.body.textContent = "Ready")}');
+      await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+base+'.scene.js');
+      await page.frameLocator('.scene-frame').getByText('Ready').waitFor();
+      await button('Try something from here').click();
+      await page.getByLabel('Name of the copy').waitFor();
+      await require('./scene.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes('--composer')) {
       await composerTest(page);
       await listeningTest(page);

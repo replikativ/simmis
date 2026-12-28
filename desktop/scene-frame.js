@@ -26,7 +26,12 @@
     addEventListener('error', e => fail(e.error || e.message, e.lineno));
     addEventListener('unhandledrejection', e => fail(e.reason));
     port.onmessage = ({data}) => {
-      if (data.type === 'ping') port.postMessage({type: 'pong'});
+      if (data.type === 'ping') {
+        // Only the camera asks for a sample, once the last frame has settled.
+        const pong = {type: 'pong'};
+        if (data.readText) pong.text = (document.body?.innerText || '').slice(0, 1025);
+        port.postMessage(pong);
+      }
       if (data.type === 'frame') { last = data.frame; listeners.forEach(f => f(last)); }
       if (data.type === 'look') dispatchEvent(new CustomEvent('simmis:look', {detail: data}));
     };
@@ -34,7 +39,7 @@
       me: event.data.me,
       get frame() { return last; },
       onFrame(f) { listeners.add(f); if (last) f(last); return () => listeners.delete(f); },
-      // Inputs arrive in order. `seen[me.id]` of a frame says up to which number they were taken.
+      // Live frames report the latest saved input in seen[me.id] and the latest discarded one in ignored[me.id].
       send(input) { port.postMessage({type: 'input', value: input, n: ++sent}); return sent; },
       here(at) { port.postMessage({type: 'presence', value: at}); }
     };

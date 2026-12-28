@@ -225,6 +225,36 @@
          (is (= [nil 400] [(:failure @frame) (:pages (:state @frame))]))
          (worlds/close! service))))))
 
+(deftest a-copy-between-saves-makes-the-same-next-choice
+  (let [rules "(defn init [_] {:shops (assoc {} :z 1 :a 2 :x 3)})
+               (defn step [s _ {:keys [tick]}]
+                 {:shops (assoc {} :z tick :a 2 :x 3)
+                  :choice (name (first (keys (:shops s))))})
+               (defn view [s] {:metrics {:choice (:choice s)}})"
+        service (worlds/service nil)
+        world (#'worlds/open-world service [(random-uuid) :street] rules)
+        step #(#'worlds/tick-branch world %)
+        branch (get-in world [:branches 0])
+        first-tick (step branch)
+        second-tick (step first-tick)
+        choice #(get-in % [:state :cells :world :choice])
+        w (-> world (assoc-in [:branches 0] second-tick)
+              (assoc-in [:viewers "reader"] {:name "Reader" :branch 0 :look 1}))]
+    (try
+      (let [copy (#'worlds/copy-for w "reader")]
+        (try
+          (is (= 1 (get-in copy [:state :tick])))
+          (is (string? (choice second-tick)))
+          (is (= (choice second-tick) (choice (step copy))) "a copy from the past")
+          (is (= (choice second-tick) (get-in (worlds/trial rules {:seconds 0.2}) [:metrics 2 :choice]))
+              "the draft trial uses the same order")
+          (let [paused (atom {:street (assoc-in world [:branches 0] (assoc first-tick :running? false))})]
+            (#'worlds/save-pauses! paused :street)
+            (is (= (choice second-tick) (choice (step (get-in @paused [:street :branches 0])))) "after pause")
+            (is (= (choice second-tick) (choice (step (#'worlds/load-branch world {:id 0})))) "after reload"))
+          (finally (store/close! (:conn copy)))))
+      (finally (#'worlds/close-world! w)))))
+
 (deftest a-simulation-goes-on-after-its-saved-state
   (in-a-folder
    (fn [folder]

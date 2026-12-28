@@ -453,7 +453,7 @@
               (when selected
                 (el/button {:disabled locked? :on-click latest!}
                   "Open main"))
-              (reviews/listing proposals dispatch! false))))
+              (reviews/listing proposals dispatch! false {:path addressed?}))))
         (when (and addressed? document (not draft))
           (icons/tool :download "Download file"
                       #(dispatch! [:download (assoc (session/file-request directory pane)
