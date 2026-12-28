@@ -91,7 +91,7 @@ and a Memory-relative model path. Both take the same playtest fields on every ca
 
 | batch | Other fields |
 |---|---|
-| start | seed, repetitions, seconds, optional inputs as in a trial, optional workers |
+| start | seed, repetitions, seconds, optional inputs as in a trial, optional workers and verify |
 | status | batch_id |
 | cancel | batch_id, attempt |
 | resume | batch_id, attempt, optional workers |
@@ -121,6 +121,27 @@ study](studies.md). Two separate means do not carry the covariance.
 
 These are sample means under the rules. Repetition cannot measure model bias
 or improve a deterministic answer. Use matched seeds to compare two proposals.
+
+### Check that a batch repeats
+
+Use `verify=true` on **start** when you need to check a result. Each seed runs
+twice from initialization in separate interpreters. This roughly doubles the
+work. Only one of the two repetitions contributes to the figures. A checked
+batch has its own ID, so asking for a check cannot reuse an unchecked answer.
+Omit the flag on status, cancel and resume.
+
+Save the playtest pin, path, inputs and receipt together. The receipt names the
+model and inputs by content, the first seed, duration, number of repetitions,
+clock rate and versions of the engine, Java, Clojure, SCI, Foerster and Boring.
+The host retains the inputs with the batch. The receipt omits their contents.
+
+* `repeatable?` is true only after the whole batch settles and the initial
+  state, every subsequent state and the final public metrics matched for each seed.
+* On a difference, `mismatch` names a seed, tick and phase (`state` or `metrics`).
+  No figures are released. Resuming that batch is refused. Inspect the rules,
+  propose a correction and check the new version.
+* An unchecked or unfinished run gives no assurance of repeatability.
+  A match says nothing about how well the model predicts observations.
 
 ## Let an agent inspect a copy
 

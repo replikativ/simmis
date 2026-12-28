@@ -957,7 +957,7 @@
                  (try (or (world-tools/inputs-of args) [])
                       (catch clojure.lang.ExceptionInfo _ (require! false :invalid))))
         _ (require! (every? #(< (:at %) seconds) inputs) :invalid)
-        request (cond-> (assoc (select-keys args [:batch_id :attempt :workers :seed :seconds :repetitions]) :action batch)
+        request (cond-> (assoc (select-keys args [:batch_id :attempt :workers :seed :seconds :repetitions :verify]) :action batch)
                   start? (assoc :inputs inputs))]
     (require! (or start? (not (contains? args :inputs))) :invalid)
     (require! (:batches host) :unavailable)
