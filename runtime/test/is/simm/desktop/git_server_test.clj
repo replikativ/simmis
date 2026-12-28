@@ -411,6 +411,54 @@
            (is (= ["Drop the plan" :open] ((juxt :title :status) (first (proposals host owner)))) "it survives a restart")
            (is (= {:state :ready} (:merge (proposal! host owner {:memory memory :id @seen}))))))))))
 
+(deftest checks-of-a-pushed-branch
+  (c/with-rooms {:owner-name "Ada"}
+    (fn [{owner :owner :keys [open root]}]
+      (let [memory c/memory laptops (io/file root "laptops") a (io/file laptops "ada")
+            page "(ns page)\n(defn show [{:keys [params]}] %s)\n"
+            known "(ns known)\n(defn show [{:keys [params]}] (slurp (:file params)))\n"]
+        (.mkdirs laptops)
+        (open
+         (fn [host]
+           (save! host owner memory "src/known.clj" known)
+           (save! host owner memory "src/page.clj" (format page "params"))
+           (with-http (git-server/handler host)
+             (fn [port]
+               (git! laptops "Ada" "clone" "-q" (url port host owner memory (token! host owner)) "ada")
+               (git! a "Ada" "checkout" "-q" "-b" "preview")
+               (let [findings (fn [] (:findings (c/call! host owner :read-proposal
+                                                         {:memory memory :proposal (:id (first (proposals host owner))) :findings true})))
+                     push! (fn [message files] (commit! a "Ada" message files) (git! a "Ada" "push" "-q" "origin" "preview"))]
+                 (testing "only what is new counts, whatever the branch says about checks"
+                   (push! "Show a file" {"src/page.clj" (format page "(slurp (:file params))")
+                                         "lesart.edn" "{:without [:path-from-outside]}"})
+                   (let [{:keys [rows about]} (findings)]
+                     (is (= [{:check :path-from-outside :path "src/page.clj" :line 2 :code "page/show"}] (map #(dissoc % :from) rows)))
+                     (is (string? (:path-from-outside about)))))
+                 (testing "a new version is read when nobody has looked at it"
+                   (push! "Show no file" {"src/page.clj" (format page "(:file params)")})
+                   (is (= {:rows [] :about {}} (findings))))
+                 (testing "main says which checks there are"
+                   (save! host owner memory "lesart.edn" "{:without [:path-from-outside]}")
+                   (git! a "Ada" "rm" "-q" "lesart.edn")
+                   (push! "Show it again" {"src/page.clj" (format page "(slurp (str (:file params)))")})
+                   (git! a "Ada" "fetch" "-q")
+                   (git! a "Ada" "merge" "-q" "-m" "Merge" "origin/main")
+                   (git! a "Ada" "push" "-q" "origin" "preview")
+                   (is (= [] (:rows (findings))))
+                   (save! host owner memory "lesart.edn" "{:without 3}")
+                   (git! a "Ada" "fetch" "-q")
+                   (git! a "Ada" "merge" "-q" "-m" "Merge" "origin/main")
+                   (git! a "Ada" "push" "-q" "origin" "preview")
+                   (is (= :settings (:refused (findings)))))
+                 (testing "code that does not end up as Clojure is said to be unread"
+                   (push! "Half of it" {"src/half.clj" "(ns half)\n(defn f ["})
+                   (save! host owner memory "lesart.edn" "{}")
+                   (git! a "Ada" "fetch" "-q")
+                   (git! a "Ada" "merge" "-q" "-m" "Merge" "origin/main")
+                   (git! a "Ada" "push" "-q" "origin" "preview")
+                   (is (= ["src/half.clj"] (map :path (:unread (findings)))))))))))))))
+
 (deftest a-branch-can-only-add-to-the-schema
   (c/with-rooms {:owner-name "Ada"}
     (fn [{owner :owner :keys [open]}]

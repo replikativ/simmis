@@ -525,3 +525,10 @@
       (is (= "3" (:text (open saved "3" "r3")))))
     (is (not= (:id fresh) (:id (session/code-draft {:path "a.clj" :discarded 1} {:text "1"} "r1")))
         "discarding resets the editor")))
+
+(deftest proposals-that-can-be-checked
+  (let [checkable? #(session/checkable? {:status %1 :changes (map (partial hash-map :path) %2)})]
+    (is (checkable? :open ["Plan.md" "src/shop.cljc"]))
+    (is (not (checkable? :open ["Plan.md" "shop.clj.txt" "shop.py"])))
+    (is (not (checkable? :accepted ["src/shop.clj"])))
+    (is (not (checkable? :open [])))))

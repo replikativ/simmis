@@ -104,10 +104,10 @@
                   [:command :name]]
    :revoke-token ["End one of your access tokens at once." :signed-in
                   {:command id-field :token id-field} [:command :token]]
-   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first." :signed-in
+   :read-proposal ["Read a proposal to change a Memory: its versions, commits and changed files, whether main can take it now, and what people say about it. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first. With findings=true, read instead what checks find in its Clojure code that they did not find before, such as text from a request that names a file. That can take a minute." :signed-in
                    {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
                      :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}
-                     :effects {:type "boolean"}} [:memory :proposal]]
+                     :effects {:type "boolean"} :findings {:type "boolean"}} [:memory :proposal]]
    :decide-proposal ["Accept, reject or withdraw a proposal. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or for withdrawing to be its author." :signed-in
                      {:command id-field :memory id-field :proposal id-field :tip (assoc text-field :maxLength 40)
                       :decision {:type "string" :enum ["accepted" "rejected" "withdrawn"]}}

@@ -194,6 +194,38 @@
         (el/p {:class "file-effects"}
           (str (when more? "Not all are shown. ") "Found by reading the files. A use that they leave open is missing."))))))
 
+(defn- found-in-code
+  "What checks find in the code that they did not find before."
+  [{:keys [rows about refused says unread more? light?] :as findings}]
+  (cond
+    (= :running findings) (el/p {:class "file-effects"} "Checking the code …")
+    (= :too-much refused) (el/p {:class "file-effects"} "This is too much code to check here.")
+    (= :too-long refused) (el/p {:class "file-effects"} "The checks took too long. Open this again to repeat them.")
+    refused (el/p {:class "file-effects"} (str "The code was not checked. " says))
+    (map? findings)
+    (el/div {:class "review-findings"}
+      (if (seq rows)
+        (el/details {:class "review-source effects" :open true}
+          (el/summary {} (str "Checks · " (count rows) (when more? "+") " new" (if (= 1 (count rows)) " finding" " findings")))
+          (mapv (fn [[check rows]]
+                  (el/div {:key (name check) :class "review-finding"}
+                    (el/p {} (get about check))
+                    (mapv (fn [{:keys [path line code from]}]
+                            (let [place (str path (when line (str ":" line)))]
+                              (el/div {:key (str place code) :class "schedule-result"}
+                                (el/element :code {} place)
+                                (el/span {} (str " in " code))
+                                ;; Where what it is about came in.
+                                (when (and from (not= [path line] ((juxt :path :line) from)))
+                                  (el/span {} (str ", from " (:path from) ":" (:line from)))))))
+                          rows)))
+                (sort-by key (group-by :check rows)))
+          (el/p {:class "file-effects"} "Found by reading the code. Nothing was run."))
+        (el/p {:class "file-effects"} "Checks find nothing new in this code."))
+      (when (seq unread)
+        (el/p {:class "file-effects"} (str "Not all of it could be read: " (str/join ", " (map #(str (:path %) ":" (:line %)) (take 5 unread))))))
+      (when light? (el/p {:class "file-effects"} "There is so much code that the checks were less exact.")))))
+
 (defn- commits [{:keys [commits commit-count]}]
   (el/details {:class "review-source"}
     (el/summary {} (str commit-count (if (= 1 commit-count) " commit" " commits")))
@@ -390,6 +422,7 @@
             (checks p)
             (commits p)
             (checkout p)
+            (found-in-code (:findings state))
             (uses-elsewhere (:effects state) mount dispatch!)
             (wiki-impact (:wiki-impact p) room dispatch!)
             (file-index changes)
