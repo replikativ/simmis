@@ -11,7 +11,9 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as git]
             [is.simm.desktop.git-sync :as sync]
+            [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.organization :as org]
             [is.simm.desktop.model-turn-test :as turns])
   (:import [java.io ByteArrayInputStream]
            [java.net URI]
@@ -270,6 +272,146 @@
                   (is (= :denied (submit {:mode "pull"})))
                   (is (= head (files/head live)))
                   (is (= "two" (files/source live "Readme.md" head))))))))))))
+
+(defn- test-key []
+  (let [generator (javax.crypto.KeyGenerator/getInstance "AES")]
+    (.init generator 256)
+    (.generateKey generator)))
+
+(deftest github-credential-lifetime
+  (c/with-rooms {:peers ["Kim"]}
+    (fn [{:keys [owner peers organization]}]
+      (let [actor (first peers)
+            person (parse-uuid actor)
+            key (test-key)
+            service {:organization organization :credential-key key}
+            host {:organization organization :git-sync service :notify! (fn [])}
+            token (str "github_pat_" (apply str (repeat 40 "a")))
+            form {:name "Work" :token token}
+            change! (fn [by op fields]
+                      (org/change! organization (parse-uuid by) (assoc fields :op op :command (random-uuid))))
+            url "https://github.com/example/project.git"
+            fetch {:method :post :url (str url "/git-upload-pack")}]
+        (is (:changed (credentials/change! host actor form)))
+        (is (= :conflict (:error (credentials/change! host actor form))))
+        (let [{:keys [id revision]} (first (org/github-connections @organization person))
+              authorize #(credentials/authorize %1 %2 id revision url %3)
+              sealed (:simmis.github/sealed (org/github-connection @organization person (parse-uuid id)))]
+          (is (string? sealed))
+          (is (not (str/includes? sealed token)))
+          (is (empty? (org/github-connections @organization (parse-uuid owner))))
+          (is (thrown? Exception (authorize service owner fetch)))
+          (is (thrown? Exception (credentials/authorize service actor id revision "https://example.invalid/project"
+                                                        (assoc fetch :url "https://example.invalid/project/git-upload-pack"))))
+          (is (thrown? Exception (authorize (assoc service :credential-key (test-key)) actor fetch)))
+          (is (thrown? Exception (authorize service actor (assoc fetch :url (str url "/git-receive-pack")))))
+          (is (thrown? Exception (authorize service actor (assoc fetch :url "https://github.com/example/else.git/git-upload-pack"))))
+          (is (some? (get-in (authorize service actor fetch) [:headers "Authorization"])))
+          (let [original (org/ownership @organization (parse-uuid c/memory))]
+            (change! owner :transfer {:resource [:room (parse-uuid c/room)] :person person})
+            (change! actor :transfer {:resource [:room (parse-uuid c/room)] :person (parse-uuid owner)})
+            (is (not= original (org/ownership @organization (parse-uuid c/memory)))))
+          (doseq [status [:suspended :active]]
+            (change! owner :set-status {:person person :status status})
+            (is (empty? (org/github-connections @organization person)))
+            (is (thrown? Exception (authorize service actor fetch)))))))))
+
+(deftest personal-github-access
+  (c/with-rooms {:peers ["Kim"] :rooms [c/room c/other-room]}
+    (fn [{:keys [open owner peers organization]}]
+      (open
+        (fn [desk]
+          (sync/with-service nil
+            (fn [service]
+              (let [host (assoc desk :git-sync (assoc service :credential-key (test-key)))
+                    peer (first peers)
+                    live ((:file-conn host) c/memory)
+                    other ((:file-conn host) c/other-memory)
+                    args (c/native host owner c/room)
+                    save (fn [actor data] (locking (:fence host) (credentials/change! host actor data)))
+                    accounts #(get-in (ops/invoke! host % :rooms {}) [:settings :personal :github])
+                    status #(:git (ops/invoke! host owner :git-status args))
+                    submit #(ops/invoke! host owner :git-sync (merge args {:command (c/id)} %))
+                    run (fn [fields]
+                          (is (:receipt (submit fields)))
+                          (.get (.submit (:executor service) ^Runnable (fn [])) 45 java.util.concurrent.TimeUnit/SECONDS)
+                          (status))
+                    secret #(str "github_pat_" (apply str (repeat 40 %)))
+                    form {:name "Work" :token (secret "a")}
+                    replace! (fn [letter]
+                               (save owner (merge form (select-keys (first (accounts owner)) [:id :revision])
+                                                  {:token (secret letter)})))
+                    expected (atom (:token form))
+                    calls (atom 0)]
+                (is (= :unavailable (:error (credentials/change! desk owner form))))
+                (is (= :invalid (:error (save owner (assoc form :token "wrong")))))
+                (is (:changed (save owner form)))
+                (is (empty? (accounts peer)))
+                (is (= ["Work"] (mapv :name (accounts owner))))
+                (save! other "Readme.md" "one")
+                (with-open [objects (store/open other)]
+                  (let [send (:send (endpoint objects))
+                        connection (first (:credentials (status)))
+                        preview (fn [{:keys [id revision]}]
+                                  {:mode "github" :repository "https://github.com/example/project"
+                                   :credential id :credential-version revision :keep true})
+                        apply! #(run {:mode "apply" :review (:review %)})
+                        remove! #(save %1 (assoc (select-keys %2 [:id :revision]) :remove true))]
+                    (is (= connection (first (accounts owner))))
+                    (is (= :stale (:error (remove! peer connection))))
+                    (is (= :denied (:error (submit (assoc (preview connection) :credential (c/id))))))
+                    (is (= :invalid (:error (submit (assoc (preview connection) :token (:token form))))))
+                    (with-redefs [http/send-http
+                                  (bound-fn [req]
+                                    (swap! calls inc)
+                                    (is (str/starts-with? (:url req) "https://github.com/example/project.git/"))
+                                    (is (= (str "Basic " (.encodeToString (java.util.Base64/getEncoder)
+                                                          (.getBytes (str "x-access-token:" @expected) "UTF-8")))
+                                           (get-in req [:headers "Authorization"])))
+                                    (send req))]
+                      (let [p (run (preview connection))
+                            before @calls]
+                        (is (= [:review "Work"] ((juxt :status :account) p)))
+                        (is (pos? before))
+                        (is (not (str/includes? (pr-str [p @(:jobs service) (accounts owner)
+                                                          (d/q '[:find [?v ...] :where [_ :simmis.audit/request ?v]] @organization)])
+                                               (:token form))))
+                        (is (:changed (replace! "b")))
+                        (reset! expected (secret "b"))
+                        (is (nil? (:review (status))))
+                        (is (= :stale (:error (remove! owner connection))))
+                        (is (= :denied (:error (submit {:mode "apply" :review (:review p)}))))
+                        (is (= before @calls))
+                        (is (= "empty" (files/head live))))
+                      (let [p (run (preview (first (accounts owner))))]
+                        (is (= :adopted (:status (apply! p))))
+                        (is (= (:id connection) (:credential (git/connection live))))
+                        (is (= :denied (:error (submit {:mode "push"})))))
+                      (save! other "Readme.md" "two")
+                      (is (:changed (replace! "c")))
+                      (reset! expected (secret "c"))
+                      (let [p (run {:mode "pull"})]
+                        (is (= :review (:status p)))
+                        (is (= :adopted (:status (apply! p))))
+                        (is (= "two" (files/source live "Readme.md" (files/head live)))))
+                      ;; Remove access after the first HTTP request was admitted.
+                      ;; The worker cannot send the next request or publish.
+                      (save! other "Readme.md" "three")
+                      (let [p (run {:mode "pull"})
+                            before @calls
+                            sender http/send-http]
+                        (with-redefs [http/send-http
+                                      (bound-fn [req]
+                                        (is (:changed (remove! owner (first (accounts owner)))))
+                                        (sender req))]
+                          (is (= :disconnected (:status (apply! p)))))
+                        (is (= (inc before) @calls)))
+                      (let [before @calls]
+                        (is (= :disconnected (:status (status))))
+                        (is (= :denied (:error (submit {:mode "pull"}))))
+                        (is (= before @calls))
+                        (is (nil? (run {:mode "disconnect" :connection (:connection (status))})))
+                        (is (= "two" (files/source live "Readme.md" (files/head live))))))))))))))))
 
 (deftest admitted-review
   (turns/with-composite

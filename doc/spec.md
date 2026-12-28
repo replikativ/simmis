@@ -98,6 +98,13 @@ added there.
   records are open to who may read all of those, and to the owner for the time that the room was theirs. When
   a room changes hands, its agents start with a fresh workspace.
   `asking_test/what-an-agent-keeps-is-not-for-everyone`, `asking_test/a-new-owner-starts-with-fresh-agents`
+* **R10** A personal GitHub connection belongs to one person. Only that person can
+  choose it for a Memory they manage. Room access, administration and handing over
+  a Memory give nobody else the use of it. Replacing a token ends outstanding
+  reviews. Removing the connection or suspending the person ends its use everywhere.
+  The host keeps the token encrypted outside Memories and uses it only to read the
+  selected GitHub repository. `git_exchange_test/github-credential-lifetime`,
+  `git_exchange_test/personal-github-access`
 
 ## Pages and blocks
 
@@ -174,12 +181,13 @@ file would be exported from, so every part of the tree has a place in the text:
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
   accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
   `git_server_test/two-people-with-git-alone`
-  An owner can import a public GitHub branch into an empty Memory without a
+  An owner can import a GitHub branch into an empty Memory without a
   configured remote. The preview names the branch and commit. Approval checks
   both again. Only if requested at preview does approval keep a connection to
   that branch. Each later pull needs a fresh review and must preserve the last
   imported commit in the branch's history. Disconnecting keeps files and history.
-  Public GitHub imports and pulls use no credentials and can never push.
+  GitHub imports and pulls cannot push. They use no credentials unless the
+  owner explicitly chose a personal connection at preview (R10).
   `git_exchange_test/public-github-import`, `git_exchange_test/connected-github-pulls`
   A link to a proposed file keeps its path and version across pushes. Opening the
   link reads that version with current permissions. `layout_test/proposed-files-keep-the-path-and-version`,
@@ -365,6 +373,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` | The checks for a Run move from `operations` to a place of their own |
+| Personal connections | The organization owns the records. The host opens them in `github_credentials/authorize`. | |
 | Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

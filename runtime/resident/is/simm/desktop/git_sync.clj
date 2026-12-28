@@ -1,5 +1,5 @@
 (ns is.simm.desktop.git-sync
-  "Configured remotes and public GitHub imports share a worker. The room admission monitor
+  "Configured remotes and GitHub imports share a worker. The room admission monitor
    orders changes of authority, review decisions and local publication."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
@@ -8,6 +8,8 @@
             [geschichte.git.push :as push]
             [is.simm.desktop.comparison :as comparison]
             [is.simm.desktop.git-exchange :as exchange]
+            [is.simm.desktop.github-credentials :as credentials]
+            [is.simm.desktop.organization :as org]
             [is.simm.desktop.files :as files])
   (:import [java.net URI]
            [java.util.concurrent Executors ExecutorService]))
@@ -34,16 +36,10 @@
                (when authorization-env (check (not (str/blank? auth)) :unavailable))
                (send-request (cond-> request auth (assoc-in [:headers "Authorization"] auth)))))}))
 
-(defn- public-source [repository branch]
-  ;; Construct the entire destination here. A public import never uses a
-  ;; configured transport, including one for the same GitHub account.
-  (let [[_ owner repo] (when (string? repository)
-                         (re-matches #"https://github[.]com/([a-zA-Z0-9-]{1,39})/([a-zA-Z0-9_.-]{1,100}?)(?:[.]git)?/?"
-                                     (str/trim repository)))
-        ref (if branch (str "refs/heads/" branch) "HEAD")]
-    (check (and owner (not (#{"." ".."} repo))
-                (or (nil? branch) (and (string? branch) (push/ref? ref)))) :invalid)
-    {:github? true :url (str "https://github.com/" owner "/" repo ".git") :ref ref :push? false}))
+(defn- github-source [repository branch]
+  (let [ref (if branch (str "refs/heads/" branch) "HEAD")]
+    (check (or (nil? branch) (and (string? branch) (push/ref? ref))) :invalid)
+    {:github? true :url (credentials/repository-url repository) :ref ref :push? false}))
 
 (defn configured []
   (when-let [path (System/getenv "SIMMIS_GIT_REMOTES")]
@@ -58,26 +54,40 @@
            (finally (reset! (:closed? service) true))))))
 
 (defn- tracked [live]
-  ;; Reload only the reviewed public address. Never inherit operator credentials
+  ;; Reload only the reviewed GitHub address. Never inherit operator credentials
   ;; or write access, even if the host configuration changed on restart.
   (when-let [{:keys [url ref] :as saved} (exchange/connection live)]
     (check (push/ref? ref) :invalid)
-    (let [source (public-source url (subs ref 11))]
+    (let [source (github-source url (subs ref 11))]
       (check (= url (:url source)) :invalid)
       (assoc saved :push? false :send send-request))))
 
-(defn view [{:keys [jobs remotes]} memory authority path live]
+(defn- account [{:keys [credential-key organization]} {:keys [actor ownership]} remote]
+  (when (and credential-key (:credential remote) ownership (= ownership (:ownership remote)))
+    (org/github-connection @organization (parse-uuid actor) (parse-uuid (:credential remote)))))
+
+(defn- revision [service authority remote]
+  (some-> (account service authority remote) :simmis.github/revision str))
+
+(defn view [{:keys [jobs remotes] :as service} memory authority path live]
   (let [job (when jobs (get @jobs memory))
-        visible (when (= authority (:authority job)) job)
-        remote (or (tracked live) (get remotes memory) (when (:result visible) (:source visible)))]
+        visible (when (and (= authority (:authority job))
+                           (or (nil? (:credential job))
+                               (= (:credential-version job) (revision service authority job)))) job)
+        remote (or (tracked live) (get remotes memory) (when (:result visible) (:source visible)))
+        personal (account service authority remote)]
     (when remote
-      (let [result (:result visible)
-            note (when path (some #(when (= path (:path %)) %) (:changes result)))]
-        (cond-> (merge (select-keys remote [:url :ref :push? :github? :keep :connection :last-tip]) {:status :idle}
-                       (select-keys result [:status :direction :basis :tip :old :revision :reason :review :new :ref]))
-          (:changes result) (assoc :changes (mapv #(dissoc % :before :after) (:changes result)))
-          (and note (contains? note :before))
-          (assoc :detail (assoc note :comparison (comparison/project note))))))))
+      (if (and (:credential remote) (nil? personal))
+        ;; The new owner can detach, but cannot see or use the previous owner's account.
+        {:connection (:connection remote) :status :disconnected :push? false}
+        (let [result (:result visible)
+              note (when path (some #(when (= path (:path %)) %) (:changes result)))]
+          (cond-> (merge (select-keys remote [:url :ref :push? :github? :keep :connection :last-tip]) {:status :idle}
+                         (select-keys result [:status :direction :basis :tip :old :revision :reason :review :new :ref]))
+            personal (assoc :account (:simmis.github/name personal))
+            (:changes result) (assoc :changes (mapv #(dissoc % :before :after) (:changes result)))
+            (and note (contains? note :before))
+            (assoc :detail (assoc note :comparison (comparison/project note)))))))))
 
 (defn- perform! [live remote request verify! lock]
   (let [fence! (fn [checkpoint publish!]
@@ -100,10 +110,20 @@
            :reason (if (#{:denied :behind :conflict :managed :record :referenced :invalid :stale :limit
                           :missing :special :remote-changed :rewritten} reason) reason :unavailable)})))))
 
+(defn- authenticated [service remote actor version lock verify!]
+  (assoc remote :credential-version version
+    :send (fn [req]
+            ;; Admit one request under the fence. Network IO stays outside it.
+            (send-request
+              (locking lock
+                (verify!)
+                (credentials/authorize service actor (:credential remote) version (:url remote) req))))))
+
 (defn submit!
   "Called under lock. A review token belongs to one Memory, grant and actor.
    A restart forgets outstanding reviews and cannot redispatch a push."
-  [{:keys [jobs executor remotes closed?]} {:keys [actor command memory mode review repository branch keep connection]}
+  [{:keys [jobs executor remotes closed?] :as service}
+   {:keys [actor command memory mode review repository branch keep connection credential credential-version]}
    {:keys [lock authorize! lookup notify!]}]
   (let [authority (authorize!)
         live (lookup memory)
@@ -113,10 +133,21 @@
         _ (check (if (= mode "github") (nil? configured)
                    (and (nil? repository) (nil? branch) (nil? keep))) :invalid)
         _ (check (= (= mode "disconnect") (some? connection)) :invalid)
-        source (cond (= mode "github") (assoc (public-source repository branch) :keep (true? keep))
+        _ (check (or (and (nil? credential) (nil? credential-version))
+                     (and (= mode "github") credential credential-version)) :invalid)
+        source (cond (= mode "github")
+                     (cond-> (assoc (github-source repository branch) :keep (true? keep))
+                       credential (assoc :credential credential :ownership (:ownership authority)))
                      review (:source previous))
         remote (or configured (when source (assoc source :send send-request)))
-        job {:authority authority :command command :mode mode :review review :source source :connection connection}
+        ;; A stored connection follows replacements, but every individual review
+        ;; and every request within it is bound to one credential revision.
+        version (cond credential credential-version
+                      review (:credential-version previous)
+                      (:credential remote) (revision service authority remote))
+        job (cond-> {:authority authority :command command :mode mode :review review :source source :connection connection}
+              (and (:credential remote) (not= mode "disconnect"))
+              (assoc :credential (:credential remote) :ownership (:ownership remote) :credential-version version))
         expected (when review (:result previous))
         direction (case mode ("pull" "github") :pull "push" :push (:direction expected))]
     (if (= command (:command previous))
@@ -134,7 +165,15 @@
                            (swap! jobs assoc memory job))
           "discard" (swap! jobs assoc memory job)
           (let [_ (when source (check (= "empty" (files/head live)) :stale))
-                verify! #(check (and (not @closed?) (= authority (authorize!))) :denied)
+                verify-access! #(when (:credential remote)
+                                  (check (and version (= version (revision service authority remote))) :denied))
+                _ (verify-access!)
+                verify! (fn []
+                          (check (and (not @closed?) (= authority (authorize!))) :denied)
+                          (verify-access!))
+                remote (if (:credential remote)
+                         (authenticated service remote actor version lock verify!)
+                         remote)
                 request {:actor actor :command command :direction direction
                          :expected (some-> expected (dissoc :review))}
                 work (fn []

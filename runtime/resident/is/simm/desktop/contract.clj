@@ -155,10 +155,10 @@
                     {:command id-field :enabled {:type "boolean"} :any_site {:type "boolean"}} [:command :enabled]]
    :git-status ["Read Git import availability or a Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
-   :git-sync ["Preview a configured pull or push. For an empty Memory without a remote, mode github previews a public https://github.com/owner/repo URL in repository and an optional branch. Set keep to true for later reviewed pulls. Read git-status for progress or pass its connection to disconnect. Apply or discard only the reviewed token. Push exports reachable history." :admin
+   :git-sync ["Preview a configured pull or push. For an empty Memory without a remote, mode github previews an https://github.com/owner/repo URL in repository and an optional branch. Public by default. To use a personal connection supply its credential (id) and credential-version (revision) from git-status, never a token. Set keep to true for later reviewed pulls. Read git-status for progress or pass its connection to disconnect. Apply or discard only the reviewed token. Push exports reachable history." :admin
               (assoc file-fields :command id-field :review id-field
                      :repository (assoc text-field :maxLength 200) :branch (assoc text-field :maxLength 501)
-                     :keep {:type "boolean"} :connection id-field
+                     :keep {:type "boolean"} :connection id-field :credential id-field :credential-version id-field
                      :mode {:type "string" :enum ["pull" "push" "github" "apply" "discard" "disconnect"]})
               [:memory :generation :command :mode]]
    :knowledge ["Read one Markdown outline and its outgoing references at a published revision. Supply path or explicit page/block identity, or alias to list exact name candidates without merging identities. Alternatively query current file contents by literal word prefixes using query. For graph reads select at most one Geschichte revision, Datahike db-commit or as-of (inclusive Unix milliseconds)." :read

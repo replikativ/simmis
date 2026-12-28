@@ -305,6 +305,11 @@
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
+                :github (let [session (:token @link)]
+                          (swap! state assoc-in [:enquiries :github-reply] {:pending true})
+                          ((:github! transport) session x
+                           #(when (= session (:token @link))
+                              (swap! state assoc-in [:enquiries :github-reply] %))))
                 :password ((:password! transport) (:token @link) x
                            #(swap! state assoc-in [:enquiries :password-reply] %))
                 :discard-invitation (swap! state update :enquiries dissoc :invitation)

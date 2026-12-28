@@ -107,6 +107,7 @@
                      (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
        :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
+       :github! (fn [token data reply!] (request! token "/github-connection" data reply!))
        :password! (fn [token data reply!] (request! token "/password" data reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
        :subscribe! (fn [token interest apply!] (observe! token interest {} apply! nil))

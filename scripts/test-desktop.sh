@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
+unset SIMMIS_CREDENTIAL_KEY_FILE SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
 unset SIMMIS_START_CREDIT SIMMIS_START_ALLOWANCE SIMMIS_URL SIMMIS_ADMIN_EMAIL SIMMIS_ADMIN_NAME
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
@@ -74,6 +74,8 @@ if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit ]]; then
   node desktop/test/browser.cjs "$2"
   stop
 elif [[ ${2:-} == --git ]]; then
+  export SIMMIS_CREDENTIAL_KEY_FILE="$profile/test-key"
+  openssl rand 32 >"$SIMMIS_CREDENTIAL_KEY_FILE"
   start
   node desktop/test/git.cjs
   stop
