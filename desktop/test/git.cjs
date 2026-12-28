@@ -132,6 +132,10 @@ async function check() {
     await button(admin,'Memory settings').click();
     await admin.getByLabel('GitHub repository URL').waitFor();
     assert.equal(await admin.getByLabel('Branch (optional)',{exact:true}).inputValue(),'');
+    const after = admin.getByLabel('After import');
+    assert.equal(await after.inputValue(),'once');
+    await after.selectOption('keep');
+    assert.equal(await after.inputValue(),'keep');
     await button(admin,'Preview import').waitFor();
     assert.equal(await button(admin,'Preview push').count(),0);
     await admin.getByText('Git synchronization',{exact:true}).click();

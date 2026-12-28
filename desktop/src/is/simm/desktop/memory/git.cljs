@@ -6,6 +6,7 @@
 
 (defn- failure [reason]
   (case reason
+    :rewritten "The GitHub branch no longer contains the last imported commit. Check its history before continuing."
     :behind "The remote has other commits. Preview a pull first."
     :conflict "The histories could not be merged cleanly. Resolve the differences in Git first."
     :managed "The changes redefine a type or remove a record. Do that in Simmis."
@@ -27,8 +28,9 @@
                                branch (str/trim (.get form "branch"))]
                            (when-not waiting
                              (submit! (cond-> {:mode "github" :repository (str/trim (.get form "repository"))}
+                                        (= "keep" (.get form "after")) (assoc :keep true)
                                         (seq branch) (assoc :branch branch))))))}
-    (el/p {} "Copy a public branch into this empty Memory once. Nothing is pushed to GitHub.")
+    (el/p {} "Import a public branch. Keep it connected to preview updates manually. Nothing is pushed to GitHub.")
     (el/label {} "GitHub repository URL"
       (el/input {:name "repository" :type "url" :placeholder "https://github.com/owner/project"
                  :ref (fn [^js node] (when (and node url) (set! (.-defaultValue node) url)))
@@ -36,11 +38,15 @@
     (el/label {} "Branch (optional)"
       (el/input {:name "branch" :placeholder "Default branch" :maxlength 501
                  :ref (fn [^js node] (when (and node ref (not= ref "HEAD")) (set! (.-defaultValue node) (subs ref 11))))}))
+    (el/label {} "After import"
+      (el/select {:name "after"}
+        (el/option {:value "once"} "Import once")
+        (el/option {:value "keep"} "Keep connected")))
     (el/button {:type "submit" :disabled (boolean waiting)} "Preview import")))
 
 (defn panel [{:keys [git git-editor waiting]} dispatch! pane {:keys [id room generation]}]
   (when git
-    (let [{:keys [url ref status direction changes review detail reason tip old push? github?]} git
+    (let [{:keys [url ref status direction changes review detail reason tip old push? github? keep connection last-tip]} git
           submit! (fn [fields]
                     (dispatch! [:act (cond-> (assoc fields :op :git-sync :memory id :generation generation)
                                        room (assoc :room room)
@@ -51,9 +57,11 @@
           push (= direction :push)
           edit! #(dispatch! [:editor pane (merge git-editor %)])]
       (el/div {:class "git-sync"}
-        (el/h3 {} (if github? "Import from GitHub" "Git synchronization"))
+        (el/h3 {} (cond connection "Connected to GitHub" github? "Import from GitHub" :else "Git synchronization"))
         (when url
           (el/p {} (str url " · " (if (= ref "HEAD") "Default branch" (subs ref 11)))))
+        (when connection
+          (el/p {} (str "Read-only · Last imported " (subs last-tip 0 10) " · Check for updates manually.")))
         (case status
           :working (el/p {:role "status"} "Checking repository…")
           :review
@@ -65,7 +73,9 @@
                        "Everyone who can read this Memory will be able to read the imported history, including deleted files."))
             (when (and push (= old (apply str (repeat 40 "0"))))
               (el/p {} "This will create the remote branch."))
-            (when (and github? (some #(= "simmis-checks.edn" (:path %)) changes))
+            (when keep
+              (el/p {} "This saves the branch for later pulls. Each update needs your approval."))
+            (when (and (or github? connection) (some #(= "simmis-checks.edn" (:path %)) changes))
               (el/p {:role "alert"} "Review simmis-checks.edn before importing. It sets the checks for future proposals."))
             (el/div {:class "git-files"}
               (mapv (fn [{:keys [path change size]}]
@@ -83,7 +93,10 @@
                   :else (el/p {} "Binary change · source preview unavailable."))))
             (el/div {:class "patch-controls"}
               (button "Discard preview" "discard")
-              (button (if push "Publish history to Git" "Import Git history") "apply")))
+              (button (cond push "Publish history to Git"
+                            keep "Import and keep connected"
+                            connection "Apply pull"
+                            :else "Import Git history") "apply")))
           (el/div {}
             (when-not (= :idle status)
               (el/p {:role "status"}
@@ -93,7 +106,7 @@
                   :pushed "Published to Git."
                   :rejected "The remote rejected the update."
                   :unconfirmed "No confirmation from Git. Preview again to check the branch before retrying."
-                  (if (and github? (= reason :unavailable))
+                  (if (and (or github? connection) (= reason :unavailable))
                     "Could not read this public repository. Check the URL and branch."
                     (failure reason)))))
             (if github?
@@ -102,4 +115,9 @@
                 (github-form submit! waiting git))
               (el/div {:class "patch-controls"}
                 (button "Preview pull" "pull")
+                (when connection
+                  (el/button {:class "thread-action" :disabled (boolean waiting)
+                              :on-click #(when (js/confirm "Disconnect from GitHub? Files and history will stay in this Memory.")
+                                           (submit! {:mode "disconnect" :connection connection}))}
+                    "Disconnect"))
                 (when push? (button "Preview push" "push"))))))))))

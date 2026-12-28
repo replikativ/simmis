@@ -491,9 +491,10 @@
     ;; Whether a remote is configured is nobody else's business.
     (authorize!)
     (if (= :git-status (:op cmd))
-      {:git (or (git-sync/view service memory (authorize!) path)
-                (when (and service (= "empty" (files/head ((:file-conn host) memory))))
-                  {:github? true :status :idle}))}
+      (let [live ((:file-conn host) memory)]
+        {:git (or (git-sync/view service memory (authorize!) path live)
+                  (when (and service (= "empty" (files/head live)))
+                    {:github? true :status :idle}))})
       (do (require! service :unavailable)
           (require! (not (hidden/some? ((:file-conn host) memory))) :hidden)
           (git-sync/submit! service (assoc cmd :actor actor)
