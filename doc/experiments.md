@@ -44,7 +44,7 @@ Use the native Dvergr folder layout in an ordinary Memory. For example,
 `workflows/onboarding/` contains `workflow.edn`, `checker.clj`,
 `calibration.edn`, `benchmark.edn` and `cases/<id>/`. Keep inputs under
 each case's `fixtures/`, separate from `gold.edn`. Agents propose file
-edits in their workspace. Inspect and adopt them before evaluation.
+edits in their workspace. Inspect and accept them before evaluation.
 
 In a trusted host REPL with an already authorized project connection,
 read an installed workflow from the current snapshot.
@@ -77,5 +77,5 @@ This threshold is a demonstration policy, not a statistical drift test.
 
 The [builder](../examples/src/is/simm/shop/repair.sci) tries changes
 to capacity and backlog handling. Passing candidates face a second set
-of cases before the host stages a proposed edit. This example adopts
+of cases before the host stages a proposed edit. This example accepts
 that edit explicitly.

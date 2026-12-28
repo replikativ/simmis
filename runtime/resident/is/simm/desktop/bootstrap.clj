@@ -39,11 +39,11 @@
                          :db/valueType :db.type/string :db/cardinality :db.cardinality/one}]))
     ;; The first commit, knowledge graph, installation and file receipt become
     ;; visible together. An interrupted stage is cleaned by normal publication.
-    (files/publish-files! conn "Simmis" {:command command :basis "empty" :path "code/starter-provenance.edn"}
+    (files/publish-batch! conn "Simmis" {:command command :basis "empty" :path "code/starter-provenance.edn"}
       (fn [_]
         [contents
-         (fn [_] [{:db/id [:geschichte.repo/id repository]
-                   :simmis.source/installation (pr-str receipt)}])]))))
+         [{:db/id [:geschichte.repo/id repository]
+           :simmis.source/installation (pr-str receipt)}]]))))
 
 (defn ensure!
   "Called under the host lease before exposing a room. Existing populated

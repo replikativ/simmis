@@ -348,7 +348,7 @@
    (locking conn
      (if-let [{:keys [said]} (done conn command)]
        ;; Asked again. The digest of the receipt decides whether it is the same request.
-       (assoc (files/publish-changes! conn actor cmd nil (constantly nil)) :said said)
+       (assoc (files/publish-batch! conn actor cmd (constantly nil)) :said said)
        (let [{:keys [snapshot] :as world} (world conn today)
              rules (source world action)
              _ (when-not agreed
@@ -362,8 +362,8 @@
                           "\n\nAction: " action "\nInputs: " (binding [*print-length* nil *print-level* nil *print-namespace-maps* false]
                                                                (pr-str (into (sorted-map) values)))
                           (when asked-by (str "\nAsked by: " asked-by)))]
-         (assoc (explained #(files/publish-changes! conn actor (assoc cmd :basis (or basis (:basis world))) message
-                                                             (fn [_] [docs (constantly nil)]) (:basis world)))
+         (assoc (explained #(files/publish-batch! conn actor (assoc cmd :basis (or basis (:basis world)))
+                                                           (constantly [docs]) :message message :onto (:basis world)))
                 :said said))))))
 
 ;; Offering them
