@@ -31,6 +31,10 @@ once a minute and when the last person leaves. If the server is killed, the
 simulation goes on from the last thing somebody did, or from the last saved state if
 that is later. After that you can only look back as far as the last saved state.
 
+A copy can begin at any tick. After each step, the simulation puts changed
+state in the same order it will have on disk. If the order of a queue or a
+list of destinations matters to the model, keep it in a vector.
+
 Rules decide everything else, so other rules begin another simulation. If you
 bring the earlier rules back, you find the earlier simulation again. The same rules
 in another room or Memory are another simulation too.

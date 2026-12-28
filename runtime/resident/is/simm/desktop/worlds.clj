@@ -92,12 +92,19 @@
 (defn- world-of [state] (get-in state [:cells :world]))
 
 (defn- start [{:keys [init]} seed]
-  (state-of 0 (init {:random (luck seed 0)})))
+  (let [{:keys [state known]} (store/pack (init {:random (luck seed 0)}))]
+    (assoc (state-of 0 state) :known known)))
 
-(defn- advance [{:keys [step]} seed state inputs]
-  (let [t (inc (:tick state))]
-    (dynamics/step transition {:step step} state
-                   {:inputs inputs :clock {:tick t :dt dt :random (luck seed t)}})))
+(defn- step-world [{:keys [step]} seed tick world inputs]
+  (world-of (dynamics/step transition {:step step} (state-of (dec tick) world)
+                           {:inputs inputs :clock {:tick tick :dt dt :random (luck seed tick)}})))
+
+(defn- advance [rules seed state inputs]
+  (let [tick (inc (:tick state))
+        before (world-of state)
+        after (step-world rules seed tick before inputs)
+        {:keys [state known]} (store/after-step before (:known state) after)]
+    (assoc (state-of tick state) :known known)))
 
 (defn- root [e] (last (take-while some? (iterate ex-cause e))))
 (defn- reason [^Throwable e] (or (ex-message e) (.getSimpleName (class e))))
@@ -121,7 +128,7 @@
   (let [conn (if branch (store/open-copy! main branch) main)]
     (try
       (let [{:keys [tick state running? known past failure]}
-            (store/resume conn (fn [tick world inputs] (world-of (advance rules seed (state-of (dec tick) world) inputs))))
+            (store/resume conn (partial step-world rules seed))
             begins (- tick (dec (count past)))]
         (assoc b :conn conn :state (state-of tick state) :known known :saved [tick running?]
                :past (into [] (map-indexed (fn [i world] (state-of (+ begins i) world))) past)
@@ -191,7 +198,7 @@
   "One tick further. If the rules fail with what people did, that is forgotten.
    So a simulation never meets again what stopped it."
   [{:keys [rules seed written]} {:keys [conn state inputs known] :as b}]
-  (let [go! #(advance rules seed state (mapv :value inputs))
+  (let [go! #(advance rules seed (assoc state :known known) (mapv :value inputs))
         next (try (try (go!)
                        ;; Perhaps only this computer was busy.
                        (catch clojure.lang.ExceptionInfo e (if (= ::slow (:type (ex-data (root e)))) (go!) (throw e))))
@@ -206,18 +213,16 @@
                          (note-inputs :ignored inputs) (assoc :taken (count inputs)))
       kept (assoc (stop b kept) :taken 0)
       :else
-      (let [b (-> b (note-inputs :seen inputs) (assoc :taken (count inputs)))
-            go (fn [b state] (assoc b :state state :past (remember (:past b) state)))]
+      (let [state (dissoc next :known)
+            b (-> b (note-inputs :seen inputs)
+                  (assoc :taken (count inputs) :state state :known (:known next))
+                  (update :past remember state))]
         (if (pos? (mod (:tick next) store/every))
-          (go b next)
-          ;; Go on with the state as it will be read, even if the disk is full.
+          b
           (try
-            (let [{:keys [state] :as packed} (store/pack (world-of next) known)
-                  b (go (assoc b :known (:known packed)) (state-of (:tick next) state))]
-              (try (assoc b :known (:known (store/save! conn {:tick (:tick next) :state state :known (:known packed)}))
-                          :saved [(:tick next) true])
-                   (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))
-            (catch Throwable e (stop (go b next) (reason e)))))))))
+            (let [saved (store/save! conn {:tick (:tick next) :state (world-of state) :known (:known next)})]
+              (assoc b :known (:known saved) :saved [(:tick next) true]))
+            (catch Throwable e (stop b (str "This simulation could not be saved. " (reason e))))))))))
 
 (defn- looking-at
   "The branch and tick a viewer sees. Without a tick they follow the present."
@@ -544,7 +549,7 @@
 (defn- failure [phase tick ^Throwable e]
   (let [{:keys [line column]} (ex-data e)
         names (when line (into [] (comp (keep :name) (distinct) (take 6)) (sci/stacktrace e)))]
-    (cond-> {:in phase :message (let [root (root e)]
+    (cond-> {:in (if (= ::store/not-data (:type (ex-data e))) :save phase) :message (let [root (root e)]
                                   (or (ex-message e) (ex-message root) (.getSimpleName (class root))))}
       tick (assoc :second (/ tick (double hz)))
       line (assoc :line line :column column)
@@ -598,9 +603,7 @@
                     last? (>= tick ticks)
                     late? (> (System/currentTimeMillis) until)]
                 (when (or last? late? (zero? (mod tick every)) (> tick (- ticks 3)))
-                  (let [_ (vreset! phase :save)
-                        _ (store/pack (world-of state))
-                        view (shown rules state)
+                  (let [view (shown rules state)
                         _ (when-not (plain? view)
                             (throw (ex-info "view must give plain data: maps, vectors, text, finite numbers, true, false or nil" {})))
                         text (json/write-value-as-string (frame (world state seen) {0 {:state view}} [0 nil] {:state view}))]
@@ -694,8 +697,8 @@
                 _ (vreset! at (- t tick))
                 _ (when (> (System/currentTimeMillis) (long until))
                     (throw (ex-info (str "Stopped after " (quot trial-ms 1000) " s of computing. Try fewer seconds.") {})))
-                world (world-of (advance rules seed (state-of t world) (get inputs next [])))
-                {world :state known :known} (if (zero? (mod next store/every)) (store/pack world known) {:state world :known known})]
+                after (advance rules seed (assoc (state-of t world) :known known) (get inputs next []))
+                world (world-of after) known (:known after)]
             (recur next world known
                    (cond-> found (or (= next end) (zero? (mod (- next tick) every))) (conj (figures next world)))))))
       (catch Throwable e {:failure (failure @phase @at e)}))))
@@ -717,8 +720,7 @@
             (with-branch world (if start? 0 copy)
               (fn [{:keys [state]}]
                 (let [state (if start? (start rules seed) state)]
-                  ;; Go on from the state as the copy will have it.
-                  {:rules rules :seed seed :tick (:tick state) :state (:state (store/pack (world-of state)))})))))
+                  {:rules rules :seed seed :tick (:tick state) :state (world-of state)})))))
         inputs (group-by #(+ tick (min ticks (max 1 (inc (long (* hz (double (:at %)))))))) inputs)
         given (update-vals inputs (fn [all] (mapv #(assoc (:value %) :by name) all)))
         [with without] (together [#(run-on world world given ticks until)

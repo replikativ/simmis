@@ -25,10 +25,11 @@
   (loop [tick tick state state known known]
     (if (= tick until)
       {:tick tick :state state :known known}
-      (let [tick (inc tick) given (get acts tick) state (advance tick state given)]
+      (let [tick (inc tick) given (get acts tick)
+            {:keys [state known]} (store/after-step state known (advance tick state given))]
         (when given (store/record! conn tick (map #(hash-map :value % :actor "ada") given)))
-        (if (zero? (mod tick store/every))
-          (let [{:keys [state known]} (if keep? (store/save! conn {:tick tick :state state :known known}) (store/pack state known))]
+        (if (and keep? (zero? (mod tick store/every)))
+          (let [{:keys [state known]} (store/save! conn {:tick tick :state state :known known})]
             (recur tick state known))
           (recur tick state known))))))
 

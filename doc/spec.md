@@ -258,8 +258,10 @@ is called a simulation in Simmis becomes a use of these.
   `worlds_test/a-killed-server-loses-nothing-that-was-confirmed`
   `live_test/a-paused-branch-never-blocks-its-viewer`, `live_test/a-failed-step-confirms-none-of-its-inputs`
 * **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
-  original would. **Gap:** rules that depend on the order of a map can differ, because the original sorts its state only when
-  it is saved. `store_test/a-copy-shares-the-past-and-nothing-after`
+  original would. At every tick, rules see the same map order in a live world, a trial
+  and a copy as they would after saving and reopening it.
+  `store_test/a-copy-shares-the-past-and-nothing-after`
+  `worlds_test/a-copy-between-saves-makes-the-same-next-choice`
 * **S3** Other rules, another room, another place of the file or another Memory make another simulation.
   Each version of an open proposal has its own playtest. Players and agents must
   still be able to read the proposal and the Memory in the room. Both files come

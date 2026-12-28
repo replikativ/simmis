@@ -9,9 +9,9 @@
 
    Rules are pure, so what people did is the truth and a saved state only saves
    time. For that a run from a saved state must go exactly like the one that saved
-   it. Equal maps can still list their entries in another order. So whoever saves
-   goes on with the state as it would be read, and does the same at each multiple
-   of `every`, saved or not. `pack` gives that state.
+   it. Equal maps can still list their entries in another order. Every tick can
+   become the start of a copy. `after-step` gives live and replayed rules the
+   same data they would see after opening that copy. Only checkpoints write it.
 
    A state is stored in parts named by their content, one for each large value of
    the outermost map. A part that didn't change is stored once. One writer."
@@ -89,6 +89,14 @@
          read (assembled (boring/decode root) (:values split))]
      {:state read :root id :parts (mapv second (:parts split)) :blobs (assoc (:blobs split) id root)
       :known (into {} (for [[key id] (:parts split)] [key [(get read key) id (get-in split [:blobs id])]]))})))
+
+(defn after-step
+  "The state that the next tick and every viewer will see. An unchanged
+   world is already in storage order. Reuse unchanged parts of other worlds."
+  [before known after]
+  (if (identical? before after)
+    {:state before :known known}
+    (select-keys (pack after known) [:state :known])))
 
 (defn- write-blobs! [store blobs]
   (doseq [[id bytes] blobs]
@@ -264,8 +272,7 @@
        (let [next (inc tick)
              {:keys [failure] :as after}
              (when (< tick end)
-               (try (let [state (advance next state (mapv :value (get todo next)))]
-                      (if (zero? (mod next every)) (pack state known) {:state state :known known}))
+               (try (after-step state known (advance next state (mapv :value (get todo next))))
                     (catch Throwable e {:failure e})))]
          (if (and after (not failure))
            (recur next (:state after) (:known after) (conj past (:state after)))
