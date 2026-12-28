@@ -404,5 +404,4 @@
         (files/commit-source! conn actor
                               (assoc cmd :text (m/source-text view))
                               (fn [snap]
-                                (ensure! (nil? (get (repo/tree-at snap (parse-uuid basis)) path)) :conflict)
-                                (constantly [])))))))
+                                (ensure! (nil? (get (repo/tree-at snap (parse-uuid basis)) path)) :conflict)))))))

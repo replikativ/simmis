@@ -60,7 +60,7 @@
                   :else (el/p {} "Binary change · source preview unavailable."))))
             (el/div {:class "patch-controls"}
               (button "Discard preview" "discard")
-              (button (if push "Publish history to Git" "Adopt Git history") "apply")))
+              (button (if push "Publish history to Git" "Import Git history") "apply")))
           (el/div {}
             (when-not (= :idle status)
               (el/p {:role "status"}

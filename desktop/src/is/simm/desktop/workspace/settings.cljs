@@ -43,7 +43,7 @@
                 (el/div {} (el/strong {} name) (el/p {} (str handle " · " (if owner? "Owner" "Member"))))
                 (when (and manage-room? (not owner?))
                   (el/div {}
-                    (button "Make owner" name "They will decide who is here, what is adopted and how agents take part. You stay as a member."
+                    (button "Make owner" name "They will decide who is here, which proposals are accepted and how agents take part. You stay as a member."
                             {:op :transfer :room id :person actor})
                     (button "Remove" name "They lose this room and everything reached through it at once."
                             {:op :remove-member :room id :person actor})))

@@ -82,11 +82,10 @@
                                      path id destination before))))
 
 (defn write! [conn actor {:keys [path basis kind position identity destination before] :as cmd}]
-  (files/publish-files!
+  (files/publish-batch!
    conn actor cmd
    (fn [snapshot]
      (let [src (ordinary snapshot basis path)]
        [(case kind
           "promote" {path (outline/promote src position (random-uuid))}
-          "move" (relocate snapshot basis path src (some-> identity parse-uuid) destination (some-> before parse-uuid)))
-        (constantly [])]))))
+          "move" (relocate snapshot basis path src (some-> identity parse-uuid) destination (some-> before parse-uuid)))]))))

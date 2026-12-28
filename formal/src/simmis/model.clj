@@ -75,8 +75,9 @@
   (match events nil h
          (cons head tail) (replay-slot (claim-slot h head) tail)))
 
-;; One authenticated reviewer, command and parent. Natural numbers stand
-;; for opaque commit and checkpoint identities. A retry reads the receipt.
-(a/defn publish-cut [recorded :- Bool, basis :- Nat, head :- Nat,
-                     reviewed :- Nat, source :- Nat] Bool
-  (if recorded false (Bool.and (Nat.beq basis head) (Nat.beq reviewed source))))
+;; One proposal, and one attempt to accept it. Natural numbers stand for
+;; opaque versions of the proposal and states of the Memory. The merge is made
+;; aside, on the state `base`. `live` is the state when it would be published.
+(a/defn accept-cut [open :- Bool, allowed :- Bool, tip :- Nat, seen :- Nat,
+                    base :- Nat, live :- Nat] Bool
+  (Bool.and open (Bool.and allowed (Bool.and (Nat.beq tip seen) (Nat.beq base live)))))
