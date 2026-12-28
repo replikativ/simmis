@@ -141,7 +141,7 @@
    :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open Schema/managed.edn with as-type to list the pages of a type, optionally filtered by property and equals. Use focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read
            (assoc file-selector :path text-field :if-head text-field :download {:type "boolean"} :grid {:type "boolean"}
                   :as-type text-field :property text-field :equals text-field
-                  :locate id-field :block-id id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
+                  :locate id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
                   :focused {:type "boolean"} :compact {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
    :wiki ["Read one typed page or Entities/<uuid>.md with incoming and outgoing typed links, or list typed records with named fields. Select revision, db-commit or as-of. Filter by as-type and optional qualified property and equals. Pin revision with after-path for subsequent pages." :read
           (assoc file-selector :revision id-field :path text-field :as-type text-field :property text-field :equals text-field :after-path id-field)
@@ -166,18 +166,16 @@
                      [:memory :generation :path :command :basis :as-type]]
    :evaluate ["Evaluate an exact saved Clojure unit in your private Room SCI session. Use the unit ID returned by files." :admin
               (assoc collection-command :unit id-field) [:room :memory :generation :path :basis :unit :command]]
-   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. With agent, optionally delegate one attached file by pinned simmis:memory citation for (simmis.memory/input). Add draft=true to fork this assignment and stage an edit to that current Markdown note with (simmis.memory/save! text). Inspect execution before adoption. For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
-          {:text (assoc text-field :maxLength 32768) :command id-field :agent id-field :citation text-field :draft {:type "boolean"} :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
-   :adopt-draft ["Publish your reviewed assignment draft. Supply the original execution command. Refuses stale content or authority." :admin
-                 {:command id-field} [:room :command]]
-   :execution ["Read your own execution receipt without starting work. With adoption=true, check only for a published draft." :admin {:command id-field :adoption {:type "boolean"}} [:command]]
+   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. With agent, optionally delegate one attached file by pinned simmis:memory citation for (simmis.memory/input). For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
+          {:text (assoc text-field :maxLength 32768) :command id-field :agent id-field :citation text-field :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
+   :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 262144 :minLength 0)}
                       [:path :text]]
-   :edit-block ["Promote a section by UTF-16 position, move identity to destination (optional before UUID), rename an ordinary Markdown file to destination, or set properties using the managed record JSON with empty body. Supply the observed Memory basis." :admin
-                (assoc collection-command :kind {:type "string" :enum ["promote" "move" "rename" "properties"]}
+   :edit-block ["With kind promote give the part of a page at UTF-16 position an identity: the paragraph, table or list that begins there, with a heading its section, or else the list item around it. With move take identity to destination, to its end or before another UUID. Links to it follow. Supply the observed Memory basis." :admin
+                (assoc collection-command :kind {:type "string" :enum ["promote" "move"]}
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
-                       :destination text-field :text (assoc text-field :maxLength 262144))
+                       :destination text-field)
                 [:memory :generation :path :kind :command :basis]]
    :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back. With hide, which only an owner may do, the files are deleted and nobody can read any version of them, also not of files deleted before, until show with the same paths. The receipt names copies that stay. Hidden is not erased: the server and existing Git clones still hold them, and Git reads are refused meanwhile." :admin
                    (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo" "hide" "show"]}
@@ -312,7 +310,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :adopt-draft :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

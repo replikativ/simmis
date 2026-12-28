@@ -21,17 +21,15 @@ a sibling spindel-distributed checkout and runs a JVM
 | Authorization | `dispatch-requires-authority` says a dispatch increment requires live mode, the effective right and a matching generation. |
 | Fork isolation | `fork-isolated` says no finite sequence of policy changes, nested forks and dispatch attempts after a fork can increment its inherited count of live business admissions. |
 | [Workflow admission](../doc/workflows.md) | For one occurrence initially at zero or one admission, `slot-at-most-once` bounds every finite trace by one. `claimed-stays-claimed` preserves a recorded admission across policy changes, retries and forks. |
-| Memory publication | `publication-requires-review` requires an unused command, the reviewed parent revision and the reviewed source checkpoint for a new publication. |
+| Accepting a [proposal](../doc/proposals.md) | `acceptance-requires-review` says that an attempt publishes only if the proposal is open, the person may still decide, the version is the one that they have seen, and the Memory is still in the state on which the merge was made. |
 
-The [adoption test](../runtime/test/is/simm/desktop/adoption_test.clj)
-compares the executable gate with changes to a real Memory head. It retries
-each command after independently varying the parent and source, including
-a Datahike change that leaves the source file revision untouched. This
-models strict adoption of one valid overlay under a fixed reviewer and
-command. It does not model accepting a [proposal](../doc/proposals.md), which
-merges the reviewed version into a Memory that may have moved on. It assumes
-serialized publication and excludes explicit rebasing, receipt authentication
-and transaction durability.
+The [acceptance test](../runtime/test/is/simm/desktop/acceptance_test.clj)
+asks this function in every attempt and compares its answer with what happens
+to a real Memory. It varies the version, the right to decide and a change of the
+Memory before or during the attempt. If the Memory moved meanwhile, the merge is
+made again on its new state, which is a new attempt. The model does not say what
+a merge contains. It assumes serialized publication, and excludes who the person
+is and the durability of a transaction.
 
 Each occurrence needs a stable key and persistent, serialized receipt. The
 slot proofs assume both. They do not cover selecting keys or moving a cursor.

@@ -45,6 +45,8 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned files, with one owner. Rooms can attach it. |
+| Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
+| Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a Memory that waits for a decision. One accepts or rejects it. |
 | Draft | A proposal before it is proposed. Planned. Text that is not saved yet is called unsaved. |
 | Run | A limited piece of work of an agent |
@@ -93,6 +95,42 @@ added there.
   a room changes hands, its agents start with a fresh workspace.
   `asking_test/what-an-agent-keeps-is-not-for-everyone`, `asking_test/a-new-owner-starts-with-fresh-agents`
 
+## Pages and blocks
+
+A Memory is a folder of ordinary files, which people also edit in Obsidian, in other editors and through Git.
+Simmis reads each page in Markdown as a tree of blocks. It keeps no blocks of its own that such a
+file would be exported from, so every part of the tree has a place in the text:
+
+| In the text | In the tree | What gives it an identity |
+|---|---|---|
+| The page | The outermost block | `simmis-id` in its header, otherwise its path |
+| A heading | A block that holds what follows, up to the next heading of its level | The comments `<!-- simmis:block uuid -->` and `<!-- /simmis:block -->` around the whole section |
+| A paragraph | A block | ` ^uuid` at its end, a block reference as in Obsidian |
+| A list item | A block that holds the items indented below it | ` ^uuid` at the end of its own text |
+| A whole list, a table, code | Its items, or one block | The same comments around it |
+| `[[Page#^uuid]]` | A link from the innermost block around it | |
+| The header | The types and properties of the page | |
+
+* **B1** The text is what is stored. The tree, the links and the records are computed from it in the
+  same commit (C8), so nothing about a page is known that its text does not say.
+  `files_test/a-page-is-a-tree-of-blocks`
+* **B2** Any page in Markdown can be read as blocks. Nothing has to be marked for that, and headers from other programs
+  are left alone. `files_test/a-page-is-a-tree-of-blocks`
+* **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
+  exactly as it was. `files_test/structural-edits`
+* **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
+  block is known only by its place in one version of the page. `files_test/items-and-sections-are-blocks`
+* **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
+  earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
+* **B6** An identity is there once in a Memory. Text that repeats it is refused.
+  `files_test/indexed-outline-and-durable-addresses`. **Planned:** what is copied in the editor of Simmis gets an
+  identity of its own.
+* **B7 Planned** What stands for itself, such as a customer or a tool, is a page. A part of it, such as a line of an
+  order, can be a block with types and properties. It is then the same kind of record as a page: in tables,
+  as the target of references and for actions. There is no second kind of typed data.
+* **B8 Planned** The properties of a block stand at the block, as text that people can read. So
+  they go with it when it is moved, in every editor.
+
 ## Changes
 
 * **C1** `Schema/managed.edn` is the only place that defines types. A page can have several. What
@@ -112,7 +150,8 @@ added there.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. `files_test/exact-source-history-and-acknowledgement-recovery`
 * **C8** A commit, its records, links and search appear together or not at all.
-  `adoption_test/typed-page-and-failed-publication`, `git_publication_test/git-merge-publication`
+  `acceptance_test/a-commit-its-records-links-and-search-appear-together`,
+  `git_publication_test/git-merge-publication`
 * **C9** A command has an identity. Repeated, it returns its first result. With other content it is refused.
   `organization_test/commands-are-retried-safely-and-audited`
 * **C10** Undo is a new change on top. History is never rewritten.
@@ -127,7 +166,8 @@ added there.
   also accept what they proposed themselves. `organization_test/sharing-a-memory-through-a-room`
 * **D3** A decision holds for the version that was shown, and only once. If there is a newer
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
-  accepted is merged into it as it is now. `git_server_test/two-people-with-git-alone`
+  accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
+  `git_server_test/two-people-with-git-alone`
 * **D4 Planned** One function answers "Is this decided, and if not, what is missing?".
   Proposals and actions both ask it. At first it knows only D2.
 * **D5 Planned** A room can write down how it decides: who has to agree to which kind of change,
@@ -225,10 +265,10 @@ What makes a simulation something that others can build on:
 * **V1** A control appears only if the server allows it, and the server checks again when it is used.
   `session_test/offered-commands-follow-the-room`
 * **V2** Whatever somebody does has a visible answer. If it is not known whether it worked, Simmis says so and
-  repeats nothing by itself. `session_test/interrupted-adoption-checks-publication-not-just-execution`
+  repeats nothing by itself. `session_test/an-interrupted-command-is-looked-up-and-not-repeated`
 * **V3** Unsaved text is never replaced or closed without asking.
   `session_test/typing-during-a-save-stays-unsaved`
-* **V4** The screens use the [words](#words) of this page. **Gap:** adopt, approve, fork, world and workspace are still on some.
+* **V4** The screens use the [words](#words) of this page. **Gap:** approve, fork, world and workspace are still on some.
   No test.
 
 ## One mechanism for each concern
@@ -238,17 +278,24 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` | The checks for a Run move from `operations` to a place of their own |
-| Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | `adoption` and "Adopt note": a note that is drafted beside a Memory becomes a proposal |
+| Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | Code of agents | The workspace of the agent | The second interpreter in `participant` |
-| Types | `Schema/managed.edn` | Properties of blocks |
-| Moving files and their links | `arrange` | Renaming in `block_editor` |
-| Rules and histories | Model files with `simulation.store` | The simulated company in the browser, a second generator in sheets. Simulated rooms stay, see [Open](#open). |
+| Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
+| Types | `Schema/managed.edn` | |
+| Moving files and their links | `arrange` | |
+| Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 
 ## Open
 
+* Where people and agents see that a block can have types (B7), so that it does not confuse them. This is
+  settled together with how agents work on a wiki, and until then no screen or tool offers it.
+* How the properties of a block are written (B8). `key:: value` is what Logseq and the Dataview plugin of Obsidian
+  read. It has to survive that a type or property gets another name, as the header of a page does.
+* What happens to a record in a page that others refer to, when somebody deletes its text (B7). Deleting a page like that is refused.
+* Whether a page can show another page or block in place, as `![[Page]]` does in Obsidian. Today this shows pictures only.
 * How people see agents that act inside a simulation. Until that is decided, simulated rooms with clocks of
   their own (`simulation.room`, `network`, `coupled`) are for programs in Clojure and have no screen.
 * Who may say that somebody is affected and can object (D5), and how a refusal is shown.
@@ -265,7 +312,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | R4 | `dispatch-requires-authority` | No test |
 | A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
 | V1 | `observation-trace`, `observed-progress` | No test |
-| D3 | `publication-requires-review`, for the older adoption only | `adoption_test` |
+| D3 | `acceptance-requires-review` | `acceptance_test/acceptance-conformance` |
 
-The next models are accepting a proposal (D3 with C5) and the decision rule (D4 to D7). The second is written
-before the code, as one function that the server and the proof share.
+The next model is the decision rule (D4 to D7). It is written before the code, as one function that the
+server and the proof share.

@@ -19,9 +19,7 @@
                    :db/cardinality (if (= :many mode) :db.cardinality/many :db.cardinality/one)}
             mode (assoc :db/index true)
             (= :unique mode) (assoc :db/unique :db.unique/value)))
-        [[:annotation/block :uuid :index] [:annotation/field :uuid :index]
-         [:annotation/text :string :index] [:annotation/integer :long :index] [:annotation/ref :uuid :index]
-         [:kg/cut :string :unique] [:kg/id :uuid :unique] [:kg/page :string :unique] [:kg/asset :string :unique]
+        [[:kg/cut :string :unique] [:kg/id :uuid :unique] [:kg/page :string :unique] [:kg/asset :string :unique]
          [:kg/file :string :index] [:kg/content :uuid] [:kg/kind :keyword]
          [:kg/explicit :boolean] [:kg/parent :uuid :index] [:kg/ordinal :long]
          [:kg/from :long] [:kg/to :long] [:kg/level :long]
@@ -73,7 +71,7 @@
       label (assoc :kg/label label)
       id (assoc :kg/destination id))))
 
-(defn- outline [page revision path groups scopes source]
+(defn- outline [page revision path groups source]
   ;; Thread the heading stack through siblings in one scope. Lists supply
   ;; their own nesting. A group boundary resets the local heading stack.
   (let [ordinals (volatile! {})
@@ -81,16 +79,20 @@
     (letfn [(visit [parent nodes]
               (reduce
                (fn [stack {:keys [kind from to heading-level syntax children id] :as node}]
-                 (if (#{:BulletList :OrderedList} kind)
-                   (do (visit (or (second (peek stack)) parent) children) stack)
-                   (let [stack (if heading-level
+                 (if (blocks/lists kind)
+                   (do (visit (or (second (peek stack)) parent)
+                              (map #(or (blocks/item-block source %) %) children))
+                       stack)
+                   (let [;; A block around a section stands where its heading would.
+                         level (or heading-level (:heading-level (first syntax)))
+                         stack (if level
                                  (loop [s stack]
-                                   (if (and (seq s) (>= (first (peek s)) heading-level))
+                                   (if (and (seq s) (>= (first (peek s)) level))
                                      (recur (pop s)) s)) stack)
                          owner (or (second (peek stack)) parent)
                          n (get @ordinals owner 0)
                          group? (= :explicit (:identity-status node))
-                         anchor (or (:anchor (blocks/paragraph-anchor source node))
+                         anchor (or (:anchor (blocks/anchor source node))
                                     (when heading-level
                                       (-> (subs source from to) str/trim
                                           (str/replace #"^#{1,6}\s+" "")
@@ -98,15 +100,14 @@
                          key (or id (hasch/uuid [:outline page revision kind from to]))]
                      (vswap! ordinals assoc owner (inc n))
                      (vswap! rows conj
-                             (declared (cond-> {:kg/id key :kg/file path :kg/kind (or kind :group)
-                                               :kg/from from :kg/to to :kg/explicit group?
-                                               :kg/parent owner :kg/ordinal n}
-                                         anchor (assoc :kg/anchor (if heading-level anchor (str "^" anchor)))
-                                         heading-level (assoc :kg/level (long heading-level)))
-                                       (get scopes key)))
+                             (cond-> {:kg/id key :kg/file path :kg/kind (or kind :group)
+                                      :kg/from from :kg/to to :kg/explicit group?
+                                      :kg/parent owner :kg/ordinal n}
+                               anchor (assoc :kg/anchor (if heading-level anchor (str "^" anchor)))
+                               heading-level (assoc :kg/level (long heading-level))))
                      (if group?
                        (visit key (sort-by :from (concat syntax children)))
-                       (visit key (filter #(#{:BulletList :OrderedList} (:kind %)) children)))
+                       (visit key (filter (comp blocks/lists :kind) children)))
                      (cond-> stack heading-level (conj [heading-level key])))))
                [] nodes))]
       (visit page (mapcat #(if (= :explicit (:identity-status %)) [%] (:syntax %)) groups))
@@ -135,14 +136,12 @@
         _ (check id :invalid)
         {:keys [blocks status]} (blocks/project id doc)
         _ (check (= :ready status) :invalid)
-        ids (into #{} (comp (filter #(= :explicit (:identity-status %))) (map :id))
-                  (mapcat #(tree-seq (comp seq :children) :children %) blocks))
-        scopes (metadata/decode (get-in doc [:frontmatter :properties]) ids)
+        scopes (metadata/decode (get-in doc [:frontmatter :properties]))
         _ (check (not= :invalid (:status scopes)) :invalid)
         page (declared {:kg/id id :kg/page path :kg/file path :kg/kind :page
                         :kg/name (vec (names-for path doc)) :kg/content content :kg/explicit (= :explicit identity-status)}
                        (:page scopes))
-        rows (outline id (:revision doc) path blocks (:blocks scopes) text)
+        rows (outline id (:revision doc) path blocks text)
         refs (keep #(local-link path %) (md/link-references doc))]
     (into (into [page] rows) (occurrences id (:revision doc) path rows refs))))
 
@@ -158,24 +157,15 @@
 
 (defn- replacement [db paths rows]
   (let [prior (into {} (map (juxt :kg/id identity)) (mapcat #(by db :kg/file %) paths))
-        next-rows (into {} (map (juxt :kg/id identity)) rows)
-        wanted (set (keys next-rows))]
+        wanted (into #{} (map :kg/id) rows)]
     (check (= (count rows) (count wanted)) :conflict)
     (doseq [{id :kg/id :as row} rows]
       (if-let [old (prior id)]
         (check (and (= (:kg/kind old) (:kg/kind row))
                     (= (:kg/explicit old) (:kg/explicit row))) :conflict)
         (check (nil? (d/entity db [:kg/id id])) :conflict)))
-    (into (vec (concat
-                (for [[id row] prior :when (not (wanted id))]
-                  [:db.fn/retractEntity (:db/id row)])
-                ;; Only validated property commands can assert typed values.
-                ;; A raw edit invalidates them, a move keeps them intact.
-                (for [[id row] prior
-                      :when (and (= :group (:kg/kind row))
-                                 (not= (:kg/declarations row) (:kg/declarations (next-rows id))))
-                      fact (by db :annotation/block id)]
-                  [:db.fn/retractEntity (:db/id fact)])))
+    (into (vec (for [[id row] prior :when (not (wanted id))]
+                 [:db.fn/retractEntity (:db/id row)]))
           (mapcat
            (fn [row]
              (if-let [old (prior (:kg/id row))]
@@ -294,6 +284,16 @@
        edge)
      anchored)))
 
+(defn anchors
+  "The headings and paragraphs of a page that have a name and no identity."
+  [db path]
+  (filter #(and (:kg/anchor %) (not (destination (:kg/anchor %)))) (by db :kg/file path)))
+
+(defn anchor-links
+  "Links to a heading or a named paragraph of `path` that is called one of `anchors`."
+  [db path anchors]
+  (for [anchor (distinct anchors) edge (by db :kg/fragment anchor) :when (= path (page-for db edge))] edge))
+
 (defn check-rename! [db path destination]
   ;; Changing name candidates can turn ambiguity into a silently wrong
   ;; destination or shadow a previously unique short link. Resolve these
@@ -411,34 +411,3 @@
                    (sort-by :kg/from) (mapv summary))
      :references (->> rows (filter #(and (:kg/source %) (inside? %))) (sort-by :kg/from)
                       (mapv #(assoc (summary %) :resolved (target-page db %))))}))
-
-(defn adopt-annotations
-  "Only carry typed assertions made by the trusted block editor. Raw source
-   declarations alone are insufficient. changes retracts invalidated groups."
-  [before after paths]
-  (for [path paths
-        group (by after :kg/file path)
-        :when (= :group (:kg/kind group))
-        :let [id (:kg/id group)
-              old (resolve-id before id)]
-        :when (not= (:kg/declarations old) (:kg/declarations group))
-        fact (by after :annotation/block id)]
-    (select-keys fact [:annotation/block :annotation/field :annotation/text
-                       :annotation/integer :annotation/ref])))
-
-(defn projection-id
-  "Compare the reviewed graph with the publisher's graph independently of
-   local entity and transaction numbers. Only touch the changed paths."
-  [db paths]
-  (let [facts (fn [eid]
-                (into #{} (map (juxt :a :v)) (d/datoms db :eavt eid)))]
-    (hasch/uuid
-     (into #{} (for [path paths
-                     row (by db :kg/file path)]
-                 [(facts (:db/id row))
-                  (when (= :group (:kg/kind row))
-                    (into #{} (map #(facts (:e %))) (d/datoms db :avet :annotation/block (:kg/id row))))])))))
-
-(defn verify-projection-tx [db paths expected]
-  (check (= expected (projection-id db paths)) :projection-mismatch)
-  [])

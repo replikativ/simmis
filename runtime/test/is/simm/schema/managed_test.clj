@@ -8,48 +8,45 @@
             [is.simm.schema.crm-test]
             [is.simm.schema.managed :as managed]
             [is.simm.schema.writer :as writer]
-            [katzen.acset.datahike :as kd]
-            [dvergr.room.resident :as resident])
+            [katzen.acset.datahike :as kd])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
 (defn- refusal [f]
   (try (f) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
 
-(defn- room-install! [{:keys [discover install!]} id plan]
-  ;; Only the host retains the reviewed plan. The program can request this
-  ;; installation again but cannot substitute another definition or receipt.
-  (let [session (resident/open!
-                 {:source "(require '[org.replikativ.spindel.core :as sp] '[room :as room])
-                           (sp/task
-                             (loop [cursor inbox]
-                               (when-let [[event tail] (sp/await cursor)]
-                                 (let [basis (room/perform :schema/head nil)
-                                       result (room/perform :schema/install basis)]
-                                   (room/commit (:id event) nil result))
-                                 (recur tail))))"
-                  :timeout-ms 30000
-                  :grant {:room :crm :actor :installer
-                          :operations
-                          {:schema/head {:invoke (fn [_] (:basis (discover nil)))}
-                           :schema/install {:invoke (fn [basis]
-                                                      (when-not (= basis (:basis plan))
-                                                        (throw (ex-info "Stale" {})))
-                                                      (install! id plan))}}}})]
-    (try (resident/step! session {:id id})
-         (finally (resident/close! session)))))
+(defn- discover [conn revision]
+  (let [basis (or revision (files/head conn))]
+    {:basis basis :definition (managed/read-definition (atom @conn) basis)}))
+
+(defn- preview
+  "What `schema` would install. `renames` maps a new name to the old one."
+  [conn schema renames]
+  (let [{:keys [basis definition]} (discover conn nil)
+        definition {:schema schema
+                    :ids (into {} (for [k (managed/names-of schema)]
+                                    [k (get-in definition [:ids (get renames k k)] (random-uuid))]))}]
+    {:basis basis :definition definition
+     :columns (mapv :db/ident (:columns (managed/prepare (atom @conn) basis definition)))}))
+
+(defn- install! [conn command {:keys [basis definition]}]
+  (writer/install! conn "reviewer" {:command command :basis basis} definition))
+
+(defn- save-record! [conn command basis id record]
+  (writer/save-page! conn "reviewer" {:command command :basis basis :path (managed/record-path id)} record))
+
+(defn- record [conn revision id]
+  (let [{:keys [basis definition]} (discover conn revision)]
+    (managed/read-record (atom @conn) basis id definition)))
 
 (defn- exercise [main cfg]
-  (let [rights (atom #{:read :install})
-        gate (fn [action f]
-               (locking rights
-                 (if (@rights action) (f) (throw (ex-info "Denied" {:reason :denied})))))
-        open #(writer/operations % "reviewer" gate)
-        trial (assoc cfg :branch :trial)
+  (let [trial (assoc cfg :branch :trial)
         original (files/head main)]
     (v/branch! main :db :trial)
     (let [c (d/connect trial)
-          {:keys [discover preview install!] :as ops} (open c)
+          preview (partial preview c)
+          install! (partial install! c)
+          discover (partial discover c)
           id (str (random-uuid))]
       (try
         (let [plan (preview crm/schema {})
@@ -57,7 +54,7 @@
               email (keyword "simmis.property" (str "p-" email-id))
               _ (is (= original (files/head c)))
               _ (is (nil? (get (d/schema @c) email)))
-              result (room-install! ops id plan)
+              result (install! id plan)
               first-rev (get-in result [:receipt :revision])
               after (discover nil)
               updated (-> crm/schema
@@ -68,7 +65,8 @@
           (is (= first-rev (:basis after)))
           (is (= (:definition plan) (:definition after)))
           (is (= :db.type/string (get-in (d/schema @c) [email :db/valueType])))
-          (is (= #{:person :party :customer} (get-in after [:memberships :customer])))
+          (is (= #{:person :party :customer}
+                 (get-in (managed/compile-definition (:definition after)) [:memberships :customer])))
           (is (= 1 (count (:columns change))))
           (is (= email-id (get-in change [:definition :ids :person/contact])))
           (is (= :migration-required (refusal #(preview (assoc-in crm/schema [:attrs 1 :codom] :Long) {}))))
@@ -76,9 +74,6 @@
           (is (= :migration-required (refusal #(preview (assoc-in crm/schema [:requires :customer] #{:party}) {}))))
           (is (= :migration-required (refusal #(preview (update crm/schema :attrs pop) {}))))
           (is (= :invalid (refusal #(files/save! c "reviewer" {:path managed/path}))))
-          (is (= :denied (do (reset! rights #{:read}) (refusal #(install! second-id change)))))
-          (is (= :denied (refusal #(install! id plan))))
-          (reset! rights #{:read :install})
           (is (= :stale (refusal #(install! second-id plan))))
           (is (= :conflict (refusal #(install! id change))))
           (d/transact c [{:db/id -1 email "a@example.test"}])
@@ -108,14 +103,11 @@
           (is (= (:definition change) (:definition (discover nil))))
           (is (= original (files/head main)))
           (is (nil? (get (d/schema @main) email)))
-          (is (nil? (:definition ((:discover (open main)) nil))))
-          (reset! rights #{})
-          (is (= :denied (refusal #(discover nil))))
-          (reset! rights #{:read :install}))
+          (is (nil? (managed/read-definition (atom @main) original))))
         (finally (d/release c))))
     (let [c (d/connect trial)]
       (try
-        (is (uuid? (get-in ((:discover (open c)) nil) [:definition :ids :person/region])))
+        (is (uuid? (get-in (discover c nil) [:definition :ids :person/region])))
         (finally (d/release c))))))
 
 (defn- projection [db]
@@ -126,9 +118,7 @@
                  (:simmis.row/id (d/entity db v)) v)])))
 
 (defn- replay-history [main cfg]
-  (let [open #(writer/operations % "reviewer" (fn [_ f] (f)))
-        {:keys [preview install! save-record! record]} (open main)
-        plan (preview crm/schema {})
+  (let [plan (preview main crm/schema {})
         ids (get-in plan [:definition :ids])
         command #(str (random-uuid))
         a (random-uuid) b (random-uuid) deal (random-uuid)
@@ -140,8 +130,8 @@
         agreement {:roles #{(ids :agreement)}
                    :values {(ids :agreement/client) a (ids :agreement/supplier) b
                             (ids :agreement/year) 2026} :body "Contract"}
-        save #(save-record! (command) (files/head main) %1 %2)]
-    (install! (command) plan)
+        save #(save-record! main (command) (files/head main) %1 %2)]
+    (install! main (command) plan)
     (save a alice)
     (save b company)
     (save deal agreement)
@@ -156,31 +146,29 @@
       (let [attr (get-in (rebuilt basis) [:plan :bindings :agreement/client])]
         (is (= a (get-in (d/entity @main [:simmis.row/id deal]) [attr :simmis.row/id]))))
       (is (= old (projection (:db (rebuilt basis)))))
-      (is (= alice (:record (record basis a))))
+      (is (= alice (record main basis a)))
       (is (= :invalid-value (refusal #(save b (assoc company :roles #{(ids :person)})))))
       (is (= :invalid-list (refusal #(save a (assoc-in alice [:values (ids :partner/regions)] ["BC" "BC"])))))
       (is (= basis (files/head main)))
       (v/branch! main :db :other)
-      (install! (command) (preview change {:person/contact :person/email}))
+      (install! main (command) (preview main change {:person/contact :person/email}))
       (is (= "a@example.test" (get-in (rebuilt (files/head main)) [:world a :values :person/contact])))
-      (is (= :stale (refusal #(save-record! (command) basis a edit))))
+      (is (= :stale (refusal #(save-record! main (command) basis a edit))))
       (save a edit)
       (is (not= old (projection @main)))
       (is (= (projection @main) (projection (:db (rebuilt (files/head main))))))
       (is (= old (projection (:db (rebuilt basis)))))
       (is (= "a@example.test" (get-in (rebuilt basis) [:world a :values :person/email])))
-      (is (= #{:customer :person :party} (:types (record nil a))))
       (let [fork (d/connect (assoc cfg :branch :other))]
         (try
           (is (= old (projection @fork)))
-          (let [{:keys [record save-record!]} (open fork)
-                row (assoc-in alice [:values (ids :partner/regions)] ["BC"])]
-            (save-record! (command) basis a row)
-            (is (= row (:record (record nil a))))
+          (let [row (assoc-in alice [:values (ids :partner/regions)] ["BC"])]
+            (save-record! fork (command) basis a row)
+            (is (= row (record fork nil a)))
             (is (= (projection @fork)
                    (projection (:db (managed/reconstruct (atom @fork) (files/head fork)))))))
           (finally (d/release fork))))
-      (is (= edit (:record (record nil a))))
+      (is (= edit (record main nil a)))
       (let [current (projection @main)
             roles (get-in (rebuilt basis) [:plan :bindings :partner/regions])]
         (is (nil? (get (d/entity @main [:simmis.row/id a]) roles)))

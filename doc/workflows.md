@@ -94,7 +94,7 @@ idle wake time is local and restart may check sooner. A successful admission
 durably schedules the next hourly check. The admission record stores the
 cursor and Run together. An automatic proposal blocks the next batch until
 review. A settled run without edits stays quiet in chat and remains visible
-in Activity. Verify claims against their cited evidence before adopting.
+in Activity. Verify claims against their cited evidence before accepting.
 
 A published wiki result carries its activation ID. Its inline controls
 and Activity operate on the same live plan. A stopped activation cannot
@@ -112,14 +112,14 @@ into the project's main branch.
 Automatic maintenance uses one Run for original evidence, durable subjects
 and chronological summaries. A batch ends at the first UTC day boundary
 or the existing post or character limit. The review includes the journal
-in the same project fork as any edited subjects. For example, the adopted
+in the same project fork as any edited subjects. For example, the
 Memory can contain these ordinary Markdown pages.
 
 - `Journal/<room>/2026/12/21.md` cites original messages and links edited subjects.
 - `Journal/<room>/2026/12.md` summarizes developments and links daily pages.
 - `Journal/<room>/2026.md` summarizes broader themes and links monthly pages.
 
-See [proposals](proposals.md) for adoption and [experiments](experiments.md)
+See [proposals](proposals.md) for the review and [experiments](experiments.md)
 for evaluating wiki behavior on fictional messages.
 
 ## Delivery boundary

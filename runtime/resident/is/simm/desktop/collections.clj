@@ -362,25 +362,23 @@
   "Called inside the desktop's current membership fence. Route and generation
    participate in the same receipt fingerprint as normal file edits."
   [conn actor {:keys [op command basis path text as-type property equals] :as cmd}]
-  (let [ops (writer/operations conn actor (fn [_ f] (f)) cmd)
+  (let [commit (select-keys cmd [:room :memory :generation :command :basis])
+        install! #(writer/install! conn actor commit %)
         snapshot (atom @conn)
         prior (m/read-definition snapshot basis)]
     (case op
       :install-crm
       (do (ensure! (and (= path m/path) (nil? prior)) :conflict)
-          ((:install! ops) command
-           {:basis basis :definition
-            {:schema starter :ids (into {} (for [k (concat (:objects starter)
-                                                            (map :name (concat (:attrs starter) (:homs starter))))]
-                                             [k (hasch/uuid [::starter command k])]))}}))
+          (install! {:schema starter
+                     :ids (into {} (for [k (concat (:objects starter)
+                                                   (map :name (concat (:attrs starter) (:homs starter))))]
+                                     [k (hasch/uuid [::starter command k])]))}))
       :install-evidence
       (do (ensure! (= path m/path) :invalid)
-          ((:install! ops) command
-           {:basis basis :definition (with-evidence (ensure! prior :no-schema) command)}))
+          (install! (with-evidence (ensure! prior :no-schema) command)))
       :extend-crm
       (do (ensure! (= path m/path) :invalid)
-          ((:install! ops) command
-           {:basis basis :definition (extend-definition (or prior no-types) cmd)}))
+          (install! (extend-definition (or prior no-types) cmd)))
       :save-entity
       (let [payload (parse-json text)
             _ (ensure! (or (m/record-id path) (page-path? path)) :invalid)
@@ -391,7 +389,7 @@
                    (do (ensure! (vector? (payload "card")) :invalid-card)
                        (mapv uuid (payload "card")))
                    (:card (second (m/record-at snapshot basis prior path))))]
-        (writer/save-page! conn actor (select-keys cmd [:room :memory :generation :command :basis :path])
+        (writer/save-page! conn actor (assoc commit :path path)
                            (cond-> record keep? (dissoc :body) (seq card) (assoc :card card))))
       :save-collection
       (let [_ (ensure! (and prior (collection? path)) :invalid)
@@ -406,5 +404,4 @@
         (files/commit-source! conn actor
                               (assoc cmd :text (m/source-text view))
                               (fn [snap]
-                                (ensure! (nil? (get (repo/tree-at snap (parse-uuid basis)) path)) :conflict)
-                                (constantly [])))))))
+                                (ensure! (nil? (get (repo/tree-at snap (parse-uuid basis)) path)) :conflict)))))))

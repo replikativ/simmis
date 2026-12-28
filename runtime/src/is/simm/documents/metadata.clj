@@ -48,16 +48,15 @@
       {:types types :bindings bindings :values values :diagnostics diagnostics})))
 
 (defn decode
-  "Decode declarations only. EXPLICIT-BLOCK-IDS comes from valid paired block
-   markers, never provisional syntax IDs. Unknown metadata is retained in :raw;
+  "Decode the declarations of a page. Unknown metadata is retained in :raw;
    unknown reserved semantics diagnose instead of silently acquiring v1 meaning.
    :ready means declarations parsed, NOT a valid typed projection. Trusted
    definitions, type compatibility, ownership and references are separate gates."
-  [raw explicit-block-ids]
+  [raw]
   (let [raw (if (nil? raw) {} raw) reserved (get raw "simmis")
         base {:profile profile :raw raw :document-id (identity/canonical-uuid (get raw "simmis-id"))}]
     (cond
-      (not (and (map? raw) (set? explicit-block-ids) (every? uuid? explicit-block-ids)))
+      (not (map? raw))
       (assoc base :status :invalid :diagnostics [{:kind :invalid-metadata-input}])
 
       (and (contains? raw "simmis-id") (nil? (:document-id base)))
@@ -65,37 +64,24 @@
 
       (not (contains? raw "simmis"))
       (assoc base :status :plain :page {:types [] :bindings {} :values (dissoc raw "simmis-id")}
-             :blocks {} :diagnostics [])
+             :diagnostics [])
 
       (not (and (map? reserved) (= 1 (get reserved "version"))))
       (assoc base :status :invalid :diagnostics [{:kind :unsupported-metadata-version}])
 
-      (not (and (map? (get reserved "blocks" {})) (<= (count (get reserved "blocks" {})) 20000)))
-      (assoc base :status :invalid :diagnostics [{:kind :invalid-block-metadata}])
-
       :else
       (let [card (get reserved "card")
-            page (scope reserved (dissoc raw "simmis" "simmis-id") ["simmis"] #{"version" "types" "properties" "blocks" "card"})
-            block-results
-            (mapv (fn [[key value]]
-                    (let [id (identity/canonical-uuid key) path ["simmis" "blocks" key]]
-                      (if-not (and id (contains? explicit-block-ids id) (map? value)
-                                   (map? (get value "values" {})))
-                        {:diagnostics [{:kind :invalid-block-metadata :path path}]}
-                        (assoc (scope value (get value "values" {}) path #{"types" "properties" "values"}) :id id))))
-                  (sort-by (comp str key) (get reserved "blocks" {})))
-            typed? (some #(or (seq (:types %)) (seq (:bindings %))) (cons page block-results))
+            page (scope reserved (dissoc raw "simmis" "simmis-id") ["simmis"] #{"version" "types" "properties" "card"})
+            typed? (or (seq (:types page)) (seq (:bindings page)))
             diagnostics (vec (concat (:diagnostics page)
                                      (when (contains? reserved "card")
                                        (when-not (and (sequential? card) (<= 1 (count card) 12)
                                                       (every? identity/canonical-uuid card)
                                                       (apply distinct? card))
                                          [{:kind :invalid-preview-fields}]))
-                                     (mapcat :diagnostics block-results)
                                      (when (and typed? (nil? (:document-id base)))
                                        [{:kind :typed-document-needs-explicit-identity}])))]
         (assoc base :status (if (seq diagnostics) :invalid :ready)
                :page (cond-> (dissoc page :diagnostics)
                    (and card (empty? diagnostics)) (assoc :card (mapv identity/canonical-uuid card)))
-               :blocks (into {} (keep #(when (:id %) [(:id %) (dissoc % :id :diagnostics)])) block-results)
                :diagnostics diagnostics)))))

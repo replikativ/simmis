@@ -185,7 +185,7 @@
 (defn page [state dispatch! wiki body-start {:keys [text units sections] :as document} edit! & [active]]
   ;; Keep exact original boundaries throughout an edit, including after a
   ;; save moves the head. Only the active region contributes new bytes.
-  (let [prose (fn [from to]
+  (let [prose (fn [wiki from to]
                 (let [raw (subs text from to)
                       start (+ from (count (re-find #"^(?:\r?\n)+" raw)))
                       end (max start (- to (count (re-find #"(?:\r?\n)+$" raw))))
@@ -200,7 +200,9 @@
                       (if (= start (:at active)) ((:editor active) nil) (markdown/view part wiki))))))]
     (let [cells (into {} (map (juxt :offset identity)) units)
           {:keys [select-block! jump selection]} state
-          target (or (:offset jump) (some #(when (some #{(:id jump)} (:groups %)) (:from %)) sections))]
+          target (or (:offset jump) (some #(when (some #{(:id jump)} (:groups %)) (:from %)) sections))
+          ;; An item is found inside its list.
+          wiki (cond-> wiki (and jump (not target)) (assoc :jump jump))]
       (el/div {:class "notebook-page" :ref follow-block!}
         (mapv
          (fn [{:keys [from to groups kind] :as section}]
@@ -209,17 +211,18 @@
                                           (some #{(:id selection)} groups)
                                           (= from (:from selection))))
                  title (cond id "Block details" (#{:BulletList :OrderedList} kind) "List actions"
+                             (= :Heading kind) "Section actions"
                              :else "Block actions")]
              (el/div {:key from :class (str "note-section" (when chosen? " chosen"))
                       :data-jump (when (= from target) (:token jump))}
-               (when (and select-block! (or id (not= :Heading kind)))
+               (when select-block!
                  (el/button {:class "block-handle" :aria-label title :title title
                              :on-click #(select-block! (assoc section :id id))}
                    (if id "◆" "⠿")))
                (if-let [unit (cells from)]
                  (cell state dispatch! document unit
                        (when edit! #(edit-code! edit! document body-start unit %)) active)
-                 (prose from to)))))
+                 (prose wiki from to)))))
          (filterv #(>= (:from %) body-start) sections))))))
 
 (defn edit-bar
@@ -297,71 +300,38 @@
                 (el/summary {} (if (str/includes? text (body code)) "Result of the selected part" "The code has changed since this ran"))
                 (el/pre {} code)))))))))
 
-(defn- review-note [{:keys [room input draft command adopted]} busy? dispatch! pane]
-  (when draft
-    (el/div {:class "execution-output"}
-      (el/strong {} (str (:path input) " · " (subs (:revision input) 0 8)))
-      (el/details {}
-        (el/summary {} "Original note")
-        (el/pre {} (:original draft)))
-      (el/p {} "Proposed note")
-      (el/pre {} (:text draft))
-      (if adopted
-        (el/span {} "Adopted")
-        (el/button {:disabled busy?
-                    :on-click #(dispatch! [:act {:op :adopt-draft :room room :command command} pane])}
-          "Adopt note")))))
-
-(defn controls [{:keys [pane workspace waiting editor directory files]} dispatch!]
+(defn controls [{:keys [pane workspace waiting editor]} dispatch!]
   (let [rows (:executions workspace)
         busy? (boolean (or (session/changed? (:draft editor)) waiting (some #(= :running (:status %)) rows)))
         agents (when (:models workspace) (filterv #(and (:id %) (:active %)) (:agents workspace)))
         agent (some #(when (= (:id %) (:repl-agent editor)) %) agents)
-        {:keys [path revision form] :as note} (:document files)
-        eligible? (and agent path (= revision (:head files)) (nil? form)
-                       (not (:revision editor)) (<= (count (:text note)) 12000)
-                       (re-find #"(?i)\.(md|markdown)$" path)
-                       (not (re-find #"^(Entities|Collections|Schema)/" path)))
-        fork? (and agent (:fork-note? editor))
-        disabled? (or busy? (and fork? (not eligible?)))
         scratch (:scratch editor)
         text (or (:text scratch) "")
-        run! #(when (and (not disabled?) (not (str/blank? %)))
+        run! #(when-not (or busy? (str/blank? %))
                 (dispatch! [:act (cond-> {:op :repl :room (layout/room pane) :text %}
-                                  agent (assoc :agent (:id agent))
-                                  fork? (assoc :draft true :citation (session/reference directory pane path revision))) pane]))]
+                                  agent (assoc :agent (:id agent))) pane]))]
     (el/div {:class "notebook"}
       (el/details {}
         (el/summary {} "Personal REPL")
         (when (seq agents)
           (el/element :select {:aria-label "Interpreter" :disabled busy?
-                               :on-change #(dispatch! [:editor pane (assoc editor :repl-agent (.. % -target -value) :fork-note? false)])}
+                               :on-change #(dispatch! [:editor pane (assoc editor :repl-agent (.. % -target -value))])}
             (el/element :option {:value "" :selected (nil? agent)} "My session")
             (mapv (fn [{:keys [id handle]}]
                     (el/element :option {:key id :value id :selected (= id (:id agent))}
                       (str handle " · live SCI"))) agents)))
-        (when (or eligible? fork?)
-          (el/element :label {}
-            (el/element :input {:type "checkbox" :checked (boolean fork?) :disabled busy?
-                                :on-change #(dispatch! [:editor pane (assoc editor :fork-note? (.. % -target -checked))])})
-            " Draft this note in a fork"))
-        (el/p {} (cond
-                   fork? (if eligible?
-                           (str (:handle agent) " · Use (simmis.memory/read) and (simmis.memory/save! text). Review before adoption.")
-                           "Select a current, saved Markdown note to draft.")
-                   agent
+        (el/p {} (if agent
                    (str "Changes " (:handle agent) "’s working state. Output stays private. Errors reset this interpreter.")
-                   :else "Private to you in this room · session resets on restart. Saved files and scratch input share definitions."))
+                   "Private to you in this room · session resets on restart. Saved files and scratch input share definitions."))
         (source/view {:id [(layout/route pane) :scratch] :path "scratch.clj" :value text
                       :selection (:selection scratch) :label "Scratch Clojure" :on-evaluate run!
                       :on-change (fn [v selection]
                                    (dispatch! [:editor pane (assoc editor :scratch {:text v :selection selection})]))})
-        (el/button {:disabled (or disabled? (str/blank? text)) :on-click #(run! text)}
-          (if fork? "Evaluate in fork · Ctrl+Enter" "Evaluate · Ctrl+Enter"))
+        (el/button {:disabled (or busy? (str/blank? text)) :on-click #(run! text)} "Evaluate · Ctrl+Enter")
         (mapv (fn [{:keys [command path basis code handle] :as row}]
                 (el/details {:key command}
                   (el/summary {} (when handle (str handle " · ")) (if path (str path " · " (subs basis 0 8)) (subs code 0 (min 60 (count code)))))
                   (el/button {:on-click #(js/prompt "Copy Markdown link"
                                                      (str "[Evaluation](simmis:execution/" (layout/room pane) "/" command ")"))}
                     "Copy link")
-                  (el/pre {} code) (output row) (review-note row busy? dispatch! pane))) rows)))))
+                  (el/pre {} code) (output row))) rows)))))

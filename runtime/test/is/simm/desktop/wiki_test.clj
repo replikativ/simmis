@@ -107,9 +107,8 @@
       (files/with-store root c/memory
         (fn [conn]
           (let [cmd #(str (random-uuid))
-                {:keys [install! preview save-record!]} (writer/operations conn "owner" (fn [_ f] (f)))
-                plan (preview crm/schema {})
-                {:keys [ids] :as definition} (:definition plan)
+                ids (zipmap (managed/names-of crm/schema) (repeatedly random-uuid))
+                definition {:schema crm/schema :ids ids}
                 id (random-uuid)
                 path (managed/record-path id)
                 body "# Notes\r\n\r\nSee [[Other|notes]].\n---\n"
@@ -117,8 +116,8 @@
                           :values {(ids :party/name) "Elena" (ids :partner/status) "yes"}
                           :card [(ids :partner/status)] :body body}
                 newer (assoc-in original [:values (ids :customer/status)] "Active")
-                save #(save-record! (cmd) (files/head conn) id %)]
-            (install! (cmd) plan)
+                save #(writer/save-page! conn "owner" {:command (cmd) :basis (files/head conn) :path path} %)]
+            (writer/install! conn "owner" {:command (cmd) :basis (files/head conn)} definition)
             (save original)
             (let [prior (files/head conn)]
               (is (= original (managed/read-record conn prior id)))

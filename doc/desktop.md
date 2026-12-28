@@ -26,7 +26,7 @@ Everyone has **My assistants**, a room with an agent that nobody else can open.
 Neither it nor its Memory can be shared or handed over. Everyone can add rooms
 and Memories, up to 50 rooms each. The
 person who creates a room owns it, decides who is in it, which agents take part
-and what is adopted into its Memory. In **Room settings** the owner adds and
+and which proposals are accepted into its Memory. In **Room settings** the owner adds and
 removes people or makes a member the owner. The agents of a room work for its
 owner, so they are handed over with it. A running agent is stopped, all of them
 start with a fresh workspace, and the new owner turns on scheduled wiki work
@@ -334,14 +334,6 @@ Statements, trial balance, journal and ledgers can be read for a period or as
 they were known on an earlier day, also through `simmis_book-report`.
 
 This book is separate from the credit that pays for agents.
-
-## Try the draft screens
-
-**Try the draft** in your personal settings replaces the Inbox, Accounting and
-Timelines with drafts of Issues, Goals, Relations, Resources and a graph of
-possible futures. They show a made-up company and forget your changes when the
-page reloads. Your rooms, books and history stay as they are and open inside
-the drafts. The choice holds for this browser. Nobody else sees it.
 
 ## Settings for the server
 

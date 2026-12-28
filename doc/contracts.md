@@ -23,7 +23,7 @@ Read the current basis before changing a resource. Generate a command ID
 once per intent and retain the request until its outcome is known.
 After a disconnect look up the receipt or retry with the identical payload.
 If the basis changed, compare with current state before issuing a new
-command. A model admission, answer, wallet settlement and adopted file
+command. A model admission, answer, wallet settlement and published file
 are distinct observations. Use the [review operation](proposals.md) to
 publish an agent edit. See [recurring work](workflows.md) for delivery
 semantics and [linking](linking.md) for pinning source evidence.
@@ -69,7 +69,7 @@ and a brief explanation before the user acts.
 
 * Let the operator connect a service once. Reuse the room’s current
   authorizations. Keep capture, sharing with a room, sending to a model
-  and adopting changes separate. Make the audience visible before sharing.
+  and accepting changes separate. Make the audience visible before sharing.
 * Use a stable identity across retries, reloads and clients. Show outcomes
   and interventions inline. Derive status and links from the underlying
   Run and proposal. Keep discussion and longer evidence in the thread.

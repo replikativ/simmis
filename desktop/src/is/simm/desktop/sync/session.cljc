@@ -46,7 +46,6 @@
     ;; The next look at the job or the proposal says what became of these.
     (#{:git-sync :decide-proposal} op) nil
     (nil? command) cmd
-    (or (= op :adopt-draft) (:adoption cmd)) {:op :execution :command command :room room :adoption true}
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (or (file-writes op) (book-writes op) (= :file-receipt op))
     (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)
@@ -130,7 +129,7 @@
            (or (nil? (get-in q [:editors origin :draft]))
                (= (:text cmd) (get-in q [:editors origin :draft :text]))))
       (update :editors dissoc origin)
-      ;; The form of a block also closes beside a note that is still open.
+      ;; The panel of a block also closes beside a note that is still open.
       (and (nil? error) origin (= :edit-block (:op cmd))
            (= (:submitted-editor q) (get-in q [:editors origin]))
            (not (changed? (get-in q [:editors origin :draft]))))
@@ -275,7 +274,6 @@
         (let [{:keys [entity] :as editor} (editor-for q pane)]
           (cond-> (merge request (select-keys editor [:path :revision :as-type :property :equals :after-path]))
             (:block (panes/resource pane)) (assoc :locate (:block (panes/resource pane)))
-            (and (not (:revision editor)) (get-in editor [:block :id])) (assoc :block-id (get-in editor [:block :id]))
             (seq (:roles entity)) (assoc :editing-roles (str/join "," (sort (:roles entity))))
             (seq (:search entity)) (assoc :reference-search (:search entity)))))))
 
@@ -407,7 +405,6 @@
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
-      (:goals :relations) {}
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
       :proposal (let [{:keys [request data files effects findings]} (get-in q [:opened pane])]
@@ -441,15 +438,13 @@
                                   :cell-runs (get-in q [:cell-runs pane])
                                   :files (let [wanted (file-interest q pane)
                                                prior (:request result)
-                                               base #(dissoc % :block-id :editing-roles :reference-search)]
+                                               base #(dissoc % :editing-roles :reference-search)]
                                            (cond
                                              (= prior wanted) (:data result)
                                              ;; A property picker changes only its own options.
                                              ;; Retain the same admitted page while those arrive.
-                                             (and (or (:block-id prior) (:block-id wanted) (:entity editor))
-                                                  (= (base prior) (base wanted)))
-                                             (cond-> (assoc (:data result) :refreshing? true)
-                                               (not= (:block-id prior) (:block-id wanted)) (dissoc :block-model))))})
+                                             (and (:entity editor) (= (base prior) (base wanted)))
+                                             (assoc (:data result) :refreshing? true)))})
         (#{:feed :inbox} kind)
         (merge (select-keys q [:proposals :names])
                (let [request (select-keys (get-in q [:editors :feed]) [:offset])]
@@ -460,9 +455,7 @@
                                                        (seq window) (when (= (:request page) (assoc window :room room))
                                                                       (:data page))
                                                        :else
-                                                       (get-in q [:loaded room])))))
-      (#{:feed :inbox :goals :relations :accounting :history} kind)
-      (assoc :environment (get-in q [:editors :environment]) :admin? (some? (get-in q [:settings :organization]))))))
+                                                       (get-in q [:loaded room]))))))))
 
 (defn composer-slots
   "Keep the same signal while a room moves between columns. Reassign only
@@ -517,7 +510,7 @@
                       (cond-> [(reuse {:key (panes/route k) :index i :layout layout
                                        :names (:names enquiries)
                                        :data (assoc (pane-data enquiries k)
-                                                    :theme (:theme layout) :draft? (boolean (:draft? layout))
+                                                    :theme (:theme layout)
                                                     :height (get-in layout [:columns i :height])
                                                     :bottom? (contains? (:bottom layout) k)
                                                     :context? (contains? (:contexts layout) k))})]

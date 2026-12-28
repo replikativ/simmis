@@ -636,55 +636,6 @@ async function navigationTyping(page) {
   console.log('Markdown edits, native file search and immediate global search passed');
 }
 
-async function assignmentDraft(page) {
-  const room=STUDIO, ref={room,memory:STUDIO_FILES,generation:GENERATION};
-  const name='Draft-'+require('node:crypto').randomUUID()+'.md';
-  const call=(op,args)=>mcp([[op,{room,...args}]],true)[0];
-  const agent=call('workspace',{}).agents.find(a=>a.handle==='@mira').id;
-  const basis=call('files',ref).head;
-  const created=call('save-file',{...ref,path:name,basis,text:'Before review',command:require('node:crypto').randomUUID()});
-  assert.ok(created.receipt);
-  await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(name));
-  await page.getByText('Before review',{exact:true}).first().waitFor();
-  const context=page.getByRole('button',{name:'Document context'});
-  if(await context.getAttribute('aria-expanded')!=='true') await context.click();
-  await page.getByText('Personal REPL',{exact:true}).click();
-  await page.getByLabel('Interpreter',{exact:true}).selectOption(agent);
-  await page.getByLabel('Draft this note in a fork').check();
-  const scratch=page.locator('.cm-content[aria-label="Scratch Clojure"]');
-  await scratch.click();
-  await page.keyboard.insertText('(simmis.memory/save! "After review")');
-  await page.getByRole('button',{name:/Evaluate in fork/}).click();
-  await page.locator('summary').filter({hasText:'simmis.memory/save!'}).first().click();
-  const adopt=page.getByRole('button',{name:'Adopt note'});
-  await adopt.waitFor();
-  assert.equal(call('files',{...ref,path:name}).document.text,'Before review');
-  const run=call('workspace',{}).executions.find(e=>e.input?.path===name);
-  assert.equal(call('execution',{command:run.command}).execution.draft.text,'After review');
-  // Lose the browser acknowledgement after publication. Both clients must
-  // recover the same revision using the original execution command.
-  await page.route('**/command', async route => {
-    assert.match(route.request().postData(), /:adopt-draft/);
-    const committed = await route.fetch();
-    assert.equal(committed.status(), 200);
-    await route.abort();
-  }, {times:1});
-  await adopt.click();
-  const retry=page.getByRole('button',{name:'Retry adopt-draft',exact:true});
-  await retry.waitFor();
-  const published=call('files',{...ref,path:name});
-  assert.equal(published.document.text,'After review');
-  assert.notEqual(published.head,created.receipt.revision);
-  const replay=call('adopt-draft',{command:run.command});
-  assert.equal(replay.receipt.revision,published.head);
-  await retry.click();
-  await retry.waitFor({state:'detached'});
-  await page.getByText('Adopted',{exact:true}).waitFor();
-  assert.equal(call('files',ref).head,published.head);
-  assert.equal(call('execution',{command:run.command}).execution.adopted,true);
-  console.log('Mira note fork, explicit adoption and MCP receipt passed');
-}
-
 async function transcript(p) {
   const uuid=()=>require('node:crypto').randomUUID();
   const post=text=>['post',{room:STUDIO,command:uuid(),text}];
@@ -959,8 +910,6 @@ async function blocks(p,ref) {
   const text=prefix+'Measure carefully.\n\nOther text.';
   write('save-file',{path,text});
   write('save-file',{path:dest,text:'# Results\n\nTarget.'});
-  if (!call('files',{}).files.some(f=>f.path==='Schema/managed.edn'))
-    write('install-crm',{path:'Schema/managed.edn'});
   const go=file=>p.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+encodeURIComponent(file));
   await go(path);
   const button=name=>p.getByRole('button',{name,exact:true}).first();
@@ -984,13 +933,6 @@ async function blocks(p,ref) {
   await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
   await hit('Copy block reference');
   await p.waitForFunction(async id=>(await navigator.clipboard.readText())==='[[Blocks/Method.md#^'+id+'|block]]',id);
-  await hit('Add block properties');
-  await hit('Customer');
-  await p.getByRole('textbox',{name:'Party · Name',exact:true}).fill('Demo customer');
-  await hit('Save properties');
-  await p.locator('.block-panel').waitFor({state:'hidden'});
-  await hit('Block details');
-  await button('Edit block properties').waitFor();
   const prior=call('knowledge',{identity:id});
   assert.equal(prior.root.file,path);
   await p.locator('.block-panel').getByText('Move block',{exact:true}).click();
@@ -1016,9 +958,23 @@ async function blocks(p,ref) {
   await p.locator('.conversation > .room-source pre').first().waitFor();
   await go('Blocks/Link.md');await hit('the method');
   await p.locator('.note-section[data-jump]').filter({hasText:'Measure carefully.'}).waitFor();
-  await hit('Block details');await hit('Edit block properties');
-  assert.equal(await p.getByRole('textbox',{name:'Party · Name',exact:true}).inputValue(),'Demo customer');
-  console.log('Source-preserving block editing, inherited properties, atomic move and reference navigation passed');
+  const list='Blocks/List.md';
+  write('save-file',{path:list,text:'# Tools\n\n## Workshop\n\n- Drill\n  - Battery\n- Saw\n\n## Office\n\nNone.\n'});
+  await go(list);await hit('List actions');
+  await p.getByLabel('Part of the list',{exact:true}).selectOption({label:'Battery'});
+  await hit('Make item a block');
+  await p.locator('.block-panel').waitFor({state:'hidden'});
+  const item=read(list).document.text.match(/^  - Battery \^([0-9a-f-]{36})$/m)?.[1];assert.ok(item);
+  await note.locator('li').getByText('Battery',{exact:true}).waitFor();
+  assert.doesNotMatch(await note.innerText(),/\^/);
+  write('save-file',{path:'Blocks/Link.md',text:'Charge the [[Blocks/List.md#^'+item+'|battery]].'});
+  await go('Blocks/Link.md');await hit('battery');
+  await p.locator('li[data-jump]').getByText('Battery',{exact:true}).waitFor();
+  assert.equal(await p.locator('[data-jump]').count(),1);
+  await hit('Section actions');await hit('Make section a block');
+  await button('Block details').waitFor();
+  assert.match(read(list).document.text,/\n<!-- simmis:block [0-9a-f-]{36} -->\n\n## Workshop[\s\S]*- Saw\n\n<!-- \/simmis:block -->\s*## Office\n/);
+  console.log('Source-preserving block editing, list items and sections as blocks, atomic move and reference navigation passed');
 }
 
 async function arrangeFiles(page, call, ref) {
@@ -1113,22 +1069,24 @@ async function issues(page) {
   const row = page.locator('.message-row').filter({hasText:'The printer jams'}).last();
   await row.hover();
   await row.getByRole('button',{name:'Make it an issue',exact:true}).click();
-  await row.locator('.env-room-card').waitFor();
+  await row.locator('.issue-in-room').waitFor();
   await page.getByRole('link',{name:'Issues',exact:true}).click();
-  const card = title => page.locator('.env-card').filter({hasText:title});
+  const card = title => page.locator('.issue-card').filter({hasText:title});
   await button('Add an issue').click();
   await page.getByLabel('Issue',{exact:true}).fill('Renew the contract');
   await button('Add').click();
   await card('Renew the contract').waitFor();
+  const tops = await page.locator('.issue-column').evaluateAll(columns => columns.map(column => column.getBoundingClientRect().top));
+  assert.ok(tops.length>1 && new Set(tops).size===1,'the columns of the board stand side by side');
   await card('The printer jams').click();
   await page.getByLabel('Responsible').selectOption({index:1});
   await page.getByText('Working on it',{exact:true}).waitFor();
   await button('Discuss it in the room').click();
   await page.locator('.thread-root').getByText('The printer jams').waitFor();
   await button('It is solved').first().click();
-  await page.locator('.env-issue .env-state.good').waitFor();
+  await page.locator('.issue-page .issue-stage.good').waitFor();
   await button('All issues').click();
-  await page.locator('.env-column[aria-label="Done"]').getByText('The printer jams').waitFor();
+  await page.locator('.issue-column[aria-label="Done"]').getByText('The printer jams').waitFor();
   await page.getByRole('button',{name:/^Close Thread/}).click();
   await page.goto(before);
   await page.getByLabel('Team message').waitFor();
@@ -2395,25 +2353,6 @@ async function team(context, page, button, restored) {
 }
 
 // Company books and the credit that pays for agents, as an admin uses them.
-async function draftScreens(page) {
-  const nav = name => page.getByRole('link',{name,exact:true});
-  await nav('Inbox').waitFor();
-  assert.equal(await nav('Goals').count(),0);
-  await page.locator('.shell-actor').click();
-  await page.getByRole('button',{name:'Try the draft',exact:true}).click();
-  for (const name of ['Goals','Relations','Resources','Timelines','Issues']) {
-    await nav(name).click();
-    await page.locator('.env').getByRole('heading',{name,exact:true}).waitFor();
-    await page.locator('.env').getByText('Draft with a made-up company.',{exact:false}).waitFor();
-  }
-  await page.locator('.shell-actor').click();
-  await page.getByRole('button',{name:'Turn draft off',exact:true}).click();
-  await nav('Goals').waitFor({state:'detached'});
-  await nav('Inbox').click();
-  await page.locator('.activity-view').getByRole('heading',{name:'Inbox',exact:true}).waitFor();
-  console.log('Draft screens are off until somebody tries them');
-}
-
 async function creditAndBooks(page) {
   const button = name => page.getByRole('button', {name, exact:true}).first();
   const nav = (p, name) => p.getByRole('link',{name,exact:true}).click();
@@ -2526,7 +2465,6 @@ async function creditAndBooks(page) {
     await page.getByText('Online', {exact: true}).waitFor();
     console.log('Initial subscription recovered after a disconnect');
     if (process.argv.includes('--composer')) {
-      await draftScreens(page);
       await composerTest(page);
       await listeningTest(page);
       await wikiActivity(page);
@@ -2583,7 +2521,6 @@ async function creditAndBooks(page) {
     }
     await studioRun(page,process.argv.includes('--restore'));
     await assistants(page,process.argv.includes('--restore'));
-    if (process.argv.includes('--restore')) await assignmentDraft(page);
     await button('Sign out').click();
     await page.locator('#login-email').waitFor();
     assert.equal(await page.locator('.activity-view').count(), 0);

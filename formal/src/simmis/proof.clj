@@ -123,8 +123,9 @@
     (intro bound)
     (exact (ih (claim-slot h e) (slot-step h e bound)))))
 
-(a/theorem publication-requires-review [r :- Bool, b :- Nat, h :- Nat, c :- Nat, s :- Nat]
-  (=> (= (publish-cut r b h c s) true)
-      (And (= r false) (And (= b h) (= c s))))
-  (cases r)
-  (all_goals (simp [publish-cut])))
+(a/theorem acceptance-requires-review [o :- Bool, a :- Bool, t :- Nat, s :- Nat, b :- Nat, l :- Nat]
+  (=> (= (accept-cut o a t s b l) true)
+      (And (= o true) (And (= a true) (And (= t s) (= b l)))))
+  (cases o)
+  (all_goals (cases a))
+  (all_goals (simp [accept-cut])))

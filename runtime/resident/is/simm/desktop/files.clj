@@ -35,16 +35,11 @@
     :db/cardinality :db.cardinality/one :db/unique :db.unique/value}
    {:db/ident :file-save/actor :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
    {:db/ident :file-save/digest :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
-   {:db/ident :file-save/revision :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
+   {:db/ident :file-save/revision :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}
+   ;; The commit that accepting a proposal made, from which its review is found.
+   {:db/ident :file-save/published :db/valueType :db.type/uuid
+    :db/cardinality :db.cardinality/one :db/unique :db.unique/value}])
 
-(def ^:private adoption-attribute
-  {:db/ident :file-save/adoption :db/valueType :db.type/string :db/cardinality :db.cardinality/one})
-
-;; A no-op adoption can point to an existing head. Only an adoption that
-;; created a commit owns the reverse link, with one indexed lookup per commit.
-(def ^:private publication-attribute
-  {:db/ident :file-save/published :db/valueType :db.type/uuid
-   :db/cardinality :db.cardinality/one :db/unique :db.unique/value})
 
 (defn publishing-review [conn revision]
   (some-> (d/entity @conn [:file-save/published (parse-uuid revision)]) :file-save/id str))
@@ -56,10 +51,6 @@
   (check (= repo/default-branch (repo/current-ref conn)) :unavailable)
   (when-not (d/entity @conn [:db/ident :file-save/id])
     (d/transact conn schema))
-  (when-not (d/entity @conn [:db/ident :file-save/adoption])
-    (d/transact conn [adoption-attribute]))
-  (when-not (d/entity @conn [:db/ident :file-save/published])
-    (d/transact conn [publication-attribute]))
   (when-not (d/entity @conn [:db/ident :kg/name])
     (check (nil? (repo/head-commit conn)) :unavailable)
     (d/transact conn kg/schema))
@@ -493,8 +484,8 @@
   (boolean (and actor (uuid-text? command)
                 (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
 
-(defn- publish [db plan row additions]
-  (into (conj (repo/prepared-commit-tx db plan) row) additions))
+(defn- publish [db plan row facts]
+  (into (conj (repo/prepared-commit-tx db plan) row) facts))
 
 (defn- prepare! [conn author message writes]
   ;; This store owns the working tree and index. Whatever an interrupted
@@ -504,15 +495,19 @@
          (check (not= :geschichte.tree/path-conflict (:type (ex-data e))) :conflict)
          (throw e))))
 
-(defn- publish-batch!
-  "Under the caller’s policy fence, plan from one admitted cut. Prepare all
-   paths together. Never recompute a successful command against a later head."
-  [conn actor {:keys [command basis path] :as cmd} cut plan! onto & [message]]
+(defn publish-batch!
+  "The one way to change a Memory in place. `plan!` gets the Memory as it is and
+   returns `[files facts]`: content by path, nil where a file goes, and what else
+   to record in the same transaction. A command that was published before returns
+   its first receipt and plans nothing. `:onto` is a later revision than the basis
+   of the command, for a plan that compares every file itself. The caller holds
+   the fence of its policy."
+  [conn actor {:keys [command basis path] :as cmd} plan! & {:keys [message onto]}]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
         id (parse-uuid command)
-        digest (hasch/uuid (if (or cut (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files :run-action} (:op cmd)))
+        digest (hasch/uuid (if (or (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files :run-action} (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
                               (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
@@ -525,28 +520,22 @@
                   (when (:create-only cmd)
                     (check (or (= basis "empty") (nil? (get (repo/tree-at conn (parse-uuid basis)) path))) :conflict))
                   (let [snapshot (atom @conn)
-                        [sources additions] (plan! snapshot)
+                        [sources recorded] (plan! snapshot)
                         writes (into {}
                                      (for [[p value] sources]
                                        [p (cond
-                                            (and (nil? value) (or cut (= :arrange-files (:op cmd))))
+                                            (and (nil? value) (= :arrange-files (:op cmd)))
                                             (do (check-path! p) nil)
-                                            (and (= :edit-block (:op cmd)) (= "rename" (:kind cmd)) (= p path))
-                                            (do (check-path! p) (check (nil? value) :invalid) nil)
                                             (or (binary? p) (bytes? value))
                                             (do (binary-path! p) (binary-bytes p value))
                                             :else (write-bytes p value))]))
-                        message (if cut (str "Adopt Memory revision " (:revision cut))
-                                    (or message (str "Save " path)))
+                        message (or message (str "Save " path))
                         readers (meaning/index! conn)
                         ;; Somebody else can have made what this person answers for.
                         plan (prepare! conn (or (::author (meta cmd)) (author conn actor)) message writes)
                         target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
-                        row (cond-> {:file-save/id id :file-save/actor actor
-                                     :file-save/digest digest :file-save/revision target}
-                              (and cut (not= target (:head plan))) (assoc :file-save/published target)
-                              cut (assoc :file-save/adoption (binding [*print-length* nil *print-level* nil]
-                                                                  (pr-str cut))))
+                        row {:file-save/id id :file-save/actor actor
+                             :file-save/digest digest :file-save/revision target}
                         index (repo/index-tree conn)
                         semantic (when (:commit plan)
                                    (or (code/commit-tx @conn plan writes {:readers readers})
@@ -559,56 +548,25 @@
                         text #(when-not (bytes? %) %)
                         named (remove (comp binary? key))
                         rows (managed/changes @snapshot (update-vals (into {} sources) text) #(contains? index %))
-                        facts (into (into (into (vec rows) (additions docs))
+                        facts (into (into (into (vec rows) recorded)
                                           (kg/changes @snapshot
                                                       (into {} (comp named (map (fn [[p [t content]]] [p [(text t) content]]))) docs)))
                                     (finder/changes @snapshot (update-vals (into {} named sources) text)))]
                     (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
                     (d/transact conn [[:db.fn/call publish plan row
                                        (cond-> (into facts semantic)
-                                         cut (conj [:db.fn/call kg/verify-projection-tx
-                                                    (vec (keys (:changes cut))) (:graph cut)])
                                          (not= target (:head plan)) (conj {:kg/cut (str target)}))]])
                     ;; The commit may have changed how files are called.
                     (meaning/index! conn)
                     target)))]
         {:receipt (cond-> {:command command :revision (str revision)}
-                    cut (assoc :adoption cut)
                     path (assoc :path path))}))))
 
-(defn publish-files! [conn actor {:keys [path] :as cmd} plan!]
-  (publish-batch! conn actor cmd nil
-                  (fn [snapshot]
-                    (let [[sources additions] (plan! snapshot)]
-                      [sources (fn [docs] (additions (second (docs path))))])) nil))
-
-(defn publish-changes!
-  "Publish content by path. The caller names the change for the history."
-  [conn actor cmd message plan! & [onto]]
-  (publish-batch! conn actor cmd nil plan! onto message))
-
-(defn- adoption-command [command cut]
-  {:command command :basis (:basis cut) :adoption cut})
-
-(defn adopted? [conn reviewer command cut]
-  (and (receipt conn reviewer command)
-       (= (hasch/uuid [reviewer (adoption-command command cut)])
-          (:file-save/digest (d/entity @conn [:file-save/id (parse-uuid command)])))))
-
-(defn publish-adoption!
-  "Host only. The reviewed cut identifies the whole change, including deletions.
-   Recovery with the same command never needs to reopen the child."
-  ([conn actor command cut plan!] (publish-adoption! conn actor command cut plan! nil))
-  ([conn actor command cut plan! onto]
-   ;; The decision retains its original identity. An explicit rebase must
-   ;; additionally match the reviewed destination and revalidate each path.
-   (publish-batch! conn actor (adoption-command command cut) cut plan! onto)))
-
 (defn commit-source!
-  ([conn actor cmd] (commit-source! conn actor cmd (constantly (constantly []))))
-  ([conn actor {:keys [path text] :as cmd} admit]
-   (check (utf8? text) :invalid)
-   (publish-files! conn actor cmd (fn [snapshot] [{path text} (admit snapshot)]))))
+  "Save a file as text. `refuse!` may look at the Memory first, and throws."
+  [conn actor {:keys [path text] :as cmd} & [refuse!]]
+  (check (utf8? text) :invalid)
+  (publish-batch! conn actor cmd (fn [snapshot] (when refuse! (refuse! snapshot)) [{path text}])))
 
 (defn- decode-upload [encoded]
   (check (string? encoded) :invalid)
@@ -622,16 +580,14 @@
   (if-let [edits (:edits cmd)]
     (do (check (and (= :xlsx (office/format-of path))
                     (not-any? #(contains? cmd %) [:text :base64 :inline :correction])) :invalid)
-        (publish-files! conn actor cmd
-          (fn [snapshot] [{path (grid/edit (if (:create-only cmd) (grid/create ["Sheet1"]) (file-bytes snapshot path basis)) edits)} (constantly [])])))
+        (publish-batch! conn actor cmd
+          (fn [snapshot] [{path (grid/edit (if (:create-only cmd) (grid/create ["Sheet1"]) (file-bytes snapshot path basis)) edits)}])))
   (if-let [correction (:correction cmd)]
     (do (check (and (#{:docx :odt :odp :pptx} (office/format-of path))
                     (not-any? #(contains? cmd %) [:text :base64 :inline :create-only])) :invalid)
-        (publish-files! conn actor cmd
+        (publish-batch! conn actor cmd
           (fn [snapshot]
-            (let [raw (file-bytes snapshot path basis)
-                  edited (package/correct raw correction (:replacement correction))]
-              [{path edited} (constantly [])]))))
+            [{path (package/correct (file-bytes snapshot path basis) correction (:replacement correction))}])))
     (let [upload? (contains? cmd :base64)
         _ (check (and (not= upload? (contains? cmd :text))
                       (or upload? (not (:create-only cmd)))
@@ -639,12 +595,11 @@
         raw (when upload? (decode-upload (:base64 cmd)))]
     (if (or (binary? path) (and raw (nil? (decode raw))))
       (do (check upload? :invalid)
-          (publish-files! conn actor cmd (fn [_] [{path raw} (constantly [])])))
+          (publish-batch! conn actor cmd (fn [_] [{path raw}])))
       (let [text (if raw (decode raw) (:text cmd))]
         (commit-source!
          conn actor (assoc cmd :text text)
          (fn [snapshot]
            (when (:inline cmd)
              (check (kg/markdown? path) :invalid)
-             (outline/check-inline! (source snapshot path basis) text))
-           (constantly [])))))))))
+             (outline/check-inline! (source snapshot path basis) text))))))))))

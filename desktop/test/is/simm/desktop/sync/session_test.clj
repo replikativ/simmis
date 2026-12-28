@@ -189,14 +189,13 @@
     (is (nil? (:files (data (assoc-in state [:enquiries :directory 0 :memories 0 :generation] 4)))))
     (is (empty? (:browsers (session/interests (assoc-in state [:enquiries :directory] [])))))))
 
-(deftest block-selection-does-not-replace-the-page-or-reuse-another-form
+(deftest choosing-types-keeps-the-page
   (let [pane (layout/attachment "owned" {:id "m" :generation 1})
         base {:path "note.md" :memory "m" :generation 1}
         state {:status :online :layout (layout/step (layout/initial) [:open pane])
-               :enquiries {:editors {pane {:path "note.md" :block {:id "second"}}}
+               :enquiries {:editors {pane {:path "note.md" :entity {:roles ["person"]}}}
                            :browsers {(layout/route pane)
-                                      {:request (assoc base :block-id "first")
-                                       :data {:document {:text "same page"} :block-model {:record {:id "first"}}}}}}}
+                                      {:request base :data {:document {:text "same page"}}}}}}
         files #(get-in (session/render-items nil %) [0 :data :files])]
     (is (= {:document {:text "same page"} :refreshing? true} (files state)))
     (is (nil? (files (assoc-in state [:enquiries :editors pane :path] "other.md"))))
@@ -244,13 +243,18 @@
     (doseq [draft [{:text "/help"} {:text "Hi @someone"} {:text "See this" :citation "ref"}]]
       (is (nil? (pick [agent] draft))))))
 
-(deftest interrupted-adoption-checks-publication-not-just-execution
-  (let [command {:op :adopt-draft :room "studio" :command "note"}
-        check {:op :execution :room "studio" :command "note" :adoption true}]
-    (is (= check (session/interrupted command)))
-    (is (= check (session/interrupted check)))
-    (is (= (dissoc check :adoption)
-           (session/interrupted (assoc command :op :repl :draft true :text "private"))))))
+(deftest an-interrupted-command-is-looked-up-and-not-repeated
+  (let [sent {:room "studio" :command "1" :memory "team" :generation 2 :text "private"}
+        ask #(session/interrupted (assoc sent :op %))]
+    (is (= {:op :execution :room "studio" :command "1"} (ask :repl) (ask :evaluate)))
+    (is (= {:op :file-receipt :room "studio" :command "1" :memory "team" :generation 2}
+           (ask :save-file) (ask :run-action) (ask :post-entry)))
+    (is (= {:op :recover :room "studio" :command "1"} (ask :post)))
+    (is (= {:op :receipt :command "1"} (ask :transfer)))
+    (is (= {:op :receipt :room "studio" :command "1"} (ask :ask-model)))
+    (is (nil? (ask :decide-proposal)) "the next look at the proposal shows what became of it")
+    (doseq [op [:repl :save-file :post :transfer :ask-model] :let [lookup (ask op)]]
+      (is (= lookup (session/interrupted lookup)) (name op)))))
 
 (deftest an-open-proposal-is-read-again-when-its-row-changes
   (let [[memory id other] (repeatedly #(str (random-uuid)))
@@ -473,10 +477,10 @@
     (is (= picker (get-in (finish {:error :conflict}) [:editors pane])))
     (is (= :file-exists (:issue (finish {:error :conflict}))))))
 
-(deftest a-saved-block-form-closes-beside-an-open-note
+(deftest a-moved-block-closes-beside-an-open-note
   (let [pane [:file "Method.md"]
-        cmd {:op :edit-block :kind "properties" :text "{}"}
-        editor {:block "b" :entity {:roles #{"customer"}} :draft {:id "n" :text "Note" :saved "Note"}}
+        cmd {:op :edit-block :kind "move"}
+        editor {:block {:id "b"} :draft {:id "n" :text "Note" :saved "Note"}}
         finish (fn [submitted now]
                  (get-in (session/finish-command {:origin pane :waiting cmd :submitted-editor submitted :editors {pane now}}
                                                  cmd {:receipt {:revision "r2"}} false)

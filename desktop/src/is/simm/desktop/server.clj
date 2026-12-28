@@ -129,12 +129,24 @@
   (let [[mime body] (encode exchange data)]
     (respond! exchange code mime body)))
 
+(defn- discard!
+  "Read what is left of a request that is refused, without keeping it and up to
+   the size of a file. A client that still sends would miss the answer otherwise."
+  [^java.io.InputStream in]
+  (let [buffer (byte-array 65536)]
+    (loop [left contract/max-base64]
+      (when (pos? left)
+        (let [n (.read in buffer)]
+          (when (pos? n) (recur (- left n))))))))
+
 (defn- payload
   "Only someone signed in may send a file."
   [^HttpExchange exchange file?]
   (let [limit (+ 1048576 (if file? contract/max-base64 0))
-        body (.readNBytes (.getRequestBody exchange) (inc limit))]
-    (when (<= (alength body) limit)
+        in (.getRequestBody exchange)
+        body (.readNBytes in (inc limit))]
+    (if (< limit (alength body))
+      (discard! in)
       (try (if (json? exchange) (json/read-value body mapper)
                (edn/read-string (String. body StandardCharsets/UTF_8)))
            (catch Exception _ nil)))))

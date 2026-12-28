@@ -39,17 +39,12 @@
   [path]
   (check (not (managed/reserved? path)) :managed))
 
-(defn- plan
-  "`changes` maps paths to their new content, or to nil when they go."
-  [snapshot changes graph]
-  [changes (fn [_] (when graph (kg/adopt-annotations @snapshot graph (keys (filter val changes)))))])
-
 (defn- delete [snapshot basis paths]
   (let [tree (entries snapshot basis)
         gone (into #{} (mapcat #(below (set (keys tree)) %)) paths)]
     (check (<= 1 (count gone) max-files) :limit)
     (doseq [path gone] (check (not (coll/managed? path)) :managed))
-    (plan snapshot (zipmap gone (repeat nil)) nil)))
+    [(zipmap gone (repeat nil))]))
 
 (defn- repair
   "Point the links of one page at files that moved, and keep the relative
@@ -129,11 +124,9 @@
                                      repaired (some->> text (repair db tree moves path) (rename-files definition moves path))]
                                :when (and text (or (moves path) (not= text repaired)))]
                            [path repaired]))]
-      (plan snapshot
-            (merge (zipmap (keys moves) (repeat nil))
-                   (into {} (for [[from to] moves] [to (or (texts from) (content snapshot basis from))]))
-                   (into {} (remove (comp moves key)) texts))
-            nil))))
+      [(merge (zipmap (keys moves) (repeat nil))
+              (into {} (for [[from to] moves] [to (or (texts from) (content snapshot basis from))]))
+              (into {} (remove (comp moves key)) texts))])))
 
 (defn- set-to
   "Give these paths the content they had at one revision."
@@ -142,9 +135,7 @@
     (check (<= 1 (count paths) max-files) :limit)
     ;; The row of a record follows from its file, whichever version that is.
     (doseq [path paths] (check (or (managed/record-id path) (not (coll/managed? path))) :managed))
-    (plan snapshot
-          (into {} (for [path paths] [path (when (was path) (content snapshot revision path))]))
-          (when-not (= revision "empty") (hidden/graph @snapshot revision)))))
+    [(into {} (for [path paths] [path (when (was path) (content snapshot revision path))]))]))
 
 (defn- restore [snapshot basis revision path]
   (check (get (entries snapshot (files/revision! snapshot revision)) path) :missing)
@@ -170,28 +161,21 @@
   (let [now (set (keys (entries snapshot basis)))
         within? (fn [path] (some #(or (= path %) (str/starts-with? path (str % "/"))) paths))
         present (vec (sort (filter within? now)))
-        [changes additions] (if (seq present) (delete snapshot basis present) [{} (constantly [])])]
+        [changes] (when (seq present) (delete snapshot basis present))]
     (check (<= 1 (count paths) max-files) :limit)
     ;; A folder also had files that are gone by now.
     (let [plan (hidden/plan conn paths actor)]
       (check (<= (count (into #{} (comp (map :hidden/path) (filter within?)) (:facts plan))) max-files) :limit)
       (check (not-any? #(and (within? %) (coll/managed? %)) (map :hidden/path (:facts plan))) :managed)
       (reset! copies (:copies plan))
-      [changes (fn [docs] (into (vec (additions docs)) (:facts plan)))])))
+      [changes (:facts plan)])))
 
 (defn- show [snapshot paths]
-  [{} (fn [_] (concat (hidden/show-facts @snapshot paths) (hidden/recall-tx @snapshot)))])
+  [{} (concat (hidden/show-facts @snapshot paths) (hidden/recall-tx @snapshot))])
 
-(defn- publish-files! [conn actor {:keys [kind basis files revision path] :as cmd} copies]
-  (files/publish-changes!
+(defn- publish! [conn actor {:keys [kind basis files revision path] :as cmd} copies]
+  (files/publish-batch!
    conn actor cmd
-   (case kind
-     "delete" (str "Delete " (str/join ", " (take 5 (map :path files))))
-     "move" (str "Move " (str/join ", " (take 5 (map #(str (:path %) " to " (:destination %)) files))))
-     "restore" (str "Restore " path " from " (subs revision 0 (min 7 (count revision))))
-     "hide" "Delete and hide files"
-     "show" "Show hidden files"
-     "undo" (str "Undo " (subs revision 0 (min 7 (count revision)))))
    (fn [snapshot]
      (case kind
        "delete" (delete snapshot basis (map :path files))
@@ -200,15 +184,23 @@
        "hide" (hide conn snapshot basis (map :path files) actor copies)
        "show" (show snapshot (map :path files))
        "undo" (undo snapshot (files/head snapshot) revision)))
+   :message
+   (case kind
+     "delete" (str "Delete " (str/join ", " (take 5 (map :path files))))
+     "move" (str "Move " (str/join ", " (take 5 (map #(str (:path %) " to " (:destination %)) files))))
+     "restore" (str "Restore " path " from " (subs revision 0 (min 7 (count revision))))
+     "hide" "Delete and hide files"
+     "show" "Show hidden files"
+     "undo" (str "Undo " (subs revision 0 (min 7 (count revision)))))
    ;; Undo compares every file itself, so other changes need not matter.
-   (when (= kind "undo") (files/head conn))))
+   :onto (when (= kind "undo") (files/head conn))))
 
 (defn write!
   "`copies` in the receipt of \"hide\" are files with the same content that stay."
   [conn actor {:keys [kind] :as cmd}]
   (locking conn
     (let [copies (atom nil)
-          result (publish-files! conn actor cmd copies)]
+          result (publish! conn actor cmd copies)]
       (case kind
         "hide" (hidden/forget-text! conn)
         "show" (meaning/index! conn)
