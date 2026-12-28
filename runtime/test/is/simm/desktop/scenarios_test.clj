@@ -249,7 +249,7 @@
            (ask! host sam project agent)
            (finish! host project)
            (testing "someone can always take back what they lent"
-             (is (= :busy (refused host kim :link-memory (link notes {:permission "write"}))))
+             (do! host kim :link-memory (link notes {:permission "write"}))
              (do! host kim :link-memory (link notes {:permission "read"}))
              (do! host kim :link-memory (link plans {:mode "detach"}))
              (is (= #{"Launch" "Notes"} (names)))

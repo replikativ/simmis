@@ -84,10 +84,19 @@
 (defn attach!
   "Prepare `room`'s seeded world for agent workspaces by registering
    its Memories unless they already are.
-   A workspace sees the Memories registered when it opened."
+   A workspace has the Memories registered when it opened, and those that
+   `reach!` gives it."
   [room lookup memories]
   (doseq [id memories :when (not (registered? room id))]
     (memory-mount/register! (:ctx room) lookup id)))
+
+(defn reach!
+  "Give workspace `w` of `room` the Memory ids that the room got after `w` was
+   opened, as they are now. The caller holds the idle workspace."
+  [room w memories]
+  (let [world (:ctx (ws/room-of w))]
+    (doseq [id memories :let [sid (system-id id)] :when (not (systems/has? world sid))]
+      (ygg/inherit! world sid {:checkpoint (systems/geschichte-origin (systems/system (:ctx room) sid))}))))
 
 (defn run-of
   "The Run whose world `world` is, as `{:run-id :room-id}` (the room that

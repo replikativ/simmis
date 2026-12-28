@@ -84,7 +84,8 @@ added there.
   Who gets access back does not get back what was refused. A simulation that somebody watches checks every two seconds.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
-  both read it. `organization_test/agent-authority-follows-both-people`
+  both read it. `organization_test/agent-authority-follows-both-people` What a room gets to reach, its agents
+  reach with their next Run. While one runs, the room cannot get more. `asking_test/an-agent-reaches-what-its-room-gets-later`
 * **R6** A room or a Memory is handed over only to somebody who can read it already. Private rooms are
   never shared. `organization_test/private-rooms-are-never-shared`
 * **R7** A link names a place and gives no access. `layout_test/shared-links-never-follow-a-new-grant`

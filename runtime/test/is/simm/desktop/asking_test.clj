@@ -5,6 +5,7 @@
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.credit :as credit]
+            [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.model-turn-test :as scripted]
@@ -171,6 +172,51 @@
               (let [{[file rows] :results} (looked sam)]
                 (is (re-find #"from-notes" file))
                 (is (not (re-find #"unavailable" rows)))))))))))
+
+(deftest an-agent-reaches-what-its-room-gets-later
+  ;; Its workspace was opened before, and keeps its files and definitions.
+  (with-team
+    (fn [{:keys [host sam room ask! request]}]
+      (let [memory! (fn [title]
+                      (let [id (get-in (do! host sam :create-memory {:title title}) [:receipt :id])]
+                        (files/save! ((:file-conn host) id) sam {:command (c/id) :basis "empty" :generation 1 :memory id
+                                                                 :path "Plan.md" :text (str "The plan of " title)})
+                        id))
+            link (fn [memory permission] {:destination room :memory memory :mode "attach" :permission permission})
+            shell! (fn [& commands]
+                     (let [seen (atom nil)]
+                       (with-model (fn [{:keys [step results]}]
+                                     (if-let [command (nth commands step nil)]
+                                       (tool-call "shell" {:command command} 0)
+                                       (do (reset! seen (vec results)) "Done.")))
+                         #(is (= :completed (:status (ask! sam "Go on")))))
+                       @seen))
+            [notes plans] (map memory! ["Notes" "Plans"])]
+        (do! host sam :link-memory (link notes "read"))
+        (shell! "echo kept > /private.md")
+        (testing "not while it works, since a Run keeps what it began with"
+          (let [asked (promise) resume (promise)]
+            (with-model (fn [_] (deliver asked true) (deref resume 30000 nil) "Done.")
+              (fn []
+                (do! host sam :ask-model (request "Wait"))
+                (is (deref asked 30000 nil))
+                (is (= :busy (refused host sam :link-memory (link plans "propose"))))
+                (is (= :busy (refused host sam :link-memory (link notes "propose"))))
+                (deliver resume true)
+                (finish! host room)))))
+        (do! host sam :link-memory (link plans "propose"))
+        (do! host sam :link-memory (link notes "propose"))
+        (let [change #(str "echo changed >> /memories/" % "/Plan.md")
+              [private notes-file plans-file] (shell! "cat /private.md" (str "cat /memories/" notes "/Plan.md")
+                                                      (str "cat /memories/" plans "/Plan.md") (change notes) (change plans))]
+          (is (re-find #"kept" private))
+          (is (re-find #"The plan of Notes" notes-file))
+          (is (re-find #"The plan of Plans" plans-file)))
+        (testing "its changes there are proposed as anywhere, and stay in its workspace"
+          (let [run (first (:run-order @(:state (desk host room))))]
+            (is (= #{notes plans} (set (map :memory (get-in (ops/invoke! host sam :model-run {:room room :run run}) [:run :changes]))))))
+          (is (re-find #"changed" (first (shell! (str "cat /memories/" plans "/Plan.md")))))
+          (is (= "The plan of Plans" (files/source ((:file-conn host) plans) "Plan.md" (files/head ((:file-conn host) plans))))))))))
 
 (deftest a-new-owner-starts-with-fresh-agents
   ;; As above, but then the room changes hands. What Sam alone may read must
