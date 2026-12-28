@@ -157,6 +157,11 @@
         ref (if empty? repo/default-branch (str "refs/heads/" branch))
         update {:ref ref :old nil :new oid}]
     (with-open [objects (open-objects child)]
+      ;; A push knows main through the review store. A private checkout can
+      ;; still have only its Memory form. Project main before scanning a thin
+      ;; pack, just as receive/update-refs! does before reading a network pack.
+      (when (seq (:haves incoming))
+        (refs/served-refs objects #{repo/default-branch}))
       (transfer! objects incoming max-objects)
       (let [result (receive/update-refs! objects [update]
                      {:authorize #(= update (select-keys % [:ref :old :new]))})]
