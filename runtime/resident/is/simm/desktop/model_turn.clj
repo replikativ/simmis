@@ -557,6 +557,17 @@
            ;; `:invalid` would say that the answer was too long.
            {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason (ex-data e))) :unavailable)}))))
 
+(defn- request-repair!
+  "A follow-up is a fresh room command. Recovery never replays paid work."
+  [{:keys [repair!]} {:keys [repair run agent route review]} {:keys [submitted]}]
+  (when (and repair repair! (= 1 (count submitted)))
+    (let [{:keys [proposal oid]} (first submitted)]
+      (when (or (nil? review) (= review proposal))
+        (repair! {:run run :tip oid}
+                 {:command (str (hasch/uuid [::repair run proposal oid]))
+                  :agent agent :route route :review proposal :repair repair
+                  :text "Automatic repair requested by the owner. Fix the failing required checks and rerun the relevant tests."})))))
+
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
     (reset! active {:run run :stop? stop? :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
@@ -578,7 +589,8 @@
                      (when (changed-hands? host turn) (start-afresh! host))
                      (reset! active nil) (notify!))))
                ;; Outside the lock of the room, as it commits to a Memory.
-               (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run)))))))
+               (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run))
+               (when-not @stop? (request-repair! host turn outcome)))))))
 
 (defn- cancel! [control {:keys [stop? run]}]
   (reset! stop? true)
@@ -616,6 +628,7 @@
 (defn close! [{:keys [models state control]}]
   (when models
     (when-let [worker (locking state
+                        (reset! (:blocked? models) true)
                         (when-let [active @(:active models)]
                           (when-not (:finishing? active) (cancel! control active))
                           (:worker active)))]
@@ -646,6 +659,21 @@
   [request]
   (every? #{:op :command :actor :agent :text :route :direct :thread :unaddressed :context-digest} (keys request)))
 
+(defn- repair-plan
+  "The parent and tip come from the worker, never from command arguments.
+   Check them under the admission locks before reserving any more credit."
+  [s {:keys [run tip]} {:keys [actor agent route revision-plan] :as request}]
+  (let [parent (get-in s [:turns run])
+        limit (min (or (:repair-limit parent) (:repair parent) 0) (or (get-in revision-plan [:check-failure :attempts]) 0))
+        attempt (inc (or (:repair-attempt parent) 0))]
+    (check (and (:repair parent) (= run (first (:run-order s)))
+                (:settled? parent) (:published? parent) (= :completed (:status parent))
+                (= actor (:actor parent) (:room-owner parent))
+                (= agent (:agent parent)) (= route (:route parent))
+                (= (:agent-version s) (:assignment-version parent))
+                (= tip (:tip revision-plan)) (<= attempt limit)) :stale)
+    (assoc request :repair-attempt attempt :repair-limit limit :repair-parent run)))
+
 (defn- request-context [{:keys [state models control] :as host}
                         {:keys [actor agent route message text citation direct] :as request}]
   (let [s @state
@@ -661,6 +689,10 @@
                                                          :continue-from :citation :review]))) :invalid)
                     (assoc request :parent thread :route (or route (:route a))))
                   request)
+        _ (when (:repair request)
+            (check (and owner? (= actor (access/owner host)) text
+                        (not (some request [:stack :activation :messages :message :handoff :direct :continue-from :citation])))
+                   :denied))
         _ (when (:stack request) (check (:review request) :invalid))
         request (if (:review request)
                   (do
@@ -686,7 +718,7 @@
                     (= :team (:to post)) (some #{(:actor a)} (get-in post [:metadata :audience]))) :denied)
         (check (nil? (get-in @state [:trigger-run message])) :conflict))
       (context/prepare
-       host (merge request
+       host (merge (if-let [from (:repair-from host)] (repair-plan s from request) request)
                    (when direct
                      (cond-> (direct-context @state a request)
                        (:compact a) (assoc :compact true)))

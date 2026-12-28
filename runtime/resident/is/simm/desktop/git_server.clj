@@ -60,7 +60,7 @@
     :refused
     (str "It cannot be accepted: "
          (case reason
-           :checks "the required SCI tests did not pass."
+           :checks "required checks did not pass."
            :managed (str (listed paths) " defines what records hold, or is a record that it removes. Change those in Simmis.")
            :record (str (listed paths)
                         (case detail

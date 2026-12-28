@@ -536,7 +536,7 @@
                             :files (update-vals changes #(.getBytes ^String % "UTF-8"))
                             :message "Total" :author "scout <scout@agents.simmis.invalid>"
                             :agent "scout" :room c/room :run (c/id)}))
-               result #(get-in (proposal! host owner %) [:merge :sci])
+               result #(get-in (proposal! host owner %) [:merge :results 0])
                test-path "test/shop/total_test.clj"
                rules "(ns shop.total-test (:require [shop.total :as t] [clojure.test :refer [is deftest]]))
                       (deftest invoice (is (= 42 (t/total 40))))"]
@@ -551,10 +551,14 @@
                (is (str/includes? (:report (result p)) "expected:"))
                (is (= (result p) (:check-failure (git-server/in-room host owner c/room (:id p)))))
                (is (= :checks (:error (decide host owner p "accepted"))))
-               (is (= before (files/head conn)))))
+               (is (= before (files/head conn)))
+               (let [reports (:reports (proposal! host owner p))]
+                 (is (= [:trial :accept] (mapv :phase reports)))
+                 (is (= [before before] (mapv :basis reports)))
+                 (is (not-any? :report (mapcat :results reports))))))
            (testing "a change to main after review invalidates a pass"
              (let [p (propose {"src/shop/total.clj" "(ns shop.total (:require [shop.tax :as tax])) (defn total [n] (+ n tax/amount))"})]
-               (is (= {:status :passed :tests 1 :assertions 1} (result p)))
+               (is (= {:status :passed :tests 1 :assertions 1} (select-keys (result p) [:status :tests :assertions])))
                (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 3)")
                (is (= :checks (:error (decide host owner p "accepted"))))
                (is (= :failed (:status (result p))))

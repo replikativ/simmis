@@ -82,5 +82,6 @@ clojure -M:test -e "(require 'is.simm.desktop.kondo-test) (let [r (clojure.test/
 The adapter compares two virtual trees. It supplies declarations generated from
 the same Office functions as the agent sandbox. It counts repeated errors and
 ignores changes to line numbers. It reads no project hooks or host configuration.
-Keep these findings advisory. The linter honors inline ignores and has no hard
+Keep these findings advisory by default. A Memory can require zero new errors.
+The linter honors inline ignores and has no hard
 execution deadline in this process.

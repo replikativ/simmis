@@ -21,10 +21,10 @@ has that uses these, and first what still uses something that the proposal
 removes. See [what uses this?](code.md) for how that is found.
 
 **Checks** lists what was [found in the Clojure code](code.md#what-checks-find) of the
-proposal and is not in `main`. These findings are advice. A Memory can also
-[require SCI tests](code.md#required-tests) before anyone accepts a proposal. The page
-shows how the latest version did with the current Memory. The server runs the tests
-again when you accept, even when you accept from another client.
+proposal and is not in `main`. By default these findings are advice. A Memory can
+[require tests or static checks](code.md#combining-checks-and-requesting-repairs).
+The page shows the latest version against the current Memory and a history for the
+selected version. The server checks the merge again when you accept from any client.
 
 If the agent [ran programs](room-agents.md#let-agents-run-python-or-nodejs) on
 exactly these files, for example the tests, the page lists them with their
