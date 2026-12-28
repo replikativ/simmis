@@ -14,6 +14,8 @@ Follow the [local setup](README.md#start-locally) first. For interactive changes
 
 ## Test a change
 
+Which kinds of tests there are, and what belongs in which, is in the [specification](doc/spec.md#how-it-is-tested).
+
 Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chromium executable if it is outside your path.
 
 ```sh
