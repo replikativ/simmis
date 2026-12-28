@@ -36,6 +36,19 @@ one in `main` counts, so that a proposal cannot turn off the check that would fi
 This takes a few seconds, or a minute for 10,000 lines that nobody has looked at
 yet. More than about 100,000 lines are too much. Nothing found is no proof either.
 
+clj-kondo also reports new errors and warnings, including wrong argument counts
+across files and calls to the Office API. It skips trees over 500 Clojure files
+or 2 MB of source. Each analyzer reports separately. A skipped check leaves
+the other results visible.
+
+Agents can lint selected files together in `clojure_eval` without running the code.
+
+```clojure
+(require '[simmis.memory :as mem])
+(mem/lint {"src/shop.clj" (slurp "src/shop.clj")
+           "test/shop_test.clj" (slurp "test/shop_test.clj")})
+```
+
 ## Required tests
 
 For project code, keep the expected behavior and edge cases in a short specification

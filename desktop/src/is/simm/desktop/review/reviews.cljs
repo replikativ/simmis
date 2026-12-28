@@ -194,14 +194,29 @@
         (el/p {:class "file-effects"}
           (str (when more? "Not all are shown. ") "Found by reading the files. A use that they leave open is missing."))))))
 
+(defn- lint-findings [{:keys [refused rows more?]}]
+  (cond
+    refused (el/p {:class "file-effects"}
+              (case refused
+                :too-much "clj-kondo skipped this project (over 500 files or 2 MB of source)."
+                :unreadable "clj-kondo could not read a source file."
+                "clj-kondo could not finish."))
+    (seq rows)
+    (el/details {:class "review-source effects" :open true}
+      (el/summary {} (str "clj-kondo · " (count rows) (when more? "+") " new"))
+      (map-indexed (fn [i {:keys [path line level code]}]
+                     (el/div {:key i :class "schedule-result"}
+                       (el/element :code {} (str path ":" line))
+                       (el/span {} (str (name level) " · " code)))) rows))))
+
 (defn- found-in-code
   "What checks find in the code that they did not find before."
   [{:keys [rows about refused says unread more? light?] :as findings}]
   (cond
     (= :running findings) (el/p {:class "file-effects"} "Checking the code …")
-    (= :too-much refused) (el/p {:class "file-effects"} "This is too much code to check here.")
-    (= :too-long refused) (el/p {:class "file-effects"} "The checks took too long. Open this again to repeat them.")
-    refused (el/p {:class "file-effects"} (str "The code was not checked. " says))
+    (= :too-much refused) (el/p {:class "file-effects"} "This is too much code for Lesart.")
+    (= :too-long refused) (el/p {:class "file-effects"} "Lesart took too long. Open this again to repeat them.")
+    refused (el/p {:class "file-effects"} (str "Lesart could not finish. " says))
     (map? findings)
     (el/div {:class "review-findings"}
       (if (seq rows)
@@ -221,7 +236,7 @@
                           rows)))
                 (sort-by key (group-by :check rows)))
           (el/p {:class "file-effects"} "Found by reading the code. Nothing was run."))
-        (el/p {:class "file-effects"} "Checks find nothing new in this code."))
+        (el/p {:class "file-effects"} "Lesart found nothing new in this code."))
       (when (seq unread)
         (el/p {:class "file-effects"} (str "Not all of it could be read: " (str/join ", " (map #(str (:path %) ":" (:line %)) (take 5 unread))))))
       (when light? (el/p {:class "file-effects"} "There is so much code that the checks were less exact.")))))
@@ -436,6 +451,7 @@
             (checks p)
             (commits p)
             (checkout p)
+            (lint-findings (get-in state [:findings :lint]))
             (found-in-code (:findings state))
             (uses-elsewhere (:effects state) mount dispatch!)
             (wiki-impact (:wiki-impact p) room dispatch!)

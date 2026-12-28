@@ -70,14 +70,13 @@ and license in [Licensing and attribution](LICENSES/README.md).
 
 ### Try clj-kondo on proposal files
 
-The experimental `:kondo` alias in the runtime pins the
+The runtime pins the
 [Replikativ fork](https://github.com/replikativ/clj-kondo/tree/feat/in-memory-lint)
-for named in-memory sources and `:config-dir false`. The normal desktop has
-no dependency on it.
+for named in-memory sources and `:config-dir false`.
 
 ```sh
 cd runtime
-clojure -M:kondo:test -e "(require 'is.simm.desktop.kondo-test) (let [r (clojure.test/run-tests 'is.simm.desktop.kondo-test)] (System/exit (if (clojure.test/successful? r) 0 1)))"
+clojure -M:test -e "(require 'is.simm.desktop.kondo-test) (let [r (clojure.test/run-tests 'is.simm.desktop.kondo-test)] (System/exit (if (clojure.test/successful? r) 0 1)))"
 ```
 
 The adapter compares two virtual trees. It supplies declarations generated from
