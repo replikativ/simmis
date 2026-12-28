@@ -21,7 +21,8 @@
         org.replikativ/sci {:mvn/version "0.15.60-replikativ.7"}}
  :aliases {;; Development only, pending support for virtual sources upstream.
            :kondo {:extra-paths ["kondo"]
-                   :extra-deps {clj-kondo/clj-kondo {:local/root "../../clj-kondo"
+                   :extra-deps {clj-kondo/clj-kondo {:git/url "https://github.com/replikativ/clj-kondo.git"
+                                                     :git/sha "6d0233ebd60ab86bc5d1ea24fd54af7e273d9fc9"
                                                      :exclusions [org.babashka/sci]}}}
            :distributed-test {:extra-paths ["optional"]
                               :extra-deps {org.replikativ/spindel-distributed {:local/root "../../spindel-distributed"}}

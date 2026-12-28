@@ -70,9 +70,10 @@ and license in [Licensing and attribution](LICENSES/README.md).
 
 ### Try clj-kondo on proposal files
 
-The experimental `:kondo` alias in the runtime needs a sibling checkout of
-clj-kondo with named in-memory sources and `:config-dir false`. Keep this alias
-off with an unmodified release. The normal desktop has no dependency on it.
+The experimental `:kondo` alias in the runtime pins the
+[Replikativ fork](https://github.com/replikativ/clj-kondo/tree/feat/in-memory-lint)
+for named in-memory sources and `:config-dir false`. The normal desktop has
+no dependency on it.
 
 ```sh
 cd runtime
