@@ -60,6 +60,7 @@
     :refused
     (str "It cannot be accepted: "
          (case reason
+           :checks "the required SCI tests did not pass."
            :managed (str (listed paths) " defines what records hold, or is a record that it removes. Change those in Simmis.")
            :record (str (listed paths)
                         (case detail
@@ -312,7 +313,8 @@
   (let [{:keys [memory] :as row} (find-row host actor id)
         {:keys [room-id control]} (when row (desk-of host memory row))]
     (require! (and row (= room room-id)) :denied)
-    (assoc row :thread-id (str (thread row)) :started? (boolean (speaker/lookup-message control (thread row))))))
+    (assoc row :thread-id (str (thread row)) :started? (boolean (speaker/lookup-message control (thread row)))
+           :check-failure (branches/check-failure (:branches host) memory (:tip row)))))
 
 (defn discuss!
   "Begin the thread of a proposal unless there is one. Returns its id."

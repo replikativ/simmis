@@ -265,6 +265,19 @@
                 (str "Version " number)))
             versions))))
 
+(defn- required-tests [{:keys [status tests assertions report]}]
+  (when status
+    (el/div {:class "review-checks"}
+      (el/strong {} "Required SCI tests · latest version merged with main")
+      (el/p {:class (if (= :passed status) "check-passed" "check-failed")}
+        (case status
+          :passed (str "Passed · " tests " tests · " assertions " assertions")
+          :failed "Failed or missing assertions"
+          :timeout "Time limit reached"
+          :invalid "Check settings need attention"
+          "Tests could not finish"))
+      (when (seq report) (el/pre {} report)))))
+
 (defn- checks
   "What the agent ran on exactly these files."
   [{:keys [checks]}]
@@ -527,6 +540,7 @@
                   (el/button {:on-click #(open-thread! dispatch! (layout/pane :room room) thread pane)} "Open room thread")))
               (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
               (merge-state (:merge p) builds-on)
+              (required-tests (get-in p [:merge :sci]))
               (versions p state dispatch!)
               (ui/jump dispatch! (layout/proposal-files pane (get-in p [:shown :number]) nil) "Browse proposed files")
               (playtests state p mount dispatch!)
