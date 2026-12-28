@@ -14,9 +14,6 @@ check. A new owner can stop the old activity and approve a new one. An
 external request already sent cannot be recalled. Its late result is discarded
 if the approval has lapsed.
 
-On upgrade, scheduled observations without an authorization version also
-require a fresh start. Existing wiki approvals already record this version.
-
 ## Try recurring research
 
 Ask a room agent, “Suggest checking Vancouver weather hourly.”

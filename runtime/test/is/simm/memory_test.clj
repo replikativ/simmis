@@ -7,11 +7,11 @@
 (def studio [:research :main])
 (def trial [:cases :trial])
 (def catalog
-  (-> (memory/catalog :firm)
-      (memory/attach :legal cases memory/actions)
-      (memory/attach :research studio memory/actions)
-      (memory/attach :research cases #{:read})
-      (memory/attach :research trial #{:read :propose})))
+  {:organization :firm
+   :rooms {:legal {:default cases :links {cases {:generation 1 :ceiling memory/actions}}}
+           :research {:default studio :links {studio {:generation 2 :ceiling memory/actions}
+                                              cases {:generation 3 :ceiling #{:read}}
+                                              trial {:generation 4 :ceiling #{:read :propose}}}}}})
 
 (def scope
   {:organization :firm :actor :alex
@@ -33,15 +33,14 @@
     (is (= :denied (reason #(memory/admit catalog guest :research nil :read))))
     (is (= :denied (reason #(memory/admit catalog guest :legal cases :read)))))
   (is (empty? (memory/paths catalog (assoc scope :organization :other) {:room :legal})))
-  (is (= :unattached (reason #(memory/default-to catalog :legal trial))))
-  (is (= :invalid (reason #(memory/attach catalog :legal trial #{:read :fund}))))
   (is (= :denied (reason #(memory/admit catalog scope :legal cases :fund))))
   (is (= :denied (reason #(memory/admit catalog scope :research trial :decide)))))
 
 (deftest changed-default-never-redirects
   (let [basis (memory/admit catalog scope :research nil :propose)
-        moved (memory/default-to catalog :research cases)
-        removed (memory/detach moved :research cases)]
+        moved (assoc-in catalog [:rooms :research :default] cases)
+        removed (-> moved (update-in [:rooms :research] dissoc :default)
+                    (update-in [:rooms :research :links] dissoc cases))]
     (is (= studio (:target basis)))
     (is (= basis (memory/recheck! moved scope (edn/read-string (pr-str basis)))))
     (is (= cases (:target (memory/admit moved scope :research nil :read))))
@@ -52,8 +51,8 @@
 (deftest path-specific-withdrawal-and-replacement
   (let [shared (memory/admit catalog scope :research cases :read)
         primary (memory/admit catalog scope :legal cases :propose)
-        withdrawn (memory/detach catalog :research cases)
-        restored (memory/attach withdrawn :research cases #{:read})]
+        withdrawn (update-in catalog [:rooms :research :links] dissoc cases)
+        restored (assoc-in withdrawn [:rooms :research :links cases] {:generation 5 :ceiling #{:read}})]
     (is (= :denied (reason #(memory/recheck! withdrawn scope shared))))
     (is (= :stale (reason #(memory/recheck! restored scope shared))))
     (is (= primary (memory/recheck! restored scope primary)))

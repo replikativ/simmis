@@ -112,14 +112,3 @@
          :values {:agreement/client "a" :agreement/supplier "b" :agreement/year 2024}}
    "ac" {:roles #{:agreement}
          :values {:agreement/client "a" :agreement/supplier "c" :agreement/year 2026}}})
-
-(defn conflicts
-  "Detect incompatible uses of a shared field identity before branch adoption.
-   Deliberately conservative. This only compares fields present on both sides."
-  [left right]
-  (let [contracts (fn [p]
-                    (into {} (for [{:keys [name dom codom cardinality required choices]} (:fields p)]
-                               [name [dom codom (or cardinality :one) (boolean required) (set choices)]])))
-        a (contracts left)
-        b (contracts right)]
-    (into #{} (filter #(and (contains? b %) (not= (a %) (b %)))) (keys a))))

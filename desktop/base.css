@@ -624,12 +624,6 @@ input::placeholder {
 }
 /* Task views and review */
 .tasks-view { padding: 16px 20px; }
-.tasks-header { display: flex; align-items: center; justify-content: space-between;
-                margin-bottom: 14px; }
-.proposal-error { font-size: 0.85em; padding: 6px 8px; margin: 6px 0;
-                  border-radius: 4px; color: var(--danger, #f87171);
-                  background: color-mix(in srgb, var(--danger, #f87171) 10%, transparent);
-                  border-left: 2px solid var(--danger, #f87171); }
 .patch-line { white-space: pre; padding: 0 8px; }
 .patch-add { background: rgba(60,160,90,0.14); }
 

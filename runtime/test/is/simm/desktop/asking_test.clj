@@ -2,7 +2,6 @@
   "Who may start an agent, which messages reach it and what a room may spend."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [is.simm.desktop.agents :as agents]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.credit :as credit]
             [is.simm.desktop.files :as files]
@@ -317,12 +316,6 @@
             (testing "a message that names it is not left to its judgement"
               (ask! kim "@mira when is it")
               (is (not (re-find #"names nobody" @task))))))))))
-
-(deftest answers-setting-of-older-rooms
-  (let [s {:roster {"a" {:id "a" :active true}}}
-        set! #(get-in (agents/change s (merge {:op :set-agent :agent "a" :policy "contextual" :command "c" :position 2} %)) [:roster "a" :answers])]
-    (is (= ["questions" "mentions" nil "decides"]
-           (map set! [{:questions true} {:questions false} {} {:answers "decides"}])))))
 
 (deftest a-room-has-its-own-limit
   (with-team

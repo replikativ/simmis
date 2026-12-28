@@ -137,9 +137,9 @@
                   run (get-in ack [:receipt :run])]
               (is (:receipt ack) (pr-str ack))
               (join! host)
-              (testing "the next Run continues the workspace and is told what is not adopted"
+              (testing "the next Run continues the workspace and is told what nobody accepted yet"
                 (is (re-find #"continues from your last completed Run" (first @seen)))
-                (is (re-find (re-pattern (str "Not yet adopted into the room: /memories/" c/memory " \\(1 changed: Procedures/Intake.md\\)"))
+                (is (re-find (re-pattern (str "Not yet accepted into the room: /memories/" c/memory " \\(1 changed: Procedures/Intake.md\\)"))
                              (first @seen)))
                 (let [[read _ listed] (read-string (get-in @(:state host) [:turns run :answer]))]
                   (is (re-find #"Check the contract twice" read))
