@@ -19,10 +19,12 @@
       (when-not (= 'ns form) (throw (ex-info "Expected test namespace" {:file file})))
       ns-name)))
 
+(defn namespaces "Those of `files`, or of every test." ([] (namespaces (test-files))) ([files] (map namespace-of files)))
+
 (defn- run-timed
   "The summary of `clojure.test`, and one row for each test."
   [files]
-  (let [file-of (zipmap (map namespace-of files) files) rows (atom []) started (atom nil) problems (atom []) report test/report]
+  (let [file-of (zipmap (namespaces files) files) rows (atom []) started (atom nil) problems (atom []) report test/report]
     (run! require (keys file-of))
     [(binding [test/report (fn [{:keys [type] :as m}]
                              (case type

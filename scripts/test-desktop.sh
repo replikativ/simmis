@@ -61,7 +61,7 @@ if [[ ${1:-} != --built ]]; then
 fi
 # Without a pass of its own, this runs the units and the main one.
 if [[ -z ${2:-} || ${2:-} == --units ]]; then
-  (cd desktop && clojure -M:test -m is.simm.desktop.test-runner)
+  (cd desktop && clojure -M:server:test -m is.simm.desktop.test-runner)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
 fi
 if [[ ${2:-} == --units ]]; then exit; fi

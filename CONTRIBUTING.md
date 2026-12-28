@@ -29,6 +29,13 @@ Name files to run only those: `./scripts/room-contracts.sh resident test/is/simm
 
 A pull request runs everything but the examples, which run after the merge. The evaluations share a JVM. To reproduce one group in isolation, replace `evaluations` with `simulation` or `experiments`. The `programs` and `coding` groups each start a separate JVM.
 
+A start spends more than a minute compiling libraries. CI compiles them once for each set of versions, and you can too. Run it again after a change of `deps.edn`:
+
+```sh
+./scripts/compile-libraries.sh ~/.cache/simmis-libraries runtime
+CLJ_CONFIG=~/.cache/simmis-libraries ./scripts/room-contracts.sh resident test/is/simm/desktop/wiki_test.clj
+```
+
 The browser suite creates a disposable profile on a free loopback port. It uses fictional accounts and scripted responses, then restarts the host to check recovery. Run `./scripts/test-desktop.sh --built` to reuse a current browser build. With that build, `./scripts/test-desktop.sh --built --composer` exercises chat, room listening and wiki automation controls on a fresh profile without repeating the desktop unit tests, and `--git` clones, pushes and reviews with stock Git.
 
 ## Package a room template
