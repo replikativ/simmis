@@ -384,6 +384,20 @@ async function roomCall(page) {
   assert.equal(first.path,'/'+first.claims.room);
   assert.equal(first.claims.context.user.id,mcp([['rooms',{}]],true)[0].settings.personal.id);
   assert.equal(first.claims.exp-first.claims.nbf,310);
+  // What the transcriber sends while people speak
+  const say = (who, text, secret=process.env.SIMMIS_CALL_SPEECH_SECRET, room=first.claims.room) =>
+    fetch(origin+'/calls/speech/'+secret, {method:'POST', headers:{'Content-Type':'application/json; charset=UTF-8'},
+      body:JSON.stringify({room_name:room+'@muc.meet.jitsi',event:'SPEECH',type:'transcription-result',is_interim:false,
+        timestamp:Date.now(),participant:{name:who},transcript:[{text}]})}).then(r=>r.status);
+  assert.deepEqual([await say('Eve','Not mine.','0'.repeat(64)), await say('Eve','Elsewhere.',undefined,crypto.randomUUID())],[404,403]);
+  for (const text of ['The pump arrives on Monday.','Who tells the client?','I will.','Then we are done.'])
+    assert.equal(await say('Lee',text),200);
+  const live = page.locator('.call-speech');
+  await live.getByRole('log').getByText(/Lee: Then we are done/).waitFor();
+  assert.equal(await live.getByRole('log').locator('p').count(),3);
+  await live.locator('summary').click();
+  await live.locator('.call-speech-all').getByText(/Lee: The pump arrives on Monday/).waitFor();
+  assert.equal(await live.getByText(/Eve/).count(),0);
   const file = process.env.SIMMIS_TRANSCRIPTS_DIR+'/transcript_sample.json';
   const meeting = {room_name:first.claims.room+'@muc.meet.jitsi',start_time:'2024-01-01T09:00:00Z',
     end_time:'2024-01-01T09:05:00Z',events:[{event:'SPEECH',timestamp:1704099600000,

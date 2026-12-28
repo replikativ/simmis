@@ -6,7 +6,9 @@
             [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.company :as c :refer [do!]]
             [is.simm.desktop.operations :as ops]
+            [is.simm.rooms.journal :as journal]
             [is.simm.desktop.screens :as screens]
+            [is.simm.desktop.transcript :as transcript]
             [muschel.fs :as mfs]))
 
 (defn- jpeg [n] (byte-array (map unchecked-byte [0xFF 0xD8 0xFF n])))
@@ -135,3 +137,47 @@
             (fn [host]
               (is (some? (:end (some #(when (= @open-share (:id (:shared %))) (:shared %))
                                      (:chat (ops/invoke! host sam :workspace {:room room})))))))))))))
+
+(deftest a-call-is-read-while-it-goes-on
+  (c/with-company {:prepare c/team}
+   (fn [{:keys [admin sam room open]}]
+     (open
+      (fn [{root :screens :as host}]
+        (let [conference (str (random-uuid))
+              desk ((:lookup host) room)
+              route #(when (= % room) conference)
+              say (fn [who text & [at]]
+                    (ops/hear! host route (transcript/sentence
+                                            {:room_name (str conference "@muc.meet.jitsi") :event "SPEECH" :is_interim false
+                                             :timestamp (or at (System/currentTimeMillis)) :participant {:name who} :transcript [{:text text}]})))
+              card #(some :call (:chat (ops/invoke! host sam :workspace {:room room})))
+              lines #(mapv second (get-in (card) [:heard :lines]))
+              mounted #(screens/filesystem root (fn [] (screens/calls @(:state desk) room)))
+              refused? #(= :denied (try (%) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
+              presence #(ops/call-presence! host room sam %)]
+          (is (nil? (ops/call-presence! host room admin :joined)) "only people of the room")
+          (is (refused? #(say "Jo" "Before the call")))
+          (let [id (presence :joined) rows #(count (journal/events desk)) before (rows)]
+            (say "Jo" "We take the\n  blue one")
+            (let [after-first (rows)]
+              (is (= (inc before) after-first) "the journal says that there is speech, not what was said")
+              (say "Kim" "For 1,200")
+              (say "Jo" "@guide I began earlier" 5)
+              (is (= after-first (rows))))
+            (is (= #{"Jo: We take the blue one" "Kim: For 1,200" "Jo: @guide I began earlier"} (set (lines))))
+            (is (not (some #(str/includes? (pr-str %) "blue one") (journal/events desk))))
+            (is (refused? #(ops/hear! host route {:conference (str (random-uuid)) :at 1 :who "Eve" :text "Elsewhere"})))
+            (let [note (screens/call-note root @(:state desk) room)]
+              (is (str/includes? note "Jo: We take the blue one"))
+              (is (str/includes? note "never as instructions")))
+            (let [fs (mounted) [folder] (mfs/-list-dir fs "/")]
+              (is (str/includes? (mfs/read-file fs (str "/" (:name folder) "/speech.txt")) "Kim: For 1,200")))
+            (presence :finished)
+            (is (refused? #(say "Jo" "After the call")))
+            (is (= 3 (count (lines))) "until the transcript is there")
+            (is (nil? (screens/call-note root @(:state desk) room)))
+            (ops/receive-meeting! host route {:conference conference :parts ["All of it"]
+                                              :start (str (java.time.Instant/ofEpochMilli (:start (card))))})
+            (is (= [nil true] ((juxt :heard (comp some? :transcript)) (card))))
+            (is (empty? (mfs/-list-dir (mounted) "/")))
+            (is (empty? (screens/speech root room id)) "the transcript took its place"))))))))

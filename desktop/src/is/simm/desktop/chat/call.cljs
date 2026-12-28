@@ -66,10 +66,13 @@
       (dissoc state :meeting)
       state)))
 
-(defn- consent? []
-  (js/confirm "Does everyone agree to transcription? Speech will be shared with the entire room and may go to an enabled wiki model."))
+(defn- consent? [live?]
+  (js/confirm (str "Does everyone agree to transcription? "
+                   (if live? "Everyone in the room can read what is said right away, also people who are not in the call, and so can its assistants when somebody asks them."
+                       "Speech will be shared with the entire room.")
+                   " It may go to an enabled wiki model.")))
 
-(defn- connect! [state request! token room key src ticket offer?]
+(defn- connect! [state request! token room key src ticket offer? live?]
   ;; Use the scoped Jitsi iframe event protocol. Do not execute remote
   ;; external_api.js in the desktop origin or consume live transcript text.
   (let [scope-id (js/Date.now)
@@ -82,7 +85,7 @@
                 (when-let [target (frame)]
                   (.postMessage target (js/JSON.stringify #js {:postis true :scope scope :method method :params params}) origin)))
         joined? (atom false)
-        wanted? (atom (and offer? (consent?)))
+        wanted? (atom (and offer? (consent? live?)))
         captions! (fn []
                     (patch! {:status :requesting})
                     (send! "message" #js {:type "event" :data #js {:name "set-subtitles" :data #js [true true]}}))
@@ -118,7 +121,7 @@
     (.addEventListener js/window "message" listener)
     (patch! {:src (str src "&jitsi_meet_external_api_id=" scope-id)
              :status (if @wanted? :queued :off)
-             :enable! #(when (consent?)
+             :enable! #(when (consent? live?)
                          (reset! wanted? true)
                          (if @joined? (captions!) (patch! {:status :queued})))
              :dispose! (fn []
@@ -138,7 +141,7 @@
                   (fn [{:keys [src ticket]}]
                     (when (= key (get-in @state [:meeting :ticket]))
                       (if src
-                        (connect! state request! token room key src ticket (and (:captions? info) (:offer-captions? info)))
+                        (connect! state request! token room key src ticket (and (:captions? info) (:offer-captions? info)) (:live-speech? info))
                         (swap! state assoc-in [:meeting :failed?] true)))))))))
 
 (defn view [{:keys [meeting enquiries]} dispatch!]

@@ -1,10 +1,11 @@
 #!/bin/sh
-# Make the secrets for calls: ./setup.sh https://meet.example.com 203.0.113.7 [transcription]
-# The address is the public one of this computer. Writes .env, and simmis.env with what belongs into the .env of Simmis.
+# Make the secrets for calls: ./setup.sh https://meet.example.com 203.0.113.7 [transcription [https://simmis.example.com]]
+# The first address is that of the calls, then the public one of this computer, last the one of the Simmis that shows live what is said. Writes .env, and simmis.env with what belongs into the .env of Simmis.
 set -eu
 cd "$(dirname "$0")"
 case "${1:-}" in https://?*) ;; *) sed -n 2,3p "$0" >&2; exit 2 ;; esac
 [ -n "${2:-}" ] || { sed -n 2,3p "$0" >&2; exit 2; }
+case "${4:-https://none}" in https://?*) ;; *) sed -n 2,3p "$0" >&2; exit 2 ;; esac
 [ ! -e .env ] || { echo "There is an .env already. Change it by hand, or remove it for new secrets." >&2; exit 1; }
 umask 077
 secret() { openssl rand -hex 32; }
@@ -24,6 +25,18 @@ SIMMIS_JITSI_URL=${1%/}
 SIMMIS_JITSI_APP_ID=simmis
 SIMMIS_JITSI_JWT_SECRET=$invitations
 END
+# The transcriber cannot send a header, so its secret is in the address
+cat >transcriber.properties <<END
+org.jitsi.jigasi.transcription.SAVE_JSON=true
+org.jitsi.jigasi.transcription.SAVE_TXT=false
+END
+if [ -n "${4:-}" ]; then
+  speech=$(secret)
+  echo "org.jitsi.jigasi.transcription.SEND_JSON_REMOTE_URLS=${4%/}/calls/speech/$speech" >>transcriber.properties
+  echo "SIMMIS_CALL_SPEECH_SECRET=$speech" >>simmis.env
+fi
+# Read by the user of the transcriber
+chmod 644 transcriber.properties
 # The transcriber and the speech program write there with users of their own. Other people of this computer have no way in.
 chmod 700 .
 mkdir -p transcripts models
