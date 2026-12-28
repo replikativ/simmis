@@ -196,6 +196,18 @@
       (is (within 5000 #(empty? @(:worlds *live*))))
       (is (within 5000 #(empty? @(:topics *live*)))))))
 
+(deftest a-viewer-is-told-why-it-ends
+  (let [source (atom {:text rules}) leave! worlds/leave!
+        {:keys [frames close!]} (watch! "Ada" :source source)]
+    (is (within 5000 #(peek @frames)))
+    ;; The simulation goes on for a while after access has ended.
+    (with-redefs [worlds/leave! (fn [& args] (Thread/sleep 600) (apply leave! args))]
+      (reset! source nil)
+      (is (within 6000 #(some :failure @frames)))
+      (Thread/sleep 1000)
+      (is (:failure (peek @frames)) "no frame comes after the reason"))
+    (close!)))
+
 (deftest rules-change-while-somebody-watches
   (let [source (atom {:text rules})
         {:keys [frames close! act!]} (watch! "Ada" :source source)]
