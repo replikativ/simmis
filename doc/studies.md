@@ -27,7 +27,7 @@ once and reuses those conditional results.
 ```clojure
 (require '[is.simm.freight :as freight] 'clojure.edn)
 (def prediction (freight/forecast freight/training))
-(select-keys prediction [:id :probability :expected-extra-positions :inference])
+(select-keys prediction [:id :study :probability :expected-difference :expected-extra-positions :inference])
 ;; Record the prediction before opening later evidence.
 (def recorded (pr-str prediction))
 (freight/evaluate (clojure.edn/read-string recorded) {:source :synthetic/receiving :days {4 true 5 false}})
@@ -66,7 +66,73 @@ days and changed forecasts. A content identifier cannot authenticate a
 source, establish when a prediction was made, or keep a holdout secret.
 The example's exposed days are test fixtures. A real evaluator must keep
 future answers out of the builder's Memory and record the forecast on a
-separate authority before admitting outcomes. S7–S10 remain planned.
+separate authority before admitting outcomes.
+
+## Declare assumptions and compare two resolutions
+
+The optional `simmis-study` definition belongs in the model file. A draft
+trial with `simmis_world` returns the declaration under `:rules :study`
+and its content ID under `:rules :study-id`. Compare that ID with the
+`:study-id` on a [completed replay check](worlds.md#check-that-a-batch-repeats).
+The batch receipt omits the declaration itself. Matching IDs only show
+that the model declared the same assumptions and comparisons.
+
+The freight forecast keeps a copy with the rules' content ID. Anyone
+who can read that version of the file can read the declaration.
+
+```clojure
+(def simmis-study
+  {:assumptions
+   {:capacity {:value 10 :range [0 100] :unit "pallet positions"
+               :source {:kind :synthetic :id "Receiving day" :revision "1"}}}
+   :comparisons
+   {:missed {:coarse :daily :fine :event :unit "overflow indicator"
+             :omits "Closing inventory misses the peak between two events."}}})
+```
+
+Read the default from the declaration in `init`. Record the inputs that
+override it. The range gives allowed values, so a fixed value can use
+`[8 8]`. Give each source a short identifier and a revision. Use
+`:synthetic` for a constructed example, `:judgment` for an expert estimate,
+and `:published` for a published source. These are the author's claims.
+The host checks the shape of the data and the numeric bounds. Reviewers
+check the citation and whether the rules actually use it.
+
+A study has 1–32 numeric assumptions and up to eight optional comparisons.
+Use simple keyword names of at most 80 characters. Keep each text field
+within 160 characters. For each comparison the model supplies both finite
+numeric metrics in the same view. Give the difference a fresh name.
+A scene waiting for evidence may omit the whole metrics map. A partial
+pair fails the comparison. A batch needs complete metrics at the final
+tick. Use quantities with the same units, time window and population.
+
+In the freight example `:missed` is the event indicator minus the daily
+indicator on the same day. The estimate of the mean difference is 0.625
+under the fitted model. Taking the difference before averaging also lets
+a sampled batch measure its variation with the pairing intact. This measures
+disagreement between resolutions. Either resolution can be wrong about
+a real warehouse.
+
+## What a stored result can establish
+
+A citation is data in a file. It never opens the source. Keep private
+messages, credentials and revocable evidence out of study declarations,
+inputs and results in ordinary file Memories. Use synthetic material or
+information independently approved for that Memory and its history.
+
+For future studies with controlled sources, answer these questions separately.
+
+| Question | What would justify it |
+|---|---|
+| What happened during computation? | A receipt identifies the model, inputs, seeds, engine and any comparison actually run. A historical match describes only those executions. |
+| Can this person replay it now? | Check current access to the pinned inputs, including each source version and attachment. Expired access stops replay. A new grant needs a new authorization. |
+| Can this person still see or use the result? | Check the output audience and retention independently. If only a history entry may remain, show only that permitted history. If derived outputs are withdrawn, suppress them too. |
+| Was the prediction checked against reality? | Compare a forecast frozen before observation with independent outcomes under a predeclared scoring rule and review the comparison. |
+
+The controlled-source path is planned. A previous successful computation,
+a local discussion, or a proposal decision cannot confer source access.
+A missing observation stays missing. Never replace it with zero or a newer
+message to make a replay succeed.
 
 ## A proposed agreement for collaborators
 

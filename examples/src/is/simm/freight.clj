@@ -24,10 +24,13 @@
 (defn- outcomes [text]
   ;; Arrival order is the only random choice. Force each branch once through
   ;; the same interpreter as the playtest. Both resolutions see that order.
-  (mapv (fn [order]
-          (let [inputs [{:at 0 :value {:type "arrival" :value order}}]]
-            {:inputs inputs :metrics (worlds/sample text 14 1 inputs)}))
-        ["before" "after"]))
+  (let [runs (mapv (fn [order]
+                     (let [inputs [{:at 0 :value {:type "arrival" :value order}}]]
+                       (assoc (worlds/verified-sample text 14 1 inputs) :inputs inputs)))
+                   ["before" "after"])]
+    (when-not (and (every? :study runs) (apply = (map :study runs)))
+      (throw (ex-info "The two schedules need one repeatable study" {})))
+    {:study (:study (first runs)) :runs (mapv #(dissoc % :study) runs)}))
 
 (defn- risk [runs metric p]
   (let [[early late] (map #(get-in % [:metrics metric]) runs)]
@@ -63,6 +66,7 @@
                           [lib (get-in libs [lib :mvn/version])]))
      :sources (into {} (for [file ["is/simm/desktop/worlds.clj"
                                     "is/simm/simulation/dynamics.clj"
+                                    "is/simm/simulation/study.clj"
                                     "is/simm/freight.clj"]]
                          [file (hasch/uuid (slurp (io/resource file)))]))}))
 
@@ -72,7 +76,7 @@
   (check-days! evidence)
   (let [path "worlds/freight.model.clj"
         text (slurp path)
-        runs (outcomes text)
+        {:keys [study runs]} (outcomes text)
         prior [[0.25 0.5] [0.75 0.5]]
         fit (fit runs days prior)
         p (reduce-kv (fn [s rate weight] (+ s (* rate weight))) 0.0 (:posterior fit))]
@@ -82,12 +86,12 @@
               :engine (engine)
               :trial {:seed 14 :seconds 1 :runs runs}
               :calibration (receipt evidence)}
-      :assumptions {:source :synthetic/receiving :unit :pallet
-                    :opening 8 :inbound 6 :outbound 6 :capacity 10
-                    :arrival-before-dispatch {:unit :probability :prior prior}
+      :study study
+      :assumptions {:arrival-before-dispatch {:unit :probability :prior prior}
                     :observation :exact-event-overflow :days :conditionally-independent}
       :inference fit
       :probability {:daily (risk runs "daily" p) :event (risk runs "event" p)}
+      :expected-difference {:missed (risk runs "missed" p)}
       :expected-extra-positions (risk runs "extra" p)})))
 
 (defn evaluate

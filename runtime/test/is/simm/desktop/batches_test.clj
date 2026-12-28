@@ -12,6 +12,9 @@
 
 (def rules
   "(ns park)
+   (def simmis-study
+     {:assumptions {:window {:value 1 :range [1 1] :unit \"second\"
+                             :source {:kind :synthetic :id \"park\" :revision \"1\"}}}})
    (defn init [{:keys [random]}] {:visits (random :entry)})
    (defn step [s inputs _] (update s :visits + (count inputs)))
    (defn view [s] {:metrics {:visits (:visits s)}})")
@@ -106,6 +109,9 @@
              (is (= [:completed true 25] ((juxt :status :settled? :done) result)))
              (is (= {"visits" expected} (:means result)))
              (is (true? (:repeatable? result)))
+             (is (string? (:study-id result)))
+             (is (= (:study-id (worlds/trial rules {:seconds 1})) (:study-id result)))
+             (is (not (contains? result :study)))
              (is (= (:tip pin) (get-in result [:playtest :tip])))
              (is (every? #(string? (get-in result [:parameters :engine %])) [:sci :foerster :boring]))
              (is (= :invalid (:error (request (assoc lookup :verify true)))))
@@ -119,6 +125,7 @@
                (is (= :completed (:status one)))
                (is (:means one))
                (is (not (:repeatable? one)))
+               (is (not (contains? one :study-id)))
                (is (= one (request (assoc (dissoc start :verify) :repetitions 1))))
                (is (empty? (select-keys one [:sample-sd :mean-se])))
                (let [checked (request (assoc start :repetitions 1))
@@ -168,6 +175,8 @@
                                                             base (merge base changes)))]
                     (worlds/verified-sample rules 42 1 []))))]
     (is (= {:metrics {"n" 1.0}} (check {})))
+    (is (= {:seed 42 :phase :study :tick 0}
+           (:mismatch (check {:study {:assumptions {}}}))))
     (is (= {:seed 42 :phase :state :tick 0}
            (:mismatch (check {:init (constantly 1)}))))
     (is (= {:seed 42 :phase :state :tick 3}
@@ -186,6 +195,16 @@
          (fn [h]
            (let [pin (submit! h owner nil)
                  request (partial ask h owner pin)]
+             ;; Each seed repeats in isolation. Only the prior checkpoint
+             ;; reveals that the entire second group changed its declaration.
+             (with-redefs [worlds/verified-sample
+                           (fn [_ seed _ _] {:study {:revision (if (< seed 208) 1 2)}
+                                             :metrics {"n" 1.0}})]
+               (let [job (request (assoc start :seed 200))
+                     result (await-result #(request {:batch "status" :batch_id (:batch_id job)}))]
+                 (is (= [:failed 8 {:seed 208 :tick 0 :phase :study}]
+                        ((juxt :status :done :mismatch) result)))
+                 (is (empty? (select-keys result [:means :study-id])))))
              (with-redefs [worlds/verified-sample
                            (fn [_ seed _ _] (if (= 109 seed) {:mismatch mismatch} {:metrics {"n" 1.0}}))]
                (let [job (request start)

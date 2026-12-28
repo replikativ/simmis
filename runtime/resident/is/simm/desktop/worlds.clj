@@ -33,6 +33,7 @@
             [hasch.core :as hasch]
             [is.simm.simulation.dynamics :as dynamics]
             [is.simm.simulation.store :as store]
+            [is.simm.simulation.study :as study]
             [jsonista.core :as json]
             [org.replikativ.foerster.random :as random]
             [replikativ.logging :as log]
@@ -77,13 +78,20 @@
         space ((timed #(do (sci/eval-string* ctx text)
                            (sci/eval-string* ctx "(ns-name *ns*)"))))
         ;; The file may name its namespace, which the reader leaves at the end.
-        found (fn [name] (sci/eval-string* ctx (str "(some-> (resolve '" (or (second (re-find #"\(ns\s+([^\s()]+)" text)) space)
-                                                    "/" name ") deref)")))]
-    (into {} (for [name ["init" "step" "view"]]
-               (if-let [f (found name)]
-                 [(keyword name) (timed f)]
-                 (if (= name "view") [:view identity]
-                     (throw (ex-info (str "The rules define no function " name) {:type ::rules}))))))))
+        model-ns (str (or (second (re-find #"\(ns\s+([^\s()]+)" text)) space))
+        lookup #(sci/resolve ctx (symbol model-ns %))
+        definition (when-let [v (lookup "simmis-study")]
+                     ((timed #(study/validate @v))))
+        required (fn [name]
+                   (or (some-> (lookup name) deref)
+                       (throw (ex-info (str "The rules define no function " name) {:type ::rules}))))
+        view (or (some-> (lookup "view") deref) identity)
+        comparisons (:comparisons definition)]
+    (cond-> {:init (timed (required "init")) :step (timed (required "step"))
+             :view (timed (if (seq comparisons)
+                            #(study/compare-view comparisons (view %))
+                            view))}
+      definition (assoc :study definition))))
 
 (def ^:private transition
   {:initial {:world nil} :derived [] :inputs [:inputs :clock]
@@ -576,9 +584,8 @@
         (instance? Double x) (Double/isFinite x)
         :else (or (nil? x) (string? x) (keyword? x) (number? x) (boolean? x))))
 
-(defn- run-sample [text seed seconds inputs record!]
-  (let [rules (interpreter text)
-        events (group-by #(inc (long (* hz (:at %)))) inputs)
+(defn- run-sample [rules seed seconds inputs record!]
+  (let [events (group-by #(inc (long (* hz (:at %)))) inputs)
         end (* hz seconds)]
     (loop [s (start rules seed)]
       (when record! (record! (:root s)))
@@ -599,7 +606,7 @@
    definitions out of the next. Use the live clock, state packing and luck.
    Only final public numeric metrics leave this calculation."
   [text seed seconds inputs]
-  (run-sample text seed seconds inputs nil))
+  (run-sample (interpreter text) seed seconds inputs nil))
 
 (defn verified-sample
   "Repeat from init in a fresh interpreter. Compare the content IDs already
@@ -607,18 +614,21 @@
    never a history of the worlds themselves."
   [text seed seconds inputs]
   (let [run (fn []
-              (let [ids (volatile! [])
-                    metrics (run-sample text seed seconds inputs #(vswap! ids conj %))]
-                [@ids metrics]))
-        [states metrics] (run)
-        [again replay] (run)]
+              (let [rules (interpreter text)
+                    ids (volatile! [])
+                    metrics (run-sample rules seed seconds inputs #(vswap! ids conj %))]
+                [@ids metrics (:study rules)]))
+        [states metrics study] (run)
+        [again replay declaration] (run)]
     (cond
+      (not= study declaration)
+      {:mismatch {:seed seed :phase :study :tick 0}}
       (not= states again)
       {:mismatch {:seed seed :phase :state
                   :tick (first (keep-indexed (fn [i id] (when (not= id (again i)) i)) states))}}
       (not= metrics replay)
       {:mismatch {:seed seed :phase :metrics :tick (* hz seconds)}}
-      :else {:metrics metrics})))
+      :else (cond-> {:metrics metrics} study (assoc :study study)))))
 
 (defn trial
   "Run rules for some seconds of their time, as fast as they go, and say how
@@ -640,6 +650,7 @@
         ran
         (try
           (let [rules (interpreter text)
+                _ (when-let [study (:study rules)] (vswap! found assoc :study study :study-id (str (hasch/uuid study))))
                 _ (vreset! phase :init)
                 first-state (start rules 7)]
             (loop [state first-state spent 0 slowest 0 seen 0]
