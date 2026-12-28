@@ -15,6 +15,11 @@ that it changes, and whether it can be merged with the Memory as it is now.
 * **Reject** closes it. The branch and all versions stay readable.
 * **Withdraw** is for whoever made it, or asked an agent to.
 
+For a changed model or scene, choose a version and **Playtest** to run it
+together in a room before deciding. [Playtests](worlds.md#copies-and-proposals)
+have separate histories for each version. Only the files go into the Memory
+when you accept.
+
 For each file the page names what changed in it: functions, sections of a
 document, cells, properties. **Used elsewhere** lists what the rest of the Memory
 has that uses these, and first what still uses something that the proposal

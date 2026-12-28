@@ -43,9 +43,19 @@ the simulations of earlier rules yet.
 
 Use a copy to play under the same rules with different decisions. Other people
 in the room can join by choosing that copy. A copy gives no privacy from
-the other participants. A proposal lets you review changes to files, such as
-a new rule. You cannot choose a proposal as a live server in the copy menu.
-An agent can try draft rules on their own with `simmis_world`.
+the other participants.
+
+To test changes to the files together, open an **open proposal**, choose a
+version and click **Playtest** by a changed model or scene. Everyone who
+can read the proposal and opens that version in the same room shares its
+simulation. Both files come from that commit, including an unchanged sibling.
+The first visit starts from the model’s initial state. Each version has its
+own history and copies, even for a scene-only edit. Switching versions leaves
+the playtest. You can rejoin an older version while the proposal is open.
+
+Accepting, rejecting or withdrawing closes playtests on the next access check.
+Accepting publishes the files. Playtest state and decisions stay separate.
+An agent can also try draft rules on its own with `simmis_world`.
 
 The server advances each watched copy ten times a second. Kabel carries inputs
 and complete views. A slow connection can skip a view. The scene can draw
@@ -63,8 +73,10 @@ with `simmis_simulation`. This also works when nobody is playing. Reading
 a saved copy counts as opening it for the 30-day rule. The agent does not
 join, advance the clock or create a copy.
 
-For a picture, the camera draws that same tick with the scene file in the
-agent's workspace. The scene can include draft edits. The camera has no
+For a playtest, give the agent the proposal ID, version and tip shown above
+the scene, along with the file path and copy. The camera draws the scene
+from that version. For a published simulation it uses the agent’s workspace
+scene, which can include draft edits. The camera has no
 players' positions, personal controls or earlier frames. Its image can differ
 from what somebody sees on their screen. Asking the model to interpret it
 costs a model call. The camera keeps the original PNG for measurement. The

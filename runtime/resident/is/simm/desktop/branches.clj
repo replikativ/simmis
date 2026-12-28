@@ -407,6 +407,20 @@
         (check bytes :missing)
         bytes))))
 
+(defn playtest-files
+  "Read both files at the same recorded version. A caller-supplied oid
+   is a precondition, never a way to address arbitrary commits."
+  [service memory {:keys [proposal version tip]} paths]
+  (call service memory {:space (space-of service memory proposal)}
+    (fn [{:keys [conn] :as repository}]
+      (let [row (find! repository proposal)
+            shown (some #(when (= version (:simmis.version/number %)) %) (versions row))
+            oid (:simmis.version/oid shown)]
+        (check (and (open? row) oid (= oid tip)) :stale)
+        (let [commit (:geschichte.commit/id (commit-of conn oid))]
+          (check commit :missing)
+          (mapv #(hidden/read-at conn commit %) paths))))))
+
 (defn detail
   "One proposal with its versions, commits, the files that it changes and whether
    it can be accepted. `:version` selects an earlier one. Texts come for the

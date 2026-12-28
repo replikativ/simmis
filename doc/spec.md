@@ -255,7 +255,12 @@ is called a simulation in Simmis becomes a use of these.
   original would. **Gap:** rules that depend on the order of a map can differ, because the original sorts its state only when
   it is saved. `store_test/a-copy-shares-the-past-and-nothing-after`
 * **S3** Other rules, another room, another place of the file or another Memory make another simulation.
+  Each version of an open proposal has its own playtest. Players and agents must
+  still be able to read the proposal and the Memory in the room. Both files come
+  from the same recorded commit. Deciding the proposal closes access at the next check.
   `live_test/rooms-and-rules-have-simulations-of-their-own`
+  `git_server_test/a-playtest-pins-the-pair-until-the-proposal-is-decided`
+  `world_tools_test/observing-a-copy-reads-only-its-public-view`
 * **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
   is the same for the same seed, step and name.
@@ -269,9 +274,10 @@ Asking a model about the picture is a separate, funded call under M1 and M2.
 `camera_test/html-text-comes-from-the-last-frame`, `world_tools_test/a-picture-is-looked-at-only-when-asked`
 
 An agent can observe named fields of the public view of one copy at one tick.
-The same Memory access and published rules checks apply as for a trial.
-Observation creates no copy. The camera can draw that tick with the workspace
-scene, without viewer presence or other copies. `world_tools_test/observing-a-copy-reads-only-its-public-view`
+For a published simulation, the workspace rules must match and the camera uses the
+workspace scene. For a playtest, both the room owner and the initiator must be able
+to read that proposal. The camera uses the scene of that version. Observation
+creates no copy. The frame omits viewer presence and other copies. `world_tools_test/observing-a-copy-reads-only-its-public-view`
 The live connection service releases its viewers when it stops.
 `live_test/stopping-the-transport-releases-its-viewers`
 

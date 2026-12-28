@@ -4,6 +4,7 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
@@ -474,3 +475,48 @@
                    (is (:receipt (arrange owner "show")))
                    (git! laptops "Bob" "clone" "-q" bob-url "bob")
                    (is (str/includes? (git! laptops "Bob" "-C" "bob" "log" "-p") "zebra"))))))))))))
+
+(deftest a-playtest-pins-the-pair-until-the-proposal-is-decided
+  (c/with-rooms {:peers ["Ben"]}
+    (fn [{:keys [open owner] [ben] :peers}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               model "Park.model.clj" scene "Park.scene.js"
+               submit (fn [prior path text]
+                        (git-server/propose!
+                         host owner memory
+                         (merge {:branch "park" :room c/room :message "Test the park"
+                                 :author (files/author conn owner) :files {path (.getBytes ^String text "UTF-8")}}
+                                (if prior {:proposal (:id prior) :from {:oid (:tip prior)}}
+                                    {:from {:revision (files/head conn)}}))))
+               request (fn [{:keys [id version tip]}]
+                         {:room c/room :memory memory :generation 1 :path model
+                          :playtest {:proposal id :version version :tip tip}})
+               refusal (fn [who target] (try ((ops/playtest-source host who target)) nil
+                                              (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))]
+           (save! host owner memory model "published rules")
+           (save! host owner memory scene "original scene")
+           (let [one (submit nil model "proposed rules")
+                 a (request one) read-one (ops/playtest-source host owner a) first-view (read-one)]
+             (is (= ["proposed rules" "original scene"] ((juxt :text :code) first-view)))
+             (is (= :stale (refusal owner (assoc a :generation 42))))
+             (is (= :missing (refusal owner (assoc a :path "Other.model.clj"))))
+             (is (= :invalid (refusal owner (assoc a :path "../Park.model.clj"))))
+             (is (= :denied (refusal ben a)))
+             (save! host owner memory scene "published later")
+             (let [two (submit one scene "new scene") b (request two)]
+               (is (= (:id one) (:id two)))
+               (is (= 2 (:version two)))
+               (is (= :stale (refusal owner (assoc-in b [:playtest :tip] (:tip one)))))
+               (is (= first-view (read-one)))
+               (is (= "new scene" (:code ((ops/playtest-source host owner b)))))
+               (is (not= (:key first-view) (:key ((ops/playtest-source host owner b)))))
+               (is (= "published rules" (source host memory model)))
+               (testing "hiding a file revokes it from an already connected viewer"
+                 (is (:receipt (arrange/write! conn owner {:op :arrange-files :kind "hide" :command (c/id)
+                                                           :basis (files/head conn) :files [{:path scene}]})))
+                 (is (thrown-with-msg? clojure.lang.ExceptionInfo #"missing" (read-one))))
+               (is (:receipt (decide host owner two "rejected")))
+               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stale" (read-one)))
+               (is (= :stale (refusal owner b)))))))))))

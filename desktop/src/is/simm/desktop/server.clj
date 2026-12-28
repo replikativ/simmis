@@ -366,27 +366,39 @@
               result)))))))
 
 (defn- world-source
-  "The rules of a world, if this person may read them now."
-  [{:keys [fence] :as host} token file]
-  (locking fence
-    (when-let [{:keys [actor]} (active host token)]
-      (let [{:keys [document]} (ops/invoke! host actor :files (select-keys file [:room :memory :generation :path]))]
-        (when (string? (:text document))
-          {:text (:text document) :person (get (access/people host) actor "Someone")})))))
+  "Make a live ticket's source. Read the repository outside the host fence
+   and check that the same session is still active before returning files."
+  [{:keys [fence] :as host} token actor file]
+  (let [target (select-keys file [:room :memory :generation :path])
+        proposed (when (contains? file :playtest) (delay (ops/playtest-source host actor file)))]
+    (fn []
+      (try
+        (let [pair (when proposed (@proposed))]
+          (locking fence
+            (when (= actor (:actor (active host token)))
+              (let [source (if proposed
+                             pair
+                             (let [{:keys [document]} (ops/invoke! host actor :files target)]
+                               (when (string? (:text document))
+                                 {:key ((juxt :room :memory :generation :path) target) :text (:text document)})))]
+                (when source (assoc source :person (get (access/people host) actor "Someone")))))))
+        (catch clojure.lang.ExceptionInfo e
+          (when-not (:reason (ex-data e)) (throw e)))))))
 
 (defn- world! [{:keys [live] :as host} ^HttpExchange exchange]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         {:keys [file viewer]} (payload exchange false)
-        source #(world-source host token file)]
+        actor (:actor (active host token))]
     (cond
-      (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (not actor) (reply! exchange 401 {:error :signed-out})
       (not (and (map? file) (string? viewer) (<= 8 (count viewer) 64))) (reply! exchange 400 {:error :invalid})
-      (not (source)) (reply! exchange 404 {})
-      ;; Each room has its own simulation of the same rules.
-      :else (if-let [ticket (live/ticket! @live ((juxt :room :memory :generation :path) file)
-                                          {:viewer viewer :actor (:actor (active host token)) :source source})]
-              (reply! exchange 200 ticket)
-              (reply! exchange 409 {})))))
+      :else
+      (let [source (world-source host token actor file)]
+        (if-let [{:keys [key code]} (source)]
+          (if-let [ticket (live/ticket! @live key {:viewer viewer :actor actor :source source})]
+            (reply! exchange 200 (cond-> ticket code (assoc :code code)))
+            (reply! exchange 409 {}))
+          (reply! exchange 404 {}))))))
 
 (defn- local-narrator []
   ;; The Dvergr speech chain tries hosted services first. Do not offer

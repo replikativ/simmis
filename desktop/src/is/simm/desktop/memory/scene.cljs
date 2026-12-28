@@ -25,7 +25,7 @@
   (el/div {:class "scene-view"}
     (el/div {:class "scene-bar"})
     (el/element :iframe
-      {:key (str path (hash text) copy) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
+      {:key (str path (hash text) copy (select-keys target [:room :memory :generation :playtest])) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
        :title (str "Scene · " (last (str/split path #"/")))
        :on-load (fn [event]
                   (let [frame (.-currentTarget event)]
@@ -68,8 +68,14 @@
         file (-> target (dissoc :copy) (assoc :path (rules-of path)))
         bar (.querySelector (.-parentElement frame) ".scene-bar")
         link (atom nil) ended (atom false)
+        answered (atom (js/performance.now))
+        started (atom false)
+        start! (fn [source]
+                 (when (and source (compare-and-set! started false true))
+                   (reset! answered (js/performance.now))
+                   (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code source :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])))
         ;; Each try to connect has a number, so that nothing late from an earlier one counts.
-        tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil) answered (atom (js/performance.now))
+        tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil)
         ;; The slider follows the pointer, not the answers to it.
         looking (atom nil)
         people (tag "span" nil "scene-people")
@@ -155,8 +161,9 @@
                           (if (.-ok r)
                             (.then (.text r)
                                    (fn [text]
-                                     (let [{:keys [ticket address]} (edn/read-string text) ^js before @now]
+                                     (let [{:keys [ticket address code]} (edn/read-string text) ^js before @now]
                                        (when (current?)
+                                         (start! code)
                                          (reset! link (connect! address ticket #(when (current?) (receive! %))
                                                                 #(when (current?)
                                                                    (problem! @fault)
@@ -165,7 +172,9 @@
                             (when (current?)
                               (reset! heard this)
                               (problem! (if (= 404 (.-status r))
-                                          (str "No rules at " (:path file) ". The scene runs without a world.")
+                                          (if (:playtest file)
+                                            "Playtest unavailable. Check access, the proposal version and both files."
+                                            (str "No rules at " (:path file) ". The scene runs without a world."))
                                           "This world is unavailable."))))))
                  (.catch (fn [_] (when (current?) (again!))))))))
        (dispose! []
@@ -176,6 +185,7 @@
        (pulse! []
          (cond
            (not (.-isConnected frame)) (dispose!)
+           (not @started) nil
            (> (- (js/performance.now) @answered) 6000) (problem! (reset! fault "The scene does not respond."))
            :else (.postMessage port #js {:type "ping"})))]
       (set! (.-type slider) "range")
@@ -212,6 +222,6 @@
                   nil))))
       (.replaceChildren bar people which run slider time live fork own numbers issue)
       (reset! beat (js/setInterval pulse! 2000))
-      ;; The frame announced itself before its load event, so start at once.
-      (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code code :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])
+      ;; A playtest waits for the server to return the scene from its pinned version.
+      (when-not (:playtest target) (start! code))
       (open!))))

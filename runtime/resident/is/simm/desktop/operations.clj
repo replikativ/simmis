@@ -903,7 +903,7 @@
           state @(:state desk)
           turn (get-in state [:turns (str (:run p))])
           hired? (not= :all (:access p))
-          scope (cond-> (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn :hired? hired?)
+          scope (cond-> (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn :hired? hired? :initiator initiator)
                   hired? (update-in [:scope :grants] handed-over room (:access p)))]
       (if-let [id (get-in turn [:maintenance :memory])]
         (do
@@ -1001,23 +1001,46 @@
               true)
             (catch clojure.lang.ExceptionInfo _ false))))))})
 
+(defn- proposed-world [host room memory generation path pin principals!]
+  (let [{:keys [proposal version tip]} pin
+        read-pair (git-server/playtest-source host memory path pin principals!)]
+    (fn [] (assoc (read-pair) :key [room memory generation path :playtest proposal version tip]))))
+
+(defn playtest-source
+  "The room's live connection follows the version a reviewer opened."
+  [host actor {:keys [room memory generation path playtest]}]
+  (require! (and (string? room) (string? memory) (nat-int? generation) (map? playtest)) :invalid)
+  (proposed-world host room memory generation path playtest
+                  (fn []
+                    (let [{:keys [catalog scope]} (directory-view host actor)
+                          basis (memory/admit catalog scope room [memory :main] :read)]
+                      (require! (= generation (:generation basis)) :stale)
+                      [actor]))))
+
 (defn- simulations
-  "Finds the simulation of a room for a tool call (`world-tools/bind!`). The Run may
-   read the Memory with its rules, and people have it in the room of the Run."
+  "Finds the simulation of a room for a tool call. Check the Run's grant even
+   when the rules come from a proposal instead of the published Memory."
   [host]
-  (fn [{:keys [control-room run-id]} memory path]
+  (fn [{:keys [control-room run-id playtest]} memory path]
     (let [control-id (:id control-room)]
       (when (room-of host control-id)
-        (let [{:keys [room generation name actor run]}
-              (locking (:fence host)
-                (let [{:keys [catalog scope room turn actor]} (run-scope host control-id run-id)
-                      {:keys [state]} (room-host host room)]
-                  {:room room :generation (:generation (memory/admit catalog scope room [memory :main] :read))
-                   :name (get-in @state [:roster (:agent turn) :name] "Agent") :actor actor :run (parse-uuid (:run turn))}))
-              conn ((:file-conn host) memory)
-              snapshot (atom @conn)]
-          {:service (:worlds host) :key [room memory generation path] :text (files/source snapshot path (files/head snapshot))
-           :name name :actor (str actor) :run run})))))
+        (let [admit (fn []
+                      (let [{:keys [catalog scope room turn actor initiator]} (run-scope host control-id run-id)
+                            {:keys [state owner]} (room-host host room)]
+                        {:room room :generation (:generation (memory/admit catalog scope room [memory :main] :read))
+                         :name (get-in @state [:roster (:agent turn) :name] "Agent") :actor (str actor)
+                         :run (parse-uuid (:run turn)) :owner owner
+                         :initiator initiator}))
+              {:keys [room generation] :as access} (locking (:fence host) (admit))]
+          (merge {:service (:worlds host)} (select-keys access [:name :actor :run])
+                 (if playtest
+                   (let [source (proposed-world host room memory generation path playtest
+                                                (fn []
+                                                  (require! (= access (admit)) :stale)
+                                                  [(:owner access) (:initiator access)]))]
+                     (source))
+                   (let [snapshot (atom @((:file-conn host) memory))]
+                     {:key [room memory generation path] :text (files/source snapshot path (files/head snapshot))}))))))))
 
 (defn- programs-of
   "What a live Run of host's rooms may start, and the assignment's Run that it belongs

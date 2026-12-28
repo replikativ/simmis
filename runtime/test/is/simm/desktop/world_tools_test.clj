@@ -134,10 +134,16 @@
         code (rules "(defn step [s inputs _] (update s :n + (count inputs)))"
                     "(defn view [s] {:flags [(:n s)] :on false :empty nil :large (vec (range 2000))})")
         published (atom code)
+        pin {:proposal (str (random-uuid)) :version 2 :tip (apply str (repeat 40 "a"))}
         token (world-tools/bind!
-               (fn [_ memory path]
+               (fn [{:keys [playtest]} memory path]
                  (when-not (= "m" memory) (throw (ex-info "denied" {:reason :denied})))
-                 {:service service :key [(str run) memory 1 path] :text @published :name "mira" :actor "m1" :run run}))
+                 (let [key [(str run) memory 1 path]]
+                   (merge {:service service :name "mira" :actor "m1" :run run}
+                          (if (= pin playtest)
+                            {:key (into key [:playtest (:proposal pin) (:version pin) (:tip pin)])
+                             :text (str/replace code "{:n 1}" "{:n 8}") :code "version two"}
+                            {:key key :text @published})))))
         ctx {:filesystem (virtual/make {"/memories/m/lab.model.clj" code "/memories/m/lab.scene.js" "draft scene"})
              :cwd "/memories/m" :actor :ada :tools (tools/normalize-tools world-tools/tool-keys)}
         input {:path "lab.scene.js" :observe "[\"flags\",\"on\",\"empty\",\"n\"]"}
@@ -166,6 +172,18 @@
               (is (= [2] (get-in frame [:state :flags])))
               (is (= [1] (mapv :id (:branches frame))))
               (is (= [{} [] false] ((juxt :seen :viewers :live) frame)))))))
+      (testing "a playtest uses its own rules, camera and copies, even with a different workspace"
+        (let [seen (atom nil)]
+          (with-redefs [world-tools/camera (atom (fn [job] (reset! seen (:code job)) {:png (png true)}))]
+            (let [result (observe (assoc pin :picture true))]
+              (is (= pin (:playtest result)))
+              (is (= [8] (get-in result [:view "flags"])))
+              (is (= "version two" @seen)))
+            (is (re-find #"no copy" (observe (assoc pin :copy 1))))
+            (is (re-find #"cannot inspect" (observe (assoc pin :version 3))))
+            (is (re-find #"requires observe" (observe (dissoc pin :tip))))
+            (is (re-find #"requires observe" (call (assoc pin :path "lab.model.clj" :seconds 2))))
+            (is (re-find #"separately" (observe (assoc pin :inputs "[]")))))))
       (is (= :reads ((:effect world-tools/room-tool) {:picture true})))
       (is (= :model/call (:effect ((:effect world-tools/room-tool) {"question" "Which shop?"}))))
       (is (= 0 (:tick (observe {}))))

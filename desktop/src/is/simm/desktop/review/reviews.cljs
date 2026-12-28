@@ -3,6 +3,7 @@
    page, wherever they appear."
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.media :as media]
+            [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.review.comparison :as comparison]
             [is.simm.desktop.sync.session :as session]
@@ -355,6 +356,30 @@
         (when-not (or decide? mine?)
           (el/span {:class "team-note"} "People who can change this Memory decide."))))))
 
+(defn- playtests [{:keys [pane editor]} {:keys [id status changes shown]} mount dispatch!]
+  (let [paths (into (sorted-set)
+                    (comp (map :path) (filter scene/part?)
+                          (map #(str/replace % #"\.model\.clj$" ".scene.js"))) changes)
+        pin {:proposal id :version (:number shown) :tip (:oid shown)}
+        target (assoc (select-keys mount [:room :memory :generation]) :playtest pin)
+        playing (:playtest editor)]
+    (when (and (= :open status) (:room mount) (seq paths))
+      (el/div {:class "review-playtest"}
+        (el/div {:class "file-toolbar"}
+          (mapv (fn [path]
+                  (let [active? (= playing path)]
+                    (el/button {:key path :aria-pressed active?
+                                :on-click #(dispatch! [:editor pane (if active?
+                                                                     (dissoc editor :playtest)
+                                                                     (assoc editor :playtest path :version (:number shown)))])}
+                      (str (if active? "Leave playtest" "Playtest") " · " path))))
+                paths))
+        (when (contains? paths playing)
+          (el/div {}
+            (el/p {} (str "Version " (:number shown) " · Shared in this room. Starts separately from the published simulation."))
+            (el/element :code {:class "playtest-pin"} (pr-str pin))
+            (scene/view {:path playing} target dispatch!)))))))
+
 (defn page [{:keys [pane directory proposal waiting] :as state} dispatch!]
   (el/div {:class "team-view tasks-view"}
     (el/div {:class "workspace-comparison review-queue"}
@@ -387,6 +412,7 @@
             (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
             (merge-state (:merge p) builds-on)
             (versions p state dispatch!)
+            (playtests state p mount dispatch!)
             (checks p)
             (commits p)
             (checkout p)
