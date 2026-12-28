@@ -594,3 +594,29 @@
                  (not-any? #(= id (:trigger %)) (:runs models))
                  (not-any? #(= id (:reply %)) chat))
         {:id id :handle handle :reason reason}))))
+
+(defn helper-summary
+  "Count visible descendants separately from the parent and from tool steps."
+  [{:keys [children limited?]}]
+  (when (or (seq children) limited?)
+    (let [rows (rest (tree-seq (comp seq :children) :children {:children children}))
+          counts (frequencies (map :status rows))
+          groups [[:failed "failed"] [:interrupted "interrupted"] [:cancelled "stopped"]
+                  [:cancelling "stopping"] [:waiting "waiting"] [:running "working"] [:completed "finished"]]
+          other (- (count rows) (reduce + 0 (map #(get counts (first %) 0) groups)))]
+      (str (when limited? "Partial · ")
+           (count rows) (if (= 1 (count rows)) " helper" " helpers")
+           (apply str (for [[k label] groups :let [n (get counts k)] :when n]
+                        (str " · " n " " label)))
+           (when (pos? other) (str " · " other " other"))))))
+
+(defn thread-steering
+  "Only an explicit addition in the active request's thread can steer it.
+   Replying to a specific message or addressing someone else is separate."
+  [{:keys [thread models]} draft recipient]
+  (let [{:keys [mine? status trigger agent] :as current} (first (:runs models))]
+    (when (and thread mine? (= :running status)
+               (= thread (or (:request-thread current) trigger))
+               (not (:reply draft))
+               (or (nil? recipient) (= agent (:id recipient))))
+      current)))

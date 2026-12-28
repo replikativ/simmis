@@ -336,6 +336,13 @@
                                 "Done"))
                   (is (:receipt (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Try it"})))
                   (join! host 120000)))
+              (let [entry (first (:runs (turn/view host owner)))
+                    tree (:family entry)]
+                (is (= 5 (count (:children tree))))
+                (is (= tree (:family (call :model-run {:run (:run entry) :family true}))))
+                (reset! (:families (:models host)) {})
+                (is (= tree (get-in (turn/view host owner) [:runs 0 :family]))
+                    "The ledger can reconstruct the view after dropping the cache"))
               (let [[none read written dropped copy] (map str @results)
                     count-of (fn [re s] (count (re-seq re s)))]
                 (is (= 5 (count @results)))
