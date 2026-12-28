@@ -146,7 +146,7 @@ If the server is [set up for it](deploy.md#transcripts), the call card in the ro
 sentences as people finish them, and up to 200 when you open it. Everyone in the room sees them, also
 without joining. During the call you can ask an assistant, for example "@Vár what did we just
 agree on?". It is given the last 60 sentences and can read the earlier ones. The text is written down by a
-program that mishears names and numbers. The transcript takes its place after the call.
+program that mishears names, and sometimes numbers. The transcript takes its place after the call.
 
 When Jigasi finishes, **View transcript** opens the call thread. Long
 transcripts are split between utterances into posts of up to 12,000

@@ -1,5 +1,6 @@
 # Calls for Simmis instances with Jitsi, see doc/deploy.md. Only who has an invitation from Simmis can join, and only
-# the room that it is for. It uses the images of Jitsi as they are. Begin with ./setup.sh
+# the room that it is for. It uses the images of Jitsi as they are,
+# and a speech program of its own. Begin with ./setup.sh
 name: simmis-meet
 x-common: &common
   restart: unless-stopped
@@ -106,21 +107,19 @@ services:
   # Turns speech into text on this computer. Loads its model at the first start
   speech:
     <<: *common
-    read_only: false
     profiles: [transcription]
-    image: jitsi/skynet:2026.12.0-cpu
+    build: ./speech
+    image: simmis-speech
     environment:
-      ENABLED_MODULES: streaming_whisper
-      BYPASS_AUTHORIZATION: "true"
-      WHISPER_DEVICE: cpu
-      WHISPER_MODEL_NAME: ${MEET_SPEECH_MODEL:-small}
-      WHISPER_MODEL_PATH: /models
-      BEAM_SIZE: "1"
-      # By default it writes all that is said into its log
-      LOG_LEVEL: INFO
+      SPEECH_CPUS: ${MEET_SPEECH_CPUS:-4}
     volumes: ["./models:/models"]
     cpus: ${MEET_SPEECH_CPUS:-4}
-    mem_limit: 3g
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m
+    mem_limit: 2g
 networks:
   meet:
     name: simmis-meet
