@@ -111,6 +111,14 @@ inputs with the input ID. Access ends when the proposal closes or the grant
 changes. A revision has a separate pin. A resumed batch requires the original
 model and engine version. Nothing is accepted or applied to a running world.
 
+For at least two completed repetitions, the settled result also gives
+`sample-sd` (sample standard deviation across seeds) and `mean-se` (that
+deviation divided by the square root of the count). The latter estimates
+Monte Carlo error assuming independent repetitions. One repetition
+supplies no estimate of spread. To compare paired outcomes, report their
+difference as another metric from the same seed, as in the [Vancouver
+study](studies.md). Two separate means do not carry the covariance.
+
 These are sample means under the rules. Repetition cannot measure model bias
 or improve a deterministic answer. Use matched seeds to compare two proposals.
 

@@ -11,7 +11,7 @@
 
 (def ^:private engine
   ;; Bump when the interpretation of a repetition, input or metric changes.
-  {:version 1 :hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")})
+  {:version 2 :hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")})
 
 (defn service [folder]
   {:conn (delay (store/open-batches! {:id (if folder (hasch/uuid [::batches (str folder)]) (random-uuid))
@@ -32,16 +32,23 @@
     (try (doseq [run runs :when (not (stopped? (get-in @active [run :control]) run))] (jobs/cancel! run))
          (finally (locking active (when (realized? conn) (store/close! @conn)))))))
 
-(defn- add-sample [{:keys [done means] :as progress} metrics]
+(defn- add-sample [{:keys [done means m2] :as progress} metrics]
   (check (or (zero? done) (= (set (keys means)) (set (keys metrics)))) :invalid)
-  (let [n (inc done)
-        next-means (reduce-kv
-                    (fn [m k x]
-                      (let [old (get means k 0.0)
-                            y (+ old (/ (- x old) n))]
-                        (check (Double/isFinite y) :invalid)
-                        (assoc m k y))) {} metrics)]
-    (assoc progress :done n :means next-means)))
+  ;; Welford's recurrence, in seed order. m2 is the sum of squared
+  ;; deviations from the running mean, saved in the same checkpoint.
+  (let [n (inc done)]
+    (reduce-kv
+     (fn [p k x]
+       (let [old (get means k 0.0)
+             mean (+ old (/ (- x old) n))
+             sum (+ (get m2 k 0.0) (* (- x old) (- x mean)))]
+         (check (and (Double/isFinite mean) (Double/isFinite sum)) :invalid)
+         (-> p (assoc-in [:means k] mean) (assoc-in [:m2 k] sum))))
+     (assoc progress :done n) metrics)))
+
+(defn- sampling-error [m2 n]
+  (let [sd (update-vals m2 #(Math/sqrt (/ % (dec n))))]
+    {:sample-sd sd :mean-se (update-vals sd #(/ % (Math/sqrt n)))}))
 
 (defn- checkpoint! [{:keys [active conn closed?]} {:keys [id run done] :as old} rows]
   (let [progress (reduce add-sample old rows)]
@@ -86,7 +93,7 @@
                  (fn [_] (work service place progress)))
     progress))
 
-(defn- report [control {:keys [id run scope recipe done means workers previous]}]
+(defn- report [control {:keys [id run scope recipe done means m2 workers previous]}]
   (let [{:keys [status settled? cleanup-required?]} (jobs/status-in control run)
         complete? (and (= :completed status) settled? (= done (:repetitions recipe)))]
     (cond-> {:batch_id (str id) :attempt (str run) :done done :workers workers
@@ -95,7 +102,8 @@
              :parameters (update (dissoc recipe :inputs) :model str) :input-id (str (hasch/uuid (:inputs recipe)))}
       previous (assoc :previous (str previous))
       cleanup-required? (assoc :cleanup-required? true)
-      complete? (assoc :means means))))
+      complete? (assoc :means means)
+      (and complete? (> done 1)) (merge (sampling-error m2 done)))))
 
 (defn execute!
   "Caller checks the pin, human and grant on every request. Start is

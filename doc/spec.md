@@ -318,7 +318,9 @@ A ticket alone never starts a simulation. The live connection service releases i
   without an agent, scene, viewer or copy. Dvergr Jobs own its attempts.
   The completed seed count and its figures are saved together. An explicit
   resume starts a new attempt after the old one stopped and continues in seed
-  order. Only a completed and settled attempt gives final means. A new version
+  order. Only a completed and settled attempt gives final means. From two seeds
+  onward it also reports sample standard deviations and estimated standard
+  errors of the means. All three use the same saved prefix. A new version
   cannot use the old result as its own.
   `batches_test/a-batch-belongs-to-one-version-across-restarts`,
   `batches_test/a-batch-tool-call-can-be-checkpointed`
