@@ -330,7 +330,7 @@
         body-start (+ (or (:body-from displayed) 0) (count heading))
         state (assoc state :jump (cond anchor {:id anchor :token anchor} offset {:offset offset :token (:fragment location)})
                      :selection (:block editor)
-                     :select-block! (when-not locked?
+                     :select-block! (when (and (not locked?) (session/block-selection-ready? note revision))
                                       (fn [section]
                                         ;; Sections belong to the text the edit began with.
                                         (let [{:keys [end original]} (:region note)

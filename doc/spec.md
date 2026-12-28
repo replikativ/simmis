@@ -130,7 +130,8 @@ file would be exported from, so every part of the tree has a place in the text:
 * **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
   exactly as it was. `files_test/structural-edits`
 * **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
-  block is known only by its place in one version of the page. `files_test/items-and-sections-are-blocks`
+  block is known only by its place in one version of the page. After a save, block selection waits
+  for the page with the saved text and its positions. `files_test/items-and-sections-are-blocks`
 * **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
   earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
 * **B6** An identity is there once in a Memory. Text that repeats it is refused.

@@ -211,6 +211,13 @@
       inline? nil
       :else (assoc draft :id [(:id draft) revision] :text current :saved current :basis revision))))
 
+(defn block-selection-ready?
+  "A save can be acknowledged before the page with its new block offsets arrives."
+  [note revision]
+  (and (some? revision)
+       (or (nil? note)
+           (and (not (changed? note)) (= revision (:basis note))))))
+
 (defn unsaved?
   "Closing this pane would lose text of a file."
   [q pane]
