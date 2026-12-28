@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [datahike.connections :as connections]
             [datahike.metrics :as database]
+            datahike.writer
             [konserve.core :as k]
             [konserve.metrics :as store]
             [replikativ.logging :as log]
@@ -14,6 +15,7 @@
             [replikativ.metrics.konserve :as store-metrics]
             [replikativ.metrics.prometheus :as prometheus])
   (:import [java.io File]
+           [java.nio.file Files]
            [java.security MessageDigest]))
 
 (defn- works?
@@ -44,11 +46,17 @@
     (when (< left least-spare) (log/warn ::full "The disk is almost full" {:bytes left}))
     (and (empty? broken) (<= least-spare left))))
 
+(defn- text
+  "A file of the system, which has no length. Nil if there is none."
+  [file]
+  (try (str/trim (Files/readString (.toPath ^File file)))
+       (catch java.nio.file.NoSuchFileException _)))
+
 (defn- groups
   "The control group of this process and those around it, as far as they can be seen."
   []
   (let [root (io/file "/sys/fs/cgroup")
-        own (some-> (try (slurp "/proc/self/cgroup") (catch java.io.IOException _)) (->> (re-find #"(?m)^0::/(.*)$")) second)]
+        own (some-> (text (io/file "/proc/self/cgroup")) (->> (re-find #"(?m)^0::/(.*)$")) second)]
     (when own
       (take-while some? (iterate #(when (not= root %) (.getParentFile ^File %))
                                  (if (str/blank? own) root (io/file root own)))))))
@@ -57,11 +65,9 @@
   "Bytes in use and allowed, of the closest limit. What the system only keeps to read files faster is not in use."
   []
   (some (fn [group]
-          (try
-            (when-let [limit (parse-long (str/trim (slurp (io/file group "memory.max"))))]
-              (let [idle (parse-long (second (re-find #"(?m)^inactive_file (\d+)$" (slurp (io/file group "memory.stat")))))]
-                [(max 0 (- (parse-long (str/trim (slurp (io/file group "memory.current")))) idle)) limit]))
-            (catch java.io.IOException _)))
+          (when-let [limit (some-> (text (io/file group "memory.max")) parse-long)]
+            (let [idle (parse-long (second (re-find #"(?m)^inactive_file (\d+)$" (text (io/file group "memory.stat")))))]
+              [(max 0 (- (parse-long (text (io/file group "memory.current"))) idle)) limit])))
         (groups)))
 
 (defn- samples [path {:keys [sessions streams]}]

@@ -91,6 +91,13 @@
   (testing "without a token there are no measurements"
     (is (= [404 ""] ((health/service "." {} nil) "/prometheus" "Bearer ")))))
 
+(deftest the-limit-of-memory-is-found
+  (when (.exists (io/file "/sys/fs/cgroup/cgroup.controllers"))
+    (is (= (io/file "/sys/fs/cgroup") (last (#'health/groups))))
+    (let [[used limit] (#'health/memory)]
+      ;; Without a limit there is nothing to say
+      (is (or (nil? limit) (< 0 used (inc limit)))))))
+
 (deftest a-server-that-cannot-write-is-not-ready
   (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :read}]
     (d/create-database config)
