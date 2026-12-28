@@ -129,18 +129,18 @@ reported by connected desktops, not verified attendance. The last desktop
 leaving closes the card. A lost connection can take up to three minutes
 to expire. Restarting the host closes outstanding cards.
 
-An ordinary join starts no recording or transcription. The room's usual
-wiki policy applies to published conversation history.
+The room's usual wiki policy applies to published conversation history.
 
 ## Meeting notes and screen recordings
 
-With a connected transcriber, get everyone's agreement. Choose **Join
-with transcription** in the Simmis call bar before joining in Jitsi, or
-**Start transcription** during a call. Wait for **Transcribing**. A request
-alone does not confirm that the service started. You can also use Jitsi’s
-closed captions control. In room settings, turn on **Offer transcription
-on join** to prompt everyone joining this room. Declining keeps the ordinary
-join available.
+With a connected transcriber, a call is written down unless somebody turns that off. The call bar says so before
+anyone joins, with **Write down what is said** ticked. Untick it before you join, or choose **Turn off for everyone**
+during the call. Either one counts for the whole call: nothing more is written down for anybody, and the call card says
+who turned it off. What was said before that stays. Anyone in the call can turn it on again, which everyone sees and
+Jitsi announces. In room settings under **Calls**, an admin of the room can choose that its calls are not written down by default.
+
+**Writing down** in the bar means that the transcriber has confirmed that it started. You are responsible for telling the people in the room with
+you, and for what the law asks for where they are.
 
 If the server is [set up for it](deploy.md#transcripts), the call card in the room shows the last three
 sentences as people finish them, and up to 200 when you open it. Everyone in the room sees them, also

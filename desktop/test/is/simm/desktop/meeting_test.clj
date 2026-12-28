@@ -55,10 +55,13 @@
     (is (:ok (event "second" b "joined")))
     (is (:ok (event "first" a "left")))
     (is (= :denied (:error (event "first" a "joined"))))
-    (is (= [:joined :joined] (mapv last @events)))
+    (is (= :denied (:error (event "first" a "transcript-off"))) "who left decides nothing")
+    (is (= [{:ok true} {:ok true}] (map #(event "second" b %) ["transcript-off" "transcript-on"])))
+    (is (= :denied (:error (event "second" b "finished"))))
+    (is (= [:joined :joined :transcript-off :transcript-on] (mapv last @events)))
     (swap! leases assoc-in [b :until] 0)
     (attendance/expire! leases signal! (constantly true))
-    (is (= [:joined :joined :finished] (mapv last @events)))
+    (is (= [:joined :joined :transcript-off :transcript-on :finished] (mapv last @events)))
     (is (empty? @leases))))
 
 (deftest withdrawal-retires-only-the-lost-room

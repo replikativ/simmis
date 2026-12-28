@@ -372,12 +372,15 @@ async function roomCall(page) {
     parent.postMessage(JSON.stringify({postis:true, scope, method:'message', params:{type:'event',data:{name,on}}}), '*');
   }, [name,on]);
   assert.equal(await page.getByText('Call in progress',{exact:true}).count(),0);
-  page.once('dialog', d=>d.accept());
-  await button('Join with transcription').click();
+  // It is on, and says so before anybody joins
+  await page.getByText(/This call is written down\. Everyone in this room can read it right away/).waitFor();
+  assert.ok(await page.getByLabel('Write down what is said').isChecked());
+  const named = await frame.locator('body').evaluate(() => new URLSearchParams(location.hash.slice(1)).get('config.localSubject'));
+  assert.equal(JSON.parse(named), (await page.locator('.call-bar strong').textContent()));
   await emit('video-conference-joined');
-  await page.getByText(/Waiting for transcription/).waitFor();
+  await page.getByText('Waiting for the transcriber',{exact:true}).waitFor();
   await emit('transcribing-status-changed',true);
-  await page.getByText(/Transcribing · shared with room/).waitFor();
+  await page.getByText('Writing down · shared with room',{exact:true}).waitFor();
   await page.getByText('Call in progress',{exact:true}).waitFor();
   const first = invitations[0];
   assert.ok(first.valid);
@@ -400,6 +403,16 @@ async function roomCall(page) {
   await live.locator('summary').click();
   await live.locator('.call-speech-all').getByText(/Lee: The pump arrives on Monday/).waitFor();
   assert.equal(await live.getByText(/Eve:/).count(),0);
+  // Anyone in the call turns it off for everyone, and on again
+  await button('Restore call').click();
+  await button('Turn off for everyone').click();
+  await page.getByText(/Not written down · turned off by/).waitFor();
+  assert.equal(await say('Lee','Off the record.'),403);
+  await button('Write down for everyone').click();
+  await page.getByText('Waiting for the transcriber',{exact:true}).waitFor();
+  assert.equal(await say('Lee','On the record.'),200);
+  await button('Minimize call').click();
+  assert.equal(await live.getByText(/Off the record/).count(),0);
   const file = process.env.SIMMIS_TRANSCRIPTS_DIR+'/transcript_sample.json';
   const meeting = {room_name:first.claims.room+'@muc.meet.jitsi',start_time:'2024-01-01T09:00:00Z',
     end_time:'2024-01-01T09:05:00Z',events:[{event:'SPEECH',timestamp:1704099600000,
@@ -419,11 +432,15 @@ async function roomCall(page) {
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   assert.notEqual(invitations[1].path,first.path);
+  // Who does not want it decides that before joining
+  await page.getByLabel('Write down what is said').uncheck();
+  assert.equal(await page.getByText(/This call is written down/).count(),0);
   await emit('video-conference-joined');
+  await page.getByText(/Not written down · turned off by/).waitFor();
   await page.getByText('Call in progress',{exact:true}).waitFor();
   await emit('video-conference-left');
   await page.locator('.room-call iframe').waitFor({state:'detached'});
-  await page.locator('.meeting-card').filter({hasText:'Call ended'}).filter({hasText:'No transcript'}).waitFor();
+  await page.locator('.meeting-card').filter({hasText:'Call ended'}).filter({hasText:/Not written down, .* turned it off/}).waitFor();
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   await button('Minimize call').click();

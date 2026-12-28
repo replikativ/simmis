@@ -204,6 +204,9 @@ file would be exported from, so every part of the tree has a place in the text:
 * **E6** What is said in a transcribed call is there for the people of the room and for the assistants they
   ask, while the call goes on. It is quoted to an assistant and starts none. The transcript of the call takes its
   place. The journal of the room never has the words. `screens_test/a-call-is-read-while-it-goes-on`
+* **E7** A call is written down unless somebody in it turns that off, or the room is set otherwise. Everyone is told
+  before they join. The no of one person counts for the whole call, and what is still said is then refused.
+  `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`
 
 ## Decisions
 

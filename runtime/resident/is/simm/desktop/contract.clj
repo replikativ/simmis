@@ -234,7 +234,7 @@
                  {:command id-field :basis {:type "integer" :minimum 0}
                   :activation id-field :run id-field :agent id-field :route text-field :coverage {:type "string" :enum ["room"]} :action {:type "string" :enum ["now" "follow" "wiki" "approve" "reject" "start" "pause" "resume" "stop"]}}
                  [:command :basis :action]]
-   :set-call-default ["Offer transcription when joining. Participants must still confirm consent." :admin
+   :set-call-default ["Whether calls of the room are written down unless somebody turns it off. It is on by default. Who joins is told, and everyone in a call can turn it off for that call." :admin
                       {:command id-field :enabled {:type "boolean"} :basis {:type "integer" :minimum 0}}
                       [:command :enabled :basis]]
    :set-guide ["Enable or pause the bundled Guide at its observed version." :admin
