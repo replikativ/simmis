@@ -18,6 +18,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.search-index :as finder]
             [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.legacy :as legacy]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.outline :as outline]
@@ -422,7 +423,8 @@
   [snapshot path revision]
   (let [raw (file-bytes snapshot path revision)]
     (cond-> {:path path :revision revision :binary true :size (alength ^bytes raw)}
-      (office/office? path) (assoc :office (office/preview path raw)))))
+      (office/office? path) (assoc :office (office/preview path raw))
+      (and (not (binary? path)) (<= (alength ^bytes raw) (long max-text-bytes))) (merge (some->> (legacy/text raw) (hash-map :legacy))))))
 
 (defn compact-document
   "One published file, without directory, backlinks, history or form expansion."

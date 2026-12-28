@@ -6,6 +6,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.batches :as batches]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.credit :as credit]
@@ -64,7 +65,8 @@
      (fn [file-conn]
       (branches/with-service file-conn (map str (organization/git-memories @organization))
        (fn [branches]
-        (let [base {:worlds (worlds/service (str path "/simulations")) :screens (str (java.io.File. (str path) "screens"))
+        (let [base {:batches (batches/service path)
+                    :worlds (worlds/service (str path "/simulations")) :screens (str (java.io.File. (str path) "screens"))
                     :organization organization :fence (Object.) :file-conn file-conn :branches branches
                     :routes (turn/offered luna? models)
                     :template (bootstrap/prepare!) :history-pages (atom [])
@@ -90,4 +92,9 @@
                   (fn []
                     (reset! runtime host)
                     (let [end! (show-memory-levels! (:desks host))]
-                      (try (serve host) (finally (end!) (reset! runtime nil) (worlds/close! (:worlds base)))))))))))))))))
+                      (try (serve host)
+                           (finally
+                             (end!)
+                             (reset! runtime nil)
+                             (try (batches/close! (:batches base))
+                                  (finally (worlds/close! (:worlds base)))))))))))))))))))

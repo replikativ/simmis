@@ -82,7 +82,10 @@ added there.
   propose or to write. A request names the way that it uses. `organization_test/sharing-a-memory-through-a-room`
 * **R4** Access is checked again whenever something is done, and work that is waiting for it is refused.
   Who gets access back does not get back what was refused. A simulation that somebody watches checks every two seconds.
+  Reconnecting retires the earlier connection. Pending admission and actions still waiting to enter
+  the simulation on that connection cannot follow the viewer into the new one.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
+  `live_test/a-reconnect-retires-the-previous-connection`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
   both read it. `organization_test/agent-authority-follows-both-people` What a room gets to reach, its agents
   reach with their next Run. While one runs, the room cannot get more. `asking_test/an-agent-reaches-what-its-room-gets-later`
@@ -161,7 +164,9 @@ file would be exported from, so every part of the tree has a place in the text:
 ## Decisions
 
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).
-  An assistant that somebody connects over MCP acts as that person. `git_server_test/an-agents-branch`
+  An assistant that somebody connects over MCP acts as that person. After acceptance, readers can
+  fetch the merged history from the shared Git repository. The review branches stay private.
+  `git_server_test/an-agents-branch`
 * **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the
   room that it came with, and everybody in a room that has it attached to write. They may
   also accept what they proposed themselves. `organization_test/sharing-a-memory-through-a-room`
@@ -169,6 +174,19 @@ file would be exported from, so every part of the tree has a place in the text:
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
   accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
   `git_server_test/two-people-with-git-alone`
+  An owner can import a public GitHub branch into an empty Memory without a
+  configured remote. The preview names the branch and commit. Approval checks
+  both again. Only if requested at preview does approval keep a connection to
+  that branch. Each later pull needs a fresh review and must preserve the last
+  imported commit in the branch's history. Disconnecting keeps files and history.
+  Public GitHub imports and pulls use no credentials and can never push.
+  `git_exchange_test/public-github-import`, `git_exchange_test/connected-github-pulls`
+  A link to a proposed file keeps its path and version across pushes. Opening the
+  link reads that version with current permissions. `layout_test/proposed-files-keep-the-path-and-version`,
+  `session_test/proposal-file-tabs-stay-on-the-selected-version`
+  The author or reviewer may revise the current tip. A contributor can build on a
+  visible version in the same repository. The original must be accepted first.
+  `git_server_test/a-person-can-edit-and-build-on-a-pinned-file`
 * **D4 Planned** One function answers "Is this decided, and if not, what is missing?".
   Proposals and actions both ask it. At first it knows only D2.
 * **D5 Planned** A room can write down how it decides: who has to agree to which kind of change,
@@ -181,6 +199,16 @@ file would be exported from, so every part of the tree has a place in the text:
   something is decided (D4), and whether there is money for it (M1). A library for relationships
   such as [EACL](https://github.com/theronic/eacl) can take over the first behind `can?`, once
   rules need more than members and owners.
+* **D9** Findings inform reviewers. Only configuration on `main` makes a check required.
+  Registered SCI tests and native command lines come from `main`. Machine checks run
+  on disposable copies of the proposed merge, offline and under the home room's program
+  permissions and limits. Reading a review never starts a machine. Required checks
+  must pass again on the exact merge before publication. Each version keeps summaries of submission and acceptance checks.
+  Only the room owner can authorize extra paid repair Runs for a request, up to the
+  smaller of the request and Memory limits and at most two. A repair never accepts a proposal.
+  `git_server_test/checks-of-a-pushed-branch`, `git_server_test/required-tests-of-the-merge`,
+  `proposal_checks_test/named-checks`, `proposal_checks_test/machine-policy`,
+  `model_turn_test/bounded-automatic-repair`
 
 ## Rooms that follow rooms
 
@@ -203,22 +231,41 @@ the others follow. An organization is such a room together with the rooms that f
 
 ## Agents
 
-* **A1** Every Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
+* **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
   It is recorded before it starts. `model_turn_test/crash-cuts`
 * **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
   `model_turn_test/completed-execution-without-a-journaled-answer-is-never-redispatched`
 * **A3** A room runs one agent at a time. That agent can hire helpers, which get only the
   Memories that it hands them. `model_turn_test/stop-before-physical-join`,
   `model_turn_test/a-hired-run-gets-the-memories-it-is-handed`
+  The owner may request an additional opening hold for simultaneous hires. Existing credit
+  and room limits still apply. `model_turn_test/concurrent-helpers-can-have-a-larger-opening-hold`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
   `asking_test/the-owner-decides-who-may-ask`
 * **A5** Recurring work belongs to who approved it. It stops when their access changes, also if
   they get it back. `automation_test/returning-ownership-does-not-renew-an-activity`
 * **A6 Planned** Every Run has a deadline, and ends in one way: Dvergr cancels it and waits for it.
+* **A7** In the [review room program](agent-workflows.md), a verdict needs the assigned Run's
+  acknowledgement of the current request and revision. A correction supersedes both. The host
+  supplies the events. This example grants no right to publish.
+  `review_test/a-review-follows-the-current-assignment-across-runs`
+* **A8** Only the person the Run works for may steer it. A command enters the journal once.
+  With Dvergr live messaging, accepted guidance also wakes a coordinator waiting for helpers. The waiting
+  flag belongs to this live Run. A recorded step means the host supplied the text, and a reply
+  from a helper needs its own evidence. `model_turn_test/supervise-at-the-next-model-step`
+* **A9** A failed revision leaves the preceding proposal and its thread available after restart.
+  The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
+  `model_turn_test/a-failed-revision-keeps-the-last-proposal`
+* **A10 Planned** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
+  to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
+  Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
+  The mounted file review and version check need a Dvergr release.
 
 ## Money
 
 * **M1** Credit is moved and held, never copied, and cannot go below zero. A crash loses none.
+  A subscription's temporary hold may need to cover its full output at list price. The person's
+  available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
 * **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
   `asking_test/a-room-has-its-own-limit`
@@ -236,18 +283,59 @@ A model is a file with three functions that only compute: `init`, `step` and `vi
 is called a simulation in Simmis becomes a use of these.
 
 * **S1** What somebody does is on disk before anybody sees what comes of it.
+  Only inputs that the simulation took and recorded are confirmed. A paused simulation
+  with a full queue or a step that fails reports discarded inputs separately.
   `worlds_test/a-killed-server-loses-nothing-that-was-confirmed`
+  `live_test/a-paused-branch-never-blocks-its-viewer`, `live_test/a-failed-step-confirms-none-of-its-inputs`
 * **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
-  original would. **Gap:** rules that depend on the order of a map can differ, because the original sorts its state only when
-  it is saved. `store_test/a-copy-shares-the-past-and-nothing-after`
+  original would. At every tick, rules see the same map order in a live world, a trial
+  and a copy as they would after saving and reopening it.
+  `store_test/a-copy-shares-the-past-and-nothing-after`
+  `worlds_test/a-copy-between-saves-makes-the-same-next-choice`
 * **S3** Other rules, another room, another place of the file or another Memory make another simulation.
+  Each version of an open proposal has its own playtest. Players and agents must
+  still be able to read the proposal and the Memory in the room. Both files come
+  from the same recorded commit. Deciding the proposal closes access at the next check.
   `live_test/rooms-and-rules-have-simulations-of-their-own`
+  `git_server_test/a-playtest-pins-the-pair-until-the-proposal-is-decided`
+  `world_tools_test/observing-a-copy-reads-only-its-public-view`
 * **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
   is the same for the same seed, step and name.
   `worlds_test/rules-know-no-chance-of-their-own`
 * **S6** "With" and "without" a change begin from the same state and have the same luck.
   `worlds_test/what-somebody-tries-is-kept-as-a-copy`
+
+When an agent tries a scene, the camera can return a short sample of its HTML text.
+This is untrusted output from the scene. It gives no assurance about what people can see.
+Asking a model about the picture is a separate, funded call under M1 and M2.
+`camera_test/html-text-comes-from-the-last-frame`, `world_tools_test/a-picture-is-looked-at-only-when-asked`
+
+An agent can observe named fields of the public view of one copy at one tick.
+It can also ask for the last 1–8 ticks with recorded inputs through that tick.
+Each gives the count and the same fields immediately before and after, where
+those frames are still available. The history adds no input values or identities.
+For a published simulation, the workspace rules must match and the camera uses the
+workspace scene. For a playtest, both the room owner and the initiator must be able
+to read that proposal. The camera uses the scene of that version. Observation
+creates no copy. The frame omits viewer presence and other copies. `world_tools_test/observing-a-copy-reads-only-its-public-view`
+A ticket alone never starts a simulation. The live connection service releases its viewers when it stops.
+`live_test/only-a-connected-viewer-advances-the-simulation`,
+`live_test/an-unfinished-reconnect-cannot-keep-an-old-viewer-playing`,
+`live_test/stopping-the-transport-releases-its-viewers`
+
+* **S11** A background batch belongs to one open playtest version, room,
+  Memory attachment and continuous grant of its owner. The owner can start it
+  directly or through an assignment acting for them. It computes only the model,
+  without an agent, scene, viewer or copy. Dvergr Jobs own its attempts.
+  The completed seed count and its figures are saved together. An explicit
+  resume starts a new attempt after the old one stopped and continues in seed
+  order. Only a completed and settled attempt gives final means. From two seeds
+  onward it also reports sample standard deviations and estimated standard
+  errors of the means. All three use the same saved prefix. A new version
+  cannot use the old result as its own.
+  `batches_test/a-batch-belongs-to-one-version-across-restarts`,
+  `batches_test/a-batch-tool-call-can-be-checkpointed`
 
 What makes a simulation something that others can build on:
 
@@ -280,10 +368,12 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
+| A review across Runs | An approved Dvergr room program, with its committed state | |
 | Code of agents | The workspace of the agent | The second interpreter in `participant` |
 | Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |
+| Background simulation batches | Dvergr Jobs and `simulation.store` | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 

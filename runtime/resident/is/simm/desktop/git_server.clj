@@ -21,6 +21,7 @@
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.organization :as organization]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.speaker :as speaker])
   (:import [com.sun.net.httpserver HttpExchange]
            [java.io ByteArrayInputStream File]))
@@ -60,6 +61,7 @@
     :refused
     (str "It cannot be accepted: "
          (case reason
+           :checks "required checks did not pass."
            :managed (str (listed paths) " defines what records hold, or is a record that it removes. Change those in Simmis.")
            :record (str (listed paths)
                         (case detail
@@ -92,6 +94,11 @@
   "The open room that a Memory came with."
   [host memory]
   (some (fn [desk] (when (= memory (:native-id desk)) desk)) (vals ((:desks host)))))
+
+(defn- with-checker [host memory]
+  ;; A linked room or the author of a push must not choose the machine
+  ;; that a Memory charges for verification.
+  (assoc (:branches host) :checker (programs/checker (room-of host memory))))
 
 (defn thread
   "The thread in which people discuss a proposal."
@@ -206,7 +213,7 @@
             ;; Nobody else may change this repository until the push is answered.
             ;; It is served from another thread, which must not ask for it again.
             (with-open [body (io/input-stream file)]
-              (branches/call branches memory {:create? true :space space}
+              (branches/call (with-checker host memory) memory {:create? true :space space}
                 (fn [repository]
                   (update (serve (assoc request :body body)
                                  {:open (constantly (:objects repository))
@@ -238,9 +245,9 @@
 (defn propose!
   "Make the changes of an agent or of an edit in Simmis a proposal, see
    `branches/propose!`. The caller authorizes and lets people know."
-  [{:keys [organization branches]} actor memory given]
+  [{:keys [organization] :as host} actor memory given]
   (organization/serve-git! organization (access/id memory))
-  (some-> (branches/propose! branches memory actor given) (assoc :memory memory)))
+  (some-> (branches/propose! (with-checker host memory) memory actor given) (assoc :memory memory)))
 
 ;; Commands. They take a while, so never call them inside the fence.
 
@@ -255,6 +262,37 @@
   [host actor memory {:keys [space author]}]
   (and (access/memory-can? host actor :read memory)
        (or (= :shared space) (= actor author) (access/memory-can? host actor :decide memory))))
+
+(defn playtest-source
+  "One viewer of an immutable pair. Recheck room and proposal access each
+   time. A change in the live Memory may hide a file even in an old commit."
+  [{:keys [branches fence file-conn] :as host} memory path pin principals!]
+  (require! (and (string? path) (str/ends-with? path ".model.clj")
+                 (string? (:proposal pin)) (parse-uuid (:proposal pin))
+                 (pos-int? (:version pin)) (string? (:tip pin))) :invalid)
+  (files/check-path! path)
+  (let [scene (str/replace path #"\.model\.clj$" ".scene.js")
+        check! (fn []
+                 (locking fence
+                   (let [people (principals!)
+                         row (branches/row branches memory (:proposal pin))]
+                     (require! (and row (seq people) (every? #(may-read? host % memory row) people)) :denied)
+                     (require! (= :open (:status row)) :stale))))
+        cache (atom nil)]
+    (fn []
+      (check!)
+      (let [live (file-conn memory)
+            tx (:max-tx @live)
+            prior @cache]
+        (if (and tx (= tx (:tx prior)))
+          (:pair prior)
+          (let [[rules code] (mapv files/decode (branches/playtest-files branches memory pin [path scene]))
+                pair {:text rules :code code}]
+            (check!)
+            (require! (and rules code) :missing)
+            (require! (= tx (:max-tx @live)) :stale)
+            (reset! cache {:tx tx :pair pair})
+            pair))))))
 
 (defn- placed
   "Say in which room and thread people discuss a proposal, if `actor` can enter
@@ -281,7 +319,8 @@
   (let [{:keys [memory] :as row} (find-row host actor id)
         {:keys [room-id control]} (when row (desk-of host memory row))]
     (require! (and row (= room room-id)) :denied)
-    (assoc row :thread-id (str (thread row)) :started? (boolean (speaker/lookup-message control (thread row))))))
+    (assoc row :thread-id (str (thread row)) :started? (boolean (speaker/lookup-message control (thread row)))
+           :check-failure (branches/check-failure (with-checker host memory) memory (:tip row)))))
 
 (defn discuss!
   "Begin the thread of a proposal unless there is one. Returns its id."
@@ -358,8 +397,9 @@
 
 (defn read!
   "One proposal in full, or with `:side` one of its files `before` or `after`, or
-   with `:effects` what it changes in them and what in the Memory uses that."
-  [{:keys [fence branches file-conn] :as host} actor {:keys [memory proposal path side effects] :as request}]
+   with `:effects` what it changes in them and what in the Memory uses that, or
+   with `:findings` what checks find in its code that they did not before."
+  [{:keys [fence branches file-conn] :as host} actor {:keys [memory proposal path side effects findings] :as request}]
   (let [row (branches/row branches memory proposal)
         may! #(require! (may-read? host actor memory row) :denied)
         _ (may!)]
@@ -370,13 +410,18 @@
         (locking fence (may!))
         {:effects (update found :more? #(or % more?))})
 
+      findings
+      (let [found (meaning/findings (branches/both-files branches memory proposal request))]
+        (locking fence (may!))
+        {:findings found})
+
       side
       (let [bytes (branches/file branches memory proposal request)]
         (locking fence (may!))
         {:document {:path path :side side :base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes bytes)}})
 
       :else
-      (let [found (branches/detail branches memory proposal request)
+      (let [found (branches/detail (with-checker host memory) memory proposal request)
             _ (require! found :missing)
             conn (file-conn memory)
             impact (when (= :open (:status found)) (wiki-impact conn (:changes found)))
@@ -388,7 +433,8 @@
                 thread (when (and enter? (speaker/lookup-message (:control desk) (thread row))) (str (thread row)))]
             {:proposal
              (-> (named host (placed host actor (assoc found :space (:space row) :memory memory)))
-                 (assoc :decide? (access/memory-can? host actor :decide memory)
+                 (assoc :propose? (access/memory-can? host actor :propose memory)
+                        :decide? (access/memory-can? host actor :decide memory)
                         :mine? (= actor (:author found)))
                  (dissoc :thread)
                  (update :versions (partial mapv #(cond-> (assoc % :by-name (person host (:by %))) (not enter?) (dissoc :run))))
@@ -400,6 +446,25 @@
                                                     (:memories (organization/directory @(:organization host) (access/id actor))))
                                               (:space row))))
                  (merge (when enter? (people-and-agents desk actor thread row))))}))))))
+
+(defn edit!
+  [{:keys [fence branches notify!] :as host} actor {:keys [memory proposal mode command] :as request}]
+  (let [{:keys [space author] :as row} (branches/row branches memory proposal)
+        may! #(require! (and row (may-read? host actor memory row)
+                             (access/memory-can? host actor :propose memory)
+                             (or (= mode "child") (= actor author)
+                                 (access/memory-can? host actor :decide memory))) :denied)
+        _ (may!)
+        {:keys [event id version tip] :as made}
+        (branches/edit! (with-checker host memory) memory space actor request
+                        (fn [publish!] (locking fence (may!) (publish!))))]
+    (when-not (= event :current)
+      (locking fence
+        (tell-room! host memory made [event version nil]
+                    (str (person host actor) (if (= event :opened) " opened this proposal."
+                                               (str " saved version " version ".")))))
+      (notify!))
+    {:receipt {:command command :memory memory :proposal id :version version :tip tip}}))
 
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen."
@@ -414,7 +479,7 @@
         fence! (fn [publish!] (locking fence (may!) (publish!)))
         _ (may!)
         result (if (= "accepted" decision)
-                 (branches/accept! branches memory actor proposal tip
+                 (branches/accept! (with-checker host memory) memory actor proposal tip
                                    (str title "\n\nMerges the branch " branch
                                         (when author (str " by " (when agent (str agent " for ")) (person host author))) ".")
                                    fence!)

@@ -14,7 +14,8 @@
    The host authorizes. `accept!` and `close!` enter its fence while they hold a
    repository. So nobody may wait for a repository inside the fence: there, only
    `listing` is allowed."
-  (:require [clojure.string :as str]
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
             [datahike.api :as d]
             [geschichte.git.checkout :as checkout]
             [geschichte.git.project :as project]
@@ -27,7 +28,8 @@
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
-            [is.simm.desktop.hidden :as hidden])
+            [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.proposal-checks :as checks])
   (:import [java.io ByteArrayInputStream]))
 
 (defn- check
@@ -63,6 +65,7 @@
          [:simmis.version/run :db.type/string :db/index true]
          [:simmis.version/base :db.type/uuid] ; the last commit it then had in common with main
          [:simmis.version/paths :db.type/string :db/cardinality :db.cardinality/many]
+         [:simmis.version/reports :db.type/string]
          ;; The programs that ran on exactly these files.
          [:simmis.version/checks :db.type/ref :db/cardinality :db.cardinality/many :db/isComponent true]
          [:simmis.check/position :db.type/long]
@@ -90,7 +93,8 @@
   [service memory {:keys [create? space] :or {space :shared}} f]
   (let [{:keys [lock] :as entry} (entry service memory space)]
     (locking lock
-      (when-let [repository (repository! service entry memory space create?)] (f repository)))))
+      (when-let [repository (repository! service entry memory space create?)]
+        (f (assoc repository :checker (:checker service)))))))
 
 (defn with-service
   "Call `f` with a service for the repositories of the Memories that `lookup`
@@ -337,6 +341,17 @@
   (when-let [space (space-of service memory id)]
     (assoc (summary (find! (opened service memory space) id)) :space space)))
 
+(defn- merge-key [tip conn checker]
+  [tip (files/state conn) (:programs checker)])
+
+(defn check-failure
+  "Feedback for Request changes, only for the same proposal tip and Memory.
+   Never wait for a repository while admitting a Run."
+  [service memory tip]
+  (when-let [{:keys [live merges]} (opened service memory :review)]
+    (let [{:keys [failure attempts]} (get @merges (merge-key tip live (:checker service)))]
+      (cond-> failure attempts (assoc :attempts attempts)))))
+
 (def ^:private shown-commits 100)
 (def ^:private shown-text (* 256 1024))
 
@@ -346,19 +361,52 @@
      :author (files/author-id (:geschichte.commit/author commit))
      :time (inst-ms (:geschichte.commit/time commit))}))
 
+(defn- checked-merge [child before revision checker]
+  (let [result (when before
+                 (checks/evaluate #(hidden/read-at child before %)
+                                  #(hidden/read-at child revision %)
+                                  (delay (exchange/both-files child before revision)) checker))]
+    (cond-> (assoc result :state :ready)
+      (:failure result) (assoc :state :refused :reason :checks))))
+
+(defn- reports [version]
+  (some-> version :simmis.version/reports edn/read-string))
+
+(defn- record-checks!
+  "Record bounded summaries on submission and acceptance attempts only.
+   Output stays out of history because files can later be hidden."
+  [{:keys [conn] :as repository} id before phase result]
+  (when-let [results (:results result)]
+    (let [version (peek (versions (find! repository id)))
+          row {:at (System/currentTimeMillis) :basis (str before) :phase phase
+               :results (mapv #(dissoc % :report) results)}
+          history (vec (take-last 12 (conj (or (reports version) []) row)))]
+      (d/transact conn [{:db/id (:db/id version) :simmis.version/reports (pr-str history)}])))
+  result)
+
+(defn- remember! [merges k result]
+  (swap! merges #(assoc (if (< (count %) 64) % {}) k result))
+  result)
+
 (defn- trial
   "Try to merge `oid` into the Memory, without publishing. Remembered until
    either side moves."
-  [{:keys [live merges conn]} oid]
-  (let [head (files/head live) k [oid head]]
-    (or (get @merges k)
+  [{:keys [live merges conn checker]} oid]
+  (let [k (merge-key oid conn checker)
+        cached (get @merges k)]
+    ;; A read may retry an SCI or analyzer error. It must never start a
+    ;; machine, nor replace a completed machine result with a preview.
+    (or (when (or (and (:preview? checker) (some #(= :machine (:runner %)) (:results cached)))
+                  (not (some #(#{:error :timeout :pending} (:status %)) (:results cached))))
+          cached)
         (let [result
               (try
                 (checkout/with-workspace! conn
                   (fn [child]
-                    (if (exchange/try-incoming! child @live (:geschichte.commit/id (commit-of conn oid))
-                                                {:commit? true :message "Trial" :author "simmis"})
-                      {:state :ready} {:state :merged})))
+                    (if-let [revision (exchange/try-incoming! child @live (:geschichte.commit/id (commit-of conn oid))
+                                                              {:commit? true :message "Trial" :author "simmis"})]
+                      (checked-merge child (:geschichte.commit/id (main conn)) revision checker)
+                      {:state :merged})))
                 (catch clojure.lang.ExceptionInfo e
                   (let [{:keys [reason path paths detail by]} (ex-data e)]
                     (when-not reason (throw e))
@@ -366,8 +414,7 @@
                       (or path (seq paths)) (assoc :paths (vec (take 20 (or paths [path]))))
                       detail (assoc :detail detail)
                       by (assoc :by by)))))]
-          (swap! merges #(assoc (if (< (count %) 64) % {}) k result))
-          result))))
+          (remember! merges k result)))))
 
 (defn- waiting-for
   "The proposal that has to be accepted before this one, if any."
@@ -407,11 +454,25 @@
         (check bytes :missing)
         bytes))))
 
+(defn playtest-files
+  "Read both files at the same recorded version. A caller-supplied oid
+   is a precondition, never a way to address arbitrary commits."
+  [service memory {:keys [proposal version tip]} paths]
+  (call service memory {:space (space-of service memory proposal)}
+    (fn [{:keys [conn] :as repository}]
+      (let [row (find! repository proposal)
+            shown (some #(when (= version (:simmis.version/number %)) %) (versions row))
+            oid (:simmis.version/oid shown)]
+        (check (and (open? row) oid (= oid tip)) :stale)
+        (let [commit (:geschichte.commit/id (commit-of conn oid))]
+          (check commit :missing)
+          (mapv #(hidden/read-at conn commit %) paths))))))
+
 (defn detail
   "One proposal with its versions, commits, the files that it changes and whether
    it can be accepted. `:version` selects an earlier one. Texts come for the
    first files, others when `:path` asks for one."
-  [service memory id {:keys [version path]}]
+  [service memory id {:keys [version path tree]}]
   (call service memory {:space (space-of service memory id)}
     (fn [{:keys [conn objects] :as repository}]
       (let [proposal (find! repository id)
@@ -433,10 +494,12 @@
                        :commit-count (count commits)
                        :changes (exchange/changes conn base {:after after :strict? false :only path
                                                               :max-text (if path (* 2 1024 1024) shown-text)}))
+          tree (assoc :tree (vec (sort (keys (hidden/tree-at conn after)))))
           (:simmis.proposal/parent proposal)
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))
-          (open? proposal) (assoc :merge (trial repository (tip proposal))))))))
+          (:simmis.version/reports shown) (assoc :reports (reports shown))
+          (open? proposal) (assoc :merge (trial (assoc-in repository [:checker :preview?] true) (tip proposal))))))))
 
 (defn compared
   "What a version of a proposal changes, see `git-exchange/compared`."
@@ -445,6 +508,14 @@
     (fn [{:keys [conn] :as repository}]
       (let [{:keys [base after]} (sides repository (find! repository id) version)]
         (exchange/compared conn base after)))))
+
+(defn both-files
+  "The files before and after a version of a proposal, see `git-exchange/both-files`."
+  [service memory id {:keys [version]}]
+  (call service memory {:space (space-of service memory id)}
+    (fn [{:keys [conn] :as repository}]
+      (let [{:keys [base after]} (sides repository (find! repository id) version)]
+        (exchange/both-files conn base after)))))
 
 ;; Changing them
 
@@ -478,6 +549,50 @@
     (first (remove #(or (taken %) (seq (proposals-of @conn %)))
                    (cons name (map #(str name "-" %) (iterate inc 2)))))))
 
+(defn- record-version! [{:keys [objects] :as repository} actor branch old {:keys [oid paths bytes]} given]
+  (let [update {:ref (str "refs/heads/" branch) :old old :new oid}
+        result (receive/update-refs! objects [update] {:pack (ByteArrayInputStream. bytes) :max-pack-bytes max-pack})]
+    (check (= [update] (:updates result)) :unavailable)
+    (let [{:keys [id event]} (settle! repository branch oid actor (assoc given :paths paths))]
+      (assoc (summary (find! repository id)) :event event))))
+
+(defn- check-submission!
+  "Run the Memory's policy under the repository lock, outside the host fence."
+  [{:keys [conn] :as repository} {:keys [id tip] :as recorded}]
+  (when-let [before (:geschichte.commit/id (main conn))]
+    (when (repo/read-at conn before checks/settings)
+      (record-checks! repository id before :trial (trial repository tip))))
+  recorded)
+
+(defn edit!
+  "Edit in the source repository, so a private proposal stays private. Build
+   the commit outside the host fence, then recheck rights before publishing."
+  [service memory space actor {:keys [proposal version path mode command text] oid :tip} fence!]
+  (call service memory {:space space}
+    (fn [{:keys [conn] :as repository}]
+      (let [prior (find! repository proposal)
+            child? (= mode "child")
+            id (hasch/uuid [::child actor proposal command])
+            parent (:simmis.proposal/id prior)
+            shown (some #(when (= version (:simmis.version/number %)) %) (versions prior))]
+        (check (and shown (= oid (:simmis.version/oid shown))) :stale)
+        (if-let [existing (and child? (proposal-at repository id))]
+          (assoc (summary existing) :event :current)
+          (let [_ (check (open? prior) :decided)
+                _ (check (or child? (= oid (tip prior))) :stale)
+                from (commit-of conn oid)
+                bytes (files/write-bytes path text)
+                _ (check (hidden/read-at conn (:geschichte.commit/id from) path) :missing)
+                message (str "Edit " path)
+                commit (commit-aside! repository from nil {path bytes}
+                                      {:message message :author (files/author conn actor)})
+                branch (if child? (free-branch conn (str "edit/" id)) (:simmis.proposal/branch prior))]
+            (check commit :invalid)
+            (let [given (when child? {:id id :parent parent :room (:simmis.proposal/room prior)
+                                      :title (shorten message 100)})]
+              (check-submission! repository
+                (fence! #(record-version! repository actor branch (when-not child? oid) commit given))))))))))
+
 (defn propose!
   "Commit `files`, bytes or nil by path, to a branch of the review repository.
    They are changes to the commit `from`: `{:revision id}` of the Memory, or
@@ -504,13 +619,10 @@
             continue? (and prior (open? prior) (= oid (tip prior)))
             branch (if continue? (:simmis.proposal/branch prior) (free-branch conn branch))]
         (when-let [{:keys [oid paths bytes]} (commit-aside! repository start (when-not (= "empty" onto) (some-> onto parse-uuid)) files {:message message :author author})]
-          (let [update {:ref (str "refs/heads/" branch) :old (when continue? (tip prior)) :new oid}
-                result (receive/update-refs! objects [update] {:pack (ByteArrayInputStream. bytes) :max-pack-bytes max-pack})]
-            (check (= [update] (:updates result)) :unavailable)
-            (let [{:keys [id event]} (settle! repository branch oid actor
-                                              (cond-> (assoc given :paths paths)
-                                                continue? (dissoc :title :text)))]
-              (assoc (summary (find! repository id)) :event event)))))))))
+          (check-submission! repository
+            (record-version! repository actor branch (when continue? (tip prior))
+                             {:oid oid :paths paths :bytes bytes}
+                             (cond-> given continue? (dissoc :title :text))))))))))
 
 (defn pushed!
   "Record what a push did to the branches of `repository`, which `call` gave to
@@ -522,7 +634,8 @@
                    {:keys [id event] :as made} (settle! repository branch new actor (options push-options))]]
          (cond-> {:branch branch :event (or event :unchanged)}
            id (merge (summary (find! repository (str id))) made {:id (str id)})
-           (#{:opened :updated} event) (assoc :merge (trial repository new))))))
+           (#{:opened :updated} event) (assoc :merge (record-checks! repository id (:geschichte.commit/id (main (:conn repository)))
+                                                                :trial (trial repository new)))))))
 
 (defn files-of
   "What a proposal's commit `oid` has different from the Memory's `revision`:
@@ -576,6 +689,8 @@
                   (checkout/with-workspace! live
                     (fn [child]
                       (let [checkpoint (d/commit-id @child)
+                            key (merge-key oid child (:checker repository))
+                            before (:geschichte.commit/id (main child))
                             revision (exchange/merge-incoming!
                                       child incoming (assoc exchange-limits :commit? true :message message
                                                             :author (files/author live actor)
@@ -584,6 +699,15 @@
                                                                          :file-save/revision revision :file-save/published revision
                                                                          :file-save/digest (hasch/uuid [::accepted id oid])}])))]
                         (check revision :merged)
+                        ;; The trial is feedback only. Test this exact candidate on
+                        ;; every retry, outside the publication fence.
+                        (let [result (checked-merge child before revision (:checker repository))]
+                          (when (some #(= :machine (:runner %)) (:results result))
+                            (remember! (:merges repository) key result))
+                          (record-checks! repository id before :accept result)
+                          (check (and (= :ready (:state result))
+                                      (not-any? #(and (:required %) (not= :passed (:status %))) (:results result)))
+                                 :checks))
                         (fence! (fn []
                                   (locking live
                                     (when (= checkpoint (d/commit-id @live))

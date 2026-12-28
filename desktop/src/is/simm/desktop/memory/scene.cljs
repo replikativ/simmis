@@ -25,7 +25,7 @@
   (el/div {:class "scene-view"}
     (el/div {:class "scene-bar"})
     (el/element :iframe
-      {:key (str path (hash text) copy) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
+      {:key (str path (hash text) copy (select-keys target [:room :memory :generation :playtest])) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
        :title (str "Scene · " (last (str/split path #"/")))
        :on-load (fn [event]
                   (let [frame (.-currentTarget event)]
@@ -38,6 +38,38 @@
     (when text (set! (.-textContent e) text))
     (when class (set! (.-className e) class))
     e))
+
+(defn- screen-controls
+  "Change only the viewer's layout. Keep the same sandbox, port and copy."
+  [^js frame ^js bar]
+  (let [view (.-parentElement frame)
+        buttons (tag "span" nil "scene-screen")
+        screen (tag "button" "Full screen")
+        controls (tag "button" "Controls")
+        full? #(= view (.-fullscreenElement js/document))
+        expand! (fn [open?]
+                  (.toggle (.-classList bar) "expanded" open?)
+                  (.setAttribute controls "aria-expanded" (str open?))
+                  (set! (.-textContent controls) (if open? "Hide controls" "Controls")))
+        refresh! (fn []
+                   (expand! false)
+                   (set! (.-textContent screen) (if (full?) "Exit full screen" "Full screen")))]
+    (set! (.-hidden buttons) (not (.-fullscreenEnabled js/document)))
+    (set! (.-type controls) "button")
+    (set! (.-type screen) "button")
+    (set! (.-onclick controls) #(expand! (not (.contains (.-classList bar) "expanded"))))
+    (set! (.-onfullscreenchange view)
+          (fn []
+            (refresh!)
+            (when (full?) (.focus frame))))
+    (set! (.-onclick screen)
+          #(-> (if (full?) (.exitFullscreen js/document) (.requestFullscreen view))
+               (.catch (fn [_]
+                         (set! (.-textContent screen) "Full screen unavailable")
+                         (js/setTimeout refresh! 2500)))))
+    (refresh!)
+    (.append buttons controls screen)
+    buttons))
 
 (defn- connect!
   "Follow a world over one ordered topic. `receive!` gets the text of each
@@ -68,10 +100,18 @@
         file (-> target (dissoc :copy) (assoc :path (rules-of path)))
         bar (.querySelector (.-parentElement frame) ".scene-bar")
         link (atom nil) ended (atom false)
+        answered (atom (js/performance.now))
+        started (atom false)
+        start! (fn [source]
+                 (when (and source (compare-and-set! started false true))
+                   (reset! answered (js/performance.now))
+                   (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code source :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])))
         ;; Each try to connect has a number, so that nothing late from an earlier one counts.
-        tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil) answered (atom (js/performance.now))
+        tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil)
         ;; The slider follows the pointer, not the answers to it.
         looking (atom nil)
+        ;; A slow viewer may miss the frame in which an input was discarded.
+        ignored (atom 0) warn-until (atom 0)
         people (tag "span" nil "scene-people")
         ;; The simulation and the copies in which somebody tried something.
         which (tag "select" nil) shown (atom nil)
@@ -93,9 +133,16 @@
         clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
     (letfn
       [(draw! [^js f]
-         (let [exists? (or (pos? (.-branch f)) (some #(= @meant (.-id %)) (.-branches f)))]
+         (let [skipped (or (some-> (.-ignored f) (aget viewer)) 0)
+               exists? (or (pos? (.-branch f)) (some #(= @meant (.-id %)) (.-branches f)))]
            (when exists? (reset! meant (.-branch f)))
-           (problem! (or @fault (.-failure f) (when-not exists? "This copy was deleted. You see the original."))))
+           (when (> skipped @ignored)
+             (reset! ignored skipped)
+             (reset! warn-until (+ (js/performance.now) 6000)))
+           (problem! (or @fault (.-failure f)
+                         (when-not exists? "This copy was deleted. You see the original.")
+                         (when (< (js/performance.now) @warn-until)
+                           "Some of your actions were skipped. Check the scene before trying again."))))
          (set! (.-textContent people)
                (let [names (distinct (map #(.-name %) (.-viewers f)))]
                  (str (count (.-viewers f)) " here · " (str/join ", " (take 4 names)))))
@@ -155,8 +202,9 @@
                           (if (.-ok r)
                             (.then (.text r)
                                    (fn [text]
-                                     (let [{:keys [ticket address]} (edn/read-string text) ^js before @now]
+                                     (let [{:keys [ticket address code]} (edn/read-string text) ^js before @now]
                                        (when (current?)
+                                         (start! code)
                                          (reset! link (connect! address ticket #(when (current?) (receive! %))
                                                                 #(when (current?)
                                                                    (problem! @fault)
@@ -165,7 +213,9 @@
                             (when (current?)
                               (reset! heard this)
                               (problem! (if (= 404 (.-status r))
-                                          (str "No rules at " (:path file) ". The scene runs without a world.")
+                                          (if (:playtest file)
+                                            "Playtest unavailable. Check access, the proposal version and both files."
+                                            (str "No rules at " (:path file) ". The scene runs without a world."))
                                           "This world is unavailable."))))))
                  (.catch (fn [_] (when (current?) (again!))))))))
        (dispose! []
@@ -176,6 +226,7 @@
        (pulse! []
          (cond
            (not (.-isConnected frame)) (dispose!)
+           (not @started) nil
            (> (- (js/performance.now) @answered) 6000) (problem! (reset! fault "The scene does not respond."))
            :else (.postMessage port #js {:type "ping"})))]
       (set! (.-type slider) "range")
@@ -210,8 +261,9 @@
                   "presence" (act! "presence" (.-value m))
                   "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
                   nil))))
-      (.replaceChildren bar people which run slider time live fork own numbers issue)
+      (.replaceChildren bar people which run slider time live fork
+                        (screen-controls frame bar) own numbers issue)
       (reset! beat (js/setInterval pulse! 2000))
-      ;; The frame announced itself before its load event, so start at once.
-      (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code code :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])
+      ;; A playtest waits for the server to return the scene from its pinned version.
+      (when-not (:playtest target) (start! code))
       (open!))))

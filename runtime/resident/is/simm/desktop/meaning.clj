@@ -9,10 +9,14 @@
   (:require [clojure.string :as str]
             [datahike.api :as d]
             [geschichte.code :as code]
+            [geschichte.code.checks :as checks]
+            [geschichte.code.project :as project]
             [geschichte.content :as content]
             [geschichte.repo :as repo]
             [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.kondo :as kondo]
             [hasch.core :as hasch]
+            [lesart.clojure :refer [clojure-file?]]
             [lesart.core :as lesart]))
 
 (defn- check [ok reason]
@@ -144,3 +148,75 @@
                              (:unreadable? file) (assoc :unreadable? true))))
      :uses (vec (take max-rows (sort-by (juxt (comp not :gone?) :path #(or (:line %) 0) :name) uses)))
      :more? (or (some? (nth (seq names) max-names nil)) (some? (nth (seq uses) max-rows nil)))}))
+
+;; What checks find in a change
+
+(def ^:private longest-ms (* 120 1000))
+(def ^:private max-findings 100)
+
+(defonce ^{:private true :doc "The last ones by the files they are about, `[key found]`. One at a time, since that takes much memory."}
+  found-in (atom []))
+
+(defonce ^{:private true :doc "What `project` compares now, as `[before after]`."}
+  compared (atom nil))
+
+(defonce ^{:private true :doc "One for all, as it keeps the last two programs by what is in their files: most are compared with the same `main`."}
+  project
+  (delay (project/of-files {:files #(:files (second @compared))
+                            :read #((:read (second @compared)) %)
+                            :revision (fn [_] (first @compared))})))
+
+(defn- code-of
+  "Only the Clojure files of a version. Which checks there are is what `main` says,
+   so nobody turns one off, or brings one that does not end, with what it is to find."
+  [{:keys [files read]} main]
+  (let [settings (get-in main [:files checks/settings-file])]
+    {:files (cond-> (into {} (filter (comp clojure-file? key)) files)
+              settings (assoc checks/settings-file settings))
+     :read #(if (= checks/settings-file %) ((:read main) %) (read %))}))
+
+(defn- find-new [before after]
+  (let [end (+ (System/currentTimeMillis) longest-ms)
+        limits {:cancel (reify clojure.lang.IDeref (deref [_] (< end (System/currentTimeMillis))))
+                :most 60000000 :most-facts 5000000 :most-bytes 16000000}]
+    (reset! compared [before after])
+    (try
+      (binding [checks/*limits* limits]
+        (let [rows (project/check @project "main")
+              {:keys [checks light? unread]} (meta rows)]
+          (cond-> {:rows (mapv #(select-keys % [:check :path :line :code :from]) (take max-findings rows))
+                   :about (into {} (map (fn [check] [check (get-in checks [check :about])])) (set (map :check rows)))}
+            (< max-findings (count rows)) (assoc :more? true)
+            light? (assoc :light? true)
+            ;; What was not read there either is no news.
+            (seq (remove :before? unread)) (assoc :unread (into [] (comp (remove :before?) (map #(select-keys % [:path :line])) (take max-findings)) unread)))))
+      (catch clojure.lang.ExceptionInfo e
+        (cond (:datahike/canceled (ex-data e)) {:refused :too-long}
+              (= :too-much (:kind (ex-data e))) {:refused :too-much}
+              (= :settings (:kind (ex-data e))) {:refused :settings :says (excerpt (ex-message e) 400)}
+              :else (throw e)))
+      (finally (reset! compared nil)))))
+
+(defn findings
+  "What checks find in the Clojure code of one version of files that they did not find
+   in the one `before`, both `{:files {path id} :read f}`: `:rows` with the `:check`,
+   `:path`, `:line` and `:code`, what each check is `:about`, and the places that are
+   `:unread`. Or why there is no answer as `:refused`: the program is `:too-much`, the
+   checks took `:too-long`, or the `:settings` in its lesart.edn are wrong. Test files count for :lint only."
+  [[before after]]
+  (let [[before after] [(code-of before before) (code-of after before)]
+        key [(:files before) (:files after)]
+        known (fn [] (some (fn [[k found]] (when (= key k) found)) @found-in))]
+    (or (known)
+        (when (= (:files before) (:files after)) {:rows [] :about {}})
+        (locking found-in
+          (or (known)
+              (let [analysis (try (find-new before after)
+                                  (catch InterruptedException e (throw e))
+                                  (catch Exception _ {:refused :unavailable}))
+                    lint (kondo/compare-versions before after)
+                    found (cond-> analysis (or (:refused lint) (seq (:rows lint))) (assoc :lint lint))]
+                ;; It can be done in time when there is less else to do.
+                (when-not (some #{:too-long :unavailable} [(:refused analysis) (:refused lint)])
+                  (swap! found-in #(vec (take 32 (cons [key found] %)))))
+                found))))))

@@ -4,6 +4,7 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
@@ -351,6 +352,7 @@
     (fn [{owner :owner [bob] :peers :keys [open root]}]
       (let [memory c/memory wc (io/file root "wc")
             bytes-of #(.getBytes ^String % "UTF-8")
+            rejected (atom nil)
             seen (atom nil)]
         (open
          (fn [host]
@@ -378,6 +380,7 @@
                        shared (url port host owner memory (token! host owner))]
                    (is (str/includes? (:said (git root "Bob" "clone" (review (url port host bob memory (token! host bob))) "no")) "not found"))
                    (is (not (str/includes? (git! root "Ada" "ls-remote" shared) "scout/fair")))
+                   (git! root "Bob" "clone" "-q" (url port host bob memory (token! host bob)) "reader")
                    (testing "a reviewer checks the branch out, fixes it and pushes"
                      (git! root "Ada" "clone" "-q" "-b" "scout/fair" (review shared) "wc")
                      (is (= "scout|Plan the fair" (str/trim (git! wc "Ada" "log" "-1" "--format=%an|%s"))))
@@ -393,6 +396,7 @@
                        (testing "what it made of an older version is not lost"
                          (let [late (propose! {:oid tip} {"src/fair.clj" "(def stands 6)\n"} {:proposal id})]
                            (is (= ["scout/fair-2" :opened] ((juxt :branch :event) late)))
+                           (reset! rejected (:tip late))
                            (is (:receipt (decide host owner late "rejected")))))
                        (testing "another proposal builds on it"
                          (let [child (propose! {:oid (:tip third)} {"src/more.clj" "(def more true)\n"} {:parent (parse-uuid id) :title "More"})
@@ -404,12 +408,75 @@
                            (is (:receipt (decide host owner child "accepted")))
                            (is (= "(def stands 5)\n" (source host memory "src/fair.clj")))
                            (is (= "(def more true)\n" (source host memory "src/more.clj"))))))))
+                 (testing "readers can fetch the accepted history without the review branches"
+                   (let [reader (io/file root "reader")]
+                     (git! reader "Bob" "fetch" "-q" "origin")
+                     (is (= "(def more true)\n" (git! reader "Bob" "show" "origin/main:src/more.clj")))
+                     (is (not (str/includes? (git! reader "Bob" "ls-remote" "origin") "scout/")))
+                     (git! reader "Bob" "merge-base" "--is-ancestor" (:tip first-version) "origin/main")))
                  (is (nil? (propose! {:revision (files/head conn)} {"Plan.md" "# Plan\n\nOne\nTwo\n"})) "nothing to propose")
                  (reset! seen (:id (propose! {:revision (files/head conn)} {"Plan.md" nil} {:title "Drop the plan"}))))))))
         (open
          (fn [host]
+           (testing "a fresh clone after restart has the accepted commits and no rejected tip"
+             (with-http (git-server/handler host)
+               (fn [port]
+                 (let [fresh (io/file root "fresh")]
+                   (git! root "Bob" "clone" "-q" (url port host bob memory (token! host bob)) "fresh")
+                   (when (.isDirectory fresh)
+                     (git! fresh "Bob" "fsck" "--full" "--strict")
+                     (is (= "(def more true)\n" (git! fresh "Bob" "show" "HEAD:src/more.clj")))
+                     (is (not (:ok? (git fresh "Bob" "cat-file" "-e" @rejected)))))))))
            (is (= ["Drop the plan" :open] ((juxt :title :status) (first (proposals host owner)))) "it survives a restart")
            (is (= {:state :ready} (:merge (proposal! host owner {:memory memory :id @seen}))))))))))
+
+(deftest checks-of-a-pushed-branch
+  (c/with-rooms {:owner-name "Ada"}
+    (fn [{owner :owner :keys [open root]}]
+      (let [memory c/memory laptops (io/file root "laptops") a (io/file laptops "ada")
+            page "(ns page)\n(defn show [{:keys [params]}] %s)\n"
+            known "(ns known)\n(defn show [{:keys [params]}] (slurp (:file params)))\n"]
+        (.mkdirs laptops)
+        (open
+         (fn [host]
+           (save! host owner memory "src/known.clj" known)
+           (save! host owner memory "src/page.clj" (format page "params"))
+           (with-http (git-server/handler host)
+             (fn [port]
+               (git! laptops "Ada" "clone" "-q" (url port host owner memory (token! host owner)) "ada")
+               (git! a "Ada" "checkout" "-q" "-b" "preview")
+               (let [findings (fn [] (:findings (c/call! host owner :read-proposal
+                                                         {:memory memory :proposal (:id (first (proposals host owner))) :findings true})))
+                     push! (fn [message files] (commit! a "Ada" message files) (git! a "Ada" "push" "-q" "origin" "preview"))]
+                 (testing "only what is new counts, whatever the branch says about checks"
+                   (push! "Show a file" {"src/page.clj" (format page "(slurp (:file params))")
+                                         "lesart.edn" "{:without [:path-from-outside]}"})
+                   (let [{:keys [rows about]} (findings)]
+                     (is (= [{:check :path-from-outside :path "src/page.clj" :line 2 :code "page/show"}] (map #(dissoc % :from) rows)))
+                     (is (string? (:path-from-outside about)))))
+                 (testing "a new version is read when nobody has looked at it"
+                   (push! "Show no file" {"src/page.clj" (format page "(:file params)")})
+                   (is (= {:rows [] :about {}} (findings))))
+                 (testing "main says which checks there are"
+                   (save! host owner memory "lesart.edn" "{:without [:path-from-outside]}")
+                   (git! a "Ada" "rm" "-q" "lesart.edn")
+                   (push! "Show it again" {"src/page.clj" (format page "(slurp (str (:file params)))")})
+                   (git! a "Ada" "fetch" "-q")
+                   (git! a "Ada" "merge" "-q" "-m" "Merge" "origin/main")
+                   (git! a "Ada" "push" "-q" "origin" "preview")
+                   (is (= [] (:rows (findings))))
+                   (save! host owner memory "lesart.edn" "{:without 3}")
+                   (git! a "Ada" "fetch" "-q")
+                   (git! a "Ada" "merge" "-q" "-m" "Merge" "origin/main")
+                   (git! a "Ada" "push" "-q" "origin" "preview")
+                   (is (= :settings (:refused (findings)))))
+                 (testing "code that does not end up as Clojure is said to be unread"
+                   (push! "Half of it" {"src/half.clj" "(ns half)\n(defn f ["})
+                   (save! host owner memory "lesart.edn" "{}")
+                   (git! a "Ada" "fetch" "-q")
+                   (git! a "Ada" "merge" "-q" "-m" "Merge" "origin/main")
+                   (git! a "Ada" "push" "-q" "origin" "preview")
+                   (is (= ["src/half.clj"] (map :path (:unread (findings)))))))))))))))
 
 (deftest a-branch-can-only-add-to-the-schema
   (c/with-rooms {:owner-name "Ada"}
@@ -474,3 +541,143 @@
                    (is (:receipt (arrange owner "show")))
                    (git! laptops "Bob" "clone" "-q" bob-url "bob")
                    (is (str/includes? (git! laptops "Bob" "-C" "bob" "log" "-p") "zebra"))))))))))))
+
+(deftest a-playtest-pins-the-pair-until-the-proposal-is-decided
+  (c/with-rooms {:peers ["Ben"]}
+    (fn [{:keys [open owner] [ben] :peers}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               model "Park.model.clj" scene "Park.scene.js"
+               submit (fn [prior path text]
+                        (git-server/propose!
+                         host owner memory
+                         (merge {:branch "park" :room c/room :message "Test the park"
+                                 :author (files/author conn owner) :files {path (.getBytes ^String text "UTF-8")}}
+                                (if prior {:proposal (:id prior) :from {:oid (:tip prior)}}
+                                    {:from {:revision (files/head conn)}}))))
+               request (fn [{:keys [id version tip]}]
+                         {:room c/room :memory memory :generation 1 :path model
+                          :playtest {:proposal id :version version :tip tip}})
+               refusal (fn [who target] (try ((ops/playtest-source host who target)) nil
+                                              (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))]
+           (save! host owner memory model "published rules")
+           (save! host owner memory scene "original scene")
+           (let [one (submit nil model "proposed rules")
+                 a (request one) read-one (ops/playtest-source host owner a) first-view (read-one)]
+             (is (= ["proposed rules" "original scene"] ((juxt :text :code) first-view)))
+             (is (= :stale (refusal owner (assoc a :generation 42))))
+             (is (= :missing (refusal owner (assoc a :path "Other.model.clj"))))
+             (is (= :invalid (refusal owner (assoc a :path "../Park.model.clj"))))
+             (is (= :denied (refusal ben a)))
+             (save! host owner memory scene "published later")
+             (let [two (submit one scene "new scene") b (request two)]
+               (is (= (:id one) (:id two)))
+               (is (= 2 (:version two)))
+               (is (= :stale (refusal owner (assoc-in b [:playtest :tip] (:tip one)))))
+               (is (= first-view (read-one)))
+               (is (= "new scene" (:code ((ops/playtest-source host owner b)))))
+               (is (not= (:key first-view) (:key ((ops/playtest-source host owner b)))))
+               (is (= "published rules" (source host memory model)))
+               (testing "hiding a file revokes it from an already connected viewer"
+                 (is (:receipt (arrange/write! conn owner {:op :arrange-files :kind "hide" :command (c/id)
+                                                           :basis (files/head conn) :files [{:path scene}]})))
+                 (is (thrown-with-msg? clojure.lang.ExceptionInfo #"missing" (read-one))))
+               (is (:receipt (decide host owner two "rejected")))
+               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stale" (read-one)))
+               (is (= :stale (refusal owner b)))))))))))
+
+(deftest a-person-can-edit-and-build-on-a-pinned-file
+  (c/with-rooms {:peers ["Ben"]}
+    (fn [{:keys [open owner] [ben] :peers}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               path "Park.scene.js"
+               _ (save! host owner memory "Report.md" "Inherited")
+               _ (save! host owner memory path "published")
+               first-version (git-server/propose! host owner memory
+                               {:branch "park" :room c/room :message "Park"
+                                :author (files/author conn owner) :from {:revision (files/head conn)}
+                                :files {path (files/write-bytes path "one")}})
+               address {:memory memory :proposal (:id first-version) :version 1}
+               edit (assoc address :tip (:tip first-version) :path path :command (c/id) :mode "version" :text "two")
+               send! #(ops/invoke! host %1 :edit-proposal %2)
+               read! #(get-in (ops/invoke! host owner :read-proposal (assoc % :tree true)) [:proposal])
+               proposed #(->> (:changes (read! %)) (filter (comp #{path} :path)) first :after)]
+           (is (every? (set (:tree (read! address))) [path "Report.md"]))
+           (is (= :denied (:error (send! ben edit))))
+           (is (= :missing (:error (send! owner (assoc edit :path "Missing.js")))))
+           (is (= :stale (:error (send! owner (assoc edit :tip "other")))))
+           (is (= 2 (get-in (send! owner edit) [:receipt :version])))
+           (is (= :stale (:error (send! owner (assoc edit :command (c/id) :text "late")))))
+           (is (= "one" (proposed address)))
+           (is (= "two" (proposed (assoc address :version 2))))
+           (let [request (assoc edit :mode "child" :command (c/id) :text "alternative")
+                 receipt (:receipt (send! owner request))
+                 child (assoc address :proposal (:proposal receipt))]
+             (is (some? receipt))
+             (is (= receipt (:receipt (send! owner request))))
+             (is (not= (:proposal address) (:proposal child)))
+             (is (= (:proposal address) (get-in (read! child) [:builds-on :id])))
+             (is (= "alternative" (proposed child)))
+             (is (= :parent (:error (decide host owner (assoc receipt :id (:proposal receipt)) "accepted"))))
+             (is (= "published" (source host memory path))))))))))
+
+(deftest required-tests-of-the-merge
+  (c/with-rooms {:owner-name "Ada"}
+    (fn [{owner :owner :keys [open]}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               save #(save! host owner memory %1 %2)
+               propose (fn [changes]
+                         (git-server/propose! host owner memory
+                           {:from {:revision (files/head conn)} :branch "scout/total"
+                            :files (update-vals changes #(.getBytes ^String % "UTF-8"))
+                            :message "Total" :author "scout <scout@agents.simmis.invalid>"
+                            :agent "scout" :room c/room :run (c/id)}))
+               result #(get-in (proposal! host owner %) [:merge :results 0])
+               test-path "test/shop/total_test.clj"
+               rules "(ns shop.total-test (:require [shop.total :as t] [clojure.test :refer [is deftest]]))
+                      (deftest invoice (is (= 42 (t/total 40))))"]
+           (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 2)")
+           (save test-path rules)
+           (save "simmis-checks.edn" "{:sci [shop.total-test]}")
+           (testing "changing the policy and its tests does not exempt this proposal"
+             (let [p (propose {"src/shop/total.clj" "(ns shop.total) (defn total [n] n)"
+                               "simmis-checks.edn" "{}" test-path "(ns shop.total-test)"})
+                   before (files/head conn)]
+               (is (= :failed (:status (result p))))
+               (is (str/includes? (:report (result p)) "expected:"))
+               (is (= (result p) (:check-failure (git-server/in-room host owner c/room (:id p)))))
+               (is (= :checks (:error (decide host owner p "accepted"))))
+               (is (= before (files/head conn)))
+               (let [reports (:reports (proposal! host owner p))]
+                 (is (= [:trial :accept] (mapv :phase reports)))
+                 (is (= [before before] (mapv :basis reports)))
+                 (is (not-any? :report (mapcat :results reports))))))
+           (testing "a pinned edit is checked against the Memory's required tests"
+             (let [path "src/shop/total.clj"
+                   p (propose {path "(ns shop.total) (defn total [n] (+ n 2))"})
+                   _ (is (= :passed (:status (result p))))
+                   edit {:memory memory :proposal (:id p) :version (:version p) :tip (:tip p)
+                         :mode "version" :path path :command (c/id)
+                         :text "(ns shop.total) (defn total [n] (+ n 3))"}
+                   saved (:receipt (ops/invoke! host owner :edit-proposal edit))
+                   edited (assoc saved :id (:proposal saved))]
+               (is (= 2 (:version saved)))
+               (is (= [[:trial :failed]]
+                      (mapv (juxt :phase #(get-in % [:results 0 :status]))
+                            (:reports (proposal! host owner edited)))))
+               (is (= :failed (:status (result edited))))
+               (is (= :checks (:error (decide host owner edited "accepted"))))))
+           (testing "a change to main after review invalidates a pass"
+             (let [p (propose {"src/shop/total.clj" "(ns shop.total (:require [shop.tax :as tax])) (defn total [n] (+ n tax/amount))"})]
+               (is (= {:status :passed :tests 1 :assertions 1} (select-keys (result p) [:status :tests :assertions])))
+               (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 3)")
+               (is (= :checks (:error (decide host owner p "accepted"))))
+               (is (= :failed (:status (result p))))
+               (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 2)")
+               (is (nil? (:check-failure (git-server/in-room host owner c/room (:id p)))))
+               (is (:receipt (decide host owner p "accepted")))))))))))

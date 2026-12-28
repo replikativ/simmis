@@ -25,10 +25,11 @@
   (loop [tick tick state state known known]
     (if (= tick until)
       {:tick tick :state state :known known}
-      (let [tick (inc tick) given (get acts tick) state (advance tick state given)]
+      (let [tick (inc tick) given (get acts tick)
+            {:keys [state known]} (store/after-step state known (advance tick state given))]
         (when given (store/record! conn tick (map #(hash-map :value % :actor "ada") given)))
-        (if (zero? (mod tick store/every))
-          (let [{:keys [state known]} (if keep? (store/save! conn {:tick tick :state state :known known}) (store/pack state known))]
+        (if (and keep? (zero? (mod tick store/every)))
+          (let [{:keys [state known]} (store/save! conn {:tick tick :state state :known known})]
             (recur tick state known))
           (recur tick state known))))))
 
@@ -56,6 +57,10 @@
             (is (= 700 (:tick (store/resume conn advance 700))))
             (is (= [[5 "a"] [599 "b"] [599 "c"]] (:log (:state (store/resume conn advance 600))))))
           (is (= [5 599 599 601 730] (map :tick (store/acts conn))))
+          (testing "recent input counts stop at the observed tick and count a batch once"
+            (is (= [] (store/recent-inputs conn 4 2)))
+            (is (= [{:tick 599 :recorded 2}] (store/recent-inputs conn 599 1)))
+            (is (= [{:tick 5 :recorded 1} {:tick 599 :recorded 2}] (store/recent-inputs conn 600 2))))
           (is (= "ada" (:actor (first (store/acts conn)))))
           (store/close! conn))))))
 
@@ -78,6 +83,7 @@
         (is (= [10] (map :tick (store/acts conn))) "it doesn't know what was done later")
         (run! conn (store/resume conn advance) 700 {641 ["c"]})
         (is (= [10 641] (map :tick (store/acts conn))))
+        (is (= [{:tick 10 :recorded 1} {:tick 641 :recorded 1}] (store/recent-inputs conn 700 8)))
         (is (= [10 650] (map :tick (store/acts main))) "and the first one doesn't notice")
         (is (store/same? (:state there) (:state (store/resume main advance 700))))
         (testing "a copy of a copy"

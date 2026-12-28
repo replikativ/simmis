@@ -15,6 +15,7 @@
 | Ask what defines, uses or changed a function, section or cell | [What uses this?](code.md) |
 | Let agents run the tests of a project | [Python and Node.js](room-agents.md#let-agents-run-python-or-nodejs) |
 | Explore a simulation together in 3D (experiment) | [Worlds](worlds.md) |
+| Compare two resolutions and evaluate a forecast | [Vancouver study](studies.md) |
 | Compare a change, ask for revisions or decide what to accept | [Proposals](proposals.md) |
 
 ## Run a server
@@ -30,6 +31,7 @@
 |---|---|
 | Know what always holds, and what is planned | [Specification](spec.md) |
 | Connect an external agent to a running desktop | [MCP](mcp.md) |
+| Design a team and test a review across Runs | [Agent workflows](agent-workflows.md) |
 | Run Clojure code in a room and supply its effects | [Room programs](room-programs.md) |
 | Automate recurring work and understand what survives a restart | [Workflows](workflows.md) |
 | Compare ways of working of agents and rooms from Clojure | [Experiments](experiments.md) |

@@ -529,3 +529,33 @@
       (is (= "3" (:text (open saved "3" "r3")))))
     (is (not= (:id fresh) (:id (session/code-draft {:path "a.clj" :discarded 1} {:text "1"} "r1")))
         "discarding resets the editor")))
+
+(deftest proposal-file-tabs-stay-on-the-selected-version
+  (let [[memory id] (repeatedly #(str (random-uuid)))
+        file (layout/proposal-files (layout/proposal-tab memory id) 1 "Light/Block.scene.js")
+        row {:memory memory :id id :version 2}
+        state {:status :online :layout (layout/step (layout/initial) [:open file])
+               :enquiries {:proposals [row] :editors {file {:version 2}}}}
+        request (get (session/proposal-requests state) file)]
+    (is (= {:memory memory :proposal id :version 1 :row row} request))
+    (is (empty? (:browsers (session/interests state))))
+    (is (= 1 (get-in (session/proposal-requests (assoc-in state [:enquiries :proposals 0 :version] 3))
+                     [file :version])))))
+
+(deftest saving-a-proposed-file-only-retires-the-submitted-draft
+  (let [pane (layout/proposal-files (layout/proposal-tab "m" "id") 2 "City.scene.js")
+        cmd {:op :edit-proposal :command "edit"}
+        submitted {:draft {:text "new" :saved "old"}}
+        q {:editors {pane submitted} :waiting cmd :origin pane :submitted-editor submitted}
+        finish #(session/finish-command % cmd {:receipt {:proposal "child"}} false)]
+    (is (session/unsaved? q pane))
+    (is (not (session/unsaved? (finish q) pane)))
+    (is (session/unsaved? (finish (assoc-in q [:editors pane :draft :text] "more")) pane))
+    (is (session/unsaved? (session/finish-command q cmd {:error :stale} false) pane))))
+
+(deftest proposals-that-can-be-checked
+  (let [checkable? #(session/checkable? {:status %1 :changes (map (partial hash-map :path) %2)})]
+    (is (checkable? :open ["Plan.md" "src/shop.cljc"]))
+    (is (not (checkable? :open ["Plan.md" "shop.clj.txt" "shop.py"])))
+    (is (not (checkable? :accepted ["src/shop.clj"])))
+    (is (not (checkable? :open [])))))

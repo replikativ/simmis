@@ -209,3 +209,17 @@
     (is (= opened (layout/step opened [:discuss b studio])))
     (is (= [:issues a] (layout/showing (run [:open :issues] [:discuss a :issues]))))
     (is (= [room a] (layout/showing (run [:open a] [:open room] [:discuss a room]))))))
+
+(deftest proposed-files-keep-the-path-and-version
+  (let [[memory id] (repeatedly #(str (random-uuid)))
+        review (layout/proposal-tab memory id)
+        path "Light/Québec ! #1.scene.js"
+        file (layout/proposal-files review 2 path)]
+    (doseq [tab [file (layout/proposal-files file 1 nil)]]
+      (let [l (layout/from-url (layout/initial) (layout/route tab))]
+        (is (= tab (layout/focused (layout/reconcile (layout/restore l) directory []))))
+        (is (= review (layout/base tab)))
+        (is (= {:rooms []} (layout/interests l)))))
+    (is (= [review file] (layout/showing (run [:open review] [:alongside file]))))
+    (doseq [suffix ["!0!x" "!1!" "!main!x" "!01!x" (str "!1!" (apply str (repeat 513 "x")))]]
+      (is (= (layout/initial) (layout/from-url (layout/initial) (str (layout/route review) suffix)))))))

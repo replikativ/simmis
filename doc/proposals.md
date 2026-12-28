@@ -5,20 +5,60 @@ push branches with [Git](git.md) or choose **Propose edit** on a page. When an
 agent has changed files in a Memory, its Run ends with a commit on a branch,
 such as `mira/opening-hours`. All of them look the same in **Proposals**.
 
+## Open a file on a branch
+
+In a Memory, open **Branch · main** and choose a proposal. From a file, this
+opens the same path on the selected branch. From the file list, choose a
+filename under **changed files**. If the path is missing or unchanged,
+the list opens so you can pick a file the proposal changed.
+
+**All files** includes files inherited from the base. A link keeps the proposal, version and path even
+after another push. Use the version buttons to see the same path in another
+version. For an open scene in a room, switch between **Source** and **Playtest**.
+Choose **Review proposal** to see the comparison and decide.
+
+With permission to propose, open **Edit file** on a text file in an open proposal.
+**Build on this** saves the edit in a separate proposal based on exactly the
+version shown. It has its own thread and needs the original accepted first.
+The author and reviewers can also **Save new version** on the latest version.
+If the branch moved while you typed, the save is refused and your text stays
+in its tab. Neither action writes main. Both keep the original repository’s
+visibility rules. A shared Git branch is visible to everyone who reads the Memory.
+
+MCP clients use `simmis_read-proposal` with `tree=true` for paths, then
+`simmis_edit-proposal` with the memory, proposal, version, tip, path,
+replacement text, command UUID and mode `child` or `version`.
+
 ## Review
 
 The page of a proposal shows who made it, its commits and versions, the files
 that it changes, and whether it can be merged with the Memory as it is now.
+Under **changed files**, select a filename to open it or **Compare** to jump
+to its changes. **Open proposed file** also appears beside each surviving file.
 
 * **Accept** merges the branch and keeps its commits. The merge names the
   proposal.
 * **Reject** closes it. The branch and all versions stay readable.
 * **Withdraw** is for whoever made it, or asked an agent to.
 
+For a changed model or scene, choose a version and **Playtest** to run it
+together in a room before deciding. [Playtests](worlds.md#copies-and-proposals)
+have separate histories for each version. Only the files go into the Memory
+when you accept.
+
 For each file the page names what changed in it: functions, sections of a
 document, cells, properties. **Used elsewhere** lists what the rest of the Memory
 has that uses these, and first what still uses something that the proposal
 removes. See [what uses this?](code.md) for how that is found.
+
+**Checks** lists what was [found in the Clojure code](code.md#what-checks-find) of the
+proposal and is not in `main`. By default these findings are advice. A Memory can
+[require tests or static checks](code.md#combining-checks-and-requesting-repairs).
+The page shows the latest version against the current Memory and a history for the
+selected version. The server checks the merge again when you accept from any client.
+
+[Machine checks](code.md#python-and-nodejs-checks) run in disposable machines.
+Opening the review never runs them. A pending check will run when you accept.
 
 If the agent [ran programs](room-agents.md#let-agents-run-python-or-nodejs) on
 exactly these files, for example the tests, the page lists them with their
@@ -36,8 +76,14 @@ Branches that people pushed can be read by everyone who can read the Memory.
 ## Discuss and ask for changes
 
 Each proposal has a thread in a room: the room where it was made, or the one
-that the Memory came with. If a request in the room led to one proposal, that is
-the thread of the request. Otherwise the thread begins with the first comment.
+that the Memory came with. A top-level request that creates one new proposal
+starts its thread. Otherwise the first comment can start the thread.
+
+An agent can continue an open proposal in the same Memory across Runs.
+For example, you ask for a map, then ask the same agent in a new conversation
+to add a source note. The note can become part of the map proposal. Its thread
+stays with the map. Check all the changed files before accepting. Use **Build
+on this** when you want a separate decision on work that depends on the map.
 
 * **Comment** posts to the thread. It never starts an agent, even if you
   mention one.
@@ -53,6 +99,10 @@ offered for proposals made in Simmis, not for branches that people pushed. A
 model marked “once” is used for this request only. In the thread, a message that
 begins with the name of an agent, such as `@mira cite the original invoice`,
 also asks for the next version if the composer says **Request changes**.
+
+When you choose **Request changes**, the agent also gets the latest available failure
+report for that version and Memory. Test output is untrusted. A failure by itself never
+starts a paid Run.
 
 The agent gets your request, the paths, the thread and the
 [latest of the room's conversation](room-agents.md#what-an-assistant-knows-of-the-conversation).

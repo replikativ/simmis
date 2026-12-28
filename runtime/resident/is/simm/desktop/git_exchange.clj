@@ -48,13 +48,9 @@
     (pack/write! objects oids out {:known known?})
     (.toByteArray out)))
 
-(defn- fetch [{:keys [send url ref]}]
+(defn- fetch [{:keys [send url ref last-tip]} op]
   (let [cfg {:store {:backend :memory :id (random-uuid)}
-             :schema-flexibility :write :keep-history? true :commit-graph? true}
-        op (budget/create {:timeout-ms 60000
-                           :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
-                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
-                                    :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})]
+             :schema-flexibility :write :keep-history? true :commit-graph? true}]
     (d/create-database cfg)
     (try
       (let [conn (d/connect cfg)]
@@ -66,7 +62,11 @@
             (check (push/oid? oid) :missing)
             (with-open [objects (store/open conn)]
               (reachable/require-connected! objects [oid] #{})
-              {:oid oid :bytes (pack-bytes objects oid nil)}))
+              ;; Check the upstream graph itself, independent of local merge commits.
+              (when last-tip
+                (check (reachable/ancestor? objects last-tip oid) :rewritten))
+              {:oid oid :bytes (pack-bytes objects oid nil)
+               :ref (if (= "HEAD" ref) (get-in result [:refs 0 :attributes :symref-target]) ref)}))
           (finally (d/release conn))))
       (finally (d/delete-database cfg)))))
 
@@ -187,6 +187,17 @@
                                    (map (fn [[path a b]] [path (raw old a) (raw new b)]) fits))
      :more? (not= (count fits) (count rows))}))
 
+(defn both-files
+  "The files of the commits `before`, nil for none, and `after` for `meaning/findings`.
+   They can be read after `conn` has moved on."
+  [conn before after]
+  (mapv (fn [commit]
+          (let [{:keys [tree] :as view} (at conn commit)]
+            {:files (into {} (comp (filter (comp #{33188 33261} :mode val)) (map (fn [[path {:keys [content]}]] [path (str content)]))) tree)
+             :executable (into #{} (keep (fn [[path {:keys [mode]}]] (when (= 33261 mode) path))) tree)
+             :read #(raw view (tree %))}))
+        [before after]))
+
 (defn- incoming-facts
   "Check every file that the merge `revision` changes in main, `base`, as a
    user's edit would be. Returns the facts that links, search and records need
@@ -235,14 +246,15 @@
         revision))))
 
 (defn try-incoming!
-  "Whether the commit `theirs`, which `child` already has, can be merged into its
-   main branch and into the Memory `db`. Leaves out what cannot fail. Nil if main
+  "The trial merge revision of `theirs`, which `child` already has, after checking
+   the files against the Memory `db`. Leaves out what cannot fail. Nil if main
    has it. `child` is a private fork."
   [child db theirs merging]
   (let [before (:geschichte.commit/id (repo/head-commit child))]
     (when (or (nil? before) (merge! child theirs merging))
-      (run! identity (incoming-facts child db before theirs (if before (:geschichte.commit/id (repo/head-commit child)) theirs)))
-      true)))
+      (let [revision (if before (:geschichte.commit/id (repo/head-commit child)) theirs)]
+        (run! identity (incoming-facts child db before theirs revision))
+        revision))))
 
 (defn prepare-incoming! [child incoming merging]
   (let [before (:geschichte.commit/id (repo/head-commit child))]
@@ -250,6 +262,25 @@
       {:status :current}
       {:status :review :tip (:oid incoming) :changes (changes child before)
        :tree (hasch/uuid (repo/tree-at child))})))
+
+(defn- incoming! [child {:keys [send url ref last-tip] :as remote} author]
+  (let [op (budget/create {:timeout-ms 60000
+                           :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
+                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
+                                    :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})
+        ;; An unchanged linked branch needs no pack or temporary Git database.
+        unchanged? (when last-tip
+                     (let [refs (http/ls-remote! send url {:prefixes [ref] :import-budget op})
+                           oid (some #(when (= ref (:ref %)) (:oid %)) refs)]
+                       (check (push/oid? oid) :missing)
+                       (= last-tip oid)))]
+    (if unchanged?
+      {:status :current :ref ref}
+      (let [{branch :ref :as incoming} (fetch remote op)]
+        (check (push/ref? branch) :missing)
+        (assoc (prepare-incoming! child incoming
+                 {:message (str "Merge " (subs branch 11) " from " url) :author author})
+               :ref branch)))))
 
 (defn- outgoing [child {:keys [send url ref]}]
   (let [op (budget/create (push/recommended-policy 60000))
@@ -273,10 +304,41 @@
                :changes (changes child prior)
                :pack (pack-bytes objects tip (when exists? [old]))})))))))
 
-(defn record-import! [child actor command review]
-  (d/transact child [{:file-save/id (parse-uuid command) :file-save/actor actor
-                      :file-save/revision (parse-uuid (files/head child))
-                      :file-save/digest (hasch/uuid review)}])
+(def ^:private connection-schema
+  [{:db/ident :simmis.git/key :db/valueType :db.type/keyword :db/cardinality :db.cardinality/one :db/unique :db.unique/identity}
+   {:db/ident :simmis.git/url :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/ref :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/tip :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/version :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
+
+(defn- connection-row [db]
+  (when (d/entity db [:db/ident :simmis.git/key])
+    (d/entity db [:simmis.git/key :github])))
+
+(defn connection
+  "The tracked upstream tip, which can differ from the Memory's own merge commit."
+  [live]
+  (when-let [row (connection-row @live)]
+    {:url (:simmis.git/url row) :ref (:simmis.git/ref row)
+     :last-tip (:simmis.git/tip row) :connection (str (:simmis.git/version row))}))
+
+(defn disconnect! [live version]
+  (locking live
+    (let [row (connection-row @live)]
+      (check (and row (= version (str (:simmis.git/version row)))) :stale)
+      (d/transact live [[:db/retractEntity (:db/id row)]]))))
+
+(defn record-import! [child actor command {:keys [upstream ref tip] :as review}]
+  ;; Only the disposable workspace gets this metadata. The owner's approval
+  ;; publishes it, the files and the receipt in one fast-forward.
+  (when (and upstream (not (d/entity @child [:db/ident :simmis.git/key])))
+    (d/transact child connection-schema))
+  (d/transact child
+    (cond-> [{:file-save/id (parse-uuid command) :file-save/actor actor
+              :file-save/revision (parse-uuid (files/head child))
+              :file-save/digest (hasch/uuid review)}]
+      upstream (conj {:simmis.git/key :github :simmis.git/url upstream :simmis.git/ref ref
+                      :simmis.git/tip tip :simmis.git/version (parse-uuid command)})))
   (d/commit-id @child))
 
 (defn exchange!
@@ -290,17 +352,19 @@
         (when expected (check (= checkpoint (:checkpoint expected)) :stale))
         (let [basis (files/head child)
               pull? (= direction :pull)
-              result (if pull? (prepare-incoming! child (fetch remote)
-                                           {:message (str "Merge " (subs ref 11) " from " url)
-                                            :author (files/author live actor)}) (outgoing child remote))
-              review (assoc (dissoc result :pack) :basis basis :direction direction :checkpoint checkpoint)]
+              _ (when (:github? remote) (check (and pull? (= "empty" basis)) :stale))
+              result (if pull?
+                       (incoming! child remote (files/author live actor))
+                       (outgoing child remote))
+              review (cond-> (assoc (dissoc result :pack) :basis basis :direction direction :checkpoint checkpoint)
+                       (or (:keep remote) (:connection remote)) (assoc :upstream url))]
           (cond
             (nil? expected) review
             (not= expected review) (throw (ex-info "Review changed" {:reason :stale}))
             pull?
             (let [target (record-import! child actor command review)]
               (fence! checkpoint #(d/fast-forward! live target))
-              {:status :adopted :revision (files/head child) :tip (:tip result)})
+              {:status :adopted :revision (files/head child) :tip (:tip result) :ref (:ref result)})
             :else
             (let [{:keys [old tip pack]} result
                   op (budget/create (push/recommended-policy 60000))

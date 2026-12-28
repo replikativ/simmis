@@ -143,9 +143,10 @@
 
 (defn receipt [{:keys [state models] :as host} id]
   (when-let [turn (get-in @state [:turns id])]
-    (let [{:keys [run recent-tools preview step]} @(:active models)]
+    (let [{:keys [run recent-tools preview step waiting-for-helpers?]} @(:active models)]
       (cond-> (select-keys turn [:run :command :agent :handle :route :model :model-spec :status :started :ended
                                  :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation :proposal])
+        (and (= run id) waiting-for-helpers? (= :running (:status turn))) (assoc :waiting-for-helpers? true)
         (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview (steps/prose preview) :step step)
         (= :failed (:status turn)) (assoc :failure (steps/failure turn))
         ;; What the provider or Dvergr reported, for the person who can act on it.
@@ -192,7 +193,7 @@
                      (let [mine? (= actor (get-in s [:turns id :actor]))]
                        (cond-> (select-keys (receipt host id)
                                             (cond-> [:run :agent :handle :trigger :status :published? :silent? :failure]
-                                              mine? (conj :preview :step :guidance)))
+                                              mine? (conj :preview :step :guidance :waiting-for-helpers?)))
                          mine? (assoc :mine? true))))
                    (take 12 (:run-order s)))})))
 
@@ -463,11 +464,16 @@
                                      a)))]
       (when (not= (:notice old) (:notice new)) (notify!)))))
 
+(defn- waiting! [{:keys [models notify!]} run waiting?]
+  (let [[before after] (swap-vals! (:active models)
+                                   #(if (= run (:run %)) (assoc % :waiting-for-helpers? waiting?) %))]
+    (when (not= before after) (notify!))))
+
 (defn- next-step!
   "Between two model calls: fetch more credit if needed and return what the
    person has added meanwhile."
   [{:keys [models state notify!] :as host} run step]
-  (allowance/refill! host)
+  (allowance/refill! host (get-in @state [:turns run :model-spec :model]))
   (locking state
     (let [turn (get-in @state [:turns run])
           notes (seq (remove :step (:guidance turn)))]
@@ -501,6 +507,8 @@
                         {:task (context/task-text (butlast conversation) (last conversation))
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
                         nil nil {:id id :allocation (allowance/draw-policy control)
+                                 :guidance-ready? (:guidance-ready? @(:active (:models host)))
+                                 :on-wait (operation/named ::wait (partial waiting! host (:run turn)))
                                  :on-text (operation/named ::preview (partial preview! host (:run turn)))
                                  :take-guidance! (operation/named ::guidance (partial next-step! host (:run turn)))}))]
           ;; An operation replay is a durable view, never a new handle.
@@ -557,9 +565,20 @@
            ;; `:invalid` would say that the answer was too long.
            {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason (ex-data e))) :unavailable)}))))
 
+(defn- request-repair!
+  "A follow-up is a fresh room command. Recovery never replays paid work."
+  [{:keys [repair!]} {:keys [repair run agent route review]} {:keys [submitted]}]
+  (when (and repair repair! (= 1 (count submitted)))
+    (let [{:keys [proposal oid]} (first submitted)]
+      (when (or (nil? review) (= review proposal))
+        (repair! {:run run :tip oid}
+                 {:command (str (hasch/uuid [::repair run proposal oid]))
+                  :agent agent :route route :review proposal :repair repair
+                  :text "Automatic repair requested by the owner. Fix the failing required checks and rerun the relevant tests."})))))
+
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
-    (reset! active {:run run :stop? stop? :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
+    (reset! active {:run run :stop? stop? :guidance-ready? (atom false) :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
     (swap! active assoc :worker
            (future
              (let [outcome (try (perform! host turn stop?)
@@ -578,7 +597,8 @@
                      (when (changed-hands? host turn) (start-afresh! host))
                      (reset! active nil) (notify!))))
                ;; Outside the lock of the room, as it commits to a Memory.
-               (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run)))))))
+               (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run))
+               (when-not @stop? (request-repair! host turn outcome)))))))
 
 (defn- cancel! [control {:keys [stop? run]}]
   (reset! stop? true)
@@ -616,6 +636,7 @@
 (defn close! [{:keys [models state control]}]
   (when models
     (when-let [worker (locking state
+                        (reset! (:blocked? models) true)
                         (when-let [active @(:active models)]
                           (when-not (:finishing? active) (cancel! control active))
                           (:worker active)))]
@@ -635,16 +656,31 @@
   "The version of a proposal from which a Run starts, to revise it or to build
    another one on it."
   [{:keys [proposal]} {:keys [review stack]}]
-  (let [{:keys [id memory status tip paths space thread-id started?]} (proposal review)]
+  (let [{:keys [id memory status tip paths space thread-id started? check-failure]} (proposal review)]
     (check (and (= :open status) (= :review space)) :stale)
     {:review id :stack (boolean stack) :memory memory :tip tip :paths paths
-     :thread thread-id :started? started?}))
+     :thread thread-id :started? started? :check-failure check-failure}))
 
 (defn- plain-request?
   "What people other than the owner can ask for: their own words to the agent
    as the owner set it up, in the room or one of its threads."
   [request]
   (every? #{:op :command :actor :agent :text :route :direct :thread :unaddressed :context-digest} (keys request)))
+
+(defn- repair-plan
+  "The parent and tip come from the worker, never from command arguments.
+   Check them under the admission locks before reserving any more credit."
+  [s {:keys [run tip]} {:keys [actor agent route revision-plan] :as request}]
+  (let [parent (get-in s [:turns run])
+        limit (min (or (:repair-limit parent) (:repair parent) 0) (or (get-in revision-plan [:check-failure :attempts]) 0))
+        attempt (inc (or (:repair-attempt parent) 0))]
+    (check (and (:repair parent) (= run (first (:run-order s)))
+                (:settled? parent) (:published? parent) (= :completed (:status parent))
+                (= actor (:actor parent) (:room-owner parent))
+                (= agent (:agent parent)) (= route (:route parent))
+                (= (:agent-version s) (:assignment-version parent))
+                (= tip (:tip revision-plan)) (<= attempt limit)) :stale)
+    (assoc request :repair-attempt attempt :repair-limit limit :repair-parent run)))
 
 (defn- request-context [{:keys [state models control] :as host}
                         {:keys [actor agent route message text citation direct] :as request}]
@@ -661,6 +697,10 @@
                                                          :continue-from :citation :review]))) :invalid)
                     (assoc request :parent thread :route (or route (:route a))))
                   request)
+        _ (when (:repair request)
+            (check (and owner? (= actor (access/owner host)) text
+                        (not (some request [:stack :activation :messages :message :handoff :direct :continue-from :citation])))
+                   :denied))
         _ (when (:stack request) (check (:review request) :invalid))
         request (if (:review request)
                   (do
@@ -686,7 +726,7 @@
                     (= :team (:to post)) (some #{(:actor a)} (get-in post [:metadata :audience]))) :denied)
         (check (nil? (get-in @state [:trigger-run message])) :conflict))
       (context/prepare
-       host (merge request
+       host (merge (if-let [from (:repair-from host)] (repair-plan s from request) request)
                    (when direct
                      (cond-> (direct-context @state a request)
                        (:compact a) (assoc :compact true)))
@@ -732,7 +772,7 @@
                            :started (System/currentTimeMillis))]
             (when (:review row)
               ((:discuss! host) (:review row)))
-            (allowance/open! host)
+            (allowance/open! host (get-in plan [:model-spec :model]) (get cmd :helper-reserve 0))
             (launch! host (try (journal/record! host fold row)
                                (catch Throwable e (allowance/try-settle! host) (throw e))))))
         :steer-model
@@ -740,7 +780,9 @@
               notes (:guidance turn)]
           (check (and (= run (:run active)) (= actor (:actor turn)) (= :running (:status turn))) :stale)
           (check (< (count notes) 16) :limit)
-          (journal/record! host fold (assoc request :intent request)))
+          (journal/record! host fold (assoc request :intent request))
+          ;; Journal first. Dvergr reads the actual guidance through next-step!.
+          (reset! (:guidance-ready? active) true))
         :stop-model
         (do (check (or (access/can? host actor :admin) (= actor (get-in @state [:turns run :actor]))) :denied)
             (check (and (= run (:run active)) (not (:finishing? active))) :stale)

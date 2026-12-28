@@ -1244,8 +1244,16 @@
               (try
                 (is (= true (deref ready 10000 nil)))
                 (is (= "early draft" (:preview (turn/receipt host run))))
-                (is (:receipt (call :steer-model cmd)))
-                (is (:receipt (call :steer-model cmd)))
+                (#'turn/waiting! host (uuid) true)
+                (is (nil? (:waiting-for-helpers? (turn/receipt host run))))
+                (#'turn/waiting! host run true)
+                (is (true? (get-in (call :model-run {:run run}) [:run :waiting-for-helpers?])))
+                (#'turn/waiting! host run false)
+                (let [signal (:guidance-ready? @(:active (:models host)))]
+                  (is (:receipt (call :steer-model cmd)))
+                  (is (true? (first (reset-vals! signal false))))
+                  (is (:receipt (call :steer-model cmd)))
+                  (is (false? @signal) "a duplicate command does not wake the coordinator twice"))
                 (is (:receipt (call :steer-model {:command (uuid) :run run :text "And one sentence"}))
                     "more can be added before the agent reads the first")
                 (finally (deliver release true) (join! host 60000)))
@@ -2682,6 +2690,63 @@
                  (is (:receipt (decide! host c "accepted")))
                  (is (= "# Dependent" (path-main))))))))))
 
+(deftest a-failed-revision-keeps-the-last-proposal
+  (fixture
+   (fn [open request]
+     (let [path "Broadway/Notes.md"
+           saved (atom nil)
+           ask! (fn [host call req]
+                  (let [ack (call :ask-model req) run (get-in ack [:receipt :run])]
+                    (is run (pr-str ack))
+                    (join! host)
+                    (is (= ack (call :ask-model req)))
+                    (turn/receipt host run)))]
+       (open
+        (fn [host call]
+          (with-model (fn [{:keys [step]}]
+                        (if (zero? step)
+                          (tool-call "write_file" {:path path :content "Three choices."} 0)
+                          "Ready for review"))
+            (let [run (ask! host call request)
+                  proposal (proposed host (:run run))]
+              (is (= {path "Three choices."} (texts proposal)))
+              (is (= (:trigger run) (:thread proposal)))
+              (reset! saved proposal)))
+          (let [revision (assoc request :command (uuid) :review (:id @saved) :text "Check the counts")
+                calls (atom 0)]
+            (c/allow! host 4096)
+            (with-model (fn [_]
+                          (swap! calls inc)
+                          (tool-call "write_file" {:path path :content "Unverified draft."} 1))
+              (let [run (ask! host call revision)]
+                (is (= 1 @calls))
+                (is (= [:failed :credit :discarded 1 true]
+                       ((juxt :status :failure :settlement-status :charged :settled?) run)))
+                (is (empty? (:reviews run)))
+                (is (= 4095 (:microdollars (turn/view host (:owner host)))))))
+            (c/allow! host budget))))
+       (open
+        (fn [host call]
+          (let [prior @saved
+                conn ((:file-conn host) c/memory)
+                current (c/proposal host (:owner host) (:id prior))]
+            (is (= (:tip prior) (:tip current)))
+            (is (= {path "Three choices."} (texts current)))
+            (is (= "empty" (files/head conn)))
+            (with-model (fn [{:keys [step results]}]
+                          (case step
+                            0 (tool-call "read_file" {:path path} 0)
+                            1 (do (is (str/includes? (str results) "Three choices."))
+                                  (tool-call "write_file" {:path path :content "Two switched. One was new."} 0))
+                            "Revised"))
+              (let [run (ask! host call (assoc request :command (uuid) :review (:id prior) :text "Try again"))
+                    revision (proposed host (:run run))]
+                (is (= [(:id prior) (:thread prior) 2] ((juxt :id :thread :version) revision)))
+                (is (= :stale (:error (decide! host prior "accepted"))))
+                (is (= "empty" (files/head conn)))
+                (is (:receipt (decide! host revision "accepted")))
+                (is (= "Two switched. One was new." (files/source conn path (files/head conn)))))))))))))
+
 (deftest focused-thread-dispatch
   (fixture
    (fn [open req]
@@ -2864,3 +2929,87 @@
              (join! host))
            (is (= 2 (count @found)))
            (is (every? #(str/includes? % "Trips/Lisbon.md") @found) (pr-str @found))))))))
+
+(deftest concurrent-helpers-can-have-a-larger-opening-hold
+  (c/with-rooms {:peers ["Member"]}
+    (fn [{:keys [open owner] [member] :peers}]
+      (open
+       (fn [{:keys [control] :as host}]
+         (let [call (c/as host owner)
+               agent (uuid)
+               request {:agent agent :text "Check the plan" :command (uuid) :helper-reserve 2000000}]
+           (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
+                                          :persona "reviewer" :policy "manual"})))
+           (is (:receipt (call :set-agent {:command (uuid) :basis 1 :agent agent
+                                          :policy "contextual" :route "rehearsal" :ask "room"})))
+           (is (= :denied (:error ((c/as host member) :ask-model request))))
+           (is (= :invalid (:error (call :ask-model (assoc request :helper-reserve -1)))))
+           (is (zero? (allowance/balance control)))
+           (doseq [[extra expected] [[0 allowance/reserve] [2000000 7000000] [20000000 budget]]]
+             (allowance/open! host nil extra)
+             (is (== expected (allowance/balance control)))
+             (allowance/settle! host)
+             (is (zero? (allowance/balance control)))
+             (is (= budget (:available (allowance/funds host)))))))))))
+
+(deftest required-check-feedback-on-request
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [conn ((:file-conn host) c/memory)
+              save #(files/save! conn (:owner host) {:command (uuid) :basis (files/head conn)
+                                                     :path %1 :text %2})
+              seen (atom nil)
+              propose (fn [request n]
+                        (with-model
+                          (fn [{:keys [step task system]}]
+                            (if (zero? step)
+                              (do (reset! seen [task system])
+                                  (tool-call "write_file" {:path "src/shop.clj"
+                                                          :content (str "(ns shop) (def total " n ")")} 0))
+                              "Ready"))
+                          (let [run (get-in (call :ask-model request) [:receipt :run])]
+                            (join! host)
+                            (proposed host run))))]
+          (save "test/shop_test.clj" "(ns shop-test (:require [clojure.test :refer [deftest is]] [shop]))
+                                      (deftest invoice (is (= 42 shop/total)))")
+          ;; The project's policy alone cannot spend the owner's credit.
+          (save "simmis-checks.edn" "{:checks {:total {:runner :sci :namespaces [shop-test] :required true}}
+                                      :repair {:automatic true :max-attempts 2}}")
+          (let [p (propose req 41)]
+            (is (= :failed (get-in p [:merge :results 0 :status])))
+            (is (= 1 (count (:turns @(:state host)))))
+            (is (str/includes? (second @seen) "SPEC.md"))
+            (let [next-version (propose (assoc req :command (uuid) :review (:id p) :text "Fix the total") 42)]
+              (is (str/includes? (first @seen) "expected: (= 42 shop/total)"))
+              (is (= (:id p) (:id next-version)))
+              (is (= :passed (get-in next-version [:merge :results 0 :status])))))))))))
+
+(deftest bounded-automatic-repair
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [conn ((:file-conn host) c/memory)
+              save #(files/save! conn (:owner host) {:command (uuid) :basis (files/head conn)
+                                                     :path %1 :text %2})
+              seen (atom [])]
+          (save "test/shop_test.clj" "(ns shop-test (:require [clojure.test :refer [deftest is]] [shop]))
+                                      (deftest invoice (is (= 42 shop/total)))")
+          (save "simmis-checks.edn" "{:checks {:total {:runner :sci :namespaces [shop-test] :required true}}
+                                      :repair {:automatic true :max-attempts 1}}")
+          (with-model
+            (fn [{:keys [step task]}]
+              (if (zero? step)
+                (let [n (count (swap! seen conj task))]
+                  (tool-call "write_file" {:path "src/shop.clj" :content (str "(ns shop) (def total " n ")")} 0))
+                "Ready"))
+            (let [run (get-in (call :ask-model (assoc req :repair 2)) [:receipt :run])]
+              (dotimes [_ 3] (join! host))
+              (is (= 2 (count @seen)))
+              (is (str/includes? (str (second @seen)) "expected: (= 42 shop/total)"))
+              (let [p (proposed host run)]
+                (is (= 2 (:version p)))
+                (is (= :open (:status p)))
+                (is (= :failed (get-in p [:merge :failure :status]))))))))))))

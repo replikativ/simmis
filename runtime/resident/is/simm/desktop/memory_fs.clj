@@ -47,7 +47,7 @@
        "Use relative paths for project work. Use /scratch/ only for private working files. "
        "Absolute paths outside /memories are private and never submitted for review.\n\n"
        "The Memory marked project holds shared code. Read its AGENTS.md if present. "
-       "Use /memories/<id>/src/ for shared Clojure. Import and adoption do not execute code. "
+       "Use /memories/<id>/src/ for shared Clojure. Import does not run the project. A Memory can require SCI tests of proposals. "
        "To test trusted source in this assignment, explicitly use clojure_eval with "
        "(load-string (slurp \"/memories/<id>/src/example.clj\")) using the actual path. "
        "Check tool results before claiming a change.\n\n"
@@ -203,9 +203,10 @@
          "Link every file you name or cite, in replies and in notes, as [[path|label]], such as [[Documents/Contract.pdf|contract]]"
          " or [[Case/Overview]], never as code. In a reply use [[/memories/<id>/path|label]] for another Memory. "
          (if (contains? rights :propose)
-           (str "When asked to record, propose, draft or change something, write it to files there. When the Run ends,"
-                " the files you changed become one proposal, which a person"
-                " compares and adopts. A record or page that you"
+           (str "When asked to record, propose, draft or change something, write it to files there."
+                " A successful Run proposes changes separately for each Memory. A person reviews and decides."
+                " A failed Run loses its edits. For long work, finish a reviewable part in each Run."
+                " A record or page that you"
                 " only describe in your reply is not proposed and is lost. In the reply link the files and say what to check."
                 " Never claim publication.")
            "The project is read-only. Report that limitation instead of writing a private substitute."))

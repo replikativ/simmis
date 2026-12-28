@@ -67,6 +67,18 @@ async function check() {
     await button(page,'Version 1').click();
     await page.getByText('OPEN = range(9, 17)').waitFor();
     assert.ok(await button(page,'Accept').isDisabled());
+    await page.locator('.review-index summary').click();
+    await page.getByRole('link',{name:'hours.py',exact:true}).click();
+    const source = page.locator('pre.proposal-source');
+    await source.waitFor();
+    assert.equal(await source.textContent(),'OPEN = range(9, 17)\n');
+    assert.match(admin.url(),/!1!hours\.py$/);
+    await button(page,'Version 2').click();
+    await page.locator('pre.proposal-source',{hasText:'OPEN = range(8, 17)'}).waitFor();
+    await admin.reload();
+    await source.waitFor();
+    assert.equal(await source.textContent(),'OPEN = range(8, 17)\n');
+    await page.getByRole('link',{name:'Review proposal'}).click();
     await button(page,'Version 2').click();
     await page.getByText('OPEN = range(8, 17)').waitFor();
     await button(page,'Accept').click();
@@ -110,6 +122,24 @@ async function check() {
       await reaches('Packages from PyPI and npm').waitFor();
       if (process.env.SIMMIS_SCREENSHOTS) { await python.scrollIntoViewIfNeeded(); await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/room-programs.png'}); }
     }
+
+    // The owner can start a public import in an empty standalone Memory.
+    // Opening settings alone must leave the preview idle and keep the operator setup available.
+    await admin.getByText('+ Add memory',{exact:true}).click();
+    await admin.getByLabel('Memory name',{exact:true}).fill('Imported project');
+    await button(admin,'Create Memory').click();
+    await admin.getByRole('link',{name:'Imported project',exact:true}).click();
+    await button(admin,'Memory settings').click();
+    await admin.getByLabel('GitHub repository URL').waitFor();
+    assert.equal(await admin.getByLabel('Branch (optional)',{exact:true}).inputValue(),'');
+    const after = admin.getByLabel('After import');
+    assert.equal(await after.inputValue(),'once');
+    await after.selectOption('keep');
+    assert.equal(await after.inputValue(),'keep');
+    await button(admin,'Preview import').waitFor();
+    assert.equal(await button(admin,'Preview push').count(),0);
+    await admin.getByText('Git synchronization',{exact:true}).click();
+    await admin.getByText(/Ask the server operator to configure an upstream/).waitFor();
 
     // The colleague ends the token.
     mine.on('dialog', d => d.accept());

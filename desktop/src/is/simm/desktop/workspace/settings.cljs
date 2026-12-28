@@ -441,12 +441,12 @@
             (rename dispatch! waiting :rename-memory "Memory name" current)
             (el/p {} "Renaming applies everywhere this Memory is attached. Links and permissions stay the same.")))
         (when-let [address (:git current)] (git-address address dispatch!))
-        (if (:git state)
-          (git/panel state dispatch! pane current)
-          (when (and (:rename? current) (not (:personal? current)))
-            (el/details {}
-              (el/summary {} "Git synchronization")
-              (el/p {} (str "Ask the server operator to configure an upstream for Memory ID " (:id current) ".")))))
+        (git/panel state dispatch! pane current)
+        (when (and (:rename? current) (not (:personal? current))
+                   (or (nil? (:git state)) (get-in state [:git :github?])))
+          (el/details {}
+            (el/summary {} "Git synchronization")
+            (el/p {} (str "Ask the server operator to configure an upstream for Memory ID " (:id current) "."))))
         (el/h3 {} "Attached rooms")
         (if (seq rooms)
           (mapv (fn [{:keys [room room-title] :as path}]

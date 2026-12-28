@@ -19,6 +19,26 @@ the Simmis schema or perform a Simmis move. See [link queries and revisions](lin
 To work on a Memory with Git on your own computer, [clone it](git.md). This
 section is about exchanging a Memory with a repository elsewhere.
 
+For a [public GitHub import](git.md#import-a-repository), the owner
+of an empty Memory without a configured remote can preview a repository at
+`https://github.com/owner/project`. The server contacts GitHub only when the
+owner requests a preview or approves it. This connection never sends credentials
+and cannot push. The same review limits as for a configured remote apply.
+
+With MCP, use `simmis_git-sync` with mode `github`, the URL in `repository` and an
+optional `branch`. The default is a one-time import. To **Keep connected**, set
+`keep` to true when requesting the preview. Only approval saves the URL, resolved
+branch and imported commit in the Memory. Use mode `pull` for subsequent previews
+and the review flow below for each approval. There is no background polling.
+
+For a connected Memory, `simmis_git-status` returns the last approved Git commit
+in `last-tip`. To disconnect, pass the current `connection` value to mode
+`disconnect`. Each approved pull changes this value. Disconnecting forgets the
+connection and any pending preview, keeping the files and history. If the host
+has since configured a remote for this Memory, it becomes available then.
+
+### Configure an upstream
+
 Use **Memory settings** on the original Memory. Its owner can
 exchange one branch with a GitHub repository or another compatible Git
 server over HTTPS. For an existing Obsidian vault, create an empty standalone
@@ -62,8 +82,9 @@ and `simmis_git-status`. Use mode `pull` or `push` for a preview, then send
 its `review` token with `apply` or `discard` and a fresh command ID.
 
 This is for small repositories. A review covers at most 500 changed files
-and 2 MiB of changed text including both versions. The pack limit is 16 MiB
-and 20,000 objects. Pull fetches the selected history on each preview and
+and 2 MiB of changed text including both versions. The pack limit is 64 MiB
+and 20,000 objects. An unchanged connected GitHub branch needs only a check
+of its commit ID. Otherwise pull fetches the selected history on preview and
 approval. The normal file limits below apply to incoming files. Pull rejects
 symlinks, submodules and changes to managed records, types and schemas.
 Check vault attachments and plugin files against these limits before import.
@@ -74,7 +95,8 @@ Use **All files → Upload file** to save a revision in a writable Memory.
 Open a file and choose **Download file** to get that exact revision.
 A Memory accepts any kind of file, including source code. A file can be up to
 16 MiB, Office documents up to 4 MiB. Text of up to 256 KiB in UTF-8 can be
-shown, edited, compared and searched. Everything else is kept as it is, to
+shown, edited, compared and searched. Text in UTF-16 or Windows-1252, as
+older Windows programs write it, is only shown. Everything else is kept as it is, to
 download. PDFs, pictures, video and sound open in the browser, as
 far as it knows their format. A note shows a picture of its Memory with
 `![caption](picture.png)` or `![[picture.png]]`. Pictures from the web are not
@@ -162,7 +184,8 @@ the newer revision and counts the cells that changed in both.
 Saving writes only what changed, and the results that depend on it, into the
 original file. The rest stays as it was. Notes, links, choice lists,
 conditional formatting and pictures are shown but cannot be edited. Pivot
-tables and macros stay in the file and are not shown. A formula shows one
+tables stay in the file and are not shown. Workbooks with macros (`.xlsm`) open like others. **Macros** above the
+cells shows their code, and a proposal shows what changes in it. Simmis never runs them, and they stay in the file when you edit cells. A formula shows one
 value and does not spill. When a result differs from the one Excel stored, the
 grid says so.
 
@@ -188,6 +211,19 @@ Agents use `office/simulate`, which leaves the file alone, and
 Agents make the same changes with `simmis.office/edit`, which takes the
 commands the editor uses. The editor is a separate script, `sheet.js`, loaded
 when the first workbook opens.
+
+### Read scripts and macros from Windows
+
+An agent can read them and write the same in Clojure, which runs in its sandbox:
+
+```clojure
+(office/macros (fs/read-all-bytes "/memories/team/Orders.xlsm"))
+;; [{:name "Module1" :text "Sub Report() …"}], also of .docm, .pptm, .xls, .doc and .ppt
+(office/text (fs/read-all-bytes "/memories/team/report.vbs"))
+;; {:text "…" :encoding "UTF-16"}, or nil if this looks like no text
+```
+
+Files in UTF-8 are read as usual, with `slurp`. Windows-1252 is a guess, since such files do not say what they are in.
 
 ## Review Office files
 

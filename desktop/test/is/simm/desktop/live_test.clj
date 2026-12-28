@@ -97,10 +97,12 @@
       ((:act! a) :look 1)
       (is (within 5000 #(= [1 false] ((juxt :tick :live) (peek @(:frames a))))))
       (is (= [] (inputs (peek @(:frames a)) "Ada")))
+      (is (empty? (:seen (peek @(:frames a)))))
       (is (:live (peek @(:frames b)))))
     (testing "and one can copy from there"
       ((:act! a) :fork)
       (is (within 5000 #(= 2 (:branch (peek @(:frames a))))))
+      (is (empty? (:seen (peek @(:frames a)))) "a copy of the past cannot confirm later inputs")
       (is (= {:branch 1 :tick 1} (:from (last (:branches (peek @(:frames a))))))))
     (testing "a copy that nobody looks at stands still"
       (let [ticks (fn [] (into {} (keep (fn [{:keys [id tick]}] (when tick [id tick]))) (:branches (peek @(:frames b)))))]
@@ -113,6 +115,18 @@
       (is (within 20000 #(:full (peek @(:frames b)))))
       (is (= 51 (count (:branches (peek @(:frames b)))))))
     ((:close! a)) ((:close! b))))
+
+(deftest stopping-the-transport-releases-its-viewers
+  (let [a (watch! "Ada") b (watch! "Ben")]
+    (try
+      ((:act! a) :fork)
+      (is (within 5000 #(= 1 (:branch (peek @(:frames a))))))
+      (is (within 5000 #(= 2 (count (:viewers (peek @(:frames b)))))))
+      (live/close! *live*)
+      (is (within 5000 #(empty? @(:topics *live*))))
+      (is (within 5000 #(empty? @(:worlds *live*))) "the simulation saves and stops with no viewers")
+      (is (nil? (live/ticket! *live* :town {:viewer "new" :actor "Ben" :source (constantly {:text rules})})))
+      (finally ((:close! a)) ((:close! b))))))
 
 (deftest a-simulation-goes-on-with-another-server
   (let [last-of #(within 5000 (fn [] (let [f (peek @(:frames %))] (when (:state f) f))))
@@ -154,9 +168,14 @@
     (act! :run false)
     (is (within 5000 #(false? (:running (peek @frames)))))
     (dotimes [i 200] (act! :input {:i i} (inc i)))
+    (is (within 5000 #(= 200 (get-in (peek @frames) [:ignored (keyword viewer)]))))
+    (is (empty? (:seen (peek @frames))) "queued and ignored inputs are both unconfirmed")
     (act! :run true)
-    (is (within 5000 #(and (:running (peek @frames)) (= 200 (get-in (peek @frames) [:seen (keyword viewer)])))))
+    (is (within 5000 #(= 64 (get-in (peek @frames) [:seen (keyword viewer)]))))
     (is (= (range 64) (inputs (peek @frames) "Ada")))
+    (act! :input {:i 201} 201)
+    (is (within 5000 #(= 201 (get-in (peek @frames) [:seen (keyword viewer)]))))
+    (is (= 200 (get-in (peek @frames) [:ignored (keyword viewer)])))
     (close!)))
 
 (deftest only-those-with-access-take-part
@@ -200,3 +219,59 @@
       (reset! source {:text rules})
       (is (within 6000 #(= [[1] false nil] ((juxt (fn [f] (inputs f "Ada")) :running :failure) (peek @frames))))))
     (close!)))
+
+(deftest only-a-connected-viewer-advances-the-simulation
+  (let [reads (atom 0)
+        request {:viewer "screen-1" :actor "Ada"
+                 :source #(do (swap! reads inc) {:person "Ada" :text rules})}
+        {:keys [ticket]} (live/ticket! *live* :town request)]
+    (is (not (within 500 #(pos? @reads))) "a ticket alone never opens a world")
+    (is (empty? @(:worlds *live*)))
+    (is (nil? (live/ticket! *live* :town (assoc request :actor "Ben"))))
+    (let [{:keys [frames close!]} (connect! ticket)]
+      (try (is (within 5000 #(:tick (peek @frames))))
+           (finally (close!))))))
+
+(deftest a-reconnect-retires-the-previous-connection
+  (let [started (promise) release (promise)
+        request {:viewer "screen-1" :actor "Ada"
+                 :source #(do (deliver started true) (deref release 10000 nil)
+                              {:person "Ada" :text (str rules "\n")})}
+        first-screen (connect! (:ticket (live/ticket! *live* :town request)))]
+    (try
+      (is (deref started 5000 false))
+      ((:act! first-screen) :input {:i 1} 1)
+      (let [second-screen (connect! (:ticket (live/ticket! *live* :town
+                                              (assoc request :source (constantly {:person "Ada" :text rules})))))
+            log #(inputs (peek @(:frames second-screen)) "Ada")]
+        (try
+          ((:act! second-screen) :input {:i 2} 2)
+          (is (within 5000 #(= [2] (log))))
+          (deliver release true)
+          (is (not (within 1500 #(not= [2] (log)))) "a late join cannot replace the rules or deliver old inputs")
+          ((:act! second-screen) :input {:i 3} 3)
+          (is (within 5000 #(= [2 3] (log))))
+          (finally ((:close! second-screen)))))
+      (finally (deliver release true) ((:close! first-screen))))))
+
+(deftest a-failed-step-confirms-none-of-its-inputs
+  (let [bad "(defn init [_] 0) (defn step [s inputs _] (if (seq inputs) (/ 1 0) s)) (defn view [s] {:n s})"
+        {:keys [act! viewer frames close!]} (watch! "Ada" :source {:text bad})]
+    (try
+      (act! :input {:i 1} 1)
+      (is (within 5000 #(:failure (peek @frames))))
+      (is (= 1 (get-in (peek @frames) [:ignored (keyword viewer)])))
+      (is (empty? (:seen (peek @frames))))
+      (finally (close!)))))
+
+(deftest an-unfinished-reconnect-cannot-keep-an-old-viewer-playing
+  (let [{:keys [viewer frames close!]} (watch! "Ada")]
+    (try
+      (is (within 5000 #(:tick (peek @frames))))
+      (let [request {:viewer viewer :actor "Ada" :source (constantly {:person "Ada" :text rules})}
+            {:keys [ticket]} (live/ticket! *live* :town request)]
+        (is (within 3000 #(empty? @(:worlds *live*))) "the previous connection retired")
+        (let [next-screen (connect! ticket)]
+          (try (is (within 5000 #(:tick (peek @(:frames next-screen)))))
+               (finally ((:close! next-screen))))))
+      (finally (close!)))))

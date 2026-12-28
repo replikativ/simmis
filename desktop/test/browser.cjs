@@ -505,6 +505,7 @@ async function attachedRooms(page) {
   assert.doesNotMatch(await panel.innerText(), /:slots|:addr|#object/);
   await panel.getByText('https://example.invalid/notes.git · notes',{exact:true}).waitFor();
   await panel.getByRole('button',{name:'Preview pull'}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'Preview import'}).count(),0);
   assert.equal(await panel.getByRole('button',{name:'Preview push'}).count(),0);
   await row.getByRole('button',{name:'Manage attachment'}).click();
   await page.getByText('Team room · Settings',{exact:true}).first().waitFor();
@@ -1220,6 +1221,23 @@ async function workbook(page, call, ref) {
   console.log('New workbook, calculation, saving and an edit from outside passed');
 }
 
+// Text of older Windows programs is shown but not edited.
+async function windowsText(page, call, ref) {
+  const path = 'Invoice.vbs', back = page.getByRole('button',{name:'All files',exact:true}).first();
+  assert.ok(call('save-file',{...ref,path,basis:call('files',ref).head,'create-only':true,base64:Buffer.from('MsgBox "Gr\u00fc\u00dfe"\r\n','latin1').toString('base64'),
+                              command:require('node:crypto').randomUUID()}).receipt);
+  await page.locator('.file-listing [data-file="'+path+'"]').click();
+  await page.getByText(/^Read as Windows-1252/).waitFor();
+  await page.locator('.file-editor').getByText('Gr\u00fc\u00dfe').waitFor();
+  assert.equal(await page.locator('.file-editor [contenteditable="true"]').count(),0);
+  await back.click();
+  const row = page.locator('.file-listing [data-file="'+path+'"]');
+  await row.hover();
+  await page.getByRole('button',{name:'Delete '+path,exact:true}).click();
+  await row.waitFor({state:'detached'});
+  console.log('Text in Windows-1252 passed');
+}
+
 async function officeImport(page, call, ref) {
   const bytes = execFileSync('python3', ['-c', `
 import io, sys, zipfile
@@ -1323,6 +1341,7 @@ sys.stdout.buffer.write(out.getvalue())`]);
   await listings.nth(1).waitFor({state:'detached'});
   await arrangeFiles(page, call, ref);
   await workbook(page, call, ref);
+  await windowsText(page, call, ref);
   console.log('Office import, preview, access and exact download passed');
 }
 
@@ -2464,6 +2483,24 @@ async function creditAndBooks(page) {
     await open(page);
     await page.getByText('Online', {exact: true}).waitFor();
     console.log('Initial subscription recovered after a disconnect');
+    if (process.argv.includes('--scene')) {
+      const uuid = require('node:crypto').randomUUID;
+      const ref = {room:STUDIO, memory:STUDIO_FILES, generation:GENERATION};
+      const base = 'Test' + uuid();
+      function save(path, text) {
+        const basis = mcp([['files',ref]],true)[0].head;
+        assert.ok(mcp([['save-file',{...ref,path,text,basis,command:uuid()}]],true)[0].receipt);
+      }
+      save(base+'.model.clj', '(ns town) (defn init [_] {}) (defn step [s _ _] s) (defn view [s] s)');
+      save(base+'.scene.js', 'export default function(world){world.onFrame(() => document.body.textContent = "Ready")}');
+      await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+base+'.scene.js');
+      await page.frameLocator('.scene-frame').getByText('Ready').waitFor();
+      await button('Try something from here').click();
+      await page.getByLabel('Name of the copy').waitFor();
+      await require('./scene.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes('--composer')) {
       await composerTest(page);
       await listeningTest(page);
