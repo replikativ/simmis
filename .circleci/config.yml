@@ -79,7 +79,7 @@ jobs:
   resident-desktop:
     executor: jdk
     resource_class: large
-    parallelism: 2
+    parallelism: 3
     environment:
       SIMMIS_TEST_REPORT: /tmp/tests/runtime/report.xml
       SIMMIS_TEST_MINUTES: "9"

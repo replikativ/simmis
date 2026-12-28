@@ -63,6 +63,7 @@ fi
 if [[ -z ${2:-} || ${2:-} == --units ]]; then
   (cd desktop && clojure -M:server:test -m is.simm.desktop.test-runner)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
+  (cd desktop && node test/word.cjs)
 fi
 if [[ ${2:-} == --units ]]; then exit; fi
 if [[ ${2:-} == --wiki ]]; then
@@ -90,7 +91,6 @@ else
   if [[ ${2:-} == --scenarios ]]; then
     rehearsal=(node examples/test/scenarios.cjs)
   else
-    (cd desktop && node test/word.cjs)
     rehearsal=(node desktop/test/browser.cjs)
   fi
   SIMMIS_SCENARIO_TEST="$XDG_STATE_HOME" "${rehearsal[@]}"

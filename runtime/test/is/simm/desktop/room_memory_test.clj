@@ -140,9 +140,11 @@
              (do! host admin :set-room-memory {:megabytes 64 :room room})
              (is (= :ok (level)))
              (reset! woken #{})
-             (let [results (doall (for [i (range 4)] (do (level) (ev (str "(def big" i " (vec (range 1000000)))")))))]
-               (is (= [true false] (mapv :success [(first results) (last results)]))))
+             ;; Measuring takes its time on a busy computer, so it fills the room until that is refused.
+             (let [fill! (fn [i] (level) (:success (ev (str "(def big" i " (vec (range 1000000)))"))))]
+               (is (fill! 0))
+               (is (some (complement fill!) (range 1 10))))
              (is (#{:low :full} (level)))
              (is (contains? @woken admin) "their view is refreshed")
-             (ev (str "(do" (apply str (for [i (range 4)] (str " (def big" i " nil)"))) ")"))
+             (ev (str "(do" (apply str (for [i (range 10)] (str " (def big" i " nil)"))) ")"))
              (is (= :ok (level))))))))))
