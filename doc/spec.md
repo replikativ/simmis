@@ -415,7 +415,8 @@ behind it can be replaced.
   a time. A time limit only ends a test that hangs. No test.
 * **T5** A pull request has its answer in ten minutes. When a job takes longer, it fails and lists its slowest tests, and
   one makes room instead of raising the limit. Studies and example companies, which nothing in the server uses, run
-  after the merge. **Gap:** the main pass in the browser takes longer, and only the room tests have a limit. No test.
+  after the merge. **Gap:** only the room tests have a limit, and the first run
+  after a change of dependencies takes about two minutes longer, because it compiles them. No test.
 * **T6** A fault that somebody found gets a test before it is fixed, of the first kind above that shows it. No test.
 * **T7 Planned** The company tests are one invented company with the work below. People, agents and programs each do
   their own part, through operations. A test asks for nothing that Simmis cannot do for real. The server is stopped in the
