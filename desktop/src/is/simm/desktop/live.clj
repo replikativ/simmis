@@ -60,15 +60,19 @@
 (defn- attend!
   "Wait for the actual subscription, then check the source every two seconds.
    Only a connected viewer makes the simulation move."
-  [{:keys [peer topics stopping] :as live} key viewer source {:keys [ticket actor ready gate]}]
+  [{:keys [peer topics stopping] :as live} key viewer source {:keys [ticket actor ready gate over?]}]
   (let [current? #(and (not (realized? stopping)) (= ticket (:ticket (get @topics [key viewer]))))
         connected? #(and (current?) (seq (pubsub/get-subscribers peer ticket)))
         send! (fn [ids frame]
                 (let [text (json/write-value-as-string frame)]
                   (doseq [id ids :let [topic (get @topics [key id])]
                           :when (and topic (realized? (:ready topic)) (not (realized? stopping)))]
-                    (pubsub/publish! peer (:ticket topic) text))))
-        problem! #(pubsub/publish! peer ticket (json/write-value-as-string {:failure %}))]
+                    (locking (:over? topic)
+                      (when-not @(:over? topic) (pubsub/publish! peer (:ticket topic) text))))))
+        problem! #(pubsub/publish! peer ticket (json/write-value-as-string {:failure %}))
+        ;; Only the newest message waits for a viewer, and the simulation still
+        ;; runs. A frame after the last word would replace it.
+        end! #(locking over? (reset! over? true) (problem! %))]
     (Thread/startVirtualThread
      (fn []
        (try
@@ -80,7 +84,7 @@
            (when (connected?)
              (let [{:keys [text person]} (if (zero? (mod round 8)) (source) {:text tried})]
                (if-not text
-                 (problem! "This world is not available to you any more.")
+                 (end! "This world is not available to you any more.")
                  (let [failure (if (= text tried)
                                  failure
                                  ;; A slow read may have outlived this connection. Serialize
@@ -121,7 +125,7 @@
                  (= actor (:actor prior actor) (get-in @worlds [key :viewers viewer :actor] actor)))
         (let [ticket (random-uuid)
               ready (promise)
-              topic {:ticket ticket :actor actor :ready ready :gate (or (:gate prior) (Object.))}
+              topic {:ticket ticket :actor actor :ready ready :over? (atom false) :gate (or (:gate prior) (Object.))}
               act! (fn [act]
                      ;; Check ownership on every retry. Consume an obsolete message
                      ;; without ever applying it to the replacement viewer.

@@ -147,15 +147,16 @@
 (deftest a-runs-rights-have-a-ceiling-even-outside-the-prompt
   (let [target #(vector (str %) :main)
         path #(vector "studio" (target %))
-        catalog (reduce #(memory/attach %1 "studio" (target %2) memory/actions)
-                        (memory/catalog "org") (range 18))
+        attached (fn [generation] {:generation generation :ceiling memory/actions})
+        catalog {:organization "org"
+                 :rooms {"studio" {:default (target 0) :links (into {} (for [i (range 18)] [(target i) (attached 1)]))}}}
         grants (into {} (for [i (range 17)] [(path i) {:epoch 1 :revision 2 :rights #{:read}}]))
         pinned (discovery/authority (discovery/catalog catalog {:organization "org" :actor agent-id :grants grants}
                                                       "studio" (constantly nil)))
         later (-> grants (assoc (path 17) (grants (path 0)))
                   (assoc-in [(path 9) :rights] memory/actions)
                   (update-in [(path 0) :revision] inc))
-        current (authority/restrict later (memory/attach catalog "studio" (target 1) memory/actions) pinned)]
+        current (authority/restrict later (assoc-in catalog [:rooms "studio" :links (target 1)] (attached 2)) pinned)]
     (is (= 16 (count (:memories pinned))))
     (is (= 17 (count (:bounds pinned))))
     (is (= (dissoc grants (path 0) (path 1)) current))

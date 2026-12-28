@@ -259,7 +259,7 @@ need shorter excerpts for manual import. Mentions inside the transcript never di
 
 To get a wiki proposal, enable **Follow room** before importing, then
 use **Run now** or wait for the next hourly check. Review the proposed
-decisions and follow-ups against the linked post before adoption. If an
+decisions and follow-ups against the linked post before accepting. If an
 existing plan reports changed configuration, stop and authorize it again
 before importing. Changes to wiki instructions require renewed consent.
 

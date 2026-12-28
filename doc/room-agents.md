@@ -224,7 +224,7 @@ the estimate in **Room context → Activity → Runs** or via `simmis_model-run`
 An assignment has its own SCI session and workspace. A successful Run
 can leave files there for the next Run. Before each Run the workspace takes
 in what people changed in the attached Memories, and keeps the agent's own
-unadopted files. If both changed the same file, that Memory stays as the
+files that nobody accepted yet. If both changed the same file, that Memory stays as the
 workspace last had it, and the agent is told. Changes under `/memories/<id>`
 require a propose grant and remain private until submitted for
 [review](proposals.md). Ask the agent to submit its work and check

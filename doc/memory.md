@@ -265,7 +265,7 @@ For example, upload `Budget.xlsx` into a room's project Memory. Ask an
 agent to change the numeric value in `Budget!B1` from 0.19 to 0.21. The
 agent works in its fork. **Proposals** shows the old and new values and
 which indexed formulas refer to changed cells. Check the changed package
-parts too. Approval adopts the entire binary, including content outside
+parts too. Accepting takes the entire binary, including content outside
 the semantic comparison. Review files from trusted sources only.
 
 In the agent REPL, query the published snapshot and write to the mounted
@@ -359,7 +359,7 @@ keep their original contents. Edited XML can lose comments and processing
 instructions. For ODS numeric cells, update typed values and display text
 together. Inspect and reopen the result before submitting it.
 
-The index and file revision publish together. Unadopted changes never
+The index and file revision publish together. Changes that nobody accepted never
 appear in this query. The reader rejects incomplete indexes, more than
 5,000 entries or over 1,048,576 characters of indexed names and text.
 The preview and review describe indexed content. They do not assess

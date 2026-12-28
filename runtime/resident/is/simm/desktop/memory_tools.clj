@@ -95,7 +95,7 @@
                      "Read one typed page by path for incoming and outgoing typed links. To share a preview, include the returned citation on its own line. For proposed changes supply path, revision, kind (create/patch) "
                      "and text (JSON with roles to add, set mapping qualified names to strings or string arrays, "
                      "clear as field names, append or body, card as an ordered list of up to 12 fields for chat previews). For up to eight related edits omit path, set kind=batch and text to a JSON array of {path, kind, edit} where edit is the same JSON object. Returns prepared Markdown for each destination. "
-                     "Check your workspace for unadopted edits first. Use write_file on the returned destination to submit for review.")
+                     "Check your workspace for edits that nobody accepted yet first. Use write_file on the returned destination to submit for review.")
    :effect :reads
    :parameters {:type "object"
                 :properties (merge selector

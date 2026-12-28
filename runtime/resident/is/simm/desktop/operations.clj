@@ -275,7 +275,7 @@
 
 (def ^:private managing
   "What only the owner of a room does there."
-  #{:admin :decide :assess :manage-agents :manage-policy})
+  #{:admin :manage-agents})
 
 (defn actions
   "Command names a desktop may offer this person: everywhere, and additionally

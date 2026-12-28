@@ -1,44 +1,14 @@
 (ns is.simm.memory
-  "Pure room attachments for one organization. Only the host installs changes.
-   It supplies a current, principal-bound grant lookup at each boundary.
-   No document bytes, mutable branch heads or credentials live in the catalog."
+  "What a person or an agent may do with the Memories attached to a room.
+   `organization/view` supplies the catalog of attachments and the current
+   grants of one principal at each boundary. The catalog holds no document
+   bytes, mutable branch heads or credentials."
   (:require [clojure.set :as set]))
 
 (def actions #{:read :propose :decide})
 
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
-
-(defn catalog [organization]
-  (require! organization :invalid)
-  {:organization organization :generation 0 :rooms {}})
-
-(defn attach
-  "Install an authorized [Memory branch] pair, or replace its ceiling.
-   A room's first attachment becomes its default. Persist the catalog's
-   generation across removal so reattachment cannot revive old work."
-  [catalog room target ceiling]
-  (require! (and (:organization catalog) room (vector? target) (= 2 (count target)) (every? identity target)
-                 (set? ceiling) (:read ceiling) (set/subset? ceiling actions))
-            :invalid)
-  (let [generation (inc (:generation catalog))
-        links (get-in catalog [:rooms room :links])]
-    (cond-> (-> catalog
-                (assoc :generation generation)
-                (assoc-in [:rooms room :links target] {:ceiling ceiling :generation generation}))
-      (empty? links) (assoc-in [:rooms room :default] target))))
-
-(defn default-to [catalog room target]
-  (require! (get-in catalog [:rooms room :links target]) :unattached)
-  (assoc-in catalog [:rooms room :default] target))
-
-(defn detach
-  "Removing the default leaves it unset. Never redirect a command to a sibling."
-  [catalog room target]
-  (let [path [:rooms room]]
-    (require! (get-in catalog (conj path :links target)) :unattached)
-    (cond-> (update-in catalog (conj path :links) dissoc target)
-      (= target (get-in catalog (conj path :default))) (update-in path dissoc :default))))
 
 (defn- visible-path [catalog {:keys [organization actor grants]} room target]
   (when-let [{:keys [ceiling generation]} (get-in catalog [:rooms room :links target])]

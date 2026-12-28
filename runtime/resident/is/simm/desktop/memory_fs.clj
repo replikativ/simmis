@@ -11,7 +11,7 @@
    A mount checks again on every operation: a read needs the read right
    now, any write the propose right, both for the same live Run. Writes land
    in the Run's branch of the Memory and move into the workspace when the
-   Run completes; the Memory itself changes only through reviewed adoption."
+   Run completes; the Memory itself changes only when a person accepts a proposal."
   (:require [clojure.string :as str]
             [dvergr.agent.checkpoint :as checkpoint]
             [dvergr.agent.workspace :as ws]
@@ -53,7 +53,7 @@
        "Check tool results before claiming a change.\n\n"
        "/memories/<id> holds each Memory of this room you may read. A Memory "
        "you may not propose to is read-only. What you write to a Memory stays "
-       "in your workspace until a person adopts it.\n"))
+       "in your workspace until a person accepts it.\n"))
 
 (defn select-scratch!
   "Register and select a scratch code workspace in `room`'s world unless one
@@ -155,7 +155,7 @@
 (defn catch-up!
   "Before a Run, bring what people changed in each Memory since workspace `w`
    opened into its branch, which from then on is compared to that revision.
-   The agent's own unadopted files stay. A Memory with a file that both
+   The agent's own files that nobody accepted yet stay. A Memory with a file that both
    changed differently stays as it is, so that a proposal never undoes the
    other change; `status` reports it as behind. The caller holds the idle
    workspace: no Run may be active in it."
@@ -185,7 +185,7 @@
 (defn status
   "What an agent should know about workspace `w` (a workspace value) before
    a Run: whether its REPL session is fresh, and per Memory it opened, the
-   paths it changed that no one adopted (`:unadopted`) and whether the Memory
+   paths it changed that nobody accepted yet (`:unadopted`) and whether the Memory
    moved on since (`:behind?`). `lookup` returns a Memory's connection."
   [w lookup visible?]
   {:fresh? (nil? (ws/interpreter w))
@@ -248,7 +248,7 @@
          "Your REPL session is new: nothing you defined before exists."
          "Your REPL session continues from your last completed Run.")
        (when (seq memories)
-         (str " Not yet adopted into the room: "
+         (str " Not yet accepted into the room: "
               (str/join "; " (for [[id {:keys [unadopted behind?]}] memories]
                                (str "/memories/" id
                                     (when (seq unadopted)
