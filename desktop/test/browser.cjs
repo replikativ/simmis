@@ -1637,6 +1637,22 @@ async function collaboration(page, restored) {
   assert.equal(messages.find(m=>m.text==='Implicit thread reply').reply, messages.find(m=>m.text===rootText).id);
   await click('Open room');
   await click('Join columns');
+  const draft = page.getByLabel('Team message', {exact:true});
+  await draft.fill('Pending room note');
+  await click('Conversations');
+  const rows = page.getByRole('region',{name:'Room conversations'});
+  const row = rows.getByRole('button').filter({hasText:'Implicit thread reply'});
+  await row.waitFor();
+  assert.equal(await row.count(),1);
+  await row.click();
+  await threadPane.getByText('Implicit thread reply',{exact:true}).waitFor();
+  assert.equal(await threadPane.locator('.thread-root p').innerText(),rootText);
+  await click('Open room');
+  await click('Join columns');
+  await click('Chat');
+  await page.locator('.conversation-scroll').waitFor();
+  assert.equal(await draft.inputValue(),'Pending room note');
+  await draft.fill('');
   console.log('Room source, inspected SCI Guide, pause, research and independent thread panes passed');
 }
 

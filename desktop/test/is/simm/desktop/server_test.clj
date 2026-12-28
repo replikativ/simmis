@@ -416,11 +416,12 @@
                       (swap! called conj [room (:date interval)])
                       {:events [{:title "Standup"}]})})))
 
-(defn- private-mail [file]
+(defn- private-mail [file work]
   {:mail-sources
    (fn [conn]
      {(str (:id (organization/account @conn "ada@example.invalid")))
-      {:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :file (.getAbsolutePath file)}})})
+      [{:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :file (.getAbsolutePath file)}
+       {:address "work@example.invalid" :folder "INBOX" :provider "briefkasten" :file (.getAbsolutePath work)}]})})
 
 (def ^:private sample-mail
   {:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :observed 1000
@@ -433,20 +434,24 @@
 (deftest refresh-discards-an-invalid-or-idle-copy
   (let [file (java.io.File/createTempFile "mail-refresh" ".json")
         actor (str (random-uuid))
-        config {actor (assoc (select-keys sample-mail [:address :provider :folder]) :file (str file))}
+        config {actor [(assoc (select-keys sample-mail [:address :provider :folder]) :file (str file))]}
         host {:fence (Object.) :organization (atom nil)}
         revision (random-uuid)
         request {:connection (str revision)}
         wakes (atom [])]
     (try
       (spit file (json/write-value-as-string sample-mail))
+      (testing "an ambiguous offer cannot be configured twice"
+        (is (thrown? Exception (mail/service host (update config actor into (config actor)) identity))))
       (with-open [service (mail/service host config #(swap! wakes conj %))]
         (let [host (assoc host :mail service)
-              source (get-in service [:sources actor :id])
-              refresh #(#'mail/refresh! host actor)
+              source (str (get-in service [:sources actor 0 :id]))
+              k [actor source]
+              request (assoc request :selection source)
+              refresh #(#'mail/refresh! host k)
               read-copy #(mail/observe host actor request nil)]
-          (with-redefs [organization/mail-connection (fn [_ _] {:source source :revision revision})]
-            (swap! (:cache service) assoc actor (assoc request :last-read (System/currentTimeMillis)))
+          (with-redefs [organization/mail-connection (fn [_ _ _] {:connected? true :revision revision})]
+            (swap! (:cache service) assoc k (assoc request :last-read (System/currentTimeMillis)))
             (refresh)
             (is (= 2 (count (:rows (read-copy)))))
             (refresh)
@@ -455,15 +460,19 @@
             (refresh)
             (is (= {:error :unavailable} (read-copy)))
             (is (= [actor actor] @wakes))
-            (swap! (:cache service) assoc-in [actor :last-read] 0)
+            (swap! (:cache service) assoc-in [k :last-read] 0)
             (refresh)
             (is (empty? @(:cache service))))))
       (finally (io/delete-file file)))))
 
 (deftest private-mail-selection
-  (let [file (java.io.File/createTempFile "private-mail" ".json")]
+  (let [file (java.io.File/createTempFile "private-mail" ".json")
+        work (java.io.File/createTempFile "work-mail" ".json")]
     (try
       (spit file (json/write-value-as-string sample-mail))
+      (spit work (json/write-value-as-string
+                  (-> sample-mail (assoc :address "work@example.invalid" :provider "briefkasten")
+                      (assoc-in [:messages 1 :text] "Work agenda"))))
       (is (thrown? Exception (mail/load-folder (assoc sample-mail :file (str file) :folder "Other"))))
       (with-server
         (fn [post _]
@@ -474,7 +483,7 @@
                 other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
                 observe #(post "/observe" %1 {:mail %2})
                 settings #(get-in (post "/observe" % {}) [:settings :personal :mail])
-                offer (settings owner)
+                [offer office] (settings owner)
                 select! #(post "/mail-connection" %1 (assoc (select-keys %2 [:selection :revision]) :connect %3))]
             (is (some? other))
             (is (= false (:connected? offer)))
@@ -482,16 +491,27 @@
             (is (nil? (settings other)))
             (is (= :stale (:error (select! other offer true))))
             (is (true? (:changed (select! owner offer true))))
-            (let [active (settings owner)
-                  scope {:connection (:revision active)}
-                  listing (loop [n 40]
-                            (let [reply (observe owner scope)]
-                              (if (and (pos? n) (or (= :changed (:error reply)) (= :loading (get-in reply [:mail :data :error]))))
-                                (do (Thread/sleep 25) (recur (dec n)))
-                                (get-in reply [:mail :data]))))
+            (is (true? (:changed (select! owner office true))))
+            (let [[active second-account] (settings owner)
+                  scope {:selection (:selection active) :connection (:revision active)}
+                  work-scope {:selection (:selection second-account) :connection (:revision second-account)}
+                  load-list (fn [scope]
+                              (loop [n 40]
+                                (let [reply (observe owner scope)]
+                                  (if (and (pos? n) (or (= :changed (:error reply))
+                                                        (= :loading (get-in reply [:mail :data :error]))))
+                                    (do (Thread/sleep 25) (recur (dec n)))
+                                    (get-in reply [:mail :data])))))
+                  listing (load-list scope)
+                  work-list (load-list work-scope)
+                  work-detail (assoc work-scope :thread "pair" :revision (:revision work-list))
                   detail (assoc scope :thread "pair" :revision (:revision listing))
                   read-mail #(get-in (observe owner %) [:mail :data])]
               (is (:connected? active))
+              (is (= "Work agenda" (get-in (read-mail work-detail) [:messages 0 :text])))
+              (is (= :changed (:error (read-mail (assoc detail :selection (:selection second-account))))))
+              (is (= :changed (:error (read-mail (assoc work-detail :revision (:revision listing))))))
+              (is (= "Private agenda" (get-in (read-mail detail) [:messages 0 :text])))
               (is (= [2 1] (mapv :count (:rows listing))))
               (is (not (str/includes? (pr-str listing) "SGk=")))
               (is (= ["pair"] (mapv :thread (:rows (read-mail (assoc scope :query "AGENDA"))))))
@@ -517,9 +537,10 @@
                   (is (nil? (:mail response)))))
               (is (nil? (:mail (observe owner detail))))
               (is (= :stale (:error (select! owner offer true))))
-              (is (false? (:connected? (settings owner)))))))
-        (private-mail file))
-      (finally (io/delete-file file)))))
+              (is (= [false true] (mapv :connected? (settings owner))))
+              (is (= "Work agenda" (get-in (read-mail work-detail) [:messages 0 :text]))))))
+        (private-mail file work))
+      (finally (io/delete-file file) (io/delete-file work)))))
 
 (defn -main []
   (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test)]

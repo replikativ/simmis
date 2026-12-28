@@ -307,3 +307,43 @@
           (is (= (take 51 (drop-while #(<= (first %) cursor) rows)) (page cursor :newer 51)))
           (is (= rows (page 0 :newer 1025))))
         (finally (dh/release conn) (dh/delete-database config))))))
+
+(deftest conversations-by-latest-visible-post
+  (c/with-rooms {:owner-name "Example"}
+    (fn [{actor :owner open :open}]
+      (with-desk open actor
+        (fn [room invoke!]
+          (let [sender (keyword actor)
+                old (d/message sender :team "Quote")
+                recent (d/message sender :team "Schedule")
+                hidden (d/message sender :_runs "Internal")
+                page #(invoke! :workspace {:conversations true :limit 1})
+                change! #(invoke! :change-message (merge {:message (str (:id old))
+                                                         :command (str (random-uuid))} %))]
+            (is (= [] (:conversations (page))))
+            (doseq [m [old recent hidden (d/reply sender :team "Hidden root" hidden)]]
+              (d/post! room m))
+            (is (= "Schedule" (-> (page) :conversations first :text)))
+            (doseq [i (range 51)]
+              (d/post! room (assoc (d/reply sender :team (str "Offer " i) old) :ts (dec (:ts old)))))
+            (let [{:keys [conversations older]} (page)]
+              (is (= [{:id (str (:id old)) :text "Quote" :excerpt "Offer 50" :replies 50 :more? true}]
+                     (mapv #(select-keys % [:id :text :excerpt :replies :more?]) conversations)))
+              (is (some? older))
+              (d/post! room (d/reply sender :_runs "secret" recent))
+              (is (= older (:older (page))))
+              (d/post! room (d/reply sender :team "Tomorrow" recent))
+              (let [second-page (invoke! :workspace older)]
+                (is (:new-activity? second-page))
+                (is (= [["Schedule" 0]] (mapv (juxt :text :replies) (:conversations second-page))))
+                (is (nil? (:older second-page))))
+              (is (= "Tomorrow" (-> (page) :conversations first :excerpt)))
+              (is (:receipt (change! {:text "New quote"})))
+              (is (:stale? (invoke! :workspace older)))
+              (let [next-page (:older (page))]
+                (is (= "New quote" (-> (invoke! :workspace next-page) :conversations first :text)))
+                (is (:receipt (change! {:delete true})))
+                (is (:stale? (invoke! :workspace next-page)))
+                (is (= [conversation/deleted "Offer 50"]
+                       ((juxt :text :excerpt) (-> (invoke! :workspace (:older (page))) :conversations first))))))
+            (is (= :invalid (:error (invoke! :workspace {:conversations true :thread (str (:id old))}))))))))))

@@ -360,14 +360,23 @@
 
 (deftest mail-consent-ends-with-the-account-epoch
   (let [source (random-uuid)
-        revision (run! :member :select-mail :source source)
-        read-selection #(org/mail-connection @*conn* (ids %))]
-    (is (= {:source source :revision revision} (read-selection :member)))
-    (is (nil? (read-selection :admin)))
-    (refused :stale (run! :member :select-mail :source source))
+        work (random-uuid)
+        revision (run! :member :select-mail :source source :connect true)
+        work-revision (run! :member :select-mail :source work :connect true)
+        read-selection #(org/mail-connection @*conn* (ids %1) %2)]
+    (is (= {:connected? true :revision revision} (read-selection :member source)))
+    (is (nil? (read-selection :admin source)))
+    (refused :stale (run! :member :select-mail :source source :connect true))
+    (refused :stale (run! :member :select-mail :source work :connect false :revision revision))
+    (let [closed (run! :member :select-mail :source source :connect false :revision revision)]
+      (is (= {:connected? false :revision closed} (read-selection :member source)))
+      (is (= {:connected? true :revision work-revision} (read-selection :member work)))
+      (refused :stale (run! :member :select-mail :source source :connect true))
+      (run! :member :select-mail :source source :connect true :revision closed))
     (run! :admin :set-status :person (ids :member) :status :suspended)
-    (is (nil? (read-selection :member)))
-    (refused :denied (run! :member :select-mail :source source))
+    (is (nil? (read-selection :member source)))
+    (refused :denied (run! :member :select-mail :source source :connect true))
     (run! :admin :set-status :person (ids :member) :status :active)
-    (is (nil? (read-selection :member)))
-    (refused :stale (run! :member :select-mail :revision revision))))
+    (is (nil? (read-selection :member source)))
+    (is (nil? (read-selection :member work)))
+    (refused :stale (run! :member :select-mail :source work :connect false :revision work-revision))))

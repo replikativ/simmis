@@ -345,16 +345,23 @@
                     nil))]
     {:desk desk :picker (:picker selection) :mount mount :source source :point point :slot slot :card card :cursor cursor :trail trail :request request}))
 
-(defn- mail-request [q]
-  (let [{:keys [connected? revision]} (get-in q [:settings :personal :mail])]
-    (when connected?
-      (assoc (select-keys (get-in q [:editors :mail]) [:query :thread :revision]) :connection revision))))
+(defn- mail-scope [q]
+  (let [sources (filterv :connected? (get-in q [:settings :personal :mail]))
+        editor (get-in q [:editors :mail])
+        selected (some #(when (= (:selection editor) (:selection %)) %) sources)
+        {:keys [selection revision] :as source} (or selected (first sources))]
+    (when source
+      ;; A changed connection never inherits a search or an open message.
+      {:source source :sources sources
+       :request (cond-> {:selection selection :connection revision}
+                  (and selected (= revision (:connection editor)))
+                  (merge (select-keys editor [:query :thread :revision])))})))
 
 (defn interests [{:keys [layout enquiries]}]
   (let [base (panes/interests layout)
         activity (when (some #{:history} (panes/showing layout)) (:request (history-scope enquiries)))
         accounting (when (some #{:accounting} (panes/showing layout)) (:request (book-scope enquiries)))
-        mail (when (some #{:mail} (panes/showing layout)) (mail-request enquiries))
+        mail (when (some #{:mail} (panes/showing layout)) (:request (mail-scope enquiries)))
         basic (cond-> base
                 mail (assoc :mail mail)
                 accounting (assoc :accounting accounting)
@@ -445,9 +452,9 @@
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
                          :files files :effects effects :source source :findings findings))
-      :mail (let [request (mail-request q)]
-              {:request request :source (get-in q [:settings :personal :mail])
-               :result (when (and request (= request (get-in q [:mail :request]))) (get-in q [:mail :data]))})
+      :mail (let [{:keys [request] :as scope} (mail-scope q)]
+              (assoc scope :result (when (and request (= request (get-in q [:mail :request])))
+                                     (get-in q [:mail :data]))))
       :search (let [request (get-in q [:editors :search])]
                 {:request request :perspectives (panes/visible-perspectives (:settings q)) :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})

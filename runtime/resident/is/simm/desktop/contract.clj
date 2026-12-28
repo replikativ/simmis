@@ -283,7 +283,9 @@
                  {:before id-field} []]
    :search ["Search current accessible Memories by word prefixes, visible room names, public messages, recent Run summaries and proposals. Pass next as offset for more sources." :signed-in
             {:query (assoc text-field :maxLength 128) :offset {:type "integer" :minimum 0 :maximum 1000000}} [:query]]
-   :workspace ["Read the room conversation, checklist, proposals and evidence. With compact and anchor read just that post." :read {:before id-field :anchor id-field :execution id-field :thread id-field :compact {:type "boolean"} :limit {:type "integer" :minimum 1 :maximum 200}} []]
+   :workspace ["Read the room conversation, checklist, proposals and evidence. With compact and anchor read just that post. With conversations group threads by latest activity and pass the older map to continue." :read
+               {:conversations {:type "boolean"} :through id-field :edition id-field
+                :before id-field :anchor id-field :execution id-field :thread id-field :compact {:type "boolean"} :limit {:type "integer" :minimum 1 :maximum 200}} []]
    :recover ["Resume your recorded room creation (without room) or local addressed post after interruption." :signed-in
              {:command id-field} [:command]]
    :receipt ["Check your own command after an interruption. Omit room for changes to rooms, Memories and people." :signed-in {:command id-field} [:command]]
