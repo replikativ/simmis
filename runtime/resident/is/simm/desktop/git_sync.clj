@@ -1,5 +1,5 @@
 (ns is.simm.desktop.git-sync
-  "Host-owned destinations and one bounded worker. The room admission monitor
+  "Configured remotes and one-time public imports share a worker. The room admission monitor
    orders changes of authority, review decisions and local publication."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
@@ -7,12 +7,16 @@
             [geschichte.git.http :as http]
             [geschichte.git.push :as push]
             [is.simm.desktop.comparison :as comparison]
-            [is.simm.desktop.git-exchange :as exchange])
+            [is.simm.desktop.git-exchange :as exchange]
+            [is.simm.desktop.files :as files])
   (:import [java.net URI]
            [java.util.concurrent Executors ExecutorService]))
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+(defn- send-request [request]
+  (http/send-http (assoc request :timeout-ms 30000 :http-body-idle-timeout-ms 15000)))
 
 (defn destination [getenv {:keys [url branch authorization-env push?] :as config}]
   (let [uri (try (URI. url) (catch Exception _ (check false :invalid)))
@@ -28,9 +32,18 @@
      :send (fn [request]
              (let [auth (when authorization-env (getenv authorization-env))]
                (when authorization-env (check (not (str/blank? auth)) :unavailable))
-               (http/send-http
-                (cond-> (assoc request :timeout-ms 30000 :http-body-idle-timeout-ms 15000)
-                  auth (assoc-in [:headers "Authorization"] auth)))))}))
+               (send-request (cond-> request auth (assoc-in [:headers "Authorization"] auth)))))}))
+
+(defn- public-source [repository branch]
+  ;; Construct the entire destination here. A public import never uses a
+  ;; configured transport, including one for the same GitHub account.
+  (let [[_ owner repo] (when (string? repository)
+                         (re-matches #"https://github[.]com/([a-zA-Z0-9-]{1,39})/([a-zA-Z0-9_.-]{1,100}?)(?:[.]git)?/?"
+                                     (str/trim repository)))
+        ref (if branch (str "refs/heads/" branch) "HEAD")]
+    (check (and owner (not (#{"." ".."} repo))
+                (or (nil? branch) (and (string? branch) (push/ref? ref)))) :invalid)
+    {:github? true :url (str "https://github.com/" owner "/" repo ".git") :ref ref :push? false}))
 
 (defn configured []
   (when-let [path (System/getenv "SIMMIS_GIT_REMOTES")]
@@ -39,23 +52,23 @@
       (update-vals entries #(destination (fn [k] (System/getenv k)) %)))))
 
 (defn with-service [remotes f]
-  (if (empty? remotes)
-    (f nil)
-    (with-open [executor (Executors/newSingleThreadExecutor)]
-      (let [service {:remotes remotes :executor executor :jobs (atom {}) :closed? (atom false)}]
-        (try (f service)
-             (finally (reset! (:closed? service) true)))))))
+  (with-open [executor (Executors/newSingleThreadExecutor)]
+    (let [service {:remotes remotes :executor executor :jobs (atom {}) :closed? (atom false)}]
+      (try (f service)
+           (finally (reset! (:closed? service) true))))))
 
 (defn view [{:keys [jobs remotes]} memory authority path]
-  (when-let [remote (get remotes memory)]
-    (let [job (get @jobs memory)
-          result (when (= authority (:authority job)) (:result job))
-          note (when path (some #(when (= path (:path %)) %) (:changes result)))]
-      (cond-> (merge (select-keys remote [:url :ref :push?]) {:status :idle}
-                     (select-keys result [:status :direction :basis :tip :old :revision :reason :review :new]))
-        (:changes result) (assoc :changes (mapv #(dissoc % :before :after) (:changes result)))
-        (and note (contains? note :before))
-        (assoc :detail (assoc note :comparison (comparison/project note)))))))
+  (let [job (when jobs (get @jobs memory))
+        visible (when (= authority (:authority job)) job)
+        remote (or (get remotes memory) (when (:result visible) (:source visible)))]
+    (when remote
+      (let [result (:result visible)
+            note (when path (some #(when (= path (:path %)) %) (:changes result)))]
+        (cond-> (merge (select-keys remote [:url :ref :push? :github?]) {:status :idle}
+                       (select-keys result [:status :direction :basis :tip :old :revision :reason :review :new :ref]))
+          (:changes result) (assoc :changes (mapv #(dissoc % :before :after) (:changes result)))
+          (and note (contains? note :before))
+          (assoc :detail (assoc note :comparison (comparison/project note))))))))
 
 (defn- perform! [live remote request verify! lock]
   (let [fence! (fn [checkpoint publish!]
@@ -76,19 +89,23 @@
         (let [reason (:reason (ex-data e))]
           {:status :failed
            :reason (if (#{:denied :behind :conflict :managed :record :referenced :invalid :stale :limit
-                          :missing :remote-changed} reason) reason :unavailable)})))))
+                          :missing :special :remote-changed} reason) reason :unavailable)})))))
 
 (defn submit!
   "Called under lock. A review token belongs to one Memory, grant and actor.
    A restart forgets outstanding reviews and cannot redispatch a push."
-  [{:keys [jobs executor remotes closed?]} {:keys [actor command memory mode review]}
+  [{:keys [jobs executor remotes closed?]} {:keys [actor command memory mode review repository branch]}
    {:keys [lock authorize! lookup notify!]}]
-  (let [remote (get remotes memory)
+  (let [configured (get remotes memory)
         previous (get @jobs memory)
         authority (authorize!)
-        job {:authority authority :command command :mode mode :review review}
+        _ (check (if (= mode "github") (nil? configured) (and (nil? repository) (nil? branch))) :invalid)
+        source (cond (= mode "github") (public-source repository branch)
+                     review (:source previous))
+        remote (or configured (when source (assoc source :send send-request)))
+        job {:authority authority :command command :mode mode :review review :source source}
         expected (when review (:result previous))
-        direction (case mode "pull" :pull "push" :push (:direction expected))]
+        direction (case mode ("pull" "github") :pull "push" :push (:direction expected))]
     (check remote :denied)
     (if (= command (:command previous))
       (check (= job (dissoc previous :result)) :conflict)
@@ -97,11 +114,12 @@
         (check (if (#{"apply" "discard"} mode)
                  (and review (= authority (:authority previous)) (= :review (:status expected))
                       (= review (:review expected)))
-                 (and (nil? review) (#{"pull" "push"} mode))) :stale)
+                 (and (nil? review) (#{"pull" "push" "github"} mode))) :stale)
         (when (= direction :push) (check (:push? remote) :denied))
         (if (= mode "discard")
           (swap! jobs assoc memory job)
           (let [live (lookup memory)
+                _ (when source (check (= "empty" (files/head live)) :stale))
                 verify! #(check (and (not @closed?) (= authority (authorize!))) :denied)
                 request {:actor actor :command command :direction direction
                          :expected (some-> expected (dissoc :review))}

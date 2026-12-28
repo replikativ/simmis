@@ -123,6 +123,20 @@ async function check() {
       if (process.env.SIMMIS_SCREENSHOTS) { await python.scrollIntoViewIfNeeded(); await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/room-programs.png'}); }
     }
 
+    // The owner can start a public import in an empty standalone Memory.
+    // Opening settings alone must leave the preview idle and keep the operator setup available.
+    await admin.getByText('+ Add memory',{exact:true}).click();
+    await admin.getByLabel('Memory name',{exact:true}).fill('Imported project');
+    await button(admin,'Create Memory').click();
+    await admin.getByRole('link',{name:'Imported project',exact:true}).click();
+    await button(admin,'Memory settings').click();
+    await admin.getByLabel('GitHub repository URL').waitFor();
+    assert.equal(await admin.getByLabel('Branch (optional)',{exact:true}).inputValue(),'');
+    await button(admin,'Preview import').waitFor();
+    assert.equal(await button(admin,'Preview push').count(),0);
+    await admin.getByText('Git synchronization',{exact:true}).click();
+    await admin.getByText(/Ask the server operator to configure an upstream/).waitFor();
+
     // The colleague ends the token.
     mine.on('dialog', d => d.accept());
     await button(mine,'Revoke · Laptop').click();

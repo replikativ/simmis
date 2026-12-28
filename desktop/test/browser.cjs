@@ -505,6 +505,7 @@ async function attachedRooms(page) {
   assert.doesNotMatch(await panel.innerText(), /:slots|:addr|#object/);
   await panel.getByText('https://example.invalid/notes.git · notes',{exact:true}).waitFor();
   await panel.getByRole('button',{name:'Preview pull'}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'Preview import'}).count(),0);
   assert.equal(await panel.getByRole('button',{name:'Preview push'}).count(),0);
   await row.getByRole('button',{name:'Manage attachment'}).click();
   await page.getByText('Team room · Settings',{exact:true}).first().waitFor();

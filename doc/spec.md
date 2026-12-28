@@ -174,6 +174,10 @@ file would be exported from, so every part of the tree has a place in the text:
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
   accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
   `git_server_test/two-people-with-git-alone`
+  An owner can import a public GitHub branch once into an empty Memory without
+  a configured remote. The preview names the branch and commit. Approval checks
+  both again. This import uses no credentials and can never push.
+  `git_exchange_test/public-github-import`
   A link to a proposed file keeps its path and version across pushes. Opening the
   link reads that version with current permissions. `layout_test/proposed-files-keep-the-path-and-version`,
   `session_test/proposal-file-tabs-stay-on-the-selected-version`

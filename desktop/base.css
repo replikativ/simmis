@@ -647,6 +647,10 @@ input::placeholder {
 .nav-sidebar { position: relative; }
 
 .git-sync { overflow-wrap: anywhere; }
+.github-import { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.github-import p { flex-basis: 100%; }
+.github-import label { display: grid; gap: 4px; min-width: 0; flex: 1 1 9rem; }
+.github-import label:first-of-type { flex: 3 1 18rem; }
 .git-files { display: grid; max-height: 16rem; overflow: auto; margin-block: .6rem; }
 .git-files button { text-align: left; white-space: normal; }
 .git-files button[aria-pressed="true"] { color: var(--accent); }
