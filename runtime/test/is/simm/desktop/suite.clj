@@ -22,16 +22,15 @@
 (defn- run-timed
   "The summary of `clojure.test`, and one row for each test."
   [files]
-  (let [file-of (zipmap (map namespace-of files) files) rows (atom []) started (atom nil) report test/report]
+  (let [file-of (zipmap (map namespace-of files) files) rows (atom []) started (atom nil) problems (atom []) report test/report]
     (run! require (keys file-of))
     [(binding [test/report (fn [{:keys [type] :as m}]
                              (case type
-                               :begin-test-var (reset! started [(System/nanoTime) @test/*report-counters*])
-                               :end-test-var (let [[at before] @started {:keys [ns name]} (meta (:var m)) of (ns-name ns)
-                                                   bad #(+ (:fail % 0) (:error % 0))]
-                                               (swap! rows conj {:ns of :name name :file (file-of of)
-                                                                 :seconds (/ (- (System/nanoTime) at) 1e9)
-                                                                 :failed? (< (bad before) (bad @test/*report-counters*))}))
+                               :begin-test-var (do (reset! started (System/nanoTime)) (reset! problems []))
+                               (:fail :error) (swap! problems conj (with-out-str (binding [test/*test-out* *out* test/*report-counters* nil] (report m))))
+                               :end-test-var (let [{:keys [ns name]} (meta (:var m)) of (ns-name ns)]
+                                               (swap! rows conj {:ns of :name name :file (file-of of) :problems @problems
+                                                                 :seconds (/ (- (System/nanoTime) @started) 1e9)}))
                                nil)
                              (report m))]
        (apply test/run-tests (keys file-of)))
@@ -43,9 +42,10 @@
   (let [escape #(str/escape (str %) {\& "&amp;" \< "&lt;" \> "&gt;" \" "&quot;"})]
     (io/make-parents path)
     (spit path (str "<testsuites><testsuite name=\"runtime\">"
-                    (str/join (for [{:keys [ns name file seconds failed?]} rows]
+                    (str/join (for [{:keys [ns name file seconds problems]} rows]
                                 (format "<testcase classname=\"%s\" name=\"%s\" file=\"%s\" time=\"%.3f\">%s</testcase>"
-                                        (escape ns) (escape name) (escape file) seconds (if failed? "<failure/>" ""))))
+                                        (escape ns) (escape name) (escape file) seconds
+                                        (str/join (for [p problems] (str "<failure>" (escape p) "</failure>"))))))
                     "</testsuite></testsuites>"))))
 
 (defn- minutes-running []
@@ -70,6 +70,8 @@
         limit (some-> (System/getenv "SIMMIS_TEST_MINUTES") parse-double)
         late? (and limit (< limit (minutes-running)))]
     (some-> (System/getenv "SIMMIS_TEST_REPORT") (write-report! rows))
+    ;; Again, because CI keeps only the end of a long log.
+    (run! println (mapcat :problems rows))
     (println "\nSlowest tests:")
     (doseq [{:keys [ns name seconds]} (take 10 (sort-by (comp - :seconds) rows))]
       (println (format "%6.1f s  %s/%s" seconds ns name)))
