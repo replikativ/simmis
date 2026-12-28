@@ -44,17 +44,18 @@ a simulation. These four principles keep the whole simple:
 | Instance | One running Simmis with its people, rooms and admins |
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
-| Memory | Versioned files, with one owner. Rooms can attach it. |
+| Memory | Versioned information with one owner. Rooms can attach it. Today it holds files. **Planned** A conversation Memory exposes selected messages while access lasts (E8). |
+| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
-| Proposal | A branch of a Memory that waits for a decision. One accepts or rejects it. |
+| Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
 | Draft | A proposal before it is proposed. Planned. Text that is not saved yet is called unsaved. |
 | Run | A limited piece of work of an agent |
 | Model | The rules of a simulation. What agents run on is always called a language model. |
 | Simulation | One running history of a model |
 | Copy | A second history that begins somewhere in a simulation |
 | Credit | What pays for agents |
-| Book | The business accounts of a Memory |
+| Book | The business accounts of a file Memory |
 
 ## Who provides what
 
@@ -87,9 +88,10 @@ added there.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
   `live_test/a-reconnect-retires-the-previous-connection`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
-  both read it. `organization_test/agent-authority-follows-both-people` What a room gets to reach, its agents
-  reach with their next Run. A Run keeps its original ceiling for every path, including those
-  outside the prompt. Withdrawal or replacement closes that path.
+  both read it. `organization_test/agent-authority-follows-both-people` On their next Run, agents
+  reach the file Memories their room can reach. See E8 for conversations. A Run keeps its
+  original ceiling for every path, including those outside the prompt.
+  Withdrawal or replacement closes that path.
   `run_proposals_test/an-authorized-attachment-beyond-the-prompt-can-be-proposed`
   `discovery_test/a-runs-rights-have-a-ceiling-even-outside-the-prompt` `asking_test/an-agent-reaches-what-its-room-gets-later`
 * **R6** A room or a Memory is handed over only to somebody who can read it already. Private rooms are
@@ -126,7 +128,7 @@ added there.
 
 ## Pages and blocks
 
-A Memory is a folder of ordinary files, which people also edit in Obsidian, in other editors and through Git.
+A file Memory is a folder of ordinary files. People can also edit them in Obsidian, in other editors and through Git.
 Simmis reads each page in Markdown as a tree of blocks. It keeps no blocks of its own that such a
 file would be exported from, so every part of the tree has a place in the text:
 
@@ -204,6 +206,21 @@ file would be exported from, so every part of the tree has a place in the text:
 * **E6** What is said in a transcribed call is there for the people of the room and for the assistants they
   ask, while the call goes on. It is quoted to an assistant and starts none. The transcript of the call takes its
   place. The journal of the room never has the words. `screens_test/a-call-is-read-while-it-goes-on`
+* **E7** The Conversations view lists each visible room thread once. The thread
+  whose visible post arrived last comes first. A reply brings the thread forward even
+  if its date is older. Chat and Conversations open the same thread and use the same composer.
+  `conversation_test/conversations-by-latest-visible-post`
+* **E8 Planned** A private mailbox stays personal. A room can attach a separate conversation
+  Memory to read selected messages for an approved audience. Check the selection and the
+  specific attachment before revealing even a count (R1–R4). The display changes no rights.
+  Room agents and delegated clients get no automatic access (R5, R9, D1). Withdrawal closes
+  the source, including earlier versions. File history, branches, defaults and books apply
+  to file Memories only.
+* **E9 Planned** People can discuss a source conversation in their room. Each room keeps its
+  own thread. The room remembers people's comments and resolves the source afresh for each
+  reader. Neither a source message nor the card linking it starts an assistant or paid work.
+  A local reply stays in the room. Sending outside it requires a separate decision for the
+  reviewed sender, audience and content (C4, C5, D8).
 
 ## Decisions
 
@@ -279,7 +296,7 @@ the others follow. An organization is such a room together with the rooms that f
   not mean that.
 * **N5** Dvergr has rooms in rooms, such as the copies in which agents work, and there an agent
   may act on the rooms below its own. Simmis never passes on the order of N1 as that. No test.
-* **N6 Planned** A room can offer a Memory to the rooms that follow it, to read or to propose. Their owners
+* **N6 Planned** A room can offer a file Memory to the rooms that follow it, to read or to propose. Their owners
   attach it, and the owner of the Memory need not be a member there.
 
 ## Agents
@@ -429,7 +446,8 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. | |
-| Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
+| Reading conversations **Planned** | One view over room threads and approved source messages (E7–E9). Each stays with its own reader. | |
+| Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |
@@ -492,6 +510,9 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 
 ## Open
 
+* For [Mail and other conversations](conversation-memories.md), how people approve later
+  messages and changes to the audience, how long a source can be kept, and what would
+  allow an assistant to use it or a sender to deliver a reply (E7–E9).
 * How to give an external assistant access to one room and authorize work with external
   accounts (D1, C4 and D8). See the [draft contract](connector-authority.md) and the
   [EACL compatibility study](eacl-evaluation.md).

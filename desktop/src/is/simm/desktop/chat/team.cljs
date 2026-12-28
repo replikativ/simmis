@@ -161,6 +161,33 @@
       (cond review (reviews/card dispatch! review)
             wiki-run (el/element :small {} "Wiki workflow · See Activity")))))
 
+(defn- conversation-list [{:keys [pane workspace window]} show! dispatch!]
+  (let [{:keys [conversations older stale? new-activity?]} workspace]
+    (el/div {:class "conversation-list" :key (or (:before window) "latest")
+             :role "region" :aria-label "Room conversations"}
+      (when (:before window)
+        (el/button {:class "thread-action" :on-click #(show! {:conversations true})}
+          (if new-activity? "New activity · Show latest" "Latest conversations")))
+      (cond
+        (nil? workspace) (el/p {:role "status"} "Loading conversations…")
+        stale? (el/p {:role "status"} "Messages changed. Return to the latest conversations.")
+        (:error workspace) (el/p {:role "alert"} "Conversations unavailable.")
+        (empty? conversations) (el/p {:class "conversation-empty"} "Start a conversation with a message below.")
+        :else
+        (mapv (fn [{:keys [id text author replies more? last-author excerpt time]}]
+                (el/button {:key id :class "conversation-item"
+                            :on-click #(reviews/open-thread! dispatch! pane id)}
+                  (el/span {:class "conversation-byline"}
+                    (el/strong {} author)
+                    (when time (el/span {} (.toLocaleDateString (js/Date. time)) (timestamp time))))
+                  (el/span {:class "conversation-subject"} text)
+                  (when (pos? replies)
+                    (el/span {:class "conversation-latest"}
+                      (el/strong {} (str replies (when more? "+") (if (= 1 replies) " reply" " replies")))
+                      (el/span {} (str last-author " · " excerpt))))))
+              conversations))
+      (when older (el/button {:class "thread-action" :on-click #(show! older)} "Older conversations")))))
+
 (defn- room-content [{:keys [workspace waiting pane window] :as state} dispatch!]
   (let [{:keys [chat]} workspace
         id (layout/room (:pane state))
@@ -210,8 +237,12 @@
     [(el/div {:class "conversation-heading"}
         (el/div {}
           (el/h2 {} (if root "Thread" (:title info)))
-          (el/span {} (cond root (:title info)
-                            :else "Private room"))
+          (cond (layout/thread pane) (el/span {} (:title info))
+                (layout/resource pane) (el/span {} "Private room")
+                :else (el/div {:class "room-views" :role "group" :aria-label "Room view"}
+                        (el/button {:aria-pressed (str (not (:conversations window))) :on-click #(show! {})} "Chat")
+                        (el/button {:aria-pressed (str (boolean (:conversations window)))
+                                    :on-click #(show! {:conversations true})} "Conversations")))
           (models/active-run state))
         (if root
           (el/div {:class "conversation-tools"}
@@ -230,7 +261,9 @@
             (syntax/block "clojure" (:code receipt))
             (notebook/output receipt))
           (when workspace (el/p {:role "alert"} "Execution unavailable."))))
-      (el/div {:class "conversation-scroll" :aria-label (if root "Thread replies" "Room messages") :role "log"
+      (if (:conversations window)
+        (conversation-list state show! dispatch!)
+        (el/div {:class "conversation-scroll" :aria-label (if root "Thread replies" "Room messages") :role "log"
                :ref timeline/follow! :data-loading (str (nil? workspace))
                :data-cursor (or (:before window) (:anchor window) "live")}
         (timeline/navigation chat (:newer workspace) #(when (or (:anchor window) (:before window)) (show! {})))
@@ -345,7 +378,7 @@
             (el/strong {} (str (:author root) (when (:assignment root) (str " " (:handle root)))))
             (el/p {} (library/message-body info (:text root)))
             (when-let [row (session/thread-proposal state id (:id root))] (reviews/card dispatch! row))
-            (library/citation state info (:id root) (:text root) dispatch!))))]))
+            (library/citation state info (:id root) (:text root) dispatch!)))))]))
 
 (defn- memory-notice
   "Said to everyone in the room, because code of their agents is stopped."

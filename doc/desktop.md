@@ -47,6 +47,12 @@ already in them, with `simmis_transfer` over [MCP](mcp.md). Private assistants r
 4. Open **Proposals** to review an [agent's changes](proposals.md).
    Use **Timelines** for events.
 
+Switch from **Chat** to **Conversations** in the room header to see one row per
+thread. The latest reply brings its thread to the top. Open a row to read or
+reply. Your unsent room message stays in the composer when you switch views.
+**Older conversations** keeps the order you started with. Use **Latest
+conversations** to catch up after new posts or edits.
+
 Point at your own message to **Edit** or **Delete** it. The owner of a room can
 delete anybody's message there, but not reword it. An edited message says so, and
 a deleted one leaves "Message deleted" in its place, so replies still make sense.

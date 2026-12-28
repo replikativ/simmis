@@ -238,7 +238,12 @@
 
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state]
-    (cond-> (assoc (merge (conversation/window host args) (select-keys s [:checklist]))
+    (cond-> (assoc (merge (if (:conversations args)
+                             (conversation/conversations host
+                               (assoc args :access-revision
+                                      (organization/access-revision @(:organization host) (access/id (:actor args)))))
+                             (conversation/window host args))
+                           (select-keys s [:checklist]))
                    :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
                    :people people
@@ -759,7 +764,7 @@
               :wiki-history (coverage/page @(:state host) (:node cmd))
               :run-history (turn/history host cmd)
               :workspace (if (:compact cmd)
-                           (do (require! (and (:anchor cmd) (not (:thread cmd))) :invalid)
+                           (do (require! (and (:anchor cmd) (not (or (:thread cmd) (:conversations cmd)))) :invalid)
                                (select-keys (conversation/window host (assoc cmd :actor actor :limit 1)) [:chat]))
                            (observe host (assoc cmd :actor actor :admin? (can? host actor :admin))))
               (:receipt :recover)

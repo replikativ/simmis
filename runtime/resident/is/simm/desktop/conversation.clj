@@ -133,11 +133,11 @@
 (defn change
   "A changed message, also where a turn kept it as a question or an answer, so
    an assistant does not go on from the old text."
-  [s {:keys [message text actor at]}]
+  [s {:keys [message text actor at command]}]
   (let [now (or text deleted)
         asked (get-in s [:trigger-run message])
         answered (answered s message)]
-    (cond-> (assoc-in s [:changed message] (cond-> {:at at :by actor} (nil? text) (assoc :deleted? true)))
+    (cond-> (assoc-in (assoc s :last-message-change command) [:changed message] (cond-> {:at at :by actor} (nil? text) (assoc :deleted? true)))
       (get-in s [:turns asked]) (assoc-in [:turns asked :text] now)
       answered (assoc-in [:turns answered :answer] now))))
 
@@ -506,6 +506,63 @@
       {:replies (min 50 (count tail)) :more? (> (count tail) 50)
        :author (:author (author people (:message/from last-post)))
        :time (some-> (:message/created-at last-post) inst-ms)})))
+
+(defn- group-id [row] (or (:message/thread-root-id row) (:message/id row)))
+
+(defn- group-root [db chat id]
+  (when-let [root (public-message db chat id)]
+    (when (= id (group-id root)) root)))
+
+(defn- conversation-row [db chat people cut cursor root]
+  (let [id (:message/id root)
+        tail (take 51 (posts db chat id cut :older))
+        last-post (or (first tail) root)]
+    (when (or (nil? cursor) (< (:db/id last-post) (:db/id cursor)))
+      {:id (str id) :text (snippet (:message/content root))
+       :author (:author (author people (:message/from root)))
+       :latest (str (:message/id last-post))
+       :time (some-> (:message/created-at last-post) inst-ms)
+       :last-author (:author (author people (:message/from last-post)))
+       :excerpt (when (seq tail) (snippet (:message/content last-post)))
+       :replies (min 50 (count tail)) :more? (> (count tail) 50)})))
+
+(defn conversations
+  "Walk public posts newest first. A group belongs to the page containing
+   its last visible post at the pinned boundary. On subsequent pages the
+   thread index rules out previously returned groups without replaying pages."
+  [{:keys [control conn people state]} {:keys [actor limit before through edition thread anchor execution access-revision]
+                                        :or {limit 30}}]
+  (require! (and (not (or thread anchor execution)) (integer? limit) (<= 1 limit 200)
+                 (or (and before through edition) (not (or before through edition)))) :invalid)
+  (let [db @conn
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        snapshot @state
+        people (participants people snapshot)
+        visible #(public-message db chat (parse-uuid %))
+        latest (first (filter #(group-root db chat (group-id %)) (posts db chat nil Long/MAX_VALUE :older)))
+        head (if through (visible through) latest)
+        cursor (when before (visible before))
+        token (fn [id] (str (hasch/uuid [::conversations (:id control) actor access-revision limit
+                                         (:last-message-change snapshot) (:message/id head) id])))]
+    (if (and before (not (and cursor head (<= (:db/id cursor) (:db/id head))
+                              (= edition (token before)))))
+      {:conversations [] :stale? true}
+      (let [cut (some-> head :db/id inc)
+            rows (when head
+                   (into []
+                         (comp (map group-id)
+                               (distinct)
+                               (keep (partial group-root db chat))
+                               (keep (partial conversation-row db chat people cut cursor))
+                               (take (inc limit)))
+                         (posts db chat nil (or (:db/id cursor) cut) :older)))
+            page (vec (take limit rows))
+            next-id (:latest (peek page))]
+        (cond-> {:conversations page}
+          (and through (not= through (str (:message/id latest)))) (assoc :new-activity? true)
+          (> (count rows) limit)
+          (assoc :older {:conversations true :limit limit :through (str (:message/id head))
+                         :before next-id :edition (token next-id)}))))))
 
 (def ^:private heard-limit "How many sentences of a call people see before its transcript is there." 200)
 
