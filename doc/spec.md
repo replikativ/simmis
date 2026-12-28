@@ -164,7 +164,9 @@ file would be exported from, so every part of the tree has a place in the text:
 ## Decisions
 
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).
-  An assistant that somebody connects over MCP acts as that person. `git_server_test/an-agents-branch`
+  An assistant that somebody connects over MCP acts as that person. After acceptance, readers can
+  fetch the merged history from the shared Git repository. The review branches stay private.
+  `git_server_test/an-agents-branch`
 * **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the
   room that it came with, and everybody in a room that has it attached to write. They may
   also accept what they proposed themselves. `organization_test/sharing-a-memory-through-a-room`

@@ -352,6 +352,7 @@
     (fn [{owner :owner [bob] :peers :keys [open root]}]
       (let [memory c/memory wc (io/file root "wc")
             bytes-of #(.getBytes ^String % "UTF-8")
+            rejected (atom nil)
             seen (atom nil)]
         (open
          (fn [host]
@@ -379,6 +380,7 @@
                        shared (url port host owner memory (token! host owner))]
                    (is (str/includes? (:said (git root "Bob" "clone" (review (url port host bob memory (token! host bob))) "no")) "not found"))
                    (is (not (str/includes? (git! root "Ada" "ls-remote" shared) "scout/fair")))
+                   (git! root "Bob" "clone" "-q" (url port host bob memory (token! host bob)) "reader")
                    (testing "a reviewer checks the branch out, fixes it and pushes"
                      (git! root "Ada" "clone" "-q" "-b" "scout/fair" (review shared) "wc")
                      (is (= "scout|Plan the fair" (str/trim (git! wc "Ada" "log" "-1" "--format=%an|%s"))))
@@ -394,6 +396,7 @@
                        (testing "what it made of an older version is not lost"
                          (let [late (propose! {:oid tip} {"src/fair.clj" "(def stands 6)\n"} {:proposal id})]
                            (is (= ["scout/fair-2" :opened] ((juxt :branch :event) late)))
+                           (reset! rejected (:tip late))
                            (is (:receipt (decide host owner late "rejected")))))
                        (testing "another proposal builds on it"
                          (let [child (propose! {:oid (:tip third)} {"src/more.clj" "(def more true)\n"} {:parent (parse-uuid id) :title "More"})
@@ -405,10 +408,25 @@
                            (is (:receipt (decide host owner child "accepted")))
                            (is (= "(def stands 5)\n" (source host memory "src/fair.clj")))
                            (is (= "(def more true)\n" (source host memory "src/more.clj"))))))))
+                 (testing "readers can fetch the accepted history without the review branches"
+                   (let [reader (io/file root "reader")]
+                     (git! reader "Bob" "fetch" "-q" "origin")
+                     (is (= "(def more true)\n" (git! reader "Bob" "show" "origin/main:src/more.clj")))
+                     (is (not (str/includes? (git! reader "Bob" "ls-remote" "origin") "scout/")))
+                     (git! reader "Bob" "merge-base" "--is-ancestor" (:tip first-version) "origin/main")))
                  (is (nil? (propose! {:revision (files/head conn)} {"Plan.md" "# Plan\n\nOne\nTwo\n"})) "nothing to propose")
                  (reset! seen (:id (propose! {:revision (files/head conn)} {"Plan.md" nil} {:title "Drop the plan"}))))))))
         (open
          (fn [host]
+           (testing "a fresh clone after restart has the accepted commits and no rejected tip"
+             (with-http (git-server/handler host)
+               (fn [port]
+                 (let [fresh (io/file root "fresh")]
+                   (git! root "Bob" "clone" "-q" (url port host bob memory (token! host bob)) "fresh")
+                   (when (.isDirectory fresh)
+                     (git! fresh "Bob" "fsck" "--full" "--strict")
+                     (is (= "(def more true)\n" (git! fresh "Bob" "show" "HEAD:src/more.clj")))
+                     (is (not (:ok? (git fresh "Bob" "cat-file" "-e" @rejected)))))))))
            (is (= ["Drop the plan" :open] ((juxt :title :status) (first (proposals host owner)))) "it survives a restart")
            (is (= {:state :ready} (:merge (proposal! host owner {:memory memory :id @seen}))))))))))
 
