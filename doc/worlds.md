@@ -61,8 +61,15 @@ The server advances each watched copy ten times a second. Kabel carries inputs
 and complete views. A slow connection can skip a view. The scene can draw
 between views. What a viewer reports about their position belongs to the
 connection. Put any movement that has consequences in the model's inputs and
-state. Closing the live connection service releases its viewers even if the
-simulation service stays up.
+state. A player starts watching once the browser connects. Reconnecting
+retires the previous connection and any actions still waiting to enter the
+simulation. Closing the live connection service releases its viewers even
+if the simulation service stays up.
+
+A paused copy queues up to 64 inputs across its viewers. Further inputs
+are skipped so **Continue** can still get through. If the rules fail on
+a step, the simulation pauses and discards that step’s inputs. Check the
+scene after reconnecting or seeing a warning before repeating an action.
 
 ## Let an agent inspect a copy
 

@@ -184,8 +184,8 @@
     ;; Cut rarely, so that most ticks only append.
     (if (> (count past) (* 2 kept)) (into [] (subvec past (- (count past) kept))) past)))
 
-(defn- seen [b inputs]
-  (update b :seen #(reduce (fn [seen {:keys [viewer n]}] (update seen viewer (fnil max 0) n)) % inputs)))
+(defn- note-inputs [b outcome inputs]
+  (update b outcome #(reduce (fn [numbers {:keys [viewer n]}] (update numbers viewer (fnil max 0) n)) % inputs)))
 
 (defn- tick-branch
   "One tick further. If the rules fail with what people did, that is forgotten.
@@ -202,10 +202,11 @@
                (try (store/record! conn (:tick next) inputs) nil
                     (catch Throwable e (str "What you did could not be saved. " (reason e)))))]
     (cond
-      (:failed next) (-> (stop b (str "The rules stopped: " (:failed next))) (seen inputs) (assoc :taken (count inputs)))
+      (:failed next) (-> (stop b (str "The rules stopped: " (:failed next)))
+                         (note-inputs :ignored inputs) (assoc :taken (count inputs)))
       kept (assoc (stop b kept) :taken 0)
       :else
-      (let [b (-> b (seen inputs) (assoc :taken (count inputs)))
+      (let [b (-> b (note-inputs :seen inputs) (assoc :taken (count inputs)))
             go (fn [b state] (assoc b :state state :past (remember (:past b) state)))]
         (if (pos? (mod (:tick next) store/every))
           (go b next)
@@ -245,8 +246,9 @@
     {:branch id :name name :tick (or look (get-in b [:state :tick])) :hz hz
      :running running? :failure (or (:failure b) failure)
      :live (nil? look) :first (:tick (first past)) :last (:tick (peek past))
-     ;; Up to which number the inputs of each viewer were taken, and are on disk.
-     :seen seen
+     ;; Only the present has delivery information. A replay has no viewers' queues.
+     :seen (if look {} seen)
+     :ignored (if look {} (or (:ignored b) {}))
      :full (>= (dec (count branches)) max-copies)
      :branches (mapv (fn [[id b]] (cond-> {:id id :name (:name b) :from (:from b) :by (:by b) :kept (:kept? b)}
                                     (:state b) (assoc :tick (get-in b [:state :tick]) :metrics (get-in views [id :state :metrics]))))
@@ -284,7 +286,8 @@
            {:conn (:conn copy) :known (:known copy) :saved [tick true] :running? true :failure nil
             :state state :past (conj (pop past) state)
             ;; What was done before this and waits for the next tick belongs to both.
-            :inputs (if look [] (:inputs b)) :seen (:seen b)})))
+            :inputs (if look [] (:inputs b))
+            :seen (if look {} (:seen b)) :ignored (if look {} (:ignored b))})))
 
 (defn- make-copy! [worlds key viewer]
   (let [world (get @worlds key)
@@ -370,7 +373,7 @@
     (-> (dissoc after :taken)
         (assoc :inputs (vec (drop taken (:inputs now)))
                :running? (and (:running? now) (:running? after))
-               :seen (merge-with max (:seen now) (:seen after))))
+               :ignored (merge-with max (:ignored now) (:ignored after))))
     now))
 
 (defn- close-world! [{:keys [main branches written collecting] :as world}]
@@ -488,7 +491,7 @@
     (update-in w [:branches branch]
                #(if (< (count (:inputs %)) max-inputs)
                   (update % :inputs conj {:viewer viewer :n n :actor actor :value (assoc value :by name)})
-                  (assoc-in % [:seen viewer] n)))))
+                  (update-in % [:ignored viewer] (fnil max 0) n)))))
 
 (defn- order-for [w viewer branch order]
   (cond-> w (pos? branch) (assoc-in [:viewers viewer :order] order)))

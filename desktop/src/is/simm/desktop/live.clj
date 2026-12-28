@@ -58,59 +58,81 @@
             {:error (ex-info "Not an act" {:type ::invalid})}))))))
 
 (defn- attend!
-  "Follow a viewer until they go or lose access. Checks who they are, and picks
-   up changed rules, every two seconds. Delivers `there` once they first came in."
-  [{:keys [peer topics stopping] :as live} ticket there key {:keys [viewer actor source]}]
-  (let [send! (fn [ids frame]
+  "Wait for the actual subscription, then check the source every two seconds.
+   Only a connected viewer makes the simulation move."
+  [{:keys [peer topics stopping] :as live} key viewer source {:keys [ticket actor ready gate]}]
+  (let [current? #(and (not (realized? stopping)) (= ticket (:ticket (get @topics [key viewer]))))
+        connected? #(and (current?) (seq (pubsub/get-subscribers peer ticket)))
+        send! (fn [ids frame]
                 (let [text (json/write-value-as-string frame)]
-                  (doseq [id ids :let [topic (get @topics [key id])] :when (and topic (not (realized? stopping)))]
-                    (pubsub/publish! peer topic text))))
-        connected? #(and (not (realized? stopping)) (seq (pubsub/get-subscribers peer ticket)))]
+                  (doseq [id ids :let [topic (get @topics [key id])]
+                          :when (and topic (realized? (:ready topic)) (not (realized? stopping)))]
+                    (pubsub/publish! peer (:ticket topic) text))))
+        problem! #(pubsub/publish! peer ticket (json/write-value-as-string {:failure %}))]
     (Thread/startVirtualThread
      (fn []
        (try
-         (loop [round 0 met? false tried nil failure nil]
-           (let [met? (or met? (boolean (connected?)))]
-             (when (and (not (realized? stopping)) (= ticket (get @topics [key viewer])) (if met? (connected?) (< round 40)))
-               (let [check? (zero? (mod round 8))
-                     {:keys [text person]} (if check? (source) {:text tried})]
-                 (if-not text
-                   (send! [viewer] {:failure "This world is not available to you any more."})
-                   (let [failure (if (= text tried)
-                                   failure
-                                   (try (worlds/join! live key text viewer {:actor actor :name person} send!) nil
-                                        (catch Throwable e
-                                          (worlds/leave! live key viewer)
-                                          (or (ex-message e) "The rules failed"))))]
-                     (deliver there true)
-                     (when failure (send! [viewer] {:failure failure}))
-                     (deref stopping 250 nil)
-                     (recur (inc round) met? text failure)))))))
+         (loop [left 200]
+           (when (and (current?) (not (connected?)) (pos? left))
+             (deref stopping 50 nil)
+             (recur (dec left))))
+         (loop [round 0 tried nil failure nil]
+           (when (connected?)
+             (let [{:keys [text person]} (if (zero? (mod round 8)) (source) {:text tried})]
+               (if-not text
+                 (problem! "This world is not available to you any more.")
+                 (let [failure (if (= text tried)
+                                 failure
+                                 ;; A slow read may have outlived this connection. Serialize
+                                 ;; joins of this viewer only, never the repository reads.
+                                 (locking gate
+                                   (when (connected?)
+                                     (try (worlds/join! live key text viewer {:actor actor :name person} send!) nil
+                                          (catch Throwable e
+                                            (worlds/leave! live key viewer)
+                                            (or (ex-message e) "The rules failed"))
+                                          (finally (deliver ready true))))))]
+                   (when failure (problem! failure))
+                   (deref stopping 250 nil)
+                   (recur (inc round) text failure))))))
          (finally
-           (deliver there true)
-           (locking topics
-             (when (= ticket (get @topics [key viewer]))
-               (swap! topics dissoc [key viewer])
-               (worlds/leave! live key viewer)))
+           (locking gate
+             (locking topics
+               (let [current (get @topics [key viewer])
+                     last? (= ticket (:ticket current))]
+                 ;; A replacement can still be waiting for its socket. Only
+                 ;; a completed join takes over the existing viewer.
+                 (when (and (identical? gate (:gate current))
+                            (or last? (not (realized? (:ready current)))))
+                   (worlds/leave! live key viewer))
+                 (when last? (swap! topics dissoc [key viewer])))))
            ;; Let the last frame out.
            (when-not (deref stopping 1000 nil)
              (pubsub/unregister-topic! peer ticket))))))))
 
 (defn ticket!
-  "Start to follow a viewer, who has ten seconds to connect. The id of a viewer
-   is known to the others, so nobody can take over that of somebody else.
-   `source` gives the text of the rules and the name of the reader, or nil when
-   they may not read it now."
-  [{:keys [peer worlds topics address stopping] :as live} key {:keys [viewer actor] :as watching}]
+  "Reserve a viewer for ten seconds. Reconnecting replaces that actor's
+   earlier ticket, including any actions still waiting for a tick.
+   `source` gives the rules and the name of the reader, or nil after revocation."
+  [{:keys [peer worlds topics address stopping] :as live} key {:keys [viewer actor source]}]
   (locking topics
-    (when (and (not (realized? stopping)) (= actor (get-in @worlds [key :viewers viewer :actor] actor)))
-      (let [ticket (random-uuid)
-            there (promise)]
-        ;; What a viewer does while the simulation still opens waits for it.
-        (pubsub/register-topic! peer ticket {:strategy (acts #(and (realized? there) (worlds/act! live key viewer %)))
-                                             :live-overflow :latest
-                                             :max-queued-publishes 1
-                                             :live-window 2})
-        (swap! topics assoc [key viewer] ticket)
-        (attend! live ticket there key watching)
-        {:ticket ticket :address address}))))
+    (let [prior (get @topics [key viewer])]
+      (when (and (not (realized? stopping))
+                 (= actor (:actor prior actor) (get-in @worlds [key :viewers viewer :actor] actor)))
+        (let [ticket (random-uuid)
+              ready (promise)
+              topic {:ticket ticket :actor actor :ready ready :gate (or (:gate prior) (Object.))}
+              act! (fn [act]
+                     ;; Check ownership on every retry. Consume an obsolete message
+                     ;; without ever applying it to the replacement viewer.
+                     (locking topics
+                       (or (realized? stopping)
+                           (not= ticket (:ticket (get @topics [key viewer])))
+                           (and (realized? ready) (worlds/act! live key viewer act)))))]
+          (pubsub/register-topic! peer ticket {:strategy (acts act!)
+                                               :live-overflow :latest
+                                               :max-queued-publishes 1
+                                               :live-window 2})
+          (swap! topics assoc [key viewer] topic)
+          (attend! live key viewer source topic)
+          {:ticket ticket :address address})))))

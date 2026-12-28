@@ -82,7 +82,10 @@ added there.
   propose or to write. A request names the way that it uses. `organization_test/sharing-a-memory-through-a-room`
 * **R4** Access is checked again whenever something is done, and work that is waiting for it is refused.
   Who gets access back does not get back what was refused. A simulation that somebody watches checks every two seconds.
+  Reconnecting retires the earlier connection. Pending admission and actions still waiting to enter
+  the simulation on that connection cannot follow the viewer into the new one.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
+  `live_test/a-reconnect-retires-the-previous-connection`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
   both read it. `organization_test/agent-authority-follows-both-people`
 * **R6** A room or a Memory is handed over only to somebody who can read it already. Private rooms are
@@ -250,7 +253,10 @@ A model is a file with three functions that only compute: `init`, `step` and `vi
 is called a simulation in Simmis becomes a use of these.
 
 * **S1** What somebody does is on disk before anybody sees what comes of it.
+  Only inputs that the simulation took and recorded are confirmed. A paused simulation
+  with a full queue or a step that fails reports discarded inputs separately.
   `worlds_test/a-killed-server-loses-nothing-that-was-confirmed`
+  `live_test/a-paused-branch-never-blocks-its-viewer`, `live_test/a-failed-step-confirms-none-of-its-inputs`
 * **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
   original would. **Gap:** rules that depend on the order of a map can differ, because the original sorts its state only when
   it is saved. `store_test/a-copy-shares-the-past-and-nothing-after`
@@ -278,7 +284,9 @@ For a published simulation, the workspace rules must match and the camera uses t
 workspace scene. For a playtest, both the room owner and the initiator must be able
 to read that proposal. The camera uses the scene of that version. Observation
 creates no copy. The frame omits viewer presence and other copies. `world_tools_test/observing-a-copy-reads-only-its-public-view`
-The live connection service releases its viewers when it stops.
+A ticket alone never starts a simulation. The live connection service releases its viewers when it stops.
+`live_test/only-a-connected-viewer-advances-the-simulation`,
+`live_test/an-unfinished-reconnect-cannot-keep-an-old-viewer-playing`,
 `live_test/stopping-the-transport-releases-its-viewers`
 
 What makes a simulation something that others can build on:

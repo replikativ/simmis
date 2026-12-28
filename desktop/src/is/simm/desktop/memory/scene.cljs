@@ -78,6 +78,8 @@
         tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil)
         ;; The slider follows the pointer, not the answers to it.
         looking (atom nil)
+        ;; A slow viewer may miss the frame in which an input was discarded.
+        ignored (atom 0) warn-until (atom 0)
         people (tag "span" nil "scene-people")
         ;; The simulation and the copies in which somebody tried something.
         which (tag "select" nil) shown (atom nil)
@@ -99,9 +101,16 @@
         clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
     (letfn
       [(draw! [^js f]
-         (let [exists? (or (pos? (.-branch f)) (some #(= @meant (.-id %)) (.-branches f)))]
+         (let [skipped (or (some-> (.-ignored f) (aget viewer)) 0)
+               exists? (or (pos? (.-branch f)) (some #(= @meant (.-id %)) (.-branches f)))]
            (when exists? (reset! meant (.-branch f)))
-           (problem! (or @fault (.-failure f) (when-not exists? "This copy was deleted. You see the original."))))
+           (when (> skipped @ignored)
+             (reset! ignored skipped)
+             (reset! warn-until (+ (js/performance.now) 6000)))
+           (problem! (or @fault (.-failure f)
+                         (when-not exists? "This copy was deleted. You see the original.")
+                         (when (< (js/performance.now) @warn-until)
+                           "Some of your actions were skipped. Check the scene before trying again."))))
          (set! (.-textContent people)
                (let [names (distinct (map #(.-name %) (.-viewers f)))]
                  (str (count (.-viewers f)) " here · " (str/join ", " (take 4 names)))))

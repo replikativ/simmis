@@ -39,7 +39,7 @@
       me: event.data.me,
       get frame() { return last; },
       onFrame(f) { listeners.add(f); if (last) f(last); return () => listeners.delete(f); },
-      // Inputs arrive in order. `seen[me.id]` of a frame says up to which number they were taken.
+      // Live frames report the latest saved input in seen[me.id] and the latest discarded one in ignored[me.id].
       send(input) { port.postMessage({type: 'input', value: input, n: ++sent}); return sent; },
       here(at) { port.postMessage({type: 'presence', value: at}); }
     };
