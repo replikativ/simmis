@@ -19,14 +19,23 @@ the Simmis schema or perform a Simmis move. See [link queries and revisions](lin
 To work on a Memory with Git on your own computer, [clone it](git.md). This
 section is about exchanging a Memory with a repository elsewhere.
 
-For a [one-time public GitHub import](git.md#import-a-repository), the owner
+For a [public GitHub import](git.md#import-a-repository), the owner
 of an empty Memory without a configured remote can preview a repository at
 `https://github.com/owner/project`. The server contacts GitHub only when the
-owner requests a preview or approves it. The import sends no credentials,
-creates no upstream connection for later use and cannot push. The same review
-limits as for a configured remote apply. With MCP, use `simmis_git-sync` with
-mode `github`, the URL in `repository` and an optional `branch`, then use the
-review flow below.
+owner requests a preview or approves it. This connection never sends credentials
+and cannot push. The same review limits as for a configured remote apply.
+
+With MCP, use `simmis_git-sync` with mode `github`, the URL in `repository` and an
+optional `branch`. The default is a one-time import. To **Keep connected**, set
+`keep` to true when requesting the preview. Only approval saves the URL, resolved
+branch and imported commit in the Memory. Use mode `pull` for subsequent previews
+and the review flow below for each approval. There is no background polling.
+
+For a connected Memory, `simmis_git-status` returns the last approved Git commit
+in `last-tip`. To disconnect, pass the current `connection` value to mode
+`disconnect`. Each approved pull changes this value. Disconnecting forgets the
+connection and any pending preview, keeping the files and history. If the host
+has since configured a remote for this Memory, it becomes available then.
 
 ### Configure an upstream
 
@@ -74,7 +83,8 @@ its `review` token with `apply` or `discard` and a fresh command ID.
 
 This is for small repositories. A review covers at most 500 changed files
 and 2 MiB of changed text including both versions. The pack limit is 64 MiB
-and 20,000 objects. Pull fetches the selected history on each preview and
+and 20,000 objects. An unchanged connected GitHub branch needs only a check
+of its commit ID. Otherwise pull fetches the selected history on preview and
 approval. The normal file limits below apply to incoming files. Pull rejects
 symlinks, submodules and changes to managed records, types and schemas.
 Check vault attachments and plugin files against these limits before import.

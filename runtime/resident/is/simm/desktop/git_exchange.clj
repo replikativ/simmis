@@ -48,13 +48,9 @@
     (pack/write! objects oids out {:known known?})
     (.toByteArray out)))
 
-(defn- fetch [{:keys [send url ref]}]
+(defn- fetch [{:keys [send url ref last-tip]} op]
   (let [cfg {:store {:backend :memory :id (random-uuid)}
-             :schema-flexibility :write :keep-history? true :commit-graph? true}
-        op (budget/create {:timeout-ms 60000
-                           :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
-                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
-                                    :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})]
+             :schema-flexibility :write :keep-history? true :commit-graph? true}]
     (d/create-database cfg)
     (try
       (let [conn (d/connect cfg)]
@@ -66,6 +62,9 @@
             (check (push/oid? oid) :missing)
             (with-open [objects (store/open conn)]
               (reachable/require-connected! objects [oid] #{})
+              ;; Check the upstream graph itself, independent of local merge commits.
+              (when last-tip
+                (check (reachable/ancestor? objects last-tip oid) :rewritten))
               {:oid oid :bytes (pack-bytes objects oid nil)
                :ref (if (= "HEAD" ref) (get-in result [:refs 0 :attributes :symref-target]) ref)}))
           (finally (d/release conn))))
@@ -264,6 +263,25 @@
       {:status :review :tip (:oid incoming) :changes (changes child before)
        :tree (hasch/uuid (repo/tree-at child))})))
 
+(defn- incoming! [child {:keys [send url ref last-tip] :as remote} author]
+  (let [op (budget/create {:timeout-ms 60000
+                           :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
+                                    :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
+                                    :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})
+        ;; An unchanged linked branch needs no pack or temporary Git database.
+        unchanged? (when last-tip
+                     (let [refs (http/ls-remote! send url {:prefixes [ref] :import-budget op})
+                           oid (some #(when (= ref (:ref %)) (:oid %)) refs)]
+                       (check (push/oid? oid) :missing)
+                       (= last-tip oid)))]
+    (if unchanged?
+      {:status :current :ref ref}
+      (let [{branch :ref :as incoming} (fetch remote op)]
+        (check (push/ref? branch) :missing)
+        (assoc (prepare-incoming! child incoming
+                 {:message (str "Merge " (subs branch 11) " from " url) :author author})
+               :ref branch)))))
+
 (defn- outgoing [child {:keys [send url ref]}]
   (let [op (budget/create (push/recommended-policy 60000))
         response (http/advertise! send url "git-receive-pack" {:import-budget op})
@@ -286,10 +304,41 @@
                :changes (changes child prior)
                :pack (pack-bytes objects tip (when exists? [old]))})))))))
 
-(defn record-import! [child actor command review]
-  (d/transact child [{:file-save/id (parse-uuid command) :file-save/actor actor
-                      :file-save/revision (parse-uuid (files/head child))
-                      :file-save/digest (hasch/uuid review)}])
+(def ^:private connection-schema
+  [{:db/ident :simmis.git/key :db/valueType :db.type/keyword :db/cardinality :db.cardinality/one :db/unique :db.unique/identity}
+   {:db/ident :simmis.git/url :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/ref :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/tip :db/valueType :db.type/string :db/cardinality :db.cardinality/one}
+   {:db/ident :simmis.git/version :db/valueType :db.type/uuid :db/cardinality :db.cardinality/one}])
+
+(defn- connection-row [db]
+  (when (d/entity db [:db/ident :simmis.git/key])
+    (d/entity db [:simmis.git/key :github])))
+
+(defn connection
+  "The tracked upstream tip, which can differ from the Memory's own merge commit."
+  [live]
+  (when-let [row (connection-row @live)]
+    {:url (:simmis.git/url row) :ref (:simmis.git/ref row)
+     :last-tip (:simmis.git/tip row) :connection (str (:simmis.git/version row))}))
+
+(defn disconnect! [live version]
+  (locking live
+    (let [row (connection-row @live)]
+      (check (and row (= version (str (:simmis.git/version row)))) :stale)
+      (d/transact live [[:db/retractEntity (:db/id row)]]))))
+
+(defn record-import! [child actor command {:keys [upstream ref tip] :as review}]
+  ;; Only the disposable workspace gets this metadata. The owner's approval
+  ;; publishes it, the files and the receipt in one fast-forward.
+  (when (and upstream (not (d/entity @child [:db/ident :simmis.git/key])))
+    (d/transact child connection-schema))
+  (d/transact child
+    (cond-> [{:file-save/id (parse-uuid command) :file-save/actor actor
+              :file-save/revision (parse-uuid (files/head child))
+              :file-save/digest (hasch/uuid review)}]
+      upstream (conj {:simmis.git/key :github :simmis.git/url upstream :simmis.git/ref ref
+                      :simmis.git/tip tip :simmis.git/version (parse-uuid command)})))
   (d/commit-id @child))
 
 (defn exchange!
@@ -305,14 +354,10 @@
               pull? (= direction :pull)
               _ (when (:github? remote) (check (and pull? (= "empty" basis)) :stale))
               result (if pull?
-                       (let [{branch :ref :as incoming} (fetch remote)]
-                         (check (push/ref? branch) :missing)
-                         (assoc (prepare-incoming! child incoming
-                                  {:message (str "Merge " (subs branch 11) " from " url)
-                                   :author (files/author live actor)})
-                                :ref branch))
+                       (incoming! child remote (files/author live actor))
                        (outgoing child remote))
-              review (assoc (dissoc result :pack) :basis basis :direction direction :checkpoint checkpoint)]
+              review (cond-> (assoc (dissoc result :pack) :basis basis :direction direction :checkpoint checkpoint)
+                       (or (:keep remote) (:connection remote)) (assoc :upstream url))]
           (cond
             (nil? expected) review
             (not= expected review) (throw (ex-info "Review changed" {:reason :stale}))

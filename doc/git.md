@@ -78,13 +78,18 @@ Commits of an agent name the agent, with an address like
 ## Import a repository
 
 To try a public GitHub project, create an empty Memory with **+ Add memory**.
-Open **Memory settings → Import from GitHub**, paste the repository URL and
-choose **Preview import**. Leave the branch blank for the default, or enter a
-branch name such as `release/2.x`.
+Open **Memory settings → Import from GitHub** and paste the repository URL.
+Leave the branch blank for the default, or enter a name such as `release/2.x`.
+Choose what happens after import.
 
-Check the branch, commit and changed files. If the project includes
+* **Import once** (the default) copies the history without saving a connection.
+* **Keep connected** saves the branch you approve for later, read-only pulls.
+  It stays on that branch even if GitHub's default changes.
+
+Choose **Preview import**. Check the branch, commit and changed files. If the project includes
 `simmis-checks.edn`, review the checks it will require for future proposals.
-Choose **Import Git history** to adopt the branch as `main` in the Memory.
+Choose **Import Git history** or **Import and keep connected** to adopt the
+branch as `main` in the Memory.
 This includes earlier commits and deleted files. You can also discard the
 preview without changing the Memory.
 
@@ -93,7 +98,14 @@ sharing the history. In **Room settings → Attach Memory**, choose the imported
 Memory and give the room **Propose** access. An agent can now propose changes.
 Once accepted, they appear on `main` in the Memory. GitHub stays unchanged.
 
-For private repositories or repeated synchronization, ask the operator to
+For a connected project, choose **Preview pull** in **Memory settings** to
+check for updates. Review the changes and choose **Apply pull** or **Discard
+preview**. Local edits are merged with the incoming branch. A conflict or a
+rewrite that removes the last imported commit stops the pull. **Disconnect**
+stops tracking the branch and keeps all files and history. A new connection
+requires an empty Memory.
+
+For private repositories or push access, ask the operator to
 [configure a remote](memory.md#git-synchronization). For larger projects or
 a repository on your computer, you can also import from a local clone.
 Create a Memory, push the branch you want and accept the proposal. If the

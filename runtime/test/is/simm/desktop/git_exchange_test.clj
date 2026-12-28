@@ -34,9 +34,9 @@
   (let [root (.toFile (Files/createTempDirectory "exchange-" (make-array FileAttribute 0)))]
     (try (files/with-stores root
            (fn [lookup]
-             (let [remote (lookup c/other-memory)]
+             (let [remote (lookup (c/id))]
                (with-open [objects (store/open remote)]
-                 (f (lookup c/memory) remote (endpoint objects))))))
+                 (f (lookup (c/id)) remote (endpoint objects))))))
          (finally (run! io/delete-file (reverse (file-seq root)))))))
 
 (defn- save! [conn path text]
@@ -135,26 +135,30 @@
                       {:authorization-env "OTHER"} {:push? "false"}]]
       (is (thrown? Exception (sync/destination identity (merge config override)))))))
 
+(defn- github-client [live service]
+  (let [lock (Object.)
+        owner {:actor "owner" :generation 1}
+        view #(sync/view service "team" owner nil live)
+        submit (fn [args]
+                 (locking lock
+                   (try
+                     (sync/submit! service (merge {:memory "team" :actor "owner" :command (c/id)} args)
+                                   {:lock lock :authorize! (constantly owner)
+                                    :lookup (constantly live) :notify! (fn [])})
+                     (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))))
+        run (fn [args]
+              (is (:receipt (submit args)))
+              (.get (.submit (:executor service) ^Runnable (fn [])) 45 java.util.concurrent.TimeUnit/SECONDS)
+              (view))]
+    {:owner owner :view view :submit submit :run run}))
+
 (deftest public-github-import
   (stores
     (fn [live other endpoint]
       (save! other "Readme.md" "one")
       (sync/with-service nil
         (fn [service]
-          (let [lock (Object.)
-                owner {:actor "owner" :generation 1}
-                view #(sync/view service "team" owner nil)
-                submit (fn [args]
-                         (locking lock
-                           (try
-                             (sync/submit! service (merge {:memory "team" :actor "owner" :command (c/id)} args)
-                                           {:lock lock :authorize! (constantly owner)
-                                            :lookup (constantly live) :notify! (fn [])})
-                             (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))))
-                run (fn [args]
-                      (is (:receipt (submit args)))
-                      (.get (.submit (:executor service) ^Runnable (fn [])) 45 java.util.concurrent.TimeUnit/SECONDS)
-                      (view))
+          (let [{:keys [owner view submit run]} (github-client live service)
                 preview {:mode "github" :repository "https://github.com/example/project/"}
                 calls (atom [])]
             (with-redefs [http/send-http
@@ -171,8 +175,8 @@
               (let [p (run preview)]
                 (is (= [:review "refs/heads/main" false] ((juxt :status :ref :push?) p)))
                 (is (= "empty" (files/head live)))
-                (is (= "one" (get-in (sync/view service "team" owner "Readme.md") [:detail :after])))
-                (is (nil? (sync/view service "team" (assoc owner :generation 2) nil)))
+                (is (= "one" (get-in (sync/view service "team" owner "Readme.md" live) [:detail :after])))
+                (is (nil? (sync/view service "team" (assoc owner :generation 2) nil live)))
                 (is (= :invalid (submit (assoc preview :mode "apply" :review (:review p)))))
                 (is (nil? (run {:mode "discard" :review (:review p)}))))
               ;; Switching the default branch invalidates approval even if the tip did not move.
@@ -190,6 +194,7 @@
                     apply-cmd {:command (c/id) :mode "apply" :review (:review p)}]
                 (is (= :adopted (:status (run apply-cmd))))
                 (is (= "two" (files/source live "Readme.md" (files/head live))))
+                (is (nil? (git/connection live)))
                 (let [before (count @calls)]
                   (is (:receipt (submit apply-cmd)))
                   (is (= :stale (submit preview)))
@@ -198,6 +203,73 @@
               (is (seq @calls))
               (is (every? #(and (str/starts-with? (:url %) "https://github.com/example/project.git/")
                                 (not (contains? (lower (:headers %)) "authorization"))) @calls)))))))))
+
+(deftest connected-github-pulls
+  (stores
+    (fn [live other endpoint]
+      (save! other "Readme.md" "one")
+      (let [url "https://github.com/example/project.git"
+            preview {:mode "github" :repository url :keep true}
+            configured {"team" (assoc endpoint :push? true :send (fn [_] (throw (Exception. "Wrong remote"))))}]
+        (with-redefs [http/send-http (fn [req]
+                                       (is (str/starts-with? (:url req) (str url "/")))
+                                       (is (nil? (get (lower (:headers req)) "authorization")))
+                                       ((:send endpoint) req))]
+          (sync/with-service nil
+            (fn [service]
+              (let [{:keys [submit run]} (github-client live service)
+                    p (run preview)]
+                (is (:keep p))
+                (is (= :invalid (submit {:mode "apply" :review (:review p) :keep false})))
+                (is (nil? (run {:mode "discard" :review (:review p)})))
+                (is (nil? (git/connection live)))
+                (let [p (run preview)
+                      adopted (run {:mode "apply" :review (:review p)})]
+                  (is (= :adopted (:status adopted)))
+                  (is (= (:tip p) (:last-tip adopted)))
+                  (is (uuid? (parse-uuid (:connection adopted))))))))
+          ;; Recreate the worker with a writable operator remote. The saved public
+          ;; branch still wins and the owner cannot use the operator's transport.
+          (sync/with-service configured
+            (fn [service]
+              (let [{:keys [submit run view]} (github-client live service)
+                    saved (view)]
+                (is (= [:idle url "refs/heads/main" false] ((juxt :status :url :ref :push?) saved)))
+                (is (= :denied (submit {:mode "push"})))
+                (with-redefs [http/fetch! (fn [& _] (throw (Exception. "Unexpected pack")))]
+                  (is (= :current (:status (run {:mode "pull"})))))
+                (save! live "Local.md" "mine")
+                (save! other "Readme.md" "two")
+                (let [p (run {:mode "pull"})]
+                  (is (= :review (:status p)))
+                  (is (= (:last-tip saved) (:last-tip p)))
+                  (is (= "one" (files/source live "Readme.md" (files/head live))))
+                  (let [adopted (run {:mode "apply" :review (:review p)})]
+                    (is (= :adopted (:status adopted)))
+                    (is (= (:tip p) (:last-tip adopted)))
+                    (is (not= (:connection saved) (:connection adopted)))
+                    (is (= "two" (files/source live "Readme.md" (files/head live))))
+                    (is (= "mine" (files/source live "Local.md" (files/head live))))
+                    (is (= :stale (submit {:mode "disconnect" :connection (:connection saved)}))))))))
+          (sync/with-service nil
+            (fn [service]
+              (let [{:keys [submit run view]} (github-client live service)
+                    head (files/head live)
+                    disconnect {:mode "disconnect" :connection (:connection (view)) :command (c/id)}]
+                (stores
+                  (fn [_ replacement remote]
+                    (save! replacement "New.md" "unrelated history")
+                    (with-redefs [http/send-http (:send remote)]
+                      (is (= :rewritten (:reason (run {:mode "pull"})))))))
+                (save! other "Readme.md" "three")
+                (let [p (run {:mode "pull"})]
+                  (is (= :review (:status p)))
+                  (is (nil? (run disconnect)))
+                  (is (:receipt (submit disconnect)))
+                  (is (= :stale (submit {:mode "apply" :review (:review p)})))
+                  (is (= :denied (submit {:mode "pull"})))
+                  (is (= head (files/head live)))
+                  (is (= "two" (files/source live "Readme.md" head))))))))))))
 
 (deftest admitted-review
   (turns/with-composite
@@ -276,7 +348,7 @@
         (sync/with-service {"team" (update remote :send pause)}
           (fn [service]
             (let [join! #(.get (.submit (:executor service) ^Runnable (fn [])) 45 java.util.concurrent.TimeUnit/SECONDS)
-                  view #(sync/view service "team" % nil)
+                  view #(sync/view service "team" % nil live)
                   submit #(locking lock
                             (sync/submit! service (merge {:memory "team" :actor "owner"
                                                           :command (str (random-uuid))} %) callbacks))
