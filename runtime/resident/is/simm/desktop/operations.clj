@@ -5,7 +5,6 @@
   (:require [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.hidden :as hidden]
-            [clojure.set :as set]
             [clojure.string :as str]
             [replikativ.logging :as log]
             [is.simm.desktop.agents :as agents]
@@ -43,7 +42,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
             [is.simm.desktop.organization :as organization]
-            [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-tools :as memory-tools]
             [is.simm.desktop.world-tools :as world-tools]
@@ -736,7 +735,7 @@
                               (bootstrap/source (file-conn native-id) source (:revision cmd) (:path cmd)))
                           (:source host)))
               :document (document host actor cmd)
-              :agent-memories ((:discover host) (:agent cmd))
+              :agent-memories (dissoc ((:discover host) (:agent cmd)) :bounds)
               :model-context (turn/preview host actor cmd)
               :model-run (if-let [entry (turn/receipt host (:run cmd))]
                            (cond-> {:run entry}
@@ -809,39 +808,6 @@
           {:text text :proof {:path path :revision revision :generation (:generation basis)
                               :memory memory :digest (str (hasch/uuid text))}})))))
 
-(defn- delegation
-  "The directory and scope of agent in room for a Run that actor started: the
-   rights the room's owner and the actor both hold, limited to read and
-   propose. An agent works for whoever owns the room now, so handing over a
-   room hands over its agents. Call under the host lock."
-  [host actor room agent]
-  (let [desk (room-host host room)
-        {:keys [roster agent-version]} (some-> desk :state deref)
-        owner (:owner desk)
-        assignment (some-> (get roster agent) (assoc :owner owner))
-        views (into {} (map (fn [a] [a (directory-view host a)])) (distinct [owner actor]))]
-    (require! assignment :denied)
-    {:catalog (:catalog (views owner))
-     :scope (discovery/scope room assignment agent-version (update-vals views :scope))}))
-
-(defn- agent-scope
-  "The `delegation` of a Run that actor may start now."
-  [host actor room agent]
-  (require! (access/asks? (room-host host room) actor agent) :denied)
-  (delegation host actor room agent))
-
-(defn- agent-catalog
-  "The attached Memories agent can find in room when actor starts its Run."
-  [host actor room agent]
-  (locking (:fence host)
-    (let [{:keys [catalog scope]} (agent-scope host actor room agent)]
-      (discovery/catalog catalog scope room
-                         (fn [memory] (some-> (:file-conn host) (apply [memory]) discovery/summary))))))
-
-(defn- room-of [host control-id]
-  ;; The room whose Dvergr control room this is, among those the host serves.
-  (some (fn [[id desk]] (when (= control-id (:id (:control desk))) id)) ((:desks host))))
-
 (defn- memory-read [conn op {:keys [path folder search revision after_path identity] :as input}]
   (case op
     (:query-description :query-view) (memory-query/published conn op input)
@@ -857,59 +823,6 @@
     :knowledge (do (require! (nil? (or folder search after_path)) :invalid)
                    (files/knowledge conn (select-keys input [:path :identity :alias :revision :query])))))
 
-(defn- run-principals
-  "Who a live Run of host's rooms acts for: the room, the `:run` of the assignment, the
-   assignment (its actor is that Run's actor) and the initiator (its trigger's sender).
-   For a Run that another one hired, these are the assignment's at the top of the chain,
-   and `:access` is what was handed down to it (`dvergr.agent.run/on-behalf-of`), else
-   `:all`. Nil when a Run of the chain is not live or none is an assignment's. Call under
-   the host lock."
-  [host control-id run-id]
-  (when-let [room (room-of host control-id)]
-    (let [desk (room-host host room)
-          control (:control desk)
-          {row :run access :access} (run/on-behalf-of control run-id)
-          trigger (some->> (:run/trigger row) (speaker/lookup-message control))
-          initiator (some-> (:from trigger) name)
-          actor (:run/actor row)
-          agent (some (fn [[id a]] (when (= actor (:actor a)) id)) (:roster @(:state desk)))]
-      (when (and agent initiator)
-        {:room room :run (:run/id row) :access access :agent agent :initiator initiator :actor actor}))))
-
-(defn- handed-over
-  "`grants` of a Run that was handed `access`: only the Memories named there, to read, and
-   to propose changes to where it has a fork of its own."
-  [grants room access]
-  (into {} (for [[path mode] access
-                 :let [[_ id] (re-matches #"/memories/([^/]+)" path)
-                       target [room [id :main]]
-                       grant (get grants target)]
-                 :when grant]
-             [target (update grant :rights set/intersection (if (= :fork mode) #{:read :propose} #{:read}))])))
-
-(defn- run-scope
-  "The catalog and scope a live Run reads Memories under, or :denied."
-  [host control-id run-id]
-  (let [{:keys [room agent initiator] :as p} (run-principals host control-id run-id)]
-    (require! p :denied)
-    (let [desk (room-host host room)
-          state @(:state desk)
-          turn (get-in state [:turns (str (:run p))])
-          hired? (not= :all (:access p))
-          scope (cond-> (assoc (agent-scope host initiator room agent) :room room :actor (:actor p) :turn turn :hired? hired? :initiator initiator)
-                  hired? (update-in [:scope :grants] handed-over room (:access p)))]
-      (if-let [id (get-in turn [:maintenance :memory])]
-        (do
-          (require! (and (= :enabled (get-in state [:activities (:activation turn) :plan :state]))
-                         (= id (native (:catalog scope) room))) :denied)
-          (let [target [id :main]
-                admission (memory/admit (:catalog scope) (:scope scope) room target :propose)
-                pinned (first (get-in turn [:memory-authority :memories]))]
-            (require! (and (= (:generation pinned) (:generation admission))
-                           (= (:grant pinned) (select-keys admission [:epoch :revision]))) :stale)
-            (update-in scope [:scope :grants] select-keys [[room target]])))
-        scope))))
-
 (defn- memory-reader
   "Authorize one Memory tool call from its Dvergr tool context: the live Run
    must belong to an active assignment's actor in one of this host's rooms.
@@ -919,9 +832,9 @@
   (fn [{:keys [control-room actor run-id] run ::memory-tools/run}]
     (let [control-id (or (:room-id run) (:id control-room))
           run-id (or (:run-id run) run-id)]
-      (when-let [room (room-of host control-id)]
+      (when-let [room (authority/room-of host control-id)]
         (locking (:fence host)
-          (let [{owner :actor turn :turn hired? :hired?} (run-scope host control-id run-id)]
+          (let [{owner :actor turn :turn hired? :hired?} (authority/run-scope host control-id run-id)]
             (if run
               ;; SCI has no tool-call actor. Bind it to the active desktop
               ;; assignment. Maintenance has its own narrower tool policy.
@@ -941,13 +854,13 @@
               (let [desk (room-host host room)]
                 (require! run :denied)
                 (locking (:fence host)
-                  (let [{:keys [initiator access]} (run-principals host control-id run-id)]
+                  (let [{:keys [initiator access]} (authority/run-principals host control-id run-id)]
                     (require! (and initiator (= :all access) (steps/open-to? desk initiator)) :denied)))
                 @(:conn desk))
               ;; else
               (let [[grant basis]
                     (locking (:fence host)
-                      (let [{:keys [catalog scope room turn]} (run-scope host control-id run-id)
+                      (let [{:keys [catalog scope room turn]} (authority/run-scope host control-id run-id)
                             basis (get-in turn [:maintenance :basis])]
                         (require! (or (nil? basis) (nil? (:revision input)) (= basis (:revision input))) :stale)
                         [(if (= op :query-view)
@@ -975,10 +888,10 @@
   [host]
   {:memories
    (fn [{:keys [run-id room-id]}]
-     (when (room-of host room-id)
+     (when (authority/room-of host room-id)
        (locking (:fence host)
-         (when (run-principals host room-id run-id)
-           (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
+         (when (authority/run-principals host room-id run-id)
+           (let [{:keys [catalog scope room]} (authority/run-scope host room-id run-id)]
              (mapv (fn [{[id] :target}]
                      ;; Git would show hidden files.
                      {:id id :native? (= id (native catalog room)) :git? (not (hidden/some? ((:file-conn host) id)))})
@@ -986,10 +899,10 @@
    :allowed?
    (fn [{:keys [run-id room-id]} id action]
      (boolean
-      (when (room-of host room-id)
+      (when (authority/room-of host room-id)
         (locking (:fence host)
           (try
-            (let [{:keys [catalog scope room]} (run-scope host room-id run-id)]
+            (let [{:keys [catalog scope room]} (authority/run-scope host room-id run-id)]
               (memory/admit catalog scope room [id :main] action)
               true)
             (catch clojure.lang.ExceptionInfo _ false))))))})
@@ -1052,9 +965,9 @@
   [host]
   (fn [{:keys [control-room run-id playtest]} memory path]
     (let [control-id (:id control-room)]
-      (when (room-of host control-id)
+      (when (authority/room-of host control-id)
         (let [admit (fn []
-                      (let [{:keys [catalog scope room turn actor initiator]} (run-scope host control-id run-id)
+                      (let [{:keys [catalog scope room turn actor initiator]} (authority/run-scope host control-id run-id)
                             {:keys [state owner]} (room-host host room)]
                         {:room room :generation (:generation (memory/admit catalog scope room [memory :main] :read))
                          :name (get-in @state [:roster (:agent turn) :name] "Agent") :actor (str actor)
@@ -1070,7 +983,7 @@
                      (assoc (source) :batch!
                             (fn [request]
                               (locking (:fence host)
-                                (let [{:keys [hired? turn]} (run-scope host control-id run-id)]
+                                (let [{:keys [hired? turn]} (authority/run-scope host control-id run-id)]
                                   (require! (and (= access (admit)) (not hired?) (not (:maintenance turn))
                                                  (= (:owner access) (:initiator access))) :denied)))
                               (:job (simulation-job! host (:initiator access)
@@ -1084,9 +997,9 @@
    to (`programs/serve`)."
   [host]
   (fn [{:keys [run-id room-id]}]
-    (when-let [room (room-of host room-id)]
+    (when-let [room (authority/room-of host room-id)]
       (locking (:fence host)
-        (if-let [{:keys [run]} (run-principals host room-id run-id)]
+        (if-let [{:keys [run]} (authority/run-principals host room-id run-id)]
           (let [desk (room-host host room)] {:run run :names (programs/available desk) :network #(programs/network desk)})
           {:names []})))))
 
@@ -1096,7 +1009,7 @@
   [host]
   (fn [{:keys [run-id room-id]}]
     (locking (:fence host)
-      (when-let [{:keys [room initiator access run]} (run-principals host room-id run-id)]
+      (when-let [{:keys [room initiator access run]} (authority/run-principals host room-id run-id)]
         (let [desk (room-host host room)]
           (when (and (= :all access) (can? desk initiator :read)
                      (not (get-in @(:state desk) [:turns (str run) :maintenance])))
@@ -1320,7 +1233,7 @@
                         (#{:model-context :ask-model :repl} op)
                         (assoc :read-source #(cited-file host actor room op %))
                         (#{:agent-memories :model-context :ask-model} op)
-                        (assoc :discover #(agent-catalog host actor room %))
+                        (assoc :discover #(authority/agent-catalog host actor room %))
                         (= :ask-model op)
                         (assoc :wiki-cursor (::cursor host)
                                :repair-from (::repair-from host)

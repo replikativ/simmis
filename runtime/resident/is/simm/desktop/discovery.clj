@@ -104,6 +104,8 @@
   (let [paths (memory/paths directory scope {:room room})]
     {:room room
      :title (get-in directory [:rooms room :title])
+     :bounds (into {} (map (fn [{:keys [target] :as path}]
+                             [target (select-keys path [:generation :epoch :revision :rights])])) paths)
      ;; The prompt is bounded. A change outside its visible prefix must
      ;; still invalidate continuations that may have used the file tools.
      :mounts (str (hasch/uuid (into (sorted-map) (map (juxt (comp first :target) :generation)) paths)))
@@ -131,9 +133,15 @@
 (defn authority
   "The part of a catalog a pinned request depends on. Counts, folders and
    head revisions change with every edit and are left out."
-  [{:keys [room memories truncated? mounts]}]
-  {:room room :truncated? truncated? :mounts mounts
+  [{:keys [room memories truncated? mounts bounds]}]
+  {:room room :truncated? truncated? :mounts mounts :bounds bounds
    :memories (mapv #(select-keys % [:id :generation :grant :rights :default? :native?]) memories)})
+
+(defn may-propose?
+  "Admission covers every authorized path, including those omitted from the prompt."
+  [authority memory]
+  (let [rights (get-in authority [:bounds [memory :main] :rights])]
+    (and (contains? rights :read) (contains? rights :propose))))
 
 (defn- line [{:keys [id title rights native? default? pages sources files book? actions?]}]
   ;; The agent may read every Memory of the catalog, so its title says no more

@@ -15,7 +15,7 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.model-turn :as turn]
-            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call fixture join! proposed decide! with-composite]]
@@ -303,7 +303,7 @@
             (is (str/includes? (:answer (ask bob [(evaluate "(shared-score 6)")])) "43")))))))))
 
 (deftest a-hired-run-gets-the-memories-it-is-handed
-  (let [asked (atom []) scope @#'ops/agent-scope
+  (let [asked (atom []) scope @#'authority/agent-scope
         rules (str "/memories/" c/memory "/Rules.md")
         code (fn [id opts body]
                (str "(do (require '[dvergr.agent :as agent])
@@ -328,7 +328,7 @@
             (let [conn ((:file-conn host) c/memory) results (atom [])]
               (is (:receipt (files/save! conn "owner" {:command (uuid) :path "Rules.md" :text "Count twice." :basis (files/head conn)})))
               (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
-              (with-redefs [ops/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
+              (with-redefs [authority/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
                 (with-model (fn [{:keys [step] seen :results}]
                               (reset! results seen)
                               (if-let [[_ code] (get steps step)]

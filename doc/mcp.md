@@ -1,5 +1,47 @@
 # Calling Simmis from MCP and Clojure
 
+## Read one Memory
+
+Room settings → Agents manages resident Simmis agents. External assistants
+connect from the command line. This connection lets the assistant call Simmis.
+It does not install tools on a resident agent.
+
+Start the desktop. On the owner's machine, choose the exact room, Memory and
+attachment generation from the directory. Use the owner's account file only for
+management. Granting access discloses **all published text and file names** in
+the Memory to anyone who can use this client, including its model provider.
+Use a separate OS identity for an untrusted client. Give it only the generated
+credential in a protected file and the [relay](../scripts/room-mcp.py).
+
+```sh
+python3 scripts/room-mcp.py grant Hermes ROOM_UUID MEMORY_UUID GENERATION ./hermes.key --minutes 60 --account ./account.edn
+python3 scripts/room-mcp.py list --account ./account.edn
+# Configure this command as the client's stdio server
+python3 scripts/room-mcp.py serve ./hermes.key
+python3 scripts/room-mcp.py revoke CLIENT_UUID --account ./account.edn
+```
+
+In a client that accepts an `mcpServers` map, use absolute paths on the
+client machine. Replace both example paths with the ones you chose.
+
+```json
+{"mcpServers":{"simmis":{"command":"python3","args":["/opt/simmis/scripts/room-mcp.py","serve","/private/hermes.key"]}}}
+```
+
+The relay connects to loopback. Use `--port` before the subcommand to change the
+port. Start with `simmis_rooms`. Pass the returned room ID as `room`, Memory ID
+as `memory`, and `generation` to `simmis_files`. Specify a text `path` or list
+a `folder` (default `/`). Continue with `after-path` set to `next` and the returned
+`revision`. A changed head requires a new listing. Clients get no other tools.
+Access expires after at most eight hours and stops on restart or revocation.
+Listing shows request counts and last use. Delete obsolete credential files.
+
+Management trusts the signed-in account. The terminal prompts before granting
+access. The server cannot distinguish a person from automation holding that
+account. Do not give the client access to account files or a full-account session.
+
+## Full account access
+
 With the desktop host running, configure a stdio client to execute
 `python3` with the absolute path to [desktop-mcp.py](../scripts/desktop-mcp.py).
 Use the same state directory and port as the launcher. The client gets the rights

@@ -81,7 +81,7 @@ The first commit in a new room’s Memory includes an offline copy of selected f
 
 The browser and the local Model Context Protocol (MCP) client use the same [server operations](runtime/resident/is/simm/desktop/operations.clj). You can work through either interface or run a room program independently.
 
-**From an MCP client**, configure a stdio server with `python3` and the absolute path to [scripts/desktop-mcp.py](scripts/desktop-mcp.py). Use the running host’s state directory and port. The bridge signs in with `account.edn`, or with the file you pass as `--account`. Start with `simmis_rooms`, then call `simmis_workspace` with the `id` of a room it lists. See the [MCP walkthrough](doc/mcp.md) for commands, permissions and retry behavior.
+**From an MCP client**, use the [read-only relay for one Memory](doc/mcp.md#read-one-memory). For full account access, configure a stdio server with `python3` and the absolute path to [scripts/desktop-mcp.py](scripts/desktop-mcp.py). Use the running host’s state directory and port. The bridge signs in with `account.edn`, or with the file you pass as `--account`. Start with `simmis_rooms`, then call `simmis_workspace` with the `id` of a room it lists. See the [MCP walkthrough](doc/mcp.md) for commands, permissions and retry behavior.
 
 **From Clojure**, read the [team program](runtime/resident/is/simm/rooms/team.clj). Its loop waits for an assignment, exposes a checkpoint, requests an effect and commits the new state. The [REPL example](doc/room-programs.md#run-a-room-program-at-the-repl) runs it with local handlers, without a browser or provider.
 

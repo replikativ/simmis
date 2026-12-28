@@ -242,6 +242,66 @@
 (deftest whole-numbers-of-json-can-be-stored
   (is (= [Long Long] (map class (vals (json/read-value "{\"microdollars\":64,\"megabytes\":5000000000}" server/mapper))))))
 
+(deftest an-assistant-reads-one-memory-until-disconnected
+  (with-server
+    (fn [post port]
+      (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            home (first (:directory (post "/observe" owner {})))
+            {:keys [id generation]} (first (:memories home))
+            path {:room (:id home) :memory id :generation generation}
+            grant (assoc path :label "Hermes" :action "grant" :minutes 15)
+            {token :token client-id :id} (post "/mcp-client" owner grant)
+            rpc (fn [method params]
+                  (let [origin (str "http://127.0.0.1:" port)
+                        body (json/write-value-as-string {:jsonrpc "2.0" :id 1 :method method :params params})
+                        request (-> (HttpRequest/newBuilder (URI. (str origin "/mcp")))
+                                    (.header "Origin" origin)
+                                    (.header "Content-Type" "application/json")
+                                    (.header "Authorization" (str "Bearer " token))
+                                    (.POST (HttpRequest$BodyPublishers/ofString body)) .build)
+                        response (.send ^HttpClient @client request (HttpResponse$BodyHandlers/ofString))]
+                    (assoc (json/read-value (.body response) server/mapper) :status (.statusCode response))))
+            call #(rpc "tools/call" {:name %1 :arguments %2})
+            result #(json/read-value (get-in % [:result :content 0 :text]) server/mapper)]
+        (is (string? token))
+        (is (= :denied (:error (post "/mcp-client" owner (update grant :generation inc)))))
+        (is (= 401 (:status (post "/command" token {:op :rooms}))))
+        (is (= 401 (:status (post "/mcp-client" token grant))))
+        (is (:result (rpc "initialize" {:protocolVersion "2025-03-26" :clientInfo {:name "Test" :version "1"} :capabilities {}})))
+        (rpc "notifications/initialized" {})
+        (is (= #{"simmis_rooms" "simmis_files"} (set (map :name (get-in (rpc "tools/list" {}) [:result :tools])))))
+        (is (= [(:id home)] (map :id (:directory (result (call "simmis_rooms" {}))))))
+        (is (:error (call "simmis_ask-model" {})))
+        (let [head (:revision (result (call "simmis_files" path)))
+              file (assoc path :path "Assistant.md")]
+          (is (string? head))
+          (is (:receipt (post "/command" owner
+                              (assoc file :op :save-file :command (str (random-uuid)) :basis head :text "Read this"))))
+          (is (= {:error "changed"} (result (call "simmis_files" (assoc file :revision head)))))
+          (is (= "Read this" (:text (result (call "simmis_files" file)))))
+          (testing "publishing while encoding discards the stale answer and keeps the grant"
+            (let [encode @#'server/encode
+                  once (atom true)
+                  before (:revision (result (call "simmis_files" path)))
+                  changed (with-redefs [server/encode
+                                        (fn [exchange value]
+                                          (let [out (encode exchange value)]
+                                            (when (and (:result value) (compare-and-set! once true false))
+                                              (post "/command" owner
+                                                    (assoc file :op :save-file :command (str (random-uuid))
+                                                           :basis before :text "Second")))
+                                            out))]
+                            (call "simmis_files" file))]
+              (is (= [200 -32000] [(:status changed) (get-in changed [:error :code])]))
+              (is (= "Second" (:text (result (call "simmis_files" file)))))))
+          (is (= {:error "denied"} (result (call "simmis_files" (assoc file :path "../Assistant.md"))))))
+        (doseq [invalid [(update path :generation inc) (dissoc path :room) (assoc path :actor "owner")
+                         (assoc path :memory (str (random-uuid)))]]
+          (is (true? (get-in (call "simmis_files" invalid) [:result :isError]))))
+        (is (= client-id (:id (first (:clients (post "/mcp-client" owner {:action "list"}))))))
+        (is (= client-id (:revoked (post "/mcp-client" owner {:action "revoke" :id client-id}))))
+        (is (= 401 (:status (rpc "tools/list" {}))))))))
+
 (deftest what-an-mcp-call-may-hold
   (let [call (fn [name] (mcp/slow? {:method "tools/call" :params {:name name}}))]
     (is (call "simmis_read-proposal"))

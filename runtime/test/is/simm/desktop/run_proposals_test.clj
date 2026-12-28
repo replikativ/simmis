@@ -9,6 +9,7 @@
             [geschichte.workspace :as gw]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.office-test :as office]
@@ -350,6 +351,21 @@
               (store/-release-run-checkpoint! st cid (parse-uuid run) (:checkpoint/id record))
               (is (= 3 (count (:deleted (checkpoint/sweep-embedded! control)))))
               (is (empty? (:deleted (checkpoint/sweep-embedded! control)))))))))))
+
+(deftest an-authorized-attachment-beyond-the-prompt-can-be-proposed
+  ;; Make the second mount fall outside the prompt without opening 17 stores.
+  (with-redefs [discovery/limits (assoc discovery/limits :memories 1)]
+    (with-composite
+      (fn [open agent]
+        (open
+          (fn [host call]
+            (let [run (write-both! host call agent (constantly "Ready"))
+                  shown (call :agent-memories {:agent agent})]
+              (is (:truncated? shown))
+              (is (= [c/memory] (mapv :id (:memories shown))))
+              (is (not (contains? shown :bounds)))
+              (is (= #{c/memory c/other-memory}
+                     (set (map :memory (get-in (call :model-run {:run run}) [:run :changes]))))))))))))
 
 (deftest composite-publication-has-independent-history
   (with-composite
