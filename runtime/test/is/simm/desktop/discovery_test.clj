@@ -118,9 +118,9 @@
               (is (= 1 (:count (some #(when (= "customer" (:role %)) %) (:types studio)))))
               (is (= {:id "team" :title "Team room" :rights #{:read} :operations ["simmis_memory_files" "simmis_memory_knowledge"]}
                      (select-keys team [:id :title :rights :operations])))
-              (testing "the model reads ids, offered rights and counts: no names, and no proposing before forks"
+              (testing "the model reads ids, rights and counts, and no names"
                 (is (= (str "Memories attached to this room:\n"
-                            "- memory studio (project, default, read): 6 files, 4 pages, 1 Clojure sources\n"
+                            "- memory studio (project, default, read, propose): 6 files, 4 pages, 1 Clojure sources\n"
                             "- memory team (read)")
                        text)))
               (testing "an edit changes the presented catalog but not its authority basis"
@@ -139,5 +139,5 @@
         scope (discovery/scope "studio" assignment 1 {owner (get (scopes catalog) owner)})
         result (discovery/catalog catalog scope "studio" (constantly nil))]
     (is (= ["studio" "team"] (mapv :id (:memories result))))
-    (is (= "Memories attached to this room:\n- memory studio (project, read)\n- memory team (default, read)"
+    (is (= "Memories attached to this room:\n- memory studio (project, read, propose)\n- memory team (default, read)"
            (discovery/prompt result)))))
