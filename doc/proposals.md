@@ -124,9 +124,3 @@ For a question that is not about a proposal, mention an agent in a thread. In
 because a request there asks for a new version. MCP
 clients pass `thread` to `simmis_ask-model` for this, and `review` with the id of
 a proposal for a new version of it.
-
-## Older proposals
-
-Before they were branches, proposals were kept in the journal of a room. Simmis
-turns them into branches when it first opens such a room, with their versions,
-decisions and threads.

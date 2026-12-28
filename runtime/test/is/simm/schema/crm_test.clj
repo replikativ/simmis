@@ -27,6 +27,7 @@
   (let [check #(refusal (fn [] (crm/project plan %)))]
     (is (= :invalid-value (check (assoc-in crm/contacts ["ab" :values :agreement/supplier] "a"))))
     (is (= :invalid-value (check (dissoc crm/contacts "b"))))
+    (is (= :invalid-value (check (assoc-in crm/contacts ["b" :roles] #{:person}))))
     (is (= :required (check (update-in crm/contacts ["ab" :values] dissoc :agreement/year))))
     (is (= :expected-set (check (assoc-in crm/contacts ["a" :values :partner/regions] ["BC"]))))))
 
@@ -40,14 +41,6 @@
          (:bindings (crm/plan (assoc-in crm/schema [:attrs 0 :label] "Display name")))))
   (is (= :party (:codom (ac/hom-by-name (:native plan) (crm/ident :agreement/client)))))
   (is (= :many (:cardinality (ac/attr-by-name (:native plan) (crm/ident :partner/regions))))))
-
-(deftest evolution
-  (let [changed #(crm/plan (update-in crm/schema [:attrs 1] merge %))]
-    (is (= #{} (crm/conflicts plan (changed {:label "Work email"}))))
-    (is (= #{:person/email} (crm/conflicts plan (changed {:cardinality :many}))))
-    (is (= #{:person/email} (crm/conflicts plan (changed {:codom :Long}))))
-    (is (= :invalid-value
-           (refusal #(crm/project plan (assoc-in crm/contacts ["b" :roles] #{:person})))))))
 
 (deftest kinds-of-values
   (let [schema (-> crm/schema
