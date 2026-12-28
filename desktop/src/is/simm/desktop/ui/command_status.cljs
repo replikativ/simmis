@@ -34,7 +34,7 @@
     :no-access "Only someone who can already read this can take it over."
     :stale "This changed meanwhile. Look at the latest version first."
     :decided "Someone has already decided this."
-    :busy "Someone's agent is still working here. Review or refresh it first."
+    :busy "An assistant or a program is still running here. Try again when it has finished."
     (str "Action refused · " (name issue))))
 
 (defn view [{:keys [waiting working? recovered issue problem upload undo]} dispatch!]
