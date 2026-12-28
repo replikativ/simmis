@@ -724,6 +724,27 @@
                     (git! dir "Ada" "fsck" "--full" "--strict"))
                   (is (not-any? #(str/starts-with? % ".simmis-push-") (.list root))))))))))))
 
+(deftest accepting-a-thin-pack-against-a-native-memory
+  (c/with-rooms {}
+    (fn [{:keys [owner root open]}]
+      (open
+        (fn [host]
+          (let [token (token! host owner)
+                dir (io/file root "checkout")
+                text (str/join "
+" (map #(str "Procedure " %) (range 1000)))
+                revised (str text "
+One more step")]
+            (save! host owner c/memory "Guide.md" text)
+            (with-http (git-server/handler host)
+              (fn [port]
+                (git! root "Ada" "clone" "-q" (url port host owner c/memory token) "checkout")
+                (git! dir "Ada" "checkout" "-qb" "revise")
+                (commit! dir "Ada" "Revise guide" {"Guide.md" revised})
+                (git! dir "Ada" "push" "--thin" "-q" "origin" "revise")
+                (is (:receipt (decide host owner (first (proposals host owner)) "accepted")))
+                (is (= revised (source host c/memory "Guide.md")))))))))))
+
 (deftest accepting-several-pushes-has-no-network-byte-limit
   ;; Each push fits under 1 MiB, but accepting their combined history would
   ;; have needed a larger pack than either individual upload.

@@ -166,6 +166,12 @@
       (is (session/moved? typed {:text "3"}))
       (is (not (session/moved? typed {:text "1"})))
       (is (= typed (open typed nil nil))))
+    (testing "a block can only be selected on a page caught up with its save"
+      (is (session/block-selection-ready? (open nil "1" "r1") "r1"))
+      (is (not (session/block-selection-ready? (open saved "1" "r1") "r1")) "receipt first")
+      (is (not (session/block-selection-ready? (open typed "2" "r2") "r2")) "page first")
+      (is (session/block-selection-ready? (open saved "2" "r2") "r2"))
+      (is (session/block-selection-ready? (open saved "2" "r3") "r3") "another file changed"))
     (testing "saving keeps the paragraph open"
       (is (= saved (open saved "1" "r1")))
       (is (= saved (open saved "2" "r2")))

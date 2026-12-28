@@ -284,6 +284,10 @@
 (defn written
   "The files that a Run has written since `revision`: bytes by path, nil where it
    removed one."
-  [{:keys [after]} revision]
-  (exchange/difference after (when-not (= "empty" revision) (parse-uuid revision))
+  [{:keys [before basis after]} revision]
+  ;; Catch-up copies files, so the published basis commit may exist only
+  ;; in the Memory snapshot. Prior submissions live in the workspace.
+  (exchange/difference (if (= revision basis) before after)
+                       (when-not (= "empty" revision) (parse-uuid revision))
+                       after
                        (some-> (repo/head-commit after) :geschichte.commit/id)))
