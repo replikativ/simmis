@@ -23,6 +23,8 @@
         result (score {4 true 5 false})]
     ;; Prior odds 1. Two overflows in three days give likelihood ratio 3.
     (is (close? 0.75 (get-in p [:inference :posterior 0.75])))
+    (is (string? (get-in p [:basis :engine :versions 'org.replikativ/foerster])))
+    (is (uuid? (get-in p [:basis :rules :id])))
     (is (= :exact (get-in p [:inference :contract :normalizer :status])))
     (is (close? 0.625 (get-in p [:probability :event])))
     (is (zero? (get-in p [:probability :daily])))

@@ -1,7 +1,8 @@
 (ns is.simm.freight
   "A finite reference study. Run from examples/. Only the rules run in SCI.
    This host program never opens a business book or sends an agent request."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.java.basis :as basis]
+            [clojure.java.io :as io]
             [hasch.core :as hasch]
             [is.simm.desktop.worlds :as worlds]
             [is.simm.simulation.dynamics :as dyn]
@@ -55,6 +56,16 @@
                             (map (fn [[draw _] w] [(get-in draw [:result :p]) w]) draws ws))}))
       (finally (sp/release-world! world)))))
 
+(defn- engine []
+  (let [libs (:libs (basis/current-basis))]
+    {:hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")
+     :versions (into {} (for [lib '[org.replikativ/foerster org.replikativ/spindel org.replikativ/sci]]
+                          [lib (get-in libs [lib :mvn/version])]))
+     :sources (into {} (for [file ["is/simm/desktop/worlds.clj"
+                                    "is/simm/simulation/dynamics.clj"
+                                    "is/simm/freight.clj"]]
+                         [file (hasch/uuid (slurp (io/resource file)))]))}))
+
 (defn forecast
   "Freeze a one-day predictive distribution from calibration evidence only."
   [{:keys [days] :as evidence}]
@@ -68,9 +79,7 @@
     (receipt
      {:question :vancouver/next-day-overflow
       :basis {:rules {:path path :id (hasch/uuid text)}
-              :study (hasch/uuid (slurp (io/resource "is/simm/freight.clj")))
-              :engine {:hz worlds/hz :clojure (clojure-version)
-                       :dependencies (hasch/uuid (slurp "../runtime/deps.edn"))}
+              :engine (engine)
               :trial {:seed 14 :seconds 1 :runs runs}
               :calibration (receipt evidence)}
       :assumptions {:source :synthetic/receiving :unit :pallet
