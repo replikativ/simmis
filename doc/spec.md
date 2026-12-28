@@ -397,8 +397,13 @@ A ticket alone never starts a simulation. The live connection service releases i
 
 What makes a simulation something that others can build on:
 
-* **S7 Planned** A simulation can be repeated. It names its model at a commit, its seed, its inputs and the versions of
-  what computed it. Running it again gives the same states, and a model that does not repeat is refused.
+* **S7** A background batch can check repeatability. Its record names the playtest commit,
+  model, seeds, inputs and engine versions. With `verify=true` each seed runs twice from
+  initialization. A mismatch at any tick or in the final metrics refuses the batch, even
+  after a restart. Only a completed, settled check can report `repeatable?` true.
+  `batches_test/replay-includes-init-intermediate-states-and-final-metrics`,
+  `batches_test/a-mismatch-refuses-the-batch-across-restarts`
+  **Planned:** apply the same check to a recorded history of a live simulation or copy.
 * **S8 Planned** What a model assumes is written in it, each with a range, a unit and a source.
 * **S9 Planned** A result names the model, the data, the seed and how many runs it rests on, and says
   in words what Foerster's contract vouches for. It never sounds surer than that.

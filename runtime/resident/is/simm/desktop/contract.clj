@@ -67,7 +67,7 @@
 
 (def batch-fields
   {:batch {:type "string" :enum ["start" "status" "cancel" "resume"]}
-   :batch_id id-field :attempt id-field
+   :batch_id id-field :attempt id-field :verify {:type "boolean"}
    :workers {:type "integer" :minimum 1 :maximum 2}
    :repetitions {:type "integer" :minimum 1 :maximum 100000}
    :seed {:type "integer" :minimum 0 :maximum 2147483647}})
@@ -76,6 +76,8 @@
   (str "For the room owner, batch=start repeats a pinned playtest in the background from init, "
        "using consecutive seeds and the same inputs. Supply proposal, version, tip, path, seed, repetitions, "
        "seconds (integer 1–60), optional inputs JSON and workers (1 or 2). Same settings return the existing job. "
+       "On start, verify=true runs every seed twice. Only repeatable?=true confirms identical states and final metrics. "
+       "A mismatch refuses the batch. Replay checks repeatability only, never accuracy. "
        "With that pin and path use batch=status and batch_id for progress and final metric means. "
        "With at least two repetitions, sample-sd measures spread across seeds and mean-se estimates Monte Carlo error of the mean. "
        "Use batch=cancel or resume with batch_id and attempt. Resume a stopped batch from its saved seed. "
