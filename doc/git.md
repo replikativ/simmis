@@ -77,10 +77,22 @@ Commits of an agent name the agent, with an address like
 
 ## Import a repository
 
-Create a Memory, push the branch you want and accept the proposal. A project
-from elsewhere has no commit in common with the Memory. Accepting it keeps the
-files and the history of both, unless both have a different file at the same
-path:
+To try a GitHub project in a room without granting Simmis write access to
+GitHub, start with an empty Memory. Ask the server operator to
+[configure the remote](memory.md#git-synchronization) for the branch you want
+with `:push? false`. In **Memory settings**, choose **Preview pull**, review
+the files and adopt the history.
+
+Check who belongs to the room and which providers its agents use before
+sharing the history. In **Room settings → Attach Memory**, choose the imported
+Memory and give the room **Propose** access. An agent can now propose changes.
+Once accepted, they appear on `main` in the Memory. GitHub stays unchanged.
+
+If you already have a local clone, you can also import it without configuring
+a remote on the server. Create a Memory, push the branch you want and accept
+the proposal. If the histories have no commit in common, accepting the proposal
+keeps both histories and their files unless a path has different contents in
+each project.
 
 ```bash
 git push https://simmis.example/git/tools-1f0c2a9e.git main:import

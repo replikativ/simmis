@@ -62,7 +62,7 @@ and `simmis_git-status`. Use mode `pull` or `push` for a preview, then send
 its `review` token with `apply` or `discard` and a fresh command ID.
 
 This is for small repositories. A review covers at most 500 changed files
-and 2 MiB of changed text including both versions. The pack limit is 16 MiB
+and 2 MiB of changed text including both versions. The pack limit is 64 MiB
 and 20,000 objects. Pull fetches the selected history on each preview and
 approval. The normal file limits below apply to incoming files. Pull rejects
 symlinks, submodules and changes to managed records, types and schemas.
