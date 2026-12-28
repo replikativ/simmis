@@ -269,6 +269,8 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
+        folder (when (and mailbox (map? (:mail data)))
+                 (mail/observe host actor (:mail data) (:mail-head data)))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
                                  {:keys [id generation native?]} memories
@@ -300,8 +302,7 @@
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
       mailbox (assoc-in [:settings :personal :mail] mailbox)
-      (and (:connected? mailbox) (map? (:mail data)))
-      (assoc :mail {:request (:mail data) :data (mail/observe host actor (:mail data) (:mail-head data))})
+      folder (assoc :mail {:request (:mail data) :data folder})
       (map? (:accounting data))
       (assoc :accounting {:request (:accounting data) :data (ops/invoke! host actor :book-report (:accounting data))})
       (map? (:briefing data))
@@ -345,7 +346,7 @@
         data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
         version #(vector (ops/directory-version host)
                          (when (and (= uri "/observe") (:mail data) (:mail host))
-                           (get-in @(:cache (:mail host)) [signed-in :snapshot :revision]))
+                           (mail/snapshot-revision (:mail host) signed-in (:mail data)))
                          (some->> signed-in parse-uuid (organization/access-revision @organization)))
         cut (volatile! nil)
         run (fn [actor mcp]
@@ -741,7 +742,7 @@
                     calendar (room-calendar/service (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")
                                                     #(run! channel/invalidate! (vals @streams)))]
                 (with-open [calendars (:service calendar)
-                            mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to private mail sources")
+                            mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to vectors of private mail sources")
                                                   #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing

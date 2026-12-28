@@ -1,17 +1,20 @@
 # Private Mail
 
-**Mail** shows one read-only copy of a Gmail label or a folder from a local
-Briefkasten mirror. **Inbox** still tracks work in Simmis. Mail stays outside
+**Mail** shows private read-only copies of Gmail labels and folders from local
+Briefkasten mirrors. You can connect several accounts or folders. **Inbox** still tracks work in Simmis. Mail stays outside
 rooms, Memories, agent tools and global search.
 
 In **Settings → Private mail**, check the address and folder, then choose
-**Connect mail**. Open **Mail** in the sidebar. Search matches sender, To,
-subject and message text in the copy. Open a conversation to see messages in
+**Connect mail** for each copy you want. Choose **Open mail** beside a connected
+folder or open **Mail** in the sidebar. If several folders are connected, choose
+one from **Mail account and folder**. Switching clears the search and open thread.
+Search matches sender, To, subject and message text in the selected copy. Open a conversation to see messages in
 date order and download small attachments. A match can come from an earlier
 message in the conversation. Go back to the list if a new copy arrives.
 
-**Disconnect mail** removes access in Simmis. Suspension also ends the connection.
-After restoration the person has to connect again. Previously downloaded files
+**Disconnect mail** removes access to that copy in Simmis. Other connected
+folders stay available. Suspension ends access to every copy. After restoration
+the person has to reconnect each one. Previously downloaded files
 remain on the device. The operator must stop any external export and remove
 the copy separately to end retention on the host.
 
@@ -61,21 +64,27 @@ clojure -M:mail -m is.simm.desktop.mail-import briefkasten \
 
 ## Offer the copy to its owner
 
-Have the person open **Settings → Person ID**. Map that Simmis ID to the exact
-provider, mailbox address, label ID or folder, and absolute path. For a
-Briefkasten copy use `"briefkasten"` as the provider. Set this on the desktop
+Have the person open **Settings → Person ID**. Map that Simmis ID to a vector of
+copies, even for one folder. Each entry specifies the provider, mailbox address,
+label ID or folder, and absolute path. Offer each provider, address and folder
+combination once. For installations using the single-copy pilot, wrap the entry
+in square brackets and have the person reconnect.
+For a Briefkasten copy use `"briefkasten"` as the provider. Set this on the desktop
 server and restart it. An unset variable disables Mail.
 
 ```sh
 export SIMMIS_MAIL_SOURCES='{"1a27c604-4b33-42aa-b4cc-3730e9a0d5fb"
-  {:provider "gmail" :address "ada@example.org" :folder "INBOX"
-   :file "/srv/simmis-mail/ada/inbox.json"}}'
+  [{:provider "gmail" :address "ada@example.org" :folder "INBOX"
+    :file "/srv/simmis-mail/ada/inbox.json"}
+   {:provider "briefkasten" :address "sales@example.org" :folder "Orders"
+    :file "/srv/simmis-mail/ada/orders.json"}]}'
 ```
 
 Re-run the export to refresh. The exporter replaces the file atomically.
 A failed export leaves the previous copy in place. Check **Last copied** for
-its age. While Mail is open the desktop checks the local file every 30 seconds.
-A missing, invalid or mismatched copy makes Mail unavailable on refresh.
+its age. The desktop checks recently opened copies every 30 seconds.
+It drops each idle copy from memory after two minutes at the next check.
+A missing, invalid or mismatched copy makes that folder unavailable on refresh.
 The desktop never contacts the provider. Disconnecting only controls access to
 this copy. The operator can still read the files on the host.
 

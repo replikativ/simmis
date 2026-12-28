@@ -269,9 +269,9 @@ to recover the same message. Choosing the file again creates a new post.
 
 ## Mail
 
-Open **Settings → Private mail** to connect a [private mailbox copy](mail.md)
-offered by your operator. **Mail** appears in the sidebar once connected.
-Search and read conversations there. **Inbox** continues to show work in Simmis.
+Open **Settings → Private mail** to connect [private mailbox copies](mail.md)
+offered by your operator. **Mail** appears in the sidebar after you connect one.
+Choose an account and folder there to search and read its conversations. **Inbox** continues to show work in Simmis.
 
 ## Calendar
 
@@ -360,7 +360,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_CALL_SPEECH_SECRET` | Lets the transcriber of calls that has it send [what is said](deploy.md#transcripts) during a call, 32 letters or digits or more. |
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |
-| `SIMMIS_MAIL_SOURCES` | Optional EDN map from person IDs to [private mail selections](mail.md#offer-the-copy-to-its-owner). |
+| `SIMMIS_MAIL_SOURCES` | Optional EDN map from person IDs to vectors of [private mail selections](mail.md#offer-the-copy-to-its-owner). |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 | `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
 | `SIMMIS_HEAP`, `SIMMIS_PROCESSORS` | The Java heap and the processors of the server itself, `3g` and `4`. |

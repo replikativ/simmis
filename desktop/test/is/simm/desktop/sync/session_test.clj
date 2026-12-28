@@ -631,10 +631,11 @@
 
 (deftest mail-is-only-requested-while-visible-and-connected
   (let [layout (layout/step (layout/initial) [:open :mail])
-        request {:connection "rev" :query "hello"}
+        request {:selection "one" :connection "rev" :query "hello" :thread "pair" :revision "file"}
         state {:layout layout :status :online
-               :enquiries {:settings {:personal {:mail {:connected? true :revision "rev"}}}
-                           :editors {:mail {:query "hello"}}
+               :enquiries {:settings {:personal {:mail [{:selection "one" :connected? true :revision "rev"}
+                                                     {:selection "two" :connected? true :revision "work"}]}}
+                           :editors {:mail request}
                            :mail {:request request :data {:rows ["private"]}}}}
         rail (session/render-sidebar nil state)
         result #(-> (session/render-items [] %) first :data :result)]
@@ -642,7 +643,11 @@
     (is (nil? (get-in rail [:enquiries :mail])))
     (is (= request (:mail (session/interests state))))
     (is (= {:rows ["private"]} (result state)))
-    (is (nil? (result (assoc-in state [:enquiries :settings :personal :mail :revision] "new"))))
+    (doseq [switched [(assoc-in state [:enquiries :editors :mail :selection] "two")
+                      (assoc-in state [:enquiries :settings :personal :mail 0 :connected?] false)]]
+      (is (= {:selection "two" :connection "work"} (:mail (session/interests switched))))
+      (is (nil? (result switched))))
+    (is (nil? (result (assoc-in state [:enquiries :settings :personal :mail 0 :revision] "new"))))
     (is (nil? (:mail (session/interests (assoc state :layout (layout/initial))))))
     (is (nil? (:mail (session/interests (assoc-in state [:enquiries :settings] {})))))
     (is (not-any? #{:mail} (layout/tabs (layout/reconcile layout [] [] {}))))))
