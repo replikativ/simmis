@@ -377,6 +377,50 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 
+## How it is tested
+
+Tests keep the rules of this page true. They say what people and agents can do and see, so that everything
+behind it can be replaced.
+
+| Kind | Question | How | When |
+|---|---|---|---|
+| Function | Is it decided and computed right? | Values in memory, every case | Every pull request |
+| Room | Does a command keep the rule, also after a restart? | Operations on real stores, with a scripted language model | Every pull request |
+| Screen | Can a person do it and see what happened? | The browser on a real server | Every pull request |
+| Company | Does the work of a business go through from end to end? | One invented company that uses all of Simmis (T7) | Every pull request |
+| Evaluation | How well do agents manage it? | Real language models, several attempts, a score | On request, and before a release |
+
+[Proofs](#proofs) are apart from these. They check the idea of a gate, and a test ties it to the code.
+
+* **T1** A rule is checked where it can break. If a function decides it, its cases are checked on the function, and
+  one room test shows that the command asks it. The screen tests don't go through the cases again. No test.
+* **T2** Room and company tests act through operations, and look at what the caller gets to see. They reach inside only for
+  what no operation can cause, such as a crash between two steps. **Gap:** many read the state of the
+  host or private functions. No test.
+* **T3** A test sets up only what its rule needs. What is about one subject shares a company, as long as no part
+  needs what another one left behind. **Gap:** `model_turn_test` opens a new room for nearly every test. No test.
+* **T4** Tests that decide about a pull request use no real language model and no internet. They wait for an event and not for
+  a time. A time limit only ends a test that hangs. No test.
+* **T5** A pull request has its answer in ten minutes. When a job takes longer, it fails and lists its slowest tests, and
+  one makes room instead of raising the limit. **Gap:** it takes 31 minutes, and nothing enforces a limit. No test.
+* **T6** A fault that somebody found gets a test before it is fixed, of the first kind above that shows it. No test.
+* **T7 Planned** The company tests are one invented company with the work below. People, agents and programs each do
+  their own part, through operations. A test asks for nothing that Simmis cannot do for real. The server is stopped in the
+  middle and goes on from a backup in another place. The screen tests open the company that is left at the end.
+* **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
+  whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
+
+| Work of the company | Goes through | Needs |
+|---|---|---|
+| An inquiry becomes a customer record | An agent reads a message and proposes a record, a person corrects and accepts it, others find it (C1, D1, D3) | |
+| A tool is lent and comes back | An agent asks, a person says yes, the owner then allows it for the room (C2, C3, C5) | |
+| Stock is ordered | Two plans meet the same customers in a simulation, and the better one is proposed (S6, D3) | S4 to take the plan over from a copy |
+| An invoice is checked, posted and corrected | An agent compares it with the order, a person posts it, a second entry corrects it (M4) | C4 and M6 for an agent to post it |
+| A colleague leaves | Their rooms, Memories and recurring work get a new owner, and their agents start afresh (R4, R6, R9, A5) | |
+
+At the end of each, books balance and all credit is somewhere (M1, M4), links lead to a page, everybody sees
+only what they may (R1, R2), and nothing is left waiting that nobody is shown (V2).
+
 ## Open
 
 * Where people and agents see that a block can have types (B7), so that it does not confuse them. This is
