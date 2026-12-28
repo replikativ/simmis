@@ -15,6 +15,7 @@
             is.simm.desktop.camera-test
             is.simm.desktop.room-calendar-test
             is.simm.desktop.drive-import-test
+            [is.simm.desktop.mail :as mail]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
@@ -62,9 +63,12 @@
           (instance/with-instance root
             {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
             (fn [host]
-              (server/serve! (assoc (merge host extra) :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter)
-                                   :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
-                             0 (fn [port] (f (partial request! port) port)))))
+              (with-open [mailbox (mail/service host (when-let [sources (:mail-sources extra)] (sources conn))
+                                                #(some-> (get @streams %) channel/invalidate!))]
+                (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
+                                      :leases (atom {}) :limiter (accounts/limiter)
+                                      :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
+                               0 (fn [port] (f (partial request! port) port))))))
           (finally (d/release conn) (d/delete-database config))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
@@ -411,6 +415,111 @@
       {:room-events (fn [room interval]
                       (swap! called conj [room (:date interval)])
                       {:events [{:title "Standup"}]})})))
+
+(defn- private-mail [file]
+  {:mail-sources
+   (fn [conn]
+     {(str (:id (organization/account @conn "ada@example.invalid")))
+      {:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :file (.getAbsolutePath file)}})})
+
+(def ^:private sample-mail
+  {:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :observed 1000
+   :messages (mapv (fn [id thread date text]
+                     {:id id :thread thread :date date :from "Bob" :to "Ada" :subject "Review" :text text
+                      :hidden "unprojected" :attachments [{:name "notes.txt" :data "SGk="}]})
+                   ["b" "a" "c"] ["pair" "pair" "different"] [2000 1000 1500]
+                   ["Later" "Private agenda" "Unrelated"])})
+
+(deftest refresh-discards-an-invalid-or-idle-copy
+  (let [file (java.io.File/createTempFile "mail-refresh" ".json")
+        actor (str (random-uuid))
+        config {actor (assoc (select-keys sample-mail [:address :provider :folder]) :file (str file))}
+        host {:fence (Object.) :organization (atom nil)}
+        revision (random-uuid)
+        request {:connection (str revision)}
+        wakes (atom [])]
+    (try
+      (spit file (json/write-value-as-string sample-mail))
+      (with-open [service (mail/service host config #(swap! wakes conj %))]
+        (let [host (assoc host :mail service)
+              source (get-in service [:sources actor :id])
+              refresh #(#'mail/refresh! host actor)
+              read-copy #(mail/observe host actor request nil)]
+          (with-redefs [organization/mail-connection (fn [_ _] {:source source :revision revision})]
+            (swap! (:cache service) assoc actor (assoc request :last-read (System/currentTimeMillis)))
+            (refresh)
+            (is (= 2 (count (:rows (read-copy)))))
+            (refresh)
+            (is (= [actor] @wakes))
+            (spit file "{}")
+            (refresh)
+            (is (= {:error :unavailable} (read-copy)))
+            (is (= [actor actor] @wakes))
+            (swap! (:cache service) assoc-in [actor :last-read] 0)
+            (refresh)
+            (is (empty? @(:cache service))))))
+      (finally (io/delete-file file)))))
+
+(deftest private-mail-selection
+  (let [file (java.io.File/createTempFile "private-mail" ".json")]
+    (try
+      (spit file (json/write-value-as-string sample-mail))
+      (is (thrown? Exception (mail/load-folder (assoc sample-mail :file (str file) :folder "Other"))))
+      (with-server
+        (fn [post _]
+          (let [login #(-> (post "/login" nil {:email %1 :password %2}) :token)
+                owner (login "ada@example.invalid" "correct horse")
+                invite (post "/command" owner {:op :add-person :command (str (random-uuid))
+                                               :name "Kim" :email "kim@example.invalid"})
+                other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+                observe #(post "/observe" %1 {:mail %2})
+                settings #(get-in (post "/observe" % {}) [:settings :personal :mail])
+                offer (settings owner)
+                select! #(post "/mail-connection" %1 (assoc (select-keys %2 [:selection :revision]) :connect %3))]
+            (is (some? other))
+            (is (= false (:connected? offer)))
+            (is (nil? (:mail (observe owner {}))))
+            (is (nil? (settings other)))
+            (is (= :stale (:error (select! other offer true))))
+            (is (true? (:changed (select! owner offer true))))
+            (let [active (settings owner)
+                  scope {:connection (:revision active)}
+                  listing (loop [n 40]
+                            (let [reply (observe owner scope)]
+                              (if (and (pos? n) (or (= :changed (:error reply)) (= :loading (get-in reply [:mail :data :error]))))
+                                (do (Thread/sleep 25) (recur (dec n)))
+                                (get-in reply [:mail :data]))))
+                  detail (assoc scope :thread "pair" :revision (:revision listing))
+                  read-mail #(get-in (observe owner %) [:mail :data])]
+              (is (:connected? active))
+              (is (= [2 1] (mapv :count (:rows listing))))
+              (is (not (str/includes? (pr-str listing) "SGk=")))
+              (is (= ["pair"] (mapv :thread (:rows (read-mail (assoc scope :query "AGENDA"))))))
+              (is (= :changed (:error (read-mail (assoc detail :revision "stale")))))
+              (is (= :changed (:error (read-mail (assoc detail :connection "old")))))
+              (is (= {:unchanged? true}
+                     (get-in (post "/observe" owner {:mail detail :mail-head (:revision listing)}) [:mail :data])))
+              (is (nil? (:mail (observe other detail))))
+              (let [messages (:messages (read-mail detail))]
+                (is (= ["a" "b"] (mapv :id messages)))
+                (is (= "SGk=" (get-in messages [0 :attachments 0 :data])))
+                (is (not (str/includes? (pr-str messages) "unprojected"))))
+              (testing "a disconnect during response encoding discards the private reply"
+                (let [encode @#'server/encode
+                      response (with-redefs [server/encode
+                                             (fn [exchange value]
+                                               (let [out (encode exchange value)]
+                                                 (when (get-in value [:mail :data :messages])
+                                                   (select! owner active false))
+                                                 out))]
+                                 (observe owner detail))]
+                  (is (= :changed (:error response)))
+                  (is (nil? (:mail response)))))
+              (is (nil? (:mail (observe owner detail))))
+              (is (= :stale (:error (select! owner offer true))))
+              (is (false? (:connected? (settings owner)))))))
+        (private-mail file))
+      (finally (io/delete-file file)))))
 
 (defn -main []
   (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test)]

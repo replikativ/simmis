@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_ROOM_CALENDARS SIMMIS_CREDENTIAL_KEY_FILE SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
+unset SIMMIS_MAIL_SOURCES SIMMIS_ROOM_CALENDARS SIMMIS_CREDENTIAL_KEY_FILE SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
 unset SIMMIS_START_CREDIT SIMMIS_START_ALLOWANCE SIMMIS_URL SIMMIS_ADMIN_EMAIL SIMMIS_ADMIN_NAME
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
@@ -63,6 +63,9 @@ fi
 # Without a pass of its own, this runs the units and the main one.
 if [[ -z ${2:-} || ${2:-} == --units ]]; then
   (cd desktop && clojure -M:server:test -m is.simm.desktop.test-runner)
+  # CI sets CLJ_CONFIG to libraries compiled for :server. The standalone
+  # importer has a different classpath and must load its own dependencies.
+  (cd desktop && CLJ_CONFIG="$profile/mail" clojure -M:mail:test -m is.simm.desktop.mail-import-test)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
   (cd desktop && node test/word.cjs)
 fi

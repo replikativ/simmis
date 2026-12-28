@@ -116,6 +116,13 @@ added there.
   and stages a bounded batch. Only normal Memory changes and proposals publish files.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
   `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
+* **R13** Only the signed-in person who connected a private Mail copy may browse it.
+  The operator binds the offer to one person, provider, address, folder and file.
+  No room, agent or administrator inherits access. Disconnecting or suspending the
+  person ends access, including pending reads. Provider credentials, messages and
+  attachments stay outside the organization database and Memories.
+  `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
+  `session_test/mail-is-only-requested-while-visible-and-connected`
 
 ## Pages and blocks
 
@@ -416,7 +423,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host opens them in `github_credentials/authorize`. | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. | |
 | Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

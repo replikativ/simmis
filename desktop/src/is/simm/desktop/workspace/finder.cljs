@@ -27,12 +27,12 @@
       (when unavailable? (el/p {:class "team-note"} "Search index unavailable for this source."))
       (when limited? (el/p {:class "team-note"} "Showing the first 12 matches. Add another word to narrow the results.")))))
 
-(defn view [{:keys [request result]} dispatch!]
+(defn view [{:keys [request result perspectives]} dispatch!]
   (let [{:keys [query offset] :or {offset 0}} request
         page! #(dispatch! [:editor :search {:query query :offset %}])
         pages (when (and query (zero? offset))
                 (filterv #(str/includes? (str/lower-case (layout/titles %)) (str/lower-case query))
-                         layout/perspectives))
+                         perspectives))
         matches (filter (fn [group] (or (:matched? group) (:unavailable? group) (:limited? group)
                                         (some #(seq (get group %)) [:files :messages :runs :proposals])))
                         (:groups result))]

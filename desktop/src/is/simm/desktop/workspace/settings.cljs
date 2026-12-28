@@ -507,7 +507,23 @@
           (mapv (fn [[k label]]
                   (el/element :option {:key k :value (name k) :selected (= k theme)} label))
                 [[:system "Use device theme"] [:light "Light"] [:dark "Dark"]])))
+      (el/element :details {}
+        (el/element :summary {} "Person ID")
+        (el/element :code {} (:id personal)))
       (when-let [credit (:credit personal)] (my-credit credit))
+      (when-let [{:keys [address folder connected?] :as source} (:mail personal)]
+        (el/section {}
+          (el/h3 {} "Private mail")
+          (el/p {} (str address " · " folder))
+          (el/p {:class "team-note"} "Only you can browse this read-only copy. Disconnecting hides it here. The source keeps its own copy.")
+          (el/button {:class "desk-action" :disabled (boolean (get-in state [:mail-reply :pending]))
+                      :on-click #(dispatch! [:mail-connection (assoc (select-keys source [:selection :revision])
+                                                                   :connect (not connected?))])}
+            (if connected? "Disconnect mail" "Connect mail"))
+          (when connected?
+            (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open :mail])} "Open mail"))
+          (when (get-in state [:mail-reply :error])
+            (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))
       (when-let [connections (:github personal)]
         (github-connections connections (:github-reply state) dispatch!))
       (access-tokens state dispatch!)

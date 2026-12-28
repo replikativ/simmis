@@ -87,7 +87,11 @@
                 (request! token "/observe" (merge interest subscription)
                           (fn [{:keys [error cursor] :as result}]
                           ;; Roster reconciliation can subscribe again during apply!.
-                            (let [result (reuse-files previous result)
+                            (let [result (reuse-files (:browsers previous) result)
+                                  result (if (and (get-in result [:mail :data :unchanged?])
+                                                  (= (get-in result [:mail :request]) (get-in previous [:mail :request])))
+                                           (assoc result :mail (:mail previous))
+                                           result)
                                   status (apply! result)
                                   heads (into {} (for [[pane entry] (:browsers result)
                                                        :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
@@ -96,8 +100,9 @@
                                 (cond
                                   (= :resync status) (observe! token interest {} apply! nil)
                                   (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token interest {} apply! nil) 2000))
-                                  :else (observe! token interest {:cursor cursor :after (:position result) :heads heads}
-                                                  apply! (:browsers result)))))))))]
+                                  :else (observe! token interest {:cursor cursor :after (:position result) :heads heads
+                                                                 :mail-head (get-in result [:mail :data :revision])}
+                                                  apply! (select-keys result [:browsers :mail])))))))))]
       {:stop! clear!
        :meeting! (fn [token data reply!]
                    ;; Page teardown aborts ordinary requests. A final leave
@@ -107,6 +112,7 @@
                      (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
        :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
+       :mail! (fn [token data reply!] (request! token "/mail-connection" data reply!))
        :github! (fn [token data reply!] (request! token "/github-connection" data reply!))
        :password! (fn [token data reply!] (request! token "/password" data reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
