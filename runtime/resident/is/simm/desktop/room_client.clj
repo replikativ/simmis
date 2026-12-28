@@ -31,13 +31,18 @@
                     (catch clojure.lang.ExceptionInfo _ false)))
       client)))
 
-(defn change! [{:keys [clients] :as host} actor {:keys [action label minutes id] :as request} session]
+(defn change! [{:keys [clients] :as host} actor {:keys [action label minutes id] :as request}]
   (let [now (System/currentTimeMillis)
         _ (swap! clients #(into {} (filter (fn [[_ c]] (< now (:until c)))) %))
         mine (filter #(= actor (:actor (val %))) @clients)
         summary #(select-keys % [:id :label :path :until :last-use :calls])
         denied {:error :denied}]
     (case action
+      "choices" {:choices (vec (for [room (:directory (directory/describe (directory/view host actor)))
+                                     memory (:memories room)]
+                                 {:room (:id room) :room-title (:title room)
+                                  :memory (:id memory) :memory-title (:title memory)
+                                  :generation (:generation memory)}))}
       "list" {:clients (mapv (comp summary val) mine)}
       "revoke" (if-let [token (some (fn [[token c]] (when (= id (:id c)) token)) mine)]
                  (do (swap! clients dissoc token) {:revoked id}) denied)
@@ -52,7 +57,7 @@
           (if-let [basis (try (admission host actor path) (catch clojure.lang.ExceptionInfo _ nil))]
             (let [token (str (random-uuid) (random-uuid))
                   client {:actor actor :path path :basis basis :label label :id (str (random-uuid))
-                          :until (+ now (* minutes 60000)) :calls 0 :mcp (session host path)}]
+                          :until (+ now (* minutes 60000)) :calls 0}]
               (swap! clients assoc (str "Bearer " token) client)
               (assoc (summary client) :token token))
             denied))

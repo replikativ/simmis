@@ -22,7 +22,7 @@ def main():
     grant.add_argument("--minutes", type=int, default=60)
     revoke = commands.add_parser("revoke")
     revoke.add_argument("id")
-    for command in [grant, revoke, commands.add_parser("list")]:
+    for command in [grant, revoke, commands.add_parser("list"), commands.add_parser("choices")]:
         command.add_argument("--account", required=True, type=Path)
     args = parser.parse_args()
     headers = {"Origin": f"http://127.0.0.1:{args.port}", "Content-Type": "application/json"}

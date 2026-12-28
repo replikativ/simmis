@@ -264,6 +264,7 @@
             call #(rpc "tools/call" {:name %1 :arguments %2})
             result #(json/read-value (get-in % [:result :content 0 :text]) server/mapper)]
         (is (string? token))
+        (is (some #(= path (select-keys % (keys path))) (:choices (post "/mcp-client" owner {:action "choices"}))))
         (is (= :denied (:error (post "/mcp-client" owner (update grant :generation inc)))))
         (is (= 401 (:status (post "/command" token {:op :rooms}))))
         (is (= 401 (:status (post "/mcp-client" token grant))))
@@ -298,6 +299,10 @@
         (doseq [invalid [(update path :generation inc) (dissoc path :room) (assoc path :actor "owner")
                          (assoc path :memory (str (random-uuid)))]]
           (is (true? (get-in (call "simmis_files" invalid) [:result :isError]))))
+        (testing "restarting the relay can negotiate again on the same grant"
+          (is (:result (rpc "initialize" {:protocolVersion "2025-03-26" :clientInfo {:name "Test" :version "2"} :capabilities {}})))
+          (rpc "notifications/initialized" {})
+          (is (= [(:id home)] (map :id (:directory (result (call "simmis_rooms" {})))))))
         (is (= client-id (:id (first (:clients (post "/mcp-client" owner {:action "list"}))))))
         (is (= client-id (:revoked (post "/mcp-client" owner {:action "revoke" :id client-id}))))
         (is (= 401 (:status (rpc "tools/list" {}))))))))

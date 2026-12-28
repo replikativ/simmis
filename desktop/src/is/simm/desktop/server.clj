@@ -347,7 +347,7 @@
                 "/screen" (sharing/control! host token actor (partial call-membership host) data)
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
-                "/mcp-client" (client/change! host actor data mcp/limited)
+                "/mcp-client" (client/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
                 "/mcp" (mcp/handle! mcp data)
@@ -383,11 +383,14 @@
       (respond
         (locking fence
           (when-let [{:keys [mcp path]} (client/current host token)]
-            (swap! (:clients host) update token #(-> % (update :calls inc)
-                                                     (assoc :last-use (System/currentTimeMillis))))
-            (when (and (= "tools/call" (:method data)) (= "simmis_files" (get-in data [:params :name])))
-              (vreset! cut (files/state ((:file-conn host) (:memory path)))))
-            (mcp/handle! mcp data))))
+            ;; A relay can reconnect during a grant. Each handshake starts a
+            ;; new protocol session without changing the grant or its expiry.
+            (let [session (if (or (nil? mcp) (= "initialize" (:method data))) (mcp/limited host path) mcp)]
+              (swap! (:clients host) update token #(-> % (update :calls inc)
+                                                       (assoc :mcp session :last-use (System/currentTimeMillis))))
+              (when (and (= "tools/call" (:method data)) (= "simmis_files" (get-in data [:params :name])))
+                (vreset! cut (files/state ((:file-conn host) (:memory path)))))
+              (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
       (= uri "/logout")
       (do (locking fence

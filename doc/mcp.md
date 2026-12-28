@@ -14,6 +14,7 @@ Use a separate OS identity for an untrusted client. Give it only the generated
 credential in a protected file and the [relay](../scripts/room-mcp.py).
 
 ```sh
+python3 scripts/room-mcp.py choices --account ./account.edn
 python3 scripts/room-mcp.py grant Hermes ROOM_UUID MEMORY_UUID GENERATION ./hermes.key --minutes 60 --account ./account.edn
 python3 scripts/room-mcp.py list --account ./account.edn
 # Configure this command as the client's stdio server
@@ -27,6 +28,18 @@ client machine. Replace both example paths with the ones you chose.
 ```json
 {"mcpServers":{"simmis":{"command":"python3","args":["/opt/simmis/scripts/room-mcp.py","serve","/private/hermes.key"]}}}
 ```
+
+For Hermes use the `mcp_servers` section in its YAML configuration.
+
+```yaml
+mcp_servers:
+  simmis:
+    command: python3
+    args: ["/opt/simmis/scripts/room-mcp.py", "serve", "/private/hermes.key"]
+```
+
+Use one grant per assistant. The relay can restart with the same key until
+the grant ends. Reconnecting starts a fresh protocol session.
 
 The relay connects to loopback. Use `--port` before the subcommand to change the
 port. Start with `simmis_rooms`. Pass the returned room ID as `room`, Memory ID
