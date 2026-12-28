@@ -35,6 +35,7 @@
             [is.simm.simulation.store :as store]
             [jsonista.core :as json]
             [org.replikativ.foerster.random :as random]
+            [replikativ.logging :as log]
             [sci.core :as sci])
   (:import [java.util.concurrent ConcurrentHashMap]
            [java.util.concurrent.locks ReentrantLock]))
@@ -114,12 +115,12 @@
 (defn- entry [{:keys [id name from by branch kept?]}]
   {:id id :name (or name (str "Copy " id)) :from from :by by :branch branch :kept? (boolean kept?)})
 
-(defn- complain [what ^Throwable e] (binding [*out* *err*] (println what (reason e))))
+(defn- complain [what ^Throwable e] (log/warn ::failed what {:reason (reason e)}))
 
 (defn- use! "Somebody looks at a copy, or did until now." [{:keys [main]} {:keys [id branch]}]
   (when branch
     (try (store/change-copy! main id {:used (java.util.Date.)})
-         (catch Throwable e (complain "The use of a copy could not be noted:" e)))))
+         (catch Throwable e (complain "The use of a copy could not be noted" e)))))
 
 (defn- load-branch
   "Bring a branch back from the disk, up to the last thing done in it."
@@ -148,7 +149,7 @@
       (when (not= saved [(:tick state) running?])
         (store/save! conn {:tick (:tick state) :state (world-of state) :known known :running? running?})))
     ;; What was done is safe. It only takes longer to come back.
-    (catch Throwable e (complain "A simulation could not be saved:" e))
+    (catch Throwable e (complain "A simulation could not be saved" e))
     (finally (when branch (store/close! conn))))
   (entry b))
 
@@ -162,7 +163,7 @@
   (reset! collecting (let [done (promise)]
                        (Thread/startVirtualThread
                         #(try (store/collect! main)
-                              (catch Throwable e (complain "A simulation could not be cleared:" e))
+                              (catch Throwable e (complain "A simulation could not be cleared" e))
                               (finally (deliver done true))))
                        done)))
 
@@ -328,7 +329,7 @@
 (defn- serve-orders! [worlds key]
   (doseq [[viewer {:keys [order]}] (get-in @worlds [key :viewers]) :when order]
     (try (if (= :copy order) (make-copy! worlds key viewer) (change-copy! worlds key order))
-         (catch Throwable e (complain "A copy could not be changed:" e)))
+         (catch Throwable e (complain "A copy could not be changed" e)))
     (swap! worlds #(cond-> % (get-in % [key :viewers viewer]) (update-in [key :viewers viewer] dissoc :order)))))
 
 (defn- save-pauses!
@@ -430,7 +431,7 @@
                (when (> due at) (Thread/sleep (long (quot (- due at) 1000000))))
                ;; After a stall go on from here instead of catching up.
                (recur (max due (- at (long 1e9))))))))
-       (catch Throwable e (binding [*out* *err*] (println "A simulation stopped:" (reason e))))
+       (catch Throwable e (complain "A simulation stopped" e))
        (finally
          ;; Whoever joins next starts another thread.
          (swap! worlds #(cond-> % (identical? done (get-in % [key :done])) (update key dissoc :done)))

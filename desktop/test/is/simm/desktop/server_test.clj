@@ -16,7 +16,9 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
-            [is.simm.desktop.sync.channel :as channel])
+            [is.simm.desktop.sync.channel :as channel]
+            [replikativ.logging :as log]
+            [taoensso.trove :as trove])
   (:import [java.net URI]
            [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers]))
 
@@ -87,9 +89,24 @@
         (is (= 200 status))
         (doseq [name ["simmis_disk_free_bytes" "simmis_sessions" "jvm_memory_used_bytes" "datahike_connections"]]
           (is (str/includes? text (str "\n" name)) name))
-        (is (not (re-find #"(?i)ada|correct horse" text)) "no names"))))
+        (is (not (re-find #"(?i)\bada\b|correct horse" text)) "no names, though an id may have these letters"))))
   (testing "without a token there are no measurements"
     (is (= [404 ""] ((health/service "." {} nil) "/prometheus" "Bearer ")))))
+
+(deftest warnings-are-counted-by-kind
+  (let [written (atom []) before trove/*log-fn*
+        text #(second ((health/service "." {:sessions (atom {}) :streams (atom {})} measuring-token) "/prometheus" (str "Bearer " measuring-token)))]
+    (try
+      (trove/set-log-fn! (fn [_ _ level id _] (swap! written conj [level id])))
+      (let [end! (health/measure!)]
+        (log/info ::quiet "Nothing") (log/warn ::odd "Ada wrote this" {:by "Ada"}) (log/error ::odd "Ada again")
+        (end!))
+      (log/error ::odd "After the end")
+      (is (= [[:info ::quiet] [:warn ::odd] [:error ::odd] [:error ::odd]] @written) "all is still written")
+      (is (= ["simmis_log_total{kind=\"is.simm.desktop.server-test/odd\",level=\"error\"} 1"
+              "simmis_log_total{kind=\"is.simm.desktop.server-test/odd\",level=\"warn\"} 1"]
+             (re-seq #"(?m)^simmis_log_total.*server-test.*$" (text))))
+      (finally (trove/set-log-fn! before)))))
 
 (deftest the-limit-of-memory-is-found
   (when (.exists (io/file "/sys/fs/cgroup/cgroup.controllers"))

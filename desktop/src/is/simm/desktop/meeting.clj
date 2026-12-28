@@ -4,6 +4,7 @@
             [jsonista.core :as json]
             [is.simm.desktop.transcript :as transcript]
             [clojure.string :as str]
+            [replikativ.logging :as log]
             [hasch.core :as hasch]
             [kabel.auth.jwt :as jwt]))
 
@@ -57,7 +58,7 @@
             ;; A partial JSON document will be retried when the writer
             ;; changes it. Never print participant data or parser messages.
             (when (or (not (contains? @seen path)) (not= version (:failed (get @seen path))))
-              (binding [*out* *err*] (println "Meeting delivery pending" (or (:reason (ex-data e)) (class e)))))
+              (log/warn ::pending "A transcript of a meeting could not be delivered yet" {:reason (or (:reason (ex-data e)) (class e))}))
             (swap! seen assoc path {:failed version})))))))
 
 (defn watch! [path deliver! expire!]
@@ -72,6 +73,6 @@
         ^Runnable (fn []
                     (try (expire!) (when root (scan! root seen deliver!))
                          (catch Exception e
-                           (binding [*out* *err*] (println "Meeting inbox unavailable" (class e))))))
+                           (log/error ::inbox "The transcripts of meetings cannot be read" {:reason (class e)}))))
         0 5 java.util.concurrent.TimeUnit/SECONDS)
       worker)))
