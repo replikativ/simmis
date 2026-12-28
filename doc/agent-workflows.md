@@ -28,6 +28,20 @@ finish. On the next event, the program may request a fresh admission through
 the normal gate. Never persist a Run handle as the identity of a project.
 A suggestion is not permission to start a recurring activity (A4, A5).
 
+## Fund parallel work
+
+On `simmis_ask-model`, the room owner can include `helper-reserve` in microdollars.
+The usual opening hold covers a coordinator call. The optional amount adds room for
+overlapping child wallets. For example, six independent tasks with a grant of
+7,000,000 microdollars each request an extra 42,000,000. Size each grant for
+the provider’s dispatch bound, which can exceed the eventual charge. Each hire
+still needs an explicit resource grant and access policy.
+
+The hold is capped by available credit and the monthly room limit. A request
+can start with a smaller hold. Check individual Run outcomes before using the
+results. The hold does not increase the spending limit or guarantee a provider
+slot. Later refills cover the coordinator. Settlement releases unused credit.
+
 ## What parity means
 
 These are workflow behaviors to test. The named products expose different subsets.

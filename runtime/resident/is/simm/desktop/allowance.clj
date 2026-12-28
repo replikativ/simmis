@@ -66,8 +66,11 @@
 (defn open!
   "Hold money for a Run that is about to start, or refuse with :no-credit or,
    when the room used up its monthly limit, :room-spent."
-  [host model]
-  (hold! host (access/id (access/owner host)) (reserve-for model)))
+  ([host model] (open! host model 0))
+  ([host model helper-reserve]
+   ;; Only the opening hold anticipates concurrent child wallets. Refill
+   ;; covers one coordinator call, never re-reserving the whole family.
+   (hold! host (access/id (access/owner host)) (+ (reserve-for model) helper-reserve))))
 
 (defn refill!
   "Hold more for a Run that has used up most of it. Whoever started paying

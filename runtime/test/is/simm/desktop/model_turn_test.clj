@@ -2934,3 +2934,25 @@
              (join! host))
            (is (= 2 (count @found)))
            (is (every? #(str/includes? % "Trips/Lisbon.md") @found) (pr-str @found))))))))
+
+(deftest concurrent-helpers-can-have-a-larger-opening-hold
+  (c/with-rooms {:peers ["Member"]}
+    (fn [{:keys [open owner] [member] :peers}]
+      (open
+       (fn [{:keys [control] :as host}]
+         (let [call (c/as host owner)
+               agent (uuid)
+               request {:agent agent :text "Check the plan" :command (uuid) :helper-reserve 2000000}]
+           (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
+                                          :persona "reviewer" :policy "manual"})))
+           (is (:receipt (call :set-agent {:command (uuid) :basis 1 :agent agent
+                                          :policy "contextual" :route "rehearsal" :ask "room"})))
+           (is (= :denied (:error ((c/as host member) :ask-model request))))
+           (is (= :invalid (:error (call :ask-model (assoc request :helper-reserve -1)))))
+           (is (zero? (allowance/balance control)))
+           (doseq [[extra expected] [[0 allowance/reserve] [2000000 7000000] [20000000 budget]]]
+             (allowance/open! host nil extra)
+             (is (== expected (allowance/balance control)))
+             (allowance/settle! host)
+             (is (zero? (allowance/balance control)))
+             (is (= budget (:available (allowance/funds host)))))))))))

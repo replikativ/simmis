@@ -740,7 +740,7 @@
                            :started (System/currentTimeMillis))]
             (when (:review row)
               ((:discuss! host) (:review row)))
-            (allowance/open! host (get-in plan [:model-spec :model]))
+            (allowance/open! host (get-in plan [:model-spec :model]) (get cmd :helper-reserve 0))
             (launch! host (try (journal/record! host fold row)
                                (catch Throwable e (allowance/try-settle! host) (throw e))))))
         :steer-model

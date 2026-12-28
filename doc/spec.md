@@ -218,6 +218,8 @@ the others follow. An organization is such a room together with the rooms that f
 * **A3** A room runs one agent at a time. That agent can hire helpers, which get only the
   Memories that it hands them. `model_turn_test/stop-before-physical-join`,
   `model_turn_test/a-hired-run-gets-the-memories-it-is-handed`
+  The owner may request an additional opening hold for simultaneous hires. Existing credit
+  and room limits still apply. `model_turn_test/concurrent-helpers-can-have-a-larger-opening-hold`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
   `asking_test/the-owner-decides-who-may-ask`
 * **A5** Recurring work belongs to who approved it. It stops when their access changes, also if
