@@ -59,8 +59,9 @@
 (defn- files-text [paths]
   (when (seq paths) (str (first paths) (when (next paths) (str " +" (dec (count paths)))))))
 
-(defn card [dispatch! {:keys [id title memory-title version paths parent] :as row}]
-  (let [tab (destination row) open? (= :open (:status row))]
+(defn card [dispatch! {:keys [id title memory-title version paths parent] :as row} & [branch]]
+  (let [tab (cond-> (destination row) branch (layout/proposal-files version (:path branch)))
+        open? (= :open (:status row))]
     (el/a {:key id :class (str "proposal-link" (when open? " pending-review"))
            :href (layout/link tab)
            :on-click (fn [e]
@@ -71,21 +72,21 @@
       (el/span {}
         (el/strong {} title)
         (el/element :small {}
-          (str/join " · " (remove nil? [(author row) memory-title (files-text paths)
+          (str/join " · " (remove nil? [(author row) memory-title (if branch (or (:path branch) "Browse files") (files-text paths))
                                         (when (< 1 version) (str "Version " version))
                                         (when parent "Builds on another")]))))
       (el/span {:class (str "proposal-status" (when (and open? (:decide? row)) " awaiting"))} (status row)))))
 
-(defn listing [rows dispatch! expanded?]
+(defn listing [rows dispatch! expanded? & [branch]]
   (let [{open true decided false} (group-by #(= :open (:status %)) rows)]
     (el/div {:class "proposal-list"}
       (if (seq open)
-        (mapv #(card dispatch! %) open)
+        (mapv #(card dispatch! % branch) open)
         (el/span {:class "team-note"} "No open proposals"))
       (when (seq decided)
         (el/details {:open expanded?}
           (el/summary {} (str "Recent decisions · " (count decided)))
-          (mapv #(card dispatch! %) decided))))))
+          (mapv #(card dispatch! % branch) decided))))))
 
 (defn perspective [{:keys [proposals] :as state} dispatch!]
   (el/div {:class "team-view tasks-view"}
@@ -111,11 +112,12 @@
     (into []
           (keep (fn [[token id file]]
                   (when-let [{:keys [title] :as row} (some #(when (= id (:id %)) %) rows)]
-                    (el/button {:key token :class "thread-action"
-                                :on-click #(dispatch! [:layout :open (destination row)])}
-                      ;; Older messages have only the position of the file.
-                      (str "Review · " (if (re-matches #"[0-7]" file) title
-                                           (try (js/decodeURIComponent file) (catch :default _ title))))))))
+                    (let [path (when-not (re-matches #"[0-7]" file)
+                                 (try (js/decodeURIComponent file) (catch :default _ nil)))
+                          tab (cond-> (destination row) path (layout/proposal-files (:version row) path))]
+                      (el/button {:key token :class "thread-action"
+                                  :on-click #(dispatch! [:layout :open tab])}
+                        (str "Review · " (or path title)))))))
           (distinct (re-seq #"simmis:proposal/([a-f0-9-]{36})/([^\s)>\]]+)" text)))))
 
 ;; The page
@@ -224,8 +226,10 @@
       (mapv (fn [{:keys [number by-name agent at oid]}]
               (el/button {:key (str number) :type "button" :aria-pressed (str (= number (:number shown)))
                           :title (str (author {:agent agent :author-name by-name}) " · " (time-text at) " · " (short-id oid))
-                          :on-click #(dispatch! [:editor pane (cond-> (select-keys editor [:feedback-sent])
-                                                                (not= number (:number (peek versions))) (assoc :version number))])}
+                          :on-click #(if-let [location (layout/resource pane)]
+                                       (dispatch! [:layout :open (layout/proposal-files pane number (:path location))])
+                                       (dispatch! [:editor pane (cond-> (select-keys editor [:feedback-sent])
+                                                                  (not= number (:number (peek versions))) (assoc :version number))]))}
                 (str "Version " number)))
             versions))))
 
@@ -244,18 +248,22 @@
                          (el/span {} (if (< ms 1000) (str ms " ms") (str (.toFixed (/ ms 1000) 1) " s")))))
                      checks)))))
 
-(defn- file-index [changes]
-  (when (next changes)
-    (el/details {:class "review-index"}
+(defn- file-index [pane version changes expanded? dispatch!]
+  (let [review? (nil? (layout/resource pane))]
+    (el/details {:class (if review? "review-index" "branch-index") :open expanded?}
       (el/summary {} (str (count changes) " changed files"))
-      (mapv (fn [i {:keys [path]}]
-              (el/button {:key path
-                          :on-click (fn [e]
-                                      (let [root (.closest (.-currentTarget e) ".review-content")
-                                            file (aget (.querySelectorAll root ".review-file") i)]
-                                        (.focus file)
-                                        (.scrollIntoView file #js {:block "start"})))}
-                path))
+      (mapv (fn [i {:keys [path change]}]
+              (el/div {:key path :class "proposal-path"}
+                (if (= :removed change)
+                  (el/span {} (str path " · Deleted"))
+                  (ui/jump dispatch! (layout/proposal-files pane version path) path))
+                (when review?
+                  (el/button {:on-click (fn [e]
+                                          (let [root (.closest (.-currentTarget e) ".review-content")
+                                                file (aget (.querySelectorAll root ".review-file") i)]
+                                            (.focus file)
+                                            (.scrollIntoView file #js {:block "start"})))}
+                    "Compare"))))
             (range) changes))))
 
 (defn- file-view [{:keys [pane editor files effects]} {:keys [id memory room base revision shown builds-on] :as proposal} mount {:keys [path change size] :as note} dispatch!]
@@ -265,10 +273,12 @@
     (el/div {:key path :class "review-file" :tabindex -1}
       (el/div {:class "file-toolbar"}
         (el/h2 {} path)
+        (when (not= :removed change)
+          (ui/jump dispatch! (layout/proposal-files pane (:number shown) path) "Open proposed file"))
         ;; What it builds on is in the Memory once that is accepted.
         (when (and mount base (not= :added change) (or (nil? builds-on) (= :accepted (:status builds-on))))
           (icons/tool :history "Open base" (open! base)))
-        (when (and mount revision (not= :removed change))
+        (when (and mount revision (= (:number shown) (:version proposal)) (not= :removed change))
           (icons/tool :memory "Open accepted revision" (open! revision)))
         (when room
           (icons/tool :thread "Discuss file"
@@ -356,12 +366,15 @@
         (when-not (or decide? mine?)
           (el/span {:class "team-note"} "People who can change this Memory decide."))))))
 
+(defn- playtest-target [mount id shown]
+  (assoc (select-keys mount [:room :memory :generation])
+         :playtest {:proposal id :version (:number shown) :tip (:oid shown)}))
+
 (defn- playtests [{:keys [pane editor]} {:keys [id status changes shown]} mount dispatch!]
   (let [paths (into (sorted-set)
                     (comp (map :path) (filter scene/part?)
                           (map #(str/replace % #"\.model\.clj$" ".scene.js"))) changes)
-        pin {:proposal id :version (:number shown) :tip (:oid shown)}
-        target (assoc (select-keys mount [:room :memory :generation]) :playtest pin)
+        target (playtest-target mount id shown)
         playing (:playtest editor)]
     (when (and (= :open status) (:room mount) (seq paths))
       (el/div {:class "review-playtest"}
@@ -377,8 +390,45 @@
         (when (contains? paths playing)
           (el/div {}
             (el/p {} (str "Version " (:number shown) " · Shared in this room. Starts separately from the published simulation."))
-            (el/element :code {:class "playtest-pin"} (pr-str pin))
+            (el/element :code {:class "playtest-pin"} (pr-str (:playtest target)))
             (scene/view {:path playing} target dispatch!)))))))
+
+(defn- branch-files [{:keys [pane editor source] :as state}
+                     {:keys [title memory id changes status shown] :as proposal} mount dispatch!]
+  (let [{:keys [path version]} (layout/resource pane)
+        target {:memory memory :proposal id :version version :path path :side "after"}
+        entry (some #(when (= path (:path %)) %) changes)
+        removed? (= :removed (:change entry))
+        playable? (and (scene/scene? path) (string? source) (:room mount) (= :open status))
+        playing? (and playable? (:playtest editor))]
+    (el/div {:class "review-content branch-files" :key (layout/route pane)}
+      (el/h2 {} title)
+      (el/div {:class "file-toolbar"}
+        (el/strong {} (str "Version " version " · Read only"))
+        (ui/jump dispatch! (layout/base pane) "Review proposal")
+        (when mount (ui/jump dispatch! (:pane mount) "Open main")))
+      (versions proposal state dispatch!)
+      (file-index pane version changes (or (nil? entry) removed? (= :unavailable source)) dispatch!)
+      (when path
+        (el/div {:class "review-file"}
+          (el/div {:class "file-toolbar"}
+            (el/h2 {} path)
+            (when (and (nil? entry) (string? source))
+              (el/span {:class "team-note"} "Unchanged in this proposal"))
+            (when playable?
+              (el/div {:class "page-mode" :role "group" :aria-label "Show"}
+                (el/button {:aria-pressed (boolean (not playing?)) :on-click #(dispatch! [:editor pane {}])} "Source")
+                (el/button {:aria-pressed (boolean playing?) :on-click #(dispatch! [:editor pane {:playtest path}])} "Playtest")))
+            (when-not (or removed? (= source :unavailable))
+              (icons/tool :download "Download file" #(dispatch! [:download target]))))
+          (cond
+            removed? (el/p {} "This file was deleted in this version.")
+            playing? (scene/view {:path path} (playtest-target mount id shown) dispatch!)
+            (media/kind path) (media/view target dispatch!)
+            (= source :unavailable) (el/p {:role "status"} "This file is unavailable in this version. Choose another changed file.")
+            (= source :binary) (el/p {} "Download this file to open it.")
+            (string? source) (el/element :pre {:class "proposal-source"} source)
+            :else (el/p {} "Loading file…")))))))
 
 (defn page [{:keys [pane directory proposal waiting] :as state} dispatch!]
   (el/div {:class "team-view tasks-view"}
@@ -395,31 +445,34 @@
         :else
         (let [{:keys [memory title text branch opened changes room thread decided decided-name builds-on] :as p} (:proposal proposal)
               mount (navigation/mount directory room memory)]
-          (el/div {:class "review-content" :key (:id p)}
-            (el/h2 {} title)
-            (el/div {:class "review-meta"}
-              (el/strong {} (status p))
-              (el/span {} (str (author p) " · " (time-text opened)))
-              (el/element :code {} branch)
-              (when decided (el/span {} (str (status p) " by " (or decided-name "the branch") " · " (time-text decided))))
-              (when builds-on
-                (el/span {} "Builds on " (ui/jump dispatch! (destination {:memory memory :id (:id builds-on)}) (:title builds-on)))))
-            (el/div {:class "file-toolbar"}
-              (when mount (el/button {:on-click #(dispatch! [:layout :open (:pane mount)])} "Open Memory"))
-              (when mount (ancestry-link dispatch! mount))
-              (when (and room thread)
-                (el/button {:on-click #(open-thread! dispatch! (layout/pane :room room) thread pane)} "Open room thread")))
-            (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
-            (merge-state (:merge p) builds-on)
-            (versions p state dispatch!)
-            (playtests state p mount dispatch!)
-            (checks p)
-            (commits p)
-            (checkout p)
-            (uses-elsewhere (:effects state) mount dispatch!)
-            (wiki-impact (:wiki-impact p) room dispatch!)
-            (file-index changes)
-            (when (empty? changes) (el/p {} "No file differs."))
-            (mapv #(file-view state p mount % dispatch!) changes)
-            (discussion state p dispatch!)
-            (decisions state p dispatch!)))))))
+          (if (layout/resource pane)
+            (branch-files state p mount dispatch!)
+            (el/div {:class "review-content" :key (:id p)}
+              (el/h2 {} title)
+              (el/div {:class "review-meta"}
+                (el/strong {} (status p))
+                (el/span {} (str (author p) " · " (time-text opened)))
+                (el/element :code {} branch)
+                (when decided (el/span {} (str (status p) " by " (or decided-name "the branch") " · " (time-text decided))))
+                (when builds-on
+                  (el/span {} "Builds on " (ui/jump dispatch! (destination {:memory memory :id (:id builds-on)}) (:title builds-on)))))
+              (el/div {:class "file-toolbar"}
+                (when mount (el/button {:on-click #(dispatch! [:layout :open (:pane mount)])} "Open Memory"))
+                (when mount (ancestry-link dispatch! mount))
+                (when (and room thread)
+                  (el/button {:on-click #(open-thread! dispatch! (layout/pane :room room) thread pane)} "Open room thread")))
+              (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
+              (merge-state (:merge p) builds-on)
+              (versions p state dispatch!)
+              (ui/jump dispatch! (layout/proposal-files pane (get-in p [:shown :number]) nil) "Browse proposed files")
+              (playtests state p mount dispatch!)
+              (checks p)
+              (commits p)
+              (checkout p)
+              (uses-elsewhere (:effects state) mount dispatch!)
+              (wiki-impact (:wiki-impact p) room dispatch!)
+              (when (next changes) (file-index pane (get-in p [:shown :number]) changes false dispatch!))
+              (when (empty? changes) (el/p {} "No file differs."))
+              (mapv #(file-view state p mount % dispatch!) changes)
+              (discussion state p dispatch!)
+              (decisions state p dispatch!))))))))

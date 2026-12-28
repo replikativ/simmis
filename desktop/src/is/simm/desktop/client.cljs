@@ -93,6 +93,12 @@
 ;; without mounting a second world, transport, or page event listener.
 (defonce ^:private refresh-view (atom nil))
 
+(defn- proposal-source [document]
+  (try
+    (let [text (.decode (js/TextDecoder. "utf-8" #js {:fatal true}) (transfer/buffer document))]
+      (if (str/includes? text "\u0000") :binary text))
+    (catch :default _ :binary)))
+
 (defn reload! []
   (when-let [refresh @refresh-view] (refresh)))
 
@@ -236,7 +242,7 @@
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
                            (refresh!)
                            (when done! (done! reply))))))))))
-            (read-file! [{:keys [path revision proposal side] :as target} done!]
+            (read-file! [{:keys [path revision proposal side] :as target} done! & [failed!]]
               (let [cmd (if proposal
                           (-> (select-keys target [:memory :proposal :version :path :side]) (assoc :op :read-proposal))
                           (assoc target :op :files :download true))]
@@ -245,19 +251,26 @@
                    (if (and (:base64 document) (= path (:path document))
                             (= side (:side document)) (or proposal (nil? revision) (= revision (:revision document))))
                      (done! document)
-                     (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
-                         (done! nil)))))))
+                     (if failed! (failed!)
+                         (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
+                             (done! nil))))))))
             (read-proposal! [pane request]
               ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal)
                (fn [result]
                  (when (= request (get (session/proposal-requests @state) pane))
                    (swap! state assoc-in [:enquiries :opened pane] {:request request :data result})
-                   ;; The page need not wait for what the changes mean.
                    (when (:proposal result)
-                     ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :effects true)
-                      (fn [{:keys [effects]}]
-                        (swap! state update-in [:enquiries :opened pane]
-                               #(cond-> % (= request (:request %)) (assoc :effects (or effects :unavailable)))))))))))
+                     (let [target (dissoc request :row)
+                           put! (fn [k v]
+                                  (swap! state update-in [:enquiries :opened pane]
+                                         #(cond-> % (= request (:request %)) (assoc k v))))]
+                       (if-let [{:keys [path]} (layout/resource pane)]
+                         ;; Comparison text may be abbreviated or absent. Read the pinned bytes.
+                         (when (and path (not (media/kind path)))
+                           (read-file! (assoc target :path path :side "after")
+                                       #(put! :source (proposal-source %)) #(put! :source :unavailable)))
+                         ((:send! transport) (:token @link) (assoc target :op :read-proposal :effects true)
+                          (fn [{:keys [effects]}] (put! :effects (or effects :unavailable)))))))))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))

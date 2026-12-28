@@ -529,3 +529,15 @@
       (is (= "3" (:text (open saved "3" "r3")))))
     (is (not= (:id fresh) (:id (session/code-draft {:path "a.clj" :discarded 1} {:text "1"} "r1")))
         "discarding resets the editor")))
+
+(deftest proposal-file-tabs-stay-on-the-selected-version
+  (let [[memory id] (repeatedly #(str (random-uuid)))
+        file (layout/proposal-files (layout/proposal-tab memory id) 1 "Light/Block.scene.js")
+        row {:memory memory :id id :version 2}
+        state {:status :online :layout (layout/step (layout/initial) [:open file])
+               :enquiries {:proposals [row] :editors {file {:version 2}}}}
+        request (get (session/proposal-requests state) file)]
+    (is (= {:memory memory :proposal id :version 1 :row row} request))
+    (is (empty? (:browsers (session/interests state))))
+    (is (= 1 (get-in (session/proposal-requests (assoc-in state [:enquiries :proposals 0 :version] 3))
+                     [file :version])))))

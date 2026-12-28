@@ -5,10 +5,24 @@ push branches with [Git](git.md) or choose **Propose edit** on a page. When an
 agent has changed files in a Memory, its Run ends with a commit on a branch,
 such as `mira/opening-hours`. All of them look the same in **Proposals**.
 
+## Open a file on a branch
+
+In a Memory, open **Branch · main** and choose a proposal. From a file, this
+opens the same path on the selected branch. From the file list, choose a
+filename under **changed files**. If the path is missing or unchanged,
+the list opens so you can pick a file the proposal changed.
+
+A file opens read-only. Its link keeps the proposal, version and path even
+after another push. Use the version buttons to see the same path in another
+version. For an open scene in a room, switch between **Source** and **Playtest**.
+Choose **Review proposal** to see the comparison and decide.
+
 ## Review
 
 The page of a proposal shows who made it, its commits and versions, the files
 that it changes, and whether it can be merged with the Memory as it is now.
+Under **changed files**, select a filename to open it or **Compare** to jump
+to its changes. **Open proposed file** also appears beside each surviving file.
 
 * **Accept** merges the branch and keeps its commits. The merge names the
   proposal.

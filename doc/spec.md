@@ -171,6 +171,9 @@ file would be exported from, so every part of the tree has a place in the text:
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
   accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
   `git_server_test/two-people-with-git-alone`
+  A link to a proposed file keeps its path and version across pushes. Opening the
+  link reads that version with current permissions. `layout_test/proposed-files-keep-the-path-and-version`,
+  `session_test/proposal-file-tabs-stay-on-the-selected-version`
 * **D4 Planned** One function answers "Is this decided, and if not, what is missing?".
   Proposals and actions both ask it. At first it knows only D2.
 * **D5 Planned** A room can write down how it decides: who has to agree to which kind of change,
