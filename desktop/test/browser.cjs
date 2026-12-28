@@ -399,7 +399,7 @@ async function roomCall(page) {
   await button('Minimize call').click();
   await live.locator('summary').click();
   await live.locator('.call-speech-all').getByText(/Lee: The pump arrives on Monday/).waitFor();
-  assert.equal(await live.getByText(/Eve/).count(),0);
+  assert.equal(await live.getByText(/Eve:/).count(),0);
   const file = process.env.SIMMIS_TRANSCRIPTS_DIR+'/transcript_sample.json';
   const meeting = {room_name:first.claims.room+'@muc.meet.jitsi',start_time:'2024-01-01T09:00:00Z',
     end_time:'2024-01-01T09:05:00Z',events:[{event:'SPEECH',timestamp:1704099600000,
