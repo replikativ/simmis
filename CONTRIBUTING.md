@@ -67,3 +67,20 @@ for inclusion in Simmis are licensed under the [Apache License, Version 2.0](LIC
 as described in section 5. Submit only material you have the right to contribute.
 For third-party material, preserve its notices and document the source, changes
 and license in [Licensing and attribution](LICENSES/README.md).
+
+### Try clj-kondo on proposal files
+
+The runtime pins the
+[Replikativ fork](https://github.com/replikativ/clj-kondo/tree/feat/in-memory-lint)
+for named in-memory sources and `:config-dir false`.
+
+```sh
+cd runtime
+clojure -M:test -e "(require 'is.simm.desktop.kondo-test) (let [r (clojure.test/run-tests 'is.simm.desktop.kondo-test)] (System/exit (if (clojure.test/successful? r) 0 1)))"
+```
+
+The adapter compares two virtual trees. It supplies declarations generated from
+the same Office functions as the agent sandbox. It counts repeated errors and
+ignores changes to line numbers. It reads no project hooks or host configuration.
+Keep these findings advisory. The linter honors inline ignores and has no hard
+execution deadline in this process.

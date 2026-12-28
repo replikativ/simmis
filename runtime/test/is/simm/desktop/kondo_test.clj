@@ -1,0 +1,46 @@
+(ns is.simm.desktop.kondo-test
+  (:require [clojure.test :refer [deftest is]]
+            [is.simm.desktop.kondo :as kondo]
+            [is.simm.desktop.meaning :as meaning]
+            [is.simm.desktop.memory-query :as memory]
+            [dvergr.sandbox :as sandbox]))
+
+(defn- version [source]
+  (let [files {"src/shop.clj" "(ns shop) (defn total [n] (inc n))"
+               "src/report.clj" (str "(ns report (:require [shop] [simmis.office :as office]))\n" source)}]
+    {:files files :read #(some-> ^String (get files %) (.getBytes "UTF-8"))}))
+
+(deftest cross-file-and-sandbox-errors
+  (let [before (version "(shop/total)")
+        after (version "(office/macros [])\n(shop/total)\n(office/macors [])\n(office/macros)\n(shop/total)")
+        errors (:rows (kondo/compare-versions before after))]
+    (is (= [[4 :unresolved-var] [5 :invalid-arity] [6 :invalid-arity]]
+           (mapv (juxt :line :type) errors)))
+    (is (= errors (get-in (meaning/findings [before after]) [:lint :rows])))))
+
+(deftest independent-analyzers
+  (let [before (version "(shop/total 1)")
+        after (version "(shop/total)")
+        bad (fn [v] (assoc v :files (assoc (:files v) "lesart.edn" "{:without 3}")
+                              :read #(if (= "lesart.edn" %) (.getBytes "{:without 3}") ((:read v) %))))
+        found (meaning/findings [(bad before) after])]
+    (is (= :settings (:refused found)))
+    (is (= :invalid-arity (get-in found [:lint :rows 0 :type]))))
+  (let [before (version "(shop/total 2)")
+        after (version "(defn show [{:keys [params]}] (slurp (:file params)))")
+        found (with-redefs [kondo/compare-versions (fn [_ _] {:refused :too-much})]
+                (meaning/findings [before after]))]
+    (is (= :too-much (get-in found [:lint :refused])))
+    (is (some #(= :path-from-outside (:check %)) (:rows found))))
+  (is (= :too-much (:refused (kondo/compare-versions
+                              {:files (zipmap (map #(str % ".clj") (range 501)) (repeat true))}
+                              {})))))
+
+(deftest lint-in-sci
+  (let [ctx (sandbox/create-base-ctx)
+        _ (memory/inject! ctx nil)
+        result (sandbox/eval-code ctx "(require '[simmis.memory :as mem])
+                                     (mem/lint {\"src/a.clj\" \"(ns a) (inc)\"})")]
+    (is (= :invalid-arity (get-in result [:value :rows 0 :type])) (pr-str result)))
+  (is (= :invalid (:refused (kondo/lint {"src/shop.clj" nil}))))
+  (is (some #(= :warning (:level %)) (:rows (kondo/lint {"a.clj" "(ns a) (defn f [x] 1)"})))))

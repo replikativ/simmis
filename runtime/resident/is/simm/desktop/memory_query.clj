@@ -1,11 +1,8 @@
 (ns is.simm.desktop.memory-query
   "Room and published Memory databases as native Datahike query inputs. The interpreter
    retains identifiers only. Resolve the live Run on every source use."
-  (:require [is.simm.desktop.grid :as grid]
-            [is.simm.desktop.legacy :as legacy]
-            [is.simm.desktop.office :as office]
-            [is.simm.desktop.package :as package]
-            [is.simm.desktop.sheet :as sheet]
+  (:require [is.simm.desktop.office-api :as office-api]
+            [is.simm.desktop.kondo :as kondo]
             [datahike.api :as d]
             [dvergr.sandbox.ns.datahike :as sdh]
             [is.simm.desktop.files :as files]
@@ -82,25 +79,12 @@
 
 (defn inject! [ctx _]
   (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source
+                                                    'lint kondo/lint
                                                     'definitions (ask "definitions")
                                                     'uses (ask "uses")
                                                     'impact (ask "impact")
                                                     'history (ask "history")}
-                                    'simmis.office {'workbook sheet/workbook
-                                                    'analyze sheet/analyze
-                                                    'inspect office/inspect
-                                                    'macros legacy/macros
-                                                    'text legacy/text
-                                                    'runs package/runs
-                                                    'correct package/correct
-                                                    'xml package/xml
-                                                    'with-xml package/with-xml
-                                                    'grid grid/describe
-                                                    'edit grid/edit
-                                                    'create grid/create
-                                                    'simulate grid/simulate
-                                                    'with-simulation grid/with-simulation
-                                                    'replace-text office/replace-text}
+                                    'simmis.office (update-vals office-api/functions deref)
                                     'is.simm.memory-query {'rules memory-query/rules}
                                     'is.simm.room-query {'rules room-query/rules
                                                          'db room-db}}}))
@@ -119,6 +103,7 @@
          " Before changing something others may rely on, ask what breaks: (mem/impact id \"app.model.Task.run\") lists what uses it with :distance 1, what uses that with 2, and so on. Also (mem/uses id name), (mem/definitions id name) and (mem/history id name). Names are \"namespace/name\" in Clojure, \"doc/guide.md#use\" for a section, \"budget.xlsx#Costs!B3\" for a cell, or a path. Cite the :revision or :citation of the answer. No uses found is a hint and no proof."
          " That is about main."
          " For project code, follow existing conventions or use SPEC.md and test/. Keep a short spec of behavior and edge cases. Link important rules to clojure.test tests. Cover changes, errors and regressions. In clojure_eval load trusted source and tests, then run (clojure.test/run-tests 'example-test) with the actual namespace. Check :test, :pass, :fail and :error. Report what ran and any gaps."
+         " Use (mem/lint {\"src/shop.clj\" (slurp \"src/shop.clj\")}) to lint trusted and untrusted source without evaluating it. Include related files in the map for cross-file checks."
          " Code that you change yourself is in your files, where `code` reads it: (require '[code]) (code/affected {:tests? true}) lists the tests to run for what you changed, and (code/check) problems that your changes to Clojure code brought. Do both before you finish, (sandbox/doc 'code) has the rest."
          " To join code with documents and history use wiki/rules in d/q: (defined ?name ?path ?form), (used ?name ?path ?form) and (changed ?name ?commit), with :code.form/text and :code.form/kind of a form and :geschichte.commit/author, /message and /time of a commit. Cells and sections are forms, too."
          " (require '[simmis.office :as office] '[babashka.fs :as fs]). Use fs/read-all-bytes on the mounted path, then (office/edit bytes [{:sheet \"Budget\" :cell \"B1\" :number 0.21}]) to change XLSX cells or (office/replace-text bytes old new) for one exact DOCX text run. Save returned bytes with fs/write-bytes to the same path for review. Never print bytes. The edits are done in order, all or none. Each names a :sheet and one change. Cells: :cell \"B2\" or a range \"D2:D20\" with :number, :text, :logical, :formula \"=B2*C2\" (relative references follow in a range) or :clear true, and/or :style {:bold true :italic true :underline true :size 14 :ink \"#1f4e79\" :fill \"#dbe6fd\" :align \"center\" :valign \"top\" :wrap true :format \"0.0%\" :top true :bottom true :left true :right true}, where false or \"\" takes it away. Rows and columns: :insert \"3:4\" or \"B:C\", :delete \"3:3\", :size \"A:A\" with :pixels 180 (0 hides). Others: :merge \"A1:C1\", :unmerge, :freeze \"A2\" (what is above and left of the cell stays in view), :filter \"A1:D20\" with :column \"B\" and :values [\"Open\"], :unfilter true, :sort \"A2:D20\" with :by \"B\" and :descending true, :chart \"column\" (or bar, line, area, pie, scatter) with :data \"A1:B7\", :title and :at \"F2\", :remove-chart 0. Sheets: :add true, :rename \"Plan\", :remove true, :position 0. Formulas, charts and names follow inserted, deleted and renamed parts, and results are recalculated. Start a new workbook with (office/create [\"Budget\"]) and edit it. Make new sheets easy to read: bold headings, number formats such as \"#,##0.00\" or \"0%\", and columns wide enough for their text. (office/grid bytes) describes a workbook with its cells, formats, charts and rules. For repeated scenarios open an immutable (office/workbook bytes) once as wb. Use (office/analyze wb {:ranges [\"Budget!B1:B5\"] :inputs {\"Budget!B1\" 0.21}}) for Rechentafel calculations, input references, dependents and what-if changes without saving. Omit :inputs for current values. Limit 256 cells. Check errors before relying on results."
