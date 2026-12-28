@@ -1,0 +1,126 @@
+# Calls for Simmis instances with Jitsi, see doc/deploy.md. Only who has an invitation from Simmis can join, and only
+# the room that it is for. It uses the images of Jitsi as they are. Begin with ./setup.sh
+name: simmis-meet
+x-common: &common
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [meet]
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+x-names: &names
+  TZ: UTC
+  PUBLIC_URL: ${MEET_URL:?the https address of the calls, in the file .env. Begin with setup.sh}
+  ENABLE_AUTH: "1"
+  ENABLE_GUESTS: "0"
+  AUTH_TYPE: jwt
+  # Only with the profile transcription
+  ENABLE_TRANSCRIPTIONS: "${COMPOSE_PROFILES:+1}"
+services:
+  web:
+    <<: *common
+    image: ghcr.io/jitsi/web:stable-11653
+    tmpfs: ["/run:size=16M,mode=1777,exec", "/tmp:size=16M,mode=1777", "/storage:size=16M,mode=1777"]
+    environment:
+      <<: *names
+      DISABLE_HTTPS: "1"
+      ENABLE_WELCOME_PAGE: "0"
+      # Media goes through this server, so nobody learns the address of another person, and no server of others is asked
+      ENABLE_P2P: "0"
+      ENABLE_THIRD_PARTY_REQUESTS: "0"
+    # The web server with the certificate forwards to it
+    ports: ["127.0.0.1:${MEET_PORT:-47700}:8000"]
+    depends_on: [prosody, jvb]
+    mem_limit: 128m
+  # Lets people in, and carries what is not sound or video
+  prosody:
+    <<: *common
+    image: ghcr.io/jitsi/prosody:stable-11653
+    networks: {meet: {aliases: [xmpp.meet.jitsi]}}
+    tmpfs: ["/run:size=16M,mode=1777,exec", "/tmp:size=16M,mode=1777", "/var/lib/prosody:size=64M,mode=1777"]
+    environment:
+      <<: *names
+      JWT_APP_ID: simmis
+      JWT_APP_SECRET: ${MEET_INVITATION_SECRET:?}
+      JWT_ACCEPTED_ISSUERS: simmis
+      JWT_ACCEPTED_AUDIENCES: simmis
+      JWT_ALLOW_EMPTY: "0"
+      JICOFO_AUTH_PASSWORD: ${MEET_JICOFO_PASSWORD:?}
+      JVB_AUTH_PASSWORD: ${MEET_JVB_PASSWORD:?}
+      JIGASI_XMPP_PASSWORD: ${MEET_JIGASI_PASSWORD:?}
+      JIGASI_TRANSCRIBER_PASSWORD: ${MEET_TRANSCRIBER_PASSWORD:?}
+    healthcheck: &healthy {test: [CMD, healthcheck.sh], interval: 30s, timeout: 10s, start_period: 60s}
+    mem_limit: 256m
+  # Starts and ends calls
+  jicofo:
+    <<: *common
+    image: ghcr.io/jitsi/jicofo:stable-11653
+    tmpfs: ["/run:size=16M,mode=1777,exec", "/tmp:size=16M,mode=1777"]
+    environment:
+      <<: *names
+      JICOFO_AUTH_PASSWORD: ${MEET_JICOFO_PASSWORD:?}
+      JICOFO_ENABLE_HEALTH_CHECKS: "1"
+      JICOFO_MAX_MEMORY: 384m
+    healthcheck: *healthy
+    depends_on: [prosody]
+    mem_limit: 640m
+  # Sound and video
+  jvb:
+    <<: *common
+    image: ghcr.io/jitsi/jvb:stable-11653
+    tmpfs: ["/run:size=16M,mode=1777,exec", "/tmp:size=16M,mode=1777"]
+    environment:
+      <<: *names
+      JVB_AUTH_PASSWORD: ${MEET_JVB_PASSWORD:?}
+      JVB_PORT: ${MEET_MEDIA_PORT:-10000}
+      # What browsers connect to. Without it the server would ask one of Jitsi for it
+      JVB_ADVERTISE_IPS: ${MEET_IP:?the public address of this computer, such as 203.0.113.7}
+      JVB_DISABLE_STUN: "1"
+      JVB_ADVERTISE_PRIVATE_CANDIDATES: "false"
+      VIDEOBRIDGE_MAX_MEMORY: 1024m
+    ports: ["${MEET_MEDIA_PORT:-10000}:${MEET_MEDIA_PORT:-10000}/udp"]
+    healthcheck: *healthy
+    depends_on: [prosody]
+    mem_limit: 1536m
+  # Joins a call when somebody asks for its transcript, and writes it into the directory transcripts
+  transcriber:
+    <<: *common
+    profiles: [transcription]
+    image: ghcr.io/jitsi/jigasi:stable-11653
+    tmpfs: ["/run:size=32M,mode=1777,exec", "/tmp:size=128M,mode=1777"]
+    environment:
+      <<: *names
+      JIGASI_MODE: transcriber
+      JIGASI_XMPP_USER: jigasi
+      JIGASI_XMPP_PASSWORD: ${MEET_JIGASI_PASSWORD:?}
+      JIGASI_TRANSCRIBER_PASSWORD: ${MEET_TRANSCRIBER_PASSWORD:?}
+      JIGASI_TRANSCRIBER_CUSTOM_SERVICE: org.jitsi.jigasi.transcription.WhisperTranscriptionService
+      JIGASI_TRANSCRIBER_WHISPER_URL: ws://speech:8000/streaming-whisper/ws
+      JIGASI_TRANSCRIBER_FILTER_SILENCE: "1"
+    volumes:
+      - ./transcriber.properties:/config/custom-sip-communicator.properties:ro
+      - ./transcripts:/tmp/transcripts
+    healthcheck: *healthy
+    depends_on: [prosody, speech]
+    mem_limit: 1g
+  # Turns speech into text on this computer. Loads its model at the first start
+  speech:
+    <<: *common
+    read_only: false
+    profiles: [transcription]
+    image: jitsi/skynet:2026.12.0-cpu
+    environment:
+      ENABLED_MODULES: streaming_whisper
+      BYPASS_AUTHORIZATION: "true"
+      WHISPER_DEVICE: cpu
+      WHISPER_MODEL_NAME: ${MEET_SPEECH_MODEL:-small}
+      WHISPER_MODEL_PATH: /models
+      BEAM_SIZE: "1"
+      # By default it writes all that is said into its log
+      LOG_LEVEL: INFO
+    volumes: ["./models:/models"]
+    cpus: ${MEET_SPEECH_CPUS:-4}
+    mem_limit: 3g
+networks:
+  meet:
+    name: simmis-meet

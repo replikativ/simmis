@@ -99,8 +99,9 @@ call** in the room header. Use the Jitsi preview to choose devices.
 other tabs. **Leave call** removes the embedded meeting. Switching to
 another call asks before leaving the current one.
 
-For a local rehearsal, configure a [Jitsi deployment](https://jitsi.github.io/handbook/docs/devops-guide/devops-guide-docker/)
-with JWT authentication, room verification and no guest or empty-token
+[`deploy/meet`](deploy.md#calls) runs a Jitsi for this, with transcripts if you like. Another
+[Jitsi deployment](https://jitsi.github.io/handbook/docs/devops-guide/devops-guide-docker/)
+needs JWT authentication, room verification and no guest or empty-token
 access. Before starting the desktop, set these server environment variables.
 
 | Variable | Value |
@@ -209,32 +210,27 @@ the microphone before starting. Microphone audio goes to the local host
 for transcription. Review the narration before sharing it with the room.
 Video never leaves the browser through this feature.
 
-### Connect Jigasi once
+### Transcripts of calls
 
-Use a dedicated private output directory for this Simmis installation.
-The only writer should be the trusted transcriber. Simmis reads existing
-and newly completed files, including after a restart. Never serve this
-directory through Jitsi's web container. Configure retention separately
-for source JSON and room history.
+[`deploy/meet`](deploy.md#transcripts) has the transcriber and the speech program set up.
+Point `SIMMIS_TRANSCRIPTS_DIR` at its directory `transcripts` and restart. Everybody who
+may join a call may start its transcript.
 
-For docker-jitsi-meet, enable `ENABLE_TRANSCRIPTIONS=1`, include
-`transcriber.yml`, and configure a speech provider. For local Vosk use
-`JIGASI_TRANSCRIBER_CUSTOM_SERVICE=org.jitsi.jigasi.transcription.VoskTranscriptionService`
-and `JIGASI_TRANSCRIBER_VOSK_URL=ws://speech:2700` on the private compose
-network. Override the transcriber's `/tmp/transcripts` volume with the
-private directory. Leave recording and transcript URL advertising off.
-Set these properties in the transcriber's `custom-sip-communicator.properties`:
+With another Jitsi, use a private output directory in which only the trusted
+transcriber writes. Never serve it through the web server, and leave the advertising of
+transcript URLs off. Let Jigasi write JSON and no text, with these properties in
+its `custom-sip-communicator.properties`:
 
 ```properties
 org.jitsi.jigasi.transcription.SAVE_JSON=true
 org.jitsi.jigasi.transcription.SAVE_TXT=false
 ```
 
-Point `SIMMIS_TRANSCRIPTS_DIR` at the same directory on the Simmis host
-and restart. Simmis checks for finished `transcript*.json` files up to
-8 MiB in the directory or one level below it. The conference name must
+Simmis reads existing and newly completed `transcript*.json` files, up to
+8 MiB each, in the directory or one level below it, also after a restart. The conference name must
 match a room issued by this installation. An empty call produces no post.
 Repeated delivery uses the conference, start instant and section number.
+Simmis never deletes these files.
 
 ### Import an existing transcript
 

@@ -202,6 +202,16 @@ jobs:
             docker compose run --rm -T --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml </dev/null
             docker compose run --rm -T --no-deps --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml </dev/null
       - run:
+          name: Check the settings of the calls
+          command: |
+            deploy/meet/setup.sh https://meet.example 203.0.113.7 transcription
+            docker compose --project-directory deploy/meet config -q
+            cat deploy/meet/simmis.env >.env
+            export SIMMIS_URL=https://simmis.example COMPOSE_FILE=compose.yaml:deploy/https.yaml:deploy/meet/simmis.yaml:deploy/meet/https.yaml
+            docker network create simmis-meet
+            docker compose run --rm -T --no-deps proxy caddy validate --config /etc/caddy/Caddyfile </dev/null
+            rm .env
+      - run:
           name: Run programs of agents in gVisor, without rights on the computer
           command: |
             docker compose -f compose.yaml -f deploy/dev.yaml run --rm -T --no-deps -e DVERGR_HOME=/tmp/dvergr simmis bash -c '

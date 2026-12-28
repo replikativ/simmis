@@ -1,0 +1,11 @@
+# On top of deploy/https.yaml: the same proxy also serves the calls. Start those first. See doc/deploy.md.
+services:
+  proxy:
+    environment:
+      MEET_SITE: ${SIMMIS_JITSI_URL:?the address of the calls, from deploy/meet/simmis.env}
+    volumes: ["./deploy/meet/proxy.caddy:/etc/caddy/more.caddy:ro"]
+    networks: [default, meet]
+networks:
+  meet:
+    name: simmis-meet
+    external: true

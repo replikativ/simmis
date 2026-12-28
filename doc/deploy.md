@@ -129,6 +129,54 @@ the group into `local/telegram-chat`. The programs in these containers have user
 Grafana listens on this computer only. From another, use `ssh -L 47600:127.0.0.1:47600 server`, open
 <http://127.0.0.1:47600> and sign in as `admin`. After changing a file, use `docker compose restart`.
 
+## Calls
+
+[`deploy/meet`](../deploy/meet/compose.yaml) runs [Jitsi](https://jitsi.org) for the button **Join room call**. One of them
+can serve several instances. You need a name of its own for it, such as `meet.example.com`, and UDP port 10000 open for
+sound and video. It takes about 550 MB of memory.
+
+```sh
+cd deploy/meet
+./setup.sh https://meet.example.com 203.0.113.7   # its address, and the public IP address of this computer
+docker compose up -d
+```
+
+`setup.sh` makes the secrets. Copy the lines of `simmis.env` into the `.env` of each instance and run `docker compose up -d` there.
+Then let the web server with the certificate forward `meet.example.com` to `127.0.0.1:47700`, WebSockets included. If that
+is the proxy of `deploy/https.yaml`, add `deploy/meet/https.yaml` to `COMPOSE_FILE` instead.
+
+- **Who gets in:** only somebody with an invitation, which Simmis gives to the people of a room when they join. It is for this
+  room and lasts five minutes. Whoever has the secret in `simmis.env` can make invitations to every call, so instances that
+  share a Jitsi must trust each other's administrators.
+- **What it reaches:** sound and video go through this server, encrypted on the way to it and from it, and not to a server of Jitsi or
+  anybody else. Nothing is recorded.
+- **Moderator** is who joins first. That person can mute and remove others.
+
+`MEET_PORT` and `MEET_MEDIA_PORT` in its `.env` change the ports.
+
+### Transcripts
+
+Add `transcription` as the last word for `setup.sh`, or set `COMPOSE_PROFILES=transcription` in its `.env`. Speech then
+becomes text on this computer, with [Whisper](https://github.com/SYSTRAN/faster-whisper) in
+[Skynet](https://github.com/jitsi/skynet), which takes about 14 GB of disk, up to 3 GB of memory and four processors while people speak.
+`MEET_SPEECH_MODEL` names another model than `small`, and `MEET_SPEECH_CPUS` another number of processors. It takes speech
+for English.
+
+A call is only written down when somebody in it asks for that, see [Meeting notes](desktop.md#meeting-notes-and-screen-recordings).
+For the finished text to come into the room, add `deploy/meet/simmis.yaml` to the `COMPOSE_FILE` of the instance. It can
+read the transcripts of all calls of this Jitsi, so do this for one instance only. The files stay in
+`deploy/meet/transcripts` until you delete them.
+
+### Keep it safe
+
+The versions of Jitsi are written in `compose.yaml`. After an update of Simmis run `docker compose up -d` in `deploy/meet`, which
+ends calls for a moment. Then join real calls, and try to get in without a right to:
+
+```sh
+npm ci --prefix desktop
+CHROME_BIN=/usr/bin/chromium node scripts/check-meet.cjs deploy/meet/simmis.env
+```
+
 ## Which gVisor
 
 On x86-64 the container has [simVisor](https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md), our fork of gVisor,
