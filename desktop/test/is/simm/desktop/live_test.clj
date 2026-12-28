@@ -87,6 +87,8 @@
 
 (deftest a-copy-starts-between-two-acts
   (let [a (watch! "Ada") b (watch! "Ben")]
+    ;; The handshake can finish before tick 1. Keep that tick before both acts.
+    (is (within 5000 #(pos? (or (:tick (peek @(:frames a))) 0))))
     ((:act! a) :input {:i 1} 1)
     ((:act! a) :fork)
     ((:act! a) :input {:i 2} 2)
