@@ -1,0 +1,383 @@
+# Mail and room conversations
+
+[E7–E9 in the specification](spec.md#conversation) define the planned behavior.
+This design proposes how to implement it. [Open questions](spec.md#open) remain
+about consent, retention, agents and delivery. No new access is enabled.
+
+## One conversation, two audiences
+
+Ada has personal and work accounts. Both appear under **Mail**, with an account
+filter. Only Ada sees those selections. Her Sales room has a separate, explicitly
+shared selection from the support account. Ada owns that connection and Sales.
+She approves specific messages for the current Sales roster. The room calls this
+Memory **Sales correspondence**.
+
+Lina sends a quote and then two meeting times. Ada shares both emails. Sales sees one row.
+Ada opens it and chooses **Discuss in Sales**. She sees Lina's messages beside a
+normal room thread. Sam writes “Check the price with Finance”. Lina sees nothing.
+Finance can discuss the same correspondence only through its own authorized selection.
+It gets a separate local thread. Opening either thread never joins Lina to Simmis.
+
+**Recommendation.** Keep one kind of room. Start with one interface per Memory,
+either files or conversations. Give both native threads and Mail the same list
+and detail operations. Wait for a second source before generalizing the adapter.
+A connection identifies the account. A selection bounds the material. An attachment
+lets a room use a particular Memory. Receiving, discussing and sending are three
+independent operations.
+
+| What a person chooses | What the room sees | What can leave |
+|---|---|---|
+| Keep private | Nothing, including counts | Nothing |
+| Attach for reference | The selected Memory when opened directly | Nothing |
+| Show in Conversations | One row per visible discussion or source conversation | Nothing |
+| Also show in Chat | Source activity among local posts, labelled by origin | Nothing |
+| Later, prepare a reply | No draft or delivery envelope. The sender opens a private review. | One separately confirmed delivery |
+
+Default to **Conversations** for Mail explicitly shared with a room. Leave Chat
+unchanged until the room owner opts in. A display preference never restricts who
+can read the attachment. Do not offer automatic forwarding in a mixed room.
+
+## What changes in the specification
+
+The comparison uses Simmis main at `cb35697a` and the separate
+[private Mail pilot](https://github.com/replikativ/simmis/pull/305) at `f4ebfb42`.
+The specification owns the rules. Change each Planned rule to a tested promise
+when its behavior lands. Update the related rules, named tests and guides in
+the same change. Keep provider details and the order of work here.
+
+| Related rules | Implementation boundary |
+|---|---|
+| Words, Pages and blocks, B1–B8, C1, C8, C10 | Apply the new Memory definition. Scope file history, Git, blocks and managed types to file Memories. Source observations can expire. A provider message is infrastructure data, never a second kind of business record. |
+| P1–P4, One mechanism for each concern | Add named operations to the Clojure catalog and project them through the existing observation loop. One reader per interface. No parallel message store in the room or provider-specific permissions in the UI. |
+| R1–R8, R10–R12, pilot R13 | Keep private Mail person-only, including inside My assistants. Create a distinct controlled selection for sharing. Never promote a private copy in place. Sharing a Git repository, importing a Drive file or displaying a team calendar grants no mail access. |
+| R5, R9, D1, E5 | Introduce an explicit exclusion from automatic agent discovery, access and retained records for controlled sources. Keep this exclusion until the separate agent gate below is implemented. A former owner cannot recover a protected quote through a Run record. |
+| E1–E6, A1, A8 | An external message is observed evidence. Only a local post begins a local thread. Quoted requests, mentions and apparent instructions from outside cannot start or steer a Run. The live call transcript is a useful precedent for non-triggering evidence. |
+| Words, C3–C7, C9, D1–D8, V1–V3 | An email draft is a versioned request for an external action. Reuse review cards. A Memory proposal still means a branch. No merge, issue closure, room write permission or agent approval can send an email. |
+
+## Entities and identities
+
+Keep the following facts separate even if one screen sets several at once.
+Use opaque IDs in room links. Provider IDs and the table that resolves them stay
+with the authorized source service. All provider keys include provider, tenant
+where applicable, and a stable remote account or workspace identity. Changing an
+address or renewing a token alone cannot identify a different account as the old one.
+
+| Fact | Identity and lifetime |
+|---|---|
+| Connection | One responsible owner, verified principal and provider scopes. One connection can serve several selections. Replace authorization by advancing its revision. Secrets live only on the owning host. |
+| Source and stream | A source is a stable remote account or workspace. Streams are folders, labels, channels or chats within it. An item can occur in several streams. A second login to the same workspace must still prove its own access. |
+| Selection | One connection, approved scope, audience, allowed fields, retention, attachment policy, freshness and policy revision. The set of approved message versions has its own publication revision. Initially each shared selection has one room audience. One person owns the connection, selection, Memory and room. |
+| Memory | One owner and one selection for the conversation interface. Store an opaque selection reference and a reviewed title. The source service holds immutable published revisions, message bytes, index and removal information. |
+| Attachment | Existing room, Memory, grant and generation. Read only. Presentation is a separate preference. A new grant or selection invalidates old handles. Publishing more approved items under the same policy preserves the generation. |
+| Conversation | A source-scoped grouping, rooted where the provider supports it. A single message can stand alone. A provider group, immediate reply, topic and stream are distinct relationships. |
+| Message | Stable source key, version, memberships, optional group and reply, author, visible recipients, timestamps and content references. An edit or removal updates the same item. An external participant is a sender description, never a Simmis principal by inference. |
+| Discussion | One local root per room, attachment generation and stable source group, created on demand. Many rooms can reference the same underlying group. Each binding retains its original evidence separately from subsequent updates. |
+
+Example host-side values for the Sales room, using readable placeholders for IDs.
+The host derives the relationships. Only the authority service computes access.
+
+```clojure
+{:memory {:id "sales-mail" :owner "ada" :interface :conversations
+          :selection "approved-sales"}
+ :attachment {:room "sales" :memory "sales-mail" :generation 7
+              :level :read :display :conversations}
+ :source-item {:source "support-account" :id "m2" :version 3
+               :streams #{"inbox" "sales"} :conversation "g9"
+               :reply-to "m1" :author "external-42"}
+ :discussion {:room "sales" :root "local-12"
+              :binding ["sales" "sales-mail" 7 "group-8"]
+              :evidence {:manifest "r42" :item "item-2" :version 3}}}
+```
+
+Here the source resolves `group-8` to `g9` and `item-2` to `m2` only within
+the selected audience. A source item shared under two labels yields one row
+within that selection. Keep different account and authorization paths separate.
+Never join accounts on subject, Message-ID or a guessed person. Preserve an
+uncertain grouping as such. If grouping changes, keep the old evidence or show
+**Source unavailable**. Never silently move a local discussion or draft.
+
+## Read and display
+
+1. The person chooses a room and selection. Show a preview of the audience,
+   historical range, future updates, retention and attachments. Require positive
+   consent before gathering anything for the room. Initially show the exact
+   selected message versions and all active readers of the room.
+   Warn that a visible email can quote earlier correspondence. Attachments,
+   future mail and future members are excluded. One room per shared selection.
+   Ada may approve Lina’s next message for the same readers under the same
+   policy. Advance the published revision, refresh the existing row and invalidate
+   affected reply reviews. Keep the same discussion. Never include an edited
+   version silently. A new scope or audience needs a new selection and grant.
+2. Reuse [organization](../runtime/resident/is/simm/desktop/organization.clj)
+   for relationships. Require management of the Memory and contribution to the
+   room, plus the initial ownership restriction above. At read time require the
+   exact path through [memory/admit](../runtime/src/is/simm/memory.clj) and a
+   current source authorization. The union returned by `memory-rights` cannot
+   substitute for the named path. The browser supplies identifiers, never authority.
+3. Expose bounded operations to list conversations, open one, search and request
+   one approved attachment. Every response binds the request, path, selection
+   policy revision and published manifest. Authorize **before** grouping, counts, snippets,
+   relevance ranking, pagination and attachment lookups. Check again after waits
+   and at disclosure, including cached and unchanged responses. Remove hidden
+   parent references. An out-of-scope reply must not even change a visible
+   timestamp, revision, page token, unread count or draft status. Omit attachment
+   names, metadata and bytes from shared lists and details. The pilot returns
+   inline bytes. Keep downloads off initially. Later require separate approval,
+   a fresh check and a bounded transfer for each requested attachment.
+4. Read a native room through [conversation](../runtime/resident/is/simm/desktop/conversation.clj)
+   and mail through its source reader. Start with separate lists and an account
+   filter. Apply the paging rules below before merging them.
+5. A row shows provider, reviewed account label, visible participants, excerpt,
+   last activity, external message count and local reply count separately. Show
+   partial coverage and stale or missing sources. Keep read position local to the
+   person and path. Opening a row never changes provider state. Interleaving shows
+   one event per visible source item, with a link to its discussion. Collapse the
+   matching local root into that row in Conversations. Local replies stay local.
+6. **Discuss here** creates a local root only on an explicit command. The room may
+   retain the fact of discussion and user-authored comments. Show that audience
+   before posting. Store a neutral root and an opaque reference. Resolve details
+   separately for each viewer. Never copy the subject, body, sender, provider IDs
+   or attachments into normal posts, previews, Issue titles, logs or notifications.
+   A person who deliberately writes a summary creates a durable room post. Explain
+   this before copying. An approved independent import is a separate operation.
+
+### Paging and ordering
+
+* **Native Conversations.** Build a derived index from all visible room posts,
+  grouped by root ID or self. Keep one row per root, ordered by the greatest
+  visible append position in the group. A reply can move an old thread to the
+  top. Group before paging. The current `window` pages by entity order, permits
+  backdating and caps summaries at 50+. Grouping one page of that window would
+  lose roots and duplicate conversations. Keep the cap visible. Retain a deleted
+  root as a neutral placeholder with its surviving replies. Suppress groups with
+  inaccessible roots. Never use internal envelopes for counts or ordering.
+* **Stable page.** Pin the native append boundary and the revision of the
+  edit, deletion and visibility projection together. Serve bounded pages from
+  that basis. Invalidate a cursor if this projection changes, the view or
+  principal changes, or any pinned input expires. Appends can wait behind a
+  new activity indicator. A fresh fetch rechecks withdrawals before revealing
+  any old result. No stale cursor silently starts at page one.
+* **Mixed view, later.** Use the host's durable order of first observation
+  within the room for new activity, including native appends. Keep original
+  provider timestamps for display. Historical imports enter as a separate
+  backfill, outside the live stream. Index opaque item references only, with
+  the room writer assigning one position per distinct activity. Preserve
+  provider order within a batch with a stable item key for ties. Distinguish
+  late arrival from occurrence time. Rebuild from pinned inputs and durable
+  positions. Changes to visible group membership invalidate the page. Never
+  compare a Datahike entity ID directly to a Gmail timestamp.
+
+### Local discussion
+
+The [room writer](../runtime/resident/is/simm/rooms/journal.clj) must serialize
+creation by binding, including two concurrent first comments. Use C9 command
+identity. Persist the first claimant, root ID and opaque binding before ensuring
+the root and completing the receipt. Recover an interrupted claim against the
+same ID with current rights. Check the stored object kind and binding explicitly.
+[speaker/ensure-post!](../runtime/resident/is/simm/desktop/speaker.clj) compares
+sender, content and parent. Each subsequent comment has its own command identity.
+Two first comments must both survive under the one root. Do not assume the room
+journal, Dvergr messages and source store commit together. The reference must
+survive a restart without reprovisioning a missing attachment. Source events alone
+never call the ordinary `post!` path, which runs attention routing.
+
+Give the root a dedicated generated object kind. Classify it alongside proposal
+and maintenance cards in `conversation/room-batch`. Verify that the
+[wiki worker](../runtime/resident/is/simm/desktop/maintenance.clj) advances
+past the card without scheduling synthesis or spending credit. Normal local
+comments still follow the room's own rules.
+
+Use [open-thread!](../desktop/src/is/simm/desktop/review/reviews.cljs) for the
+local side. Extend [layout/step](../desktop/src/is/simm/desktop/workspace/layout.cljc)
+to recognize an authorized source pane as a discussion origin. Desktop keeps
+the source beside the room thread. Narrow screens switch tabs and preserve search,
+scroll and draft. The normal composer says **Post in Sales**. A future separate
+**Reply by email** review shows the exact external audience. No implicit forwarding
+from a reply, mention, keyboard shortcut or mobile voice transcript.
+
+## Storage, authority and recovery
+
+**Host boundary.** Extend [the operation catalog](../runtime/resident/is/simm/desktop/contract.clj)
+and [operations](../runtime/resident/is/simm/desktop/operations.clj). Start with
+`list-conversations` and `read-conversation`. Add `discuss-conversation` when
+sharing lands. Defer `read-message-attachment` until downloads are approved.
+Search is a parameter of the list operation. Register
+the allowed callers explicitly. Use the same read contract in [desktop observation](../desktop/src/is/simm/desktop/server.clj).
+The first version exposes no external conversations as MCP tools. Filter both
+tool discovery and invocation. [Full-account MCP](../runtime/resident/is/simm/desktop/mcp.clj)
+currently builds handlers from every catalog key. Exclude source metadata from
+existing listings, previews, search and command receipts too. Keep the limited
+client on its published file path.
+
+This is an interface restriction. [Full-account credentials](mcp.md#full-account-access)
+can still sign in through the desktop API. A bearer session proves the account
+only. Before allowing a person to authorize sharing, adding a reader to a shared
+selection or sending externally, require [separate confirmation of the exact
+transaction](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
+through the [trusted interaction in the connector contract](connector-authority.md#first-delivery--an-assistant-calls-simmis).
+Bind the confirmation to the subject, scope, audience, immutable request and
+expiry, consumed once at the responsible writer. Keep these actions off until
+that check exists. Ordinary room membership remains independent. Changing the
+roster invalidates the shared selection for the whole room before the new member
+can read it. Bind a monotonic roster revision covering joins, removals, suspension
+and restoration. Pin owner revisions for both the room and the Memory. A transfer
+can leave a third reader's own membership unchanged. Reversing a transfer or
+restoring the same roster never revives an approval. Start a new selection.
+An ordinary local comment remains visible under room history rules, including to later readers. Say so in the
+composer. Use simulated consent with fixtures only.
+
+**Catalog.** The current organization recognizes only `:repo` systems as Memories
+and constructs `[memory :main]` targets. Add an explicit conversation kind with
+a `[memory :conversations]` target. Change the owner query, grant projection and
+[directory](../runtime/resident/is/simm/desktop/directory.clj) together. Keep
+`:source` meaning the original room in today's catalog. Use a different field
+for the connection selection. Allow only an explicit read attachment. Even the
+owner manages the selection without gaining file writes. Reject default, native,
+Git, clone, mounted filesystem, program, book, wiki, proposal and other file-only
+paths before any file connection opens. Check both owned and room access. Preserve
+the existing file default. Introduce no synthetic folder of email bodies.
+
+**Checked against the implementation.** In a small REPL exercise with synthetic
+grants, `memory/admit` accepted the conversation read and refused both a proposal
+and a file read against the same ID. `memory/recheck!` rejected a replaced
+attachment and an altered epoch. However, `memory/attach` makes the first target
+the default and `default-to` accepts any link. The host separately constructs its
+catalog in `organization/view` and its `:set-default` command checks attachment
+existence. Test both construction paths. Filter conversation targets before
+`discovery/scope` collects Run bounds and before file summaries, search, book
+listing or workspace mounts. Filter Git addresses and the owner's
+management path too. Keep the interface in the key. The organization command log
+retains arguments in `recorded`. Pass only opaque request references there.
+Store provider details, reviewed content and draft bytes separately with their
+own access checks and expiry.
+
+**Google pilot.** The address and file offer in #305 supports a local copy only.
+Identify a live Google account by [verified issuer and subject](https://developers.google.com/identity/openid-connect/openid-connect).
+Use the same account chooser for independent grants. Separate
+[mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)
+from Drive import and Calendar viewing. Keep external calendar events out of
+the conversation index. Require review of the [Workspace data policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
+for the actual use case, transfers, human access, retention and processors before
+real data. Record explicit consent for the specific data being disclosed. Keep
+sharing disabled wherever policy or account restrictions cannot be satisfied.
+A standing rule for future messages is a separate, deferred decision.
+
+**Briefkasten.** The private pilot pins Briefkasten 0.1.3 (`8a257b0`). The pilot’s fallback
+grouping uses header references without the mailbox validity epoch. Never use that key
+to bind a discussion. The separate Briefkasten repair at `652dd50` still leaves
+IMAP incremental sync collecting all UIDs and changing live state. Test large
+mailboxes and removal across metadata, index and blobs before sharing. Keep
+these fixes in Briefkasten.
+
+**Publication.** Follow [Connected sources](connected-sources.md#from-a-provider-change-to-a-room-decision).
+A single source writer prepares metadata, blobs and search outside the room lock.
+Publish one immutable manifest per selection only after verifying all components.
+Separate the private sync position from visible content revisions. Only changes in
+the authorized projection can advance its visible revision. Keep sync cursor,
+subscriber position, user read position and delivery attempt separate. A repeated
+notification wakes reconciliation once per committed revision and subscriber.
+An empty refresh after an interrupted index must repair the missing index before
+publication. Invalidate affected material immediately on removal or unverifiable
+rights, even while rebuilding. A bounded sample with missing rows is never evidence
+that the missing items were deleted. Read pages on demand with explicit limits,
+byte budgets and eviction. No per-room copy of the mailbox or full corpus in RAM.
+[Notifications can be lost](https://developers.google.com/workspace/gmail/api/guides/push).
+Poll for reconciliation. Define maximum age, expiry and a purge deadline per
+selection before enabling shared reads. Missing limits deny sharing. On expiry
+stop serving first, then purge bodies, indexes, blobs, queued results and caches
+by that deadline. If a provider requires online verification, cached age alone
+is insufficient. On a disconnected replica deny shared reads by default.
+
+**Withdrawal.** Disconnect, suspension, changed scope, membership loss, detachment
+or transfer must invalidate dependent reads, draft reviews, queued actions and
+subscriptions. Recheck the current authorization revision, specific path, grant
+generation, account and membership epochs through delivery. Regranting never revives
+old work. Invalidate cached responses, previews, downloads awaiting collection,
+search results, open tabs and counts. Hide only the affected paths. Protect
+unsaved local text under V3 without returning withdrawn source text. A copy already
+downloaded or deliberately imported cannot be recalled. Keep controlled data out
+of Git, general backup exports and peer replication until retention and deletion
+can be enforced. Transfer of a room cannot transfer a personal connection.
+
+**Agents and simulations.** No source data in ordinary room prompts, workspaces,
+MCP, helpers, models or forks by default. To enable a later explicit agent grant,
+extend [Run admission](../runtime/resident/is/simm/desktop/run_authority.clj)
+and [discovery](../runtime/resident/is/simm/desktop/discovery.clj) together. Pin
+a manifest and the entire authority ceiling, including a separately approved
+processor, output audience and retention. Recheck requester, room owner and every
+delegation step. The current helper handoff interprets filesystem paths. Deny
+conversation delegation until an explicit handoff exists. Keep derived text,
+provider context and Run records under the same restrictions or refuse the Run.
+An ordinary room post is an independent disclosure. A fork can read only pinned
+authorized evidence. It cannot refresh, send, consume a live cursor or inherit an
+approval. Expiry stops replay. Missing information is an incomplete result.
+
+**External action.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
+for the whole lifecycle. Begin with a simulated outbox. A human edits a local
+versioned draft. The sender reviews the sending identity, all recipients,
+content, reply target, attachment versions and destination. Only the sender may
+see Bcc and the full delivery envelope.
+Keep private review fields outside room cards. Changing any approved input clears
+the decision even after an edit is reverted. Recheck the relevant message and
+authorized conversation version at dispatch. An unrelated mailbox change need not invalidate
+a draft. Show when the preflight was made. An intervening reply remains possible.
+
+Only the designated sender can confirm in the first live version. The responsible
+writer checks rights, decision and limits, then durably claims one occurrence.
+Only the original positive acknowledgement permits I/O. Recovery and redelivery
+cannot send. Show accepted by provider separately from delivery to recipients.
+On ambiguous outcome block resending and reconcile, including after a crash or
+partial SMTP acceptance. Never infer success from a matching subject. Revocation
+can block future claims but cannot cancel an irreversible request already released.
+
+## Provider checks
+
+Use portable fields for common reads and keep the native representation in the
+source. The following are compatibility fixtures, not a commitment to add every
+connector. Mail is the first implementation.
+
+| System | What the adapter must preserve | Counterexample to test |
+|---|---|---|
+| [Gmail labels](https://developers.google.com/workspace/gmail/api/guides/labels) and [sync](https://developers.google.com/workspace/gmail/api/guides/sync) | Account and message ID identify an item. Thread ID groups it. Verify label membership per message, including backfill and history changes. | A later reply lacks the selected label. Do not expose its sender, date, excerpt, existence or attachment. Expired history requires a scoped rebuild. |
+| [IMAP](https://www.rfc-editor.org/rfc/rfc9051.html#section-2.3.1.1) and [Briefkasten](https://github.com/replikativ/briefkasten/tree/8a257b0640477c77dc9d1b910fb4dc037a35908a) | Key by account, mailbox, UIDVALIDITY and UID. Treat References and In-Reply-To as grouping evidence. Preserve uncertainty. | A reused UID after a reset cannot resolve an old link. A folder move can change identity. Never auto-retarget a draft based on a subject. |
+| [JMAP Mail](https://www.rfc-editor.org/rfc/rfc8621.html#section-4) | Preserve separate Email, Thread and mailbox memberships. | Two mailboxes include the same Email. It has one identity in an authorized combined view. |
+| [Slack events](https://docs.slack.dev/reference/events/message/) and [posting](https://docs.slack.dev/reference/methods/chat.postMessage/) | Key by workspace, channel and message timestamp. Keep thread parent and channel broadcast distinct. | A broadcast reply appears in two views without creating two messages or notifications. |
+| [Telegram](https://core.telegram.org/bots/api#message) | Include the business connection where present. Keep chat, message, topic and direct reply separately. [Updates](https://core.telegram.org/bots/api#getting-updates) expire within 24 hours. Treat the feed as partial. | After an extended outage, show incomplete coverage. A missing event cannot establish deletion. |
+| [Matrix](https://spec.matrix.org/latest/client-server-api/#threading) | Keep room and event identity, thread root and direct reply separate. Preserve edits and redactions. | A fallback link with `is_falling_back` set to true is no evidence of a direct reply. Redaction removes derived text from all projections. |
+| [Gmail replies](https://developers.google.com/workspace/gmail/api/guides/threads) and [SMTP](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.5.3.2.6) | Bind the sender and audience. Gmail needs the thread ID, matching subject, References and In-Reply-To. [Gmail send](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send) uses To, Cc and Bcc and returns a message. Only SMTP records per-recipient RCPT results and the final DATA response. | Lose the acknowledgement after submission. Never offer an automatic retry or label it delivered. |
+
+Matrix's [portal and plumbed room distinction](https://matrix.org/docs/older/types-of-bridging/)
+helps separate a dedicated bridge from a mixed room. The
+[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.453/src/dvergr/adapters/core.clj#L145)
+relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
+the routed agent. Keep both paths out of mixed rooms. A later dedicated mirror must
+show the external audience before posting, route only authorized messages, reject hidden internal work and suppress
+loops across reconnects with durable provider mappings. Test with Telegram before
+considering a second chat provider.
+
+## Build and verify in order
+
+Each row is independently reviewable. Stop at the first unmet prerequisite.
+Use offline fixtures through real operations, a restart on real stores, and a
+small browser walkthrough. Follow T1–T6. No real mailbox, network or paid model
+is required.
+
+| Step | Deliverable | Acceptance gate |
+|---|---|---|
+| 1. Native conversations | Add a room Conversations view grouping the existing room posts by root. Use Chat, thread tabs and their current composer. | Backdate a new reply to an old root with 51 replies. Page across it once. Edits invalidate the cursor. Test deleted and inaccessible roots, Issues and proposals. Opening or refreshing starts no Run. Narrow screens preserve drafts. |
+| 2. Private accounts | After #305, replace its single offer, person field, cache and pane selection with per-account selections. Present one Mail view with filters. Reuse the list and detail interface. | Overlapping IDs from two accounts stay distinct. Disconnect one during response encoding. The other remains usable. No room or tool can discover either. |
+| 3a. Publication | Prove bounded publication, deletion and recovery with Briefkasten and host fixtures. Begin with Gmail for Workspace. Run IMAP identity tests independently. | Simulate missing blobs, an index crash, UID reset, label loss and expired cursor. Require a complete authorized snapshot or no result across restart. |
+| 3b. Controlled access | Introduce the typed read-only Memory, audience approval and exact path checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
+| 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
+| 5. Draft and simulate | Private human draft, review and simulated outbox. Gate any later agent assistance independently. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
+| 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
+
+When implementing each step, use E7 for native ordering, E8 for controlled reads
+and E9 for discussion and delivery. Keep E9 Planned until its external decision
+is tested. The first two steps need no Dvergr change or live provider access.
+
+**Questions before wider use.** Should one shared selection serve multiple rooms
+with identical audiences? Should prior internal notes ever be carried to a
+replacement attachment? Can a processor meet the required retention policy for
+agent assistance? Start with separate selections, no automatic rebinding and human
+readers only. These defaults keep the audience at room granularity.
