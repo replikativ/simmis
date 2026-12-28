@@ -696,9 +696,11 @@
                                 (screens/clear! (:screens host) (:room-id host) share)
                                 (share-event! host share :cleared {}))
                               {:ok true})
-              :calendar (let [interval (period/coordinates cmd)]
+              :calendar (let [interval (period/coordinates cmd)
+                              events (when-let [read (:room-events host)] (read (:room-id host) interval))]
                           (require! (= (some? (:memory cmd)) (some? (:generation cmd))) :invalid)
                           (cond-> (conversation/calendar host interval (:after cmd))
+                            events (assoc :schedule events)
                             (can? host actor :admin)
                             (assoc :planned (period/planned interval (:activities (automation/view host))))
                             (:memory cmd) (assoc :journal ((:calendar-journal host) cmd interval))))
@@ -1199,7 +1201,8 @@
         (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
               context (cond-> (assoc target ::submission (::submission host))
-                        (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room))
+                        (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room)
+                                              :room-events (:room-events host))
                         (#{:set-room-model :set-monitor :wiki-note :ask-model :model-context} op) (assoc :wiki-grant wiki-grant :wiki-room room)
                         (= :wiki-note op)
                         (assoc :prepare-note

@@ -1,0 +1,118 @@
+# Google Workspace pilot
+
+These optional operator tools use an externally supplied short-lived OAuth access
+token in a private local file outside all Memories and working copies. Only the
+operator or service running the tool should have access. Use test data, rotate
+tokens externally and review [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
+and verification requirements before using real accounts.
+
+## A calendar for a room
+
+Dedicate a secondary team calendar to one room. Everyone who can read that room,
+including future members and full-account integrations, can see the projection.
+Use a dedicated identity. [Calendar permissions](https://developers.google.com/workspace/calendar/api/auth)
+such as `calendar.events.readonly` can cover more than the selected calendar.
+
+Set the desktop host environment variable `SIMMIS_ROOM_CALENDARS` to an EDN map.
+Replace the room UUID, calendar ID and absolute path with real values. Restart
+to change or remove a selection. Unset the variable to disable all polling.
+
+```clojure
+{"5253e211-a4b4-4788-a428-52d078c0a4a5"
+ {:calendar "team-calendar-id@group.calendar.google.com"
+  :token-file "/run/simmis/team-calendar.access"
+  :titles? false
+  :room-calls? true}}
+```
+
+Open **Timeline → Calendar**. Month shows event counts and opens a day. The
+host refreshes every five minutes, fetching [expanded events](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
+for 31 past days, today and 90 future days. Times are UTC. All-day end dates
+are exclusive. Up to 20 pages of 250 events are read. A failed refresh or a
+snapshot older than ten minutes stops serving events. A period shows at most
+200 entries and indicates partial coverage. No events enter the room journal.
+
+Both flags default to false. Events show as **Busy** unless titles are enabled.
+Private or confidential events always show as busy. With room calls enabled,
+set the event location to exactly `Simmis` to display **Join room call** on a
+host with [Jitsi configured](desktop.md). It opens the existing room call.
+Invitations cannot redirect participants or start recording. People still
+choose whether to request transcription. Jigasi delivers transcripts to actual
+calls. There is no automatic match to a calendar event or outbound calendar edit.
+
+## Copy Drive files for independent versioning
+
+A copy can persist in Memory history after Google access is lost. Use it only
+with approval for independent retention and sharing. For material governed by
+ongoing provider permissions, wait for the planned controlled mirror.
+
+Run from `desktop`. Preview names and identifiers privately before fetching bytes.
+
+```sh
+umask 077
+clojure -M:server -m is.simm.desktop.drive-import /private/drive.access \
+  '{:folders ["FOLDER_ID"]}' > /private/preview.edn
+```
+
+| Selection | Scope |
+|---|---|
+| `{:files ["ID_A" "ID_B"]}` | Only named files |
+| `{:folders ["ID_A" "ID_B"]}` | Nonoverlapping folder trees |
+| `{:my-drive true}` | Files reachable below the user's My Drive root |
+| `{:shared-drive "DRIVE_ID"}` | One explicitly selected shared drive |
+
+Choose exactly one mode. My Drive excludes unrelated shared drives and loose
+files shared with you. Shortcuts are never followed. Only objects visible to
+the credential can appear. A narrow [drive.file grant](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+cannot establish full folder coverage. Whole-tree imports need appropriate
+access such as `drive.readonly`, a restricted scope. The pilot does not verify
+account identity or OAuth coverage. Keep the same identity throughout.
+
+Inspect `:skipped`, `:max-bytes` and each proposed batch. Supply the preview's
+`:revision`, a zero-based batch and a new directory for an approved copy.
+
+```sh
+clojure -M:server -m is.simm.desktop.drive-import /private/drive.access \
+  '{:folders ["FOLDER_ID"]}' REVISION 0 /private/review-0
+```
+
+The tool re-lists the selection, checks version and copying permissions on both
+sides of each download and re-lists before exposing the staged directory.
+Changes, incomplete listings and failed downloads stop the batch. Google
+does not provide a transaction across this scan. Each private batch manifest
+maps paths to source IDs, versions, names and parent folders. Paths include
+a stable ID to avoid name collisions. Review metadata before sharing it.
+
+[Docs, Sheets and Slides export](https://developers.google.com/workspace/drive/api/guides/manage-downloads)
+as DOCX, XLSX and PPTX. Exports can lose Google-specific behavior, comments
+and history. Simmis validates Office files up to 4 MiB. Other files have a
+16 MiB limit. Exports count at their maximum. Oversized exports stop a batch.
+Known oversized files, restricted copies and unsupported types appear as skipped.
+
+Copy approved files into a clean checkout of a private Memory. Use a [branch
+proposal](git.md) to review the import. Push each batch separately. Several
+batches can share one proposal if they fit the changed file and object limits.
+The command never pushes or merges. Repeat for later versions.
+Review renames and removals explicitly. Existing copies remain until changed
+in Simmis. Remove local staging data according to your retention agreement.
+
+Each batch allows 500 files and three quarters of the incoming Git pack
+budget, 384 MiB by default. Set `SIMMIS_GIT_PACK_MIB` to match the host
+when previewing and staging. A different budget requires a fresh preview.
+Files larger than the batch target appear as skipped. Staging reads one
+file at a time. This leaves headroom without guaranteeing Git pack size.
+Inventory in memory is bounded to 25,000 nodes, 200 selected roots and 100
+levels. Choose smaller trees if changes frequently interrupt a complete scan.
+
+## Larger mirrors
+
+For repeated sync, capture a [start token](https://developers.google.com/workspace/drive/api/guides/manage-changes)
+before scanning, with separate cursors per shared drive. Drain changes across
+the scan, recompute selection on moves and suppress removed descendants before
+publication. Store private content by digest and publish a complete manifest
+with its cursor. A failed export must remain an explicit gap.
+
+Recheck provider access and audience on every delivery, including history,
+search results and simulations. Stop serving stale or revoked grants. Give
+Runs a revision and bounded reads. Promote independently approved copies into
+Memory history. This mirror remains planned.

@@ -1,0 +1,149 @@
+(ns is.simm.desktop.drive-import
+  "Prepare an independent, reviewable Drive copy. No upload, Memory write,
+   ongoing service credential or provider ACL is part of the result."
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [hasch.core :as hasch]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-exchange :as git]
+            [is.simm.desktop.office :as office]
+            [is.simm.desktop.google-read :as google :refer [check]])
+  (:import [java.nio.file Files Path]
+           [java.nio.file.attribute PosixFilePermissions]))
+
+(def ^:private folder "application/vnd.google-apps.folder")
+(def ^:private exports
+  {"application/vnd.google-apps.document" ["docx" "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+   "application/vnd.google-apps.spreadsheet" ["xlsx" "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+   "application/vnd.google-apps.presentation" ["pptx" "application/vnd.openxmlformats-officedocument.presentationml.presentation"]})
+(def ^:private fields "id,name,version,parents,driveId,mimeType,size,trashed,capabilities(canDownload,canCopy)")
+
+(defn- id! [id]
+  (check (and (string? id) (re-matches #"[A-Za-z0-9_-]{1,200}" id)) :invalid)
+  id)
+
+(defn- metadata [fetch id]
+  (let [row (google/request fetch (str "/drive/v3/files/" (id! id)) {:fields fields :supportsAllDrives true})]
+    (check (and (or (= "root" id) (= id (:id row))) (false? (:trashed row))) :changed)
+    row))
+
+(defn- children [fetch {:keys [id driveId]}]
+  (google/pages fetch "/drive/v3/files"
+                {:q (str "'" (id! id) "' in parents and trashed = false")
+                 :fields (str "nextPageToken,incompleteSearch,files(" fields ")")
+                 :pageSize 250 :spaces "drive" :corpora (if driveId "drive" "user")
+                 :driveId driveId :supportsAllDrives true :includeItemsFromAllDrives true}
+                :files 100))
+
+(defn- item [{:keys [name id version mimeType size capabilities] :as row} ancestors]
+  (id! id)
+  (check (and (seq name) (seq version) (seq mimeType) (false? (:trashed row))) :incomplete)
+  (let [[extension export] (exports mimeType)
+        bytes (if export office/max-bytes (some-> size str parse-long))
+        reason (cond
+                 (= mimeType "application/vnd.google-apps.shortcut") :shortcut
+                 (and (str/starts-with? mimeType "application/vnd.google-apps.") (not export)) :unsupported
+                 (not (and (:canDownload capabilities) (:canCopy capabilities))) :restricted
+                 (not (nat-int? bytes)) :unknown-size
+                 (> bytes (if (office/office? name) office/max-bytes files/max-bytes)) :too-large)
+        suffix (if extension (str "." extension) (or (re-find #"\.[a-zA-Z0-9]{1,10}$" name) ""))
+        base (str/replace name #"[^\p{L}\p{N}_. -]" "_")
+        stem (subs base 0 (min 40 (count base)))
+        path (str "Drive/" (hasch/uuid id) "-" (str/replace stem #"\.[a-zA-Z0-9]{1,10}$" "") suffix)]
+    (cond-> {:id id :version version :name name :folders ancestors :mime mimeType
+             :parents (vec (:parents row)) :drive (:driveId row)}
+      reason (assoc :skipped reason)
+      (not reason) (assoc :path path :max-bytes bytes :export export))))
+
+(defn- inventory [fetch selection]
+  (let [modes (keys selection)
+        _ (check (= 1 (count modes)) :invalid)
+        ids (case (first modes)
+              :my-drive (do (check (true? (:my-drive selection)) :invalid) ["root"])
+              :shared-drive [(:shared-drive selection)]
+              :folders (:folders selection)
+              :files (:files selection)
+              (check false :invalid))
+        _ (check (and (vector? ids) (<= 1 (count ids) 200)) :invalid)
+        roots (mapv #(metadata fetch %) ids)]
+    (doseq [row roots]
+      (check (= (not (contains? selection :files)) (= folder (:mimeType row))) :invalid)
+      (when-let [drive (:shared-drive selection)] (check (= drive (:driveId row)) :invalid)))
+    (loop [todo (mapv #(vector % []) roots) seen #{} result []]
+      (if-let [[row ancestors] (peek todo)]
+        (let [id (id! (:id row))]
+          (check (and (< (count seen) 25000) (< (count ancestors) 100)) :limit)
+          (check (not (seen id)) :overlap)
+          (if (= folder (:mimeType row))
+            (let [path (conj ancestors (select-keys row [:id :name]))
+                  rows (children fetch row)]
+              (check (<= (+ (count seen) (count todo) (count rows)) 25000) :limit)
+              (recur (into (pop todo) (map #(vector % path)) rows) (conj seen id) result))
+            (recur (pop todo) (conj seen id) (conj result (item row ancestors)))))
+        (vec (sort-by :id result))))))
+
+(defn plan [fetch selection]
+  (let [;; Reserve room for Git framing and metadata. The same limit must be
+        ;; in effect at preview and staging so batch numbers cannot shift.
+        target (quot (* 3 git/max-pack) 4)
+        rows (mapv (fn [row]
+                     (if (> (or (:max-bytes row) 0) target)
+                       (assoc row :skipped :batch-limit)
+                       row))
+                   (inventory fetch selection))
+        copies (remove :skipped rows)
+        batches (loop [[row & more :as remaining] (seq copies) result [] batch [] total 0]
+                  (cond
+                    (nil? row) (cond-> result (seq batch) (conj batch))
+                    (or (>= (count batch) 500) (> (+ total (:max-bytes row)) target))
+                    (recur remaining (conj result batch) [] 0)
+                    :else (recur more result (conj batch row) (+ total (:max-bytes row)))))]
+    {:revision (str (hasch/uuid [selection target rows]))
+     :files (count copies) :max-bytes (reduce + 0 (map :max-bytes copies))
+     :skipped (filterv :skipped rows) :batches batches}))
+
+(defn- bytes! [fetch {:keys [id export max-bytes path] :as row}]
+  (let [read-current #(item (metadata fetch id) (:folders row))
+        _ (check (= row (read-current)) :changed)
+        data (fetch (str "/drive/v3/files/" (id! id) (when export "/export"))
+                    (if export {:mimeType export} {:alt "media" :supportsAllDrives true}) max-bytes)]
+    (check (and (if export (<= (alength ^bytes data) max-bytes) (= (alength ^bytes data) max-bytes))
+                (= row (read-current))) :changed)
+    (files/binary-path! path)
+    (files/binary-bytes path data)))
+
+(defn stage! [fetch selection revision index destination]
+  (let [preview (plan fetch selection)
+        batch (get (:batches preview) index)
+        ^Path target (.toAbsolutePath (.toPath (io/file destination)))
+        _ (check (and (= revision (:revision preview)) (seq batch) (not (.exists (.toFile target)))) :changed)
+        temp (Files/createTempDirectory (.getParent target) ".drive-"
+               (into-array java.nio.file.attribute.FileAttribute
+                           [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rwx------"))]))]
+    (try
+      (Files/createDirectory (.resolve temp "Drive") (make-array java.nio.file.attribute.FileAttribute 0))
+      (doseq [row batch]
+        (with-open [out (io/output-stream (.toFile (.resolve temp ^String (:path row))))]
+          (.write out ^bytes (bytes! fetch row))))
+      (check (= revision (:revision (plan fetch selection))) :changed)
+      (spit (.toFile (.resolve temp (str "Drive/batch-" index ".edn")))
+            (pr-str {:revision revision :batch index :files batch}))
+      (Files/move temp target (make-array java.nio.file.CopyOption 0))
+      {:revision revision :batch index :staged (count batch)}
+      (finally
+        (when (.exists (.toFile temp))
+          (doseq [f (reverse (file-seq (.toFile temp)))] (io/delete-file f true)))))))
+
+(defn -main [& args]
+  (try
+    (let [[token-file input revision index destination] args]
+      (check (#{2 5} (count args)) :invalid)
+      (let [fetch (google/reader token-file) selection (edn/read-string input)]
+        (check (map? selection) :invalid)
+        (prn (if revision (stage! fetch selection revision (parse-long index) destination)
+                 (plan fetch selection)))))
+    (catch Exception e
+      (binding [*out* *err*]
+        (println "Drive import stopped" (or (:reason (ex-data e)) :unavailable)))
+      (System/exit 1))))

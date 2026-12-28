@@ -922,6 +922,11 @@
 .room-calendar input { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:5px; padding:5px; }
 .room-calendar .activity-links { margin:14px 0; }
 .room-calendar .activity-links button { font-size:14px; }
+.room-calendar .month-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; font-size:12px; margin-block:16px; }
+.month-grid > span { color:var(--mono-text-secondary); }
+.month-grid button { min-height:42px; border:1px solid var(--mono-border); border-radius:5px; background:var(--mono-bg-base); color:inherit; cursor:pointer; }
+.month-grid button:hover, .month-grid button.selected { border-color:currentColor; }
+.month-grid small { display:block; font-weight:bold; text-decoration:underline; }
 
 .accounting-view .activity-links { margin-block:14px; }
 .accounting-view .date-caption { display:grid; gap:4px; font-size:12px; color:var(--mono-text-secondary); }

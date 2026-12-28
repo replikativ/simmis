@@ -13,6 +13,8 @@
             [is.simm.desktop.instance :as instance]
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
+            is.simm.desktop.room-calendar-test
+            is.simm.desktop.drive-import-test
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
@@ -46,7 +48,7 @@
 
 (def ^:private measuring-token (apply str (repeat 32 "m")))
 
-(defn- with-server [f]
+(defn- with-server [f & [extra]]
   (let [root (.toFile (java.nio.file.Files/createTempDirectory "simmis-server-" (make-array java.nio.file.attribute.FileAttribute 0)))
         config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
     (try
@@ -60,7 +62,7 @@
           (instance/with-instance root
             {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
             (fn [host]
-              (server/serve! (assoc host :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter)
+              (server/serve! (assoc (merge host extra) :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter)
                                    :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
                              0 (fn [port] (f (partial request! port) port)))))
           (finally (d/release conn) (d/delete-database config))))
@@ -395,6 +397,21 @@
             (is (every? :id (repeatedly 60 #(accounts/sign-in crowd limiter "office" {:email "kim@example.invalid" :password "x"}))))))
         (finally (run! d/release [conn crowd]) (run! d/delete-database [config elsewhere]))))))
 
+(deftest a-calendar-is-read-through-the-selected-room
+  (let [called (atom [])]
+    (with-server
+      (fn [post _]
+        (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              home (:id (first (:directory (post "/observe" token {}))))
+              calendar #(post "/command" token {:op :calendar :date "2026-04-02" :room %})]
+          (is (= :denied (:error (calendar (str (random-uuid))))))
+          (is (empty? @called))
+          (is (= [{:title "Standup"}] (get-in (calendar home) [:schedule :events])))
+          (is (= [[home "2026-04-02"]] @called))))
+      {:room-events (fn [room interval]
+                      (swap! called conj [room (:date interval)])
+                      {:events [{:title "Standup"}]})})))
+
 (defn -main []
-  (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test)]
+  (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test)]
     (System/exit (if (t/successful? result) 0 1))))
