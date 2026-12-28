@@ -2,16 +2,23 @@
   "Repeated trials of an immutable playtest. Dvergr owns each attempt.
    Only the completed prefix of independent seeds survives an interruption.
    No agent, live clock, copy or proposal is resumed or changed here."
-  (:require [dvergr.jobs :as jobs]
+  (:require [clojure.java.io :as io]
+            [dvergr.jobs :as jobs]
             [dvergr.runtime.host :as host]
             [hasch.core :as hasch]
             [is.simm.desktop.worlds :as worlds]
             [is.simm.simulation.store :as store]
             [org.replikativ.spindel.core :as sp]))
 
+(defn- library-version [artifact]
+  (when-let [url (io/resource (str "META-INF/maven/org.replikativ/" artifact "/pom.properties"))]
+    (with-open [stream (io/input-stream url)]
+      (.getProperty (doto (java.util.Properties.) (.load stream)) "version"))))
+
 (def ^:private engine
   ;; Bump when the interpretation of a repetition, input or metric changes.
-  {:version 2 :hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")})
+  {:version 3 :hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")
+   :sci (library-version "sci") :foerster (library-version "foerster") :boring (library-version "boring")})
 
 (defn service [folder]
   {:conn (delay (store/open-batches! {:id (if folder (hasch/uuid [::batches (str folder)]) (random-uuid))
@@ -51,15 +58,23 @@
     {:sample-sd sd :mean-se (update-vals sd #(/ % (Math/sqrt n)))}))
 
 (defn- checkpoint! [{:keys [active conn closed?]} {:keys [id run done] :as old} rows]
-  (let [progress (reduce add-sample old rows)]
+  ;; A mismatch belongs to the experiment. Restarting a worker must never
+  ;; turn the same refused experiment into a successful one.
+  (let [progress (if-let [mismatch (some :mismatch rows)]
+                   (assoc old :mismatch mismatch)
+                   (reduce add-sample old (map :metrics rows)))]
     (locking active
       (check (not @closed?) :closed)
       (let [prior (store/batch @conn id)]
         (check (and (= run (:run prior)) (= done (:done prior))) :stale))
       (store/checkpoint! @conn progress))))
 
-(defn- samples [text {:keys [seed seconds inputs]} lo hi]
-  (mapv (fn [i] (worlds/sample text (+ seed i) seconds inputs)) (range lo hi)))
+(defn- samples [text {:keys [seed seconds inputs verify]} lo hi]
+  (mapv (fn [i]
+          (if verify
+            (worlds/verified-sample text (+ seed i) seconds inputs)
+            {:metrics (worlds/sample text (+ seed i) seconds inputs)}))
+        (range lo hi)))
 
 (defn- work [service {:keys [text authorize!]} {:keys [recipe workers] :as initial}]
   ;; Both tasks are children of the Job. Always fold in seed order. Changing
@@ -77,6 +92,7 @@
                 saved (host/blocking
                         (authorize!)
                         (checkpoint! service progress rows))]
+            (check (not (:mismatch saved)) :not-repeatable)
             (recur saved)))))))
 
 (defn- launch! [{:keys [active conn] :as service} {:keys [control actor] :as place} prior workers]
@@ -93,13 +109,15 @@
                  (fn [_] (work service place progress)))
     progress))
 
-(defn- report [control {:keys [id run scope recipe done means m2 workers previous]}]
+(defn- report [control {:keys [id run scope recipe done means m2 workers previous mismatch]}]
   (let [{:keys [status settled? cleanup-required?]} (jobs/status-in control run)
-        complete? (and (= :completed status) settled? (= done (:repetitions recipe)))]
+        complete? (and (not mismatch) (= :completed status) settled? (= done (:repetitions recipe)))]
     (cond-> {:batch_id (str id) :attempt (str run) :done done :workers workers
              :status (or status :interrupted) :settled? (boolean settled?)
              :path (nth (:key scope) 3) :playtest (:playtest scope)
              :parameters (update (dissoc recipe :inputs) :model str) :input-id (str (hasch/uuid (:inputs recipe)))}
+      mismatch (assoc :mismatch mismatch :repeatable? false)
+      (and complete? (:verify recipe)) (assoc :repeatable? true)
       previous (assoc :previous (str previous))
       cleanup-required? (assoc :cleanup-required? true)
       complete? (assoc :means means)
@@ -110,14 +128,17 @@
    idempotent for the same experiment. Resume and cancel address one attempt."
   [{:keys [conn active closed?] :as service}
    {:keys [control scope text authorize!] :as place}
-   {:keys [action batch_id attempt workers] :or {workers 1} :as request}]
+   {:keys [action batch_id attempt workers verify] :or {workers 1} :as request}]
   (check (and control scope text authorize! (#{1 2} workers)) :invalid)
   (let [start? (= action "start")
-        recipe (when start? (assoc (select-keys request [:seed :seconds :repetitions :inputs])
-                                   :engine engine :model (hasch/uuid text)))
+        _ (when verify (check (every? some? (vals engine)) :unavailable))
+        recipe (when start?
+                 (cond-> (assoc (select-keys request [:seed :seconds :repetitions :inputs])
+                                :engine engine :model (hasch/uuid text))
+                   verify (assoc :verify true)))
         id (if start? (hasch/uuid [::batch scope recipe]) (some-> batch_id parse-uuid))
         _ (check (and id (if start? (not (or batch_id attempt))
-                             (not-any? #(contains? request %) [:seed :seconds :repetitions :inputs]))) :invalid)
+                             (not-any? #(contains? request %) [:seed :seconds :repetitions :inputs :verify]))) :invalid)
         _ (authorize!)
         progress
         (locking active
@@ -132,6 +153,7 @@
                 (case action
                   "resume"
                   (let [{:keys [run recipe]} prior]
+                    (check (not (:mismatch prior)) :stale)
                     (check (and (= engine (:engine recipe)) (= (:model recipe) (hasch/uuid text))) :stale)
                     (check (and (stopped? control run)
                                 (contains? #{nil :failed :cancelled} (:status (jobs/status-in control run)))) :busy)

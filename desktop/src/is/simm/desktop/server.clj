@@ -24,6 +24,7 @@
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.room-calendar :as room-calendar]
+            [is.simm.desktop.mail :as mail]
             [is.simm.desktop.sharing :as sharing]
             [is.simm.desktop.writing-down :as writing-down]
             [is.simm.desktop.screens :as screens]
@@ -267,6 +268,7 @@
                                             (:captions? host) (assoc :captions? true)
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
+        mailbox (mail/settings host actor)
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
                                  {:keys [id generation native?]} memories
@@ -297,6 +299,9 @@
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
+      mailbox (assoc-in [:settings :personal :mail] mailbox)
+      (and (:connected? mailbox) (map? (:mail data)))
+      (assoc :mail {:request (:mail data) :data (mail/observe host actor (:mail data) (:mail-head data))})
       (map? (:accounting data))
       (assoc :accounting {:request (:accounting data) :data (ops/invoke! host actor :book-report (:accounting data))})
       (map? (:briefing data))
@@ -339,6 +344,8 @@
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
         version #(vector (ops/directory-version host)
+                         (when (and (= uri "/observe") (:mail data) (:mail host))
+                           (get-in @(:cache (:mail host)) [signed-in :snapshot :revision]))
                          (some->> signed-in parse-uuid (organization/access-revision @organization)))
         cut (volatile! nil)
         run (fn [actor mcp]
@@ -350,6 +357,7 @@
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
                 "/mcp-client" (client/change! host actor data)
+                "/mail-connection" (mail/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
                 "/mcp" (mcp/handle! mcp data)
@@ -733,9 +741,11 @@
                     calendar (room-calendar/service (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")
                                                     #(run! channel/invalidate! (vals @streams)))]
                 (with-open [calendars (:service calendar)
+                            mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to private mail sources")
+                                                  #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing
-                                 {:room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
+                                 {:mail mailbox :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams} metrics-token)})

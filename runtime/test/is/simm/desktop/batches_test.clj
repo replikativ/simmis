@@ -40,14 +40,17 @@
   (let [r (ops/invoke! host actor :simulation-job (merge pin request))]
     (or (:job r) r)))
 
+(defn- visit! [open root f]
+  (open (fn [host]
+          (let [b (batches/service root)]
+            (try (f (assoc host :batches b))
+                 (finally (batches/close! b)))))))
+
 (deftest a-batch-belongs-to-one-version-across-restarts
   (c/with-rooms {:peers ["Ben"]}
     (fn [{:keys [open root owner] [ben] :peers}]
-      (let [visit (fn [f] (open (fn [host]
-                                  (let [b (batches/service root)]
-                                    (try (f (assoc host :batches b))
-                                         (finally (batches/close! b)))))))
-            start {:batch "start" :repetitions 25 :seed 913000 :seconds 1 :workers 2
+      (let [visit (partial visit! open root)
+            start {:batch "start" :verify true :repetitions 25 :seed 913000 :seconds 1 :workers 2
                    :inputs "[{\"at\":0,\"value\":{}}]"}
             saved (atom nil) newest (atom nil)]
         (visit
@@ -55,11 +58,11 @@
            (let [pin (submit! h owner nil)
                  request (partial ask h owner pin)
                  first-part (promise) gate (promise)
-                 sample worlds/sample]
+                 sample worlds/verified-sample]
              (is (= :denied (:error (ask h ben pin start))))
              (is (= :invalid (:error (request (assoc start :seconds 0)))))
              (is (= :invalid (:error (request (assoc start :inputs "[{\"at\":1,\"value\":{}}]")))))
-             (with-redefs [worlds/sample
+             (with-redefs [worlds/verified-sample
                            (fn [text seed seconds inputs]
                              (when (and (= text rules) (>= seed 913008))
                                (deliver first-part true)
@@ -72,6 +75,7 @@
                    (is (deref first-part 10000 false))
                    (is (= 8 (:done (request lookup))))
                    (is (nil? (:means (request lookup))))
+                   (is (not (:repeatable? (request lookup))))
                    (is (= (:attempt job) (:attempt (request start))))
                    (is (= :busy (:error (request (update start :seed inc)))))
                    (is (= :stale (:error (request (assoc stop :attempt (c/id))))))
@@ -101,16 +105,27 @@
              (is (= :stale (:error (request stop))))
              (is (= [:completed true 25] ((juxt :status :settled? :done) result)))
              (is (= {"visits" expected} (:means result)))
+             (is (true? (:repeatable? result)))
+             (is (= (:tip pin) (get-in result [:playtest :tip])))
+             (is (every? #(string? (get-in result [:parameters :engine %])) [:sci :foerster :boring]))
+             (is (= :invalid (:error (request (assoc lookup :verify true)))))
              (let [xs (for [i (range 25)]
                         (get (worlds/sample rules (+ 913000 i) 1 [{:at 0 :value {}}]) "visits"))
                    sd (Math/sqrt (/ (reduce + (map #(let [d (- % expected)] (* d d)) xs)) 24))]
                (is (< (abs (- sd (get-in result [:sample-sd "visits"]))) 1e-12))
                (is (< (abs (- (/ sd 5) (get-in result [:mean-se "visits"]))) 1e-12)))
-             (let [single (request (assoc start :repetitions 1))
+             (let [single (request (assoc start :repetitions 1 :verify false))
                    one (await-result #(request {:batch "status" :batch_id (:batch_id single)}))]
                (is (= :completed (:status one)))
                (is (:means one))
-               (is (empty? (select-keys one [:sample-sd :mean-se]))))
+               (is (not (:repeatable? one)))
+               (is (= one (request (assoc (dissoc start :verify) :repetitions 1))))
+               (is (empty? (select-keys one [:sample-sd :mean-se])))
+               (let [checked (request (assoc start :repetitions 1))
+                     replay (await-result #(request {:batch "status" :batch_id (:batch_id checked)}))]
+                 (is (not= (:batch_id one) (:batch_id replay)))
+                 (is (true? (:repeatable? replay)))
+                 (is (= (:means one) (:means replay)))))
              (is (= result (request start)))
              (let [session (mcp/session h owner)
                    rpc (fn [method params]
@@ -120,7 +135,8 @@
                (mcp/handle! session {:jsonrpc "2.0" :method "notifications/initialized"})
                (let [reply (rpc "tools/call" {:name "simmis_simulation-job" :arguments (merge pin lookup)})]
                  (is (false? (get-in reply [:result :isError])))
-                 (is (re-find #"visits" (get-in reply [:result :content 0 :text])))))
+                 (is (re-find #"visits" (get-in reply [:result :content 0 :text])))
+                 (is (re-find #"\"repeatable\?\":true" (get-in reply [:result :content 0 :text])))))
              (is (= :busy (:error (request (assoc stop :batch "resume" :attempt (:attempt result))))))
              (is (:receipt (ops/invoke! h owner :decide-proposal
                                         (merge (select-keys @newest [:memory :proposal :tip])
@@ -128,7 +144,7 @@
              (is (= :stale (:error (request lookup)))))))))))
 
 (deftest a-batch-tool-call-can-be-checkpointed
-  (doseq [input [{:batch "start" :repetitions 5 :seed 7 :workers 2 :seconds 1}
+  (doseq [input [{:batch "start" :verify true :repetitions 5 :seed 7 :workers 2 :seconds 1}
                  {:batch "status" :batch_id (c/id)}
                  {:batch "resume" :batch_id (c/id) :attempt (c/id)}]]
     (let [entity (schema/tool-input->entity tools/room-tool input)]
@@ -140,3 +156,48 @@
                (worlds/sample (str rules "\n(defn view [_] {:metrics {:message \"untrusted\"}})") 7 1 [])))
   (is (= {"visits" 1.0}
          (worlds/sample (str rules "\n(defn init [_] {:visits 0})") 7 1 [{:at 0.9 :value {}}]))))
+
+(deftest replay-includes-init-intermediate-states-and-final-metrics
+  ;; Simulate a change on the second compilation. Both runs end at the
+  ;; same state, even when an earlier tick has differed.
+  (let [check (fn [changes]
+                (let [second? (atom false)
+                      base {:init (constantly 0) :step (fn [_ _ _] 0)
+                            :view (constantly {:metrics {:n 1}})}]
+                  (with-redefs [worlds/interpreter (fn [_] (if (compare-and-set! second? false true)
+                                                            base (merge base changes)))]
+                    (worlds/verified-sample rules 42 1 []))))]
+    (is (= {:metrics {"n" 1.0}} (check {})))
+    (is (= {:seed 42 :phase :state :tick 0}
+           (:mismatch (check {:init (constantly 1)}))))
+    (is (= {:seed 42 :phase :state :tick 3}
+           (:mismatch (check {:step (fn [_ _ {:keys [tick]}] (if (= tick 3) 1 0))}))))
+    (is (= {:seed 42 :phase :metrics :tick worlds/hz}
+           (:mismatch (check {:view (constantly {:metrics {:n 2}})}))))))
+
+(deftest a-mismatch-refuses-the-batch-across-restarts
+  (c/with-rooms {}
+    (fn [{:keys [open root owner]}]
+      (let [visit (partial visit! open root)
+            start {:batch "start" :verify true :seed 100 :seconds 1 :repetitions 10 :workers 2}
+            mismatch {:seed 109 :tick 5 :phase :state}
+            saved (atom nil)]
+        (visit
+         (fn [h]
+           (let [pin (submit! h owner nil)
+                 request (partial ask h owner pin)]
+             (with-redefs [worlds/verified-sample
+                           (fn [_ seed _ _] (if (= 109 seed) {:mismatch mismatch} {:metrics {"n" 1.0}}))]
+               (let [job (request start)
+                     lookup {:batch "status" :batch_id (:batch_id job)}
+                     result (await-result #(request lookup))]
+                 (is (= [:failed true 8 mismatch] ((juxt :status :settled? :done :mismatch) result)))
+                 (is (false? (:repeatable? result)))
+                 (is (empty? (select-keys result [:means :sample-sd :mean-se])))
+                 (reset! saved [pin lookup result]))))))
+        (visit
+         (fn [h]
+           (let [[pin lookup result] @saved
+                 request (partial ask h owner pin)]
+             (is (= result (request lookup) (request start)))
+             (is (= :stale (:error (request (assoc lookup :batch "resume" :attempt (:attempt result)))))))))))))

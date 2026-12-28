@@ -3,13 +3,13 @@
    Shared paths include the attachment generation, never an access token."
   (:require [clojure.string :as str]))
 
-(def titles {:search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
+(def titles {:mail "Mail" :search "Search" :history "Timelines" :accounting "Accounting" :room "Room" :memory "Memory"
                          :settings "Settings" :organization "People" :system "System" :feed "Feed" :inbox "Inbox" :issues "Issues" :proposals "Proposals"
                          :proposal "Proposal"})
 
 (def perspectives [:feed :inbox :issues :proposals :history :accounting])
 (def home :inbox)
-(def ^:private fixed-tabs (conj perspectives :search :settings :organization :system))
+(def ^:private fixed-tabs (conj perspectives :mail :search :settings :organization :system))
 (defn pane [kind room] [kind room 0])
 (defn kind [tab] (if (vector? tab) (first tab) tab))
 (defn room [tab] (when (and (vector? tab) (not= :proposal (kind tab))) (second tab)))
@@ -121,11 +121,14 @@
     (:organization settings) (conj :organization)
     (:system settings) (conj :system)))
 
+(defn visible-perspectives [settings]
+  (cond-> perspectives (get-in settings [:personal :mail :connected?]) (conj :mail)))
+
 (defn reconcile
   ([layout directory] (reconcile layout directory []))
   ([layout directory owned] (reconcile layout directory owned nil))
   ([layout directory owned settings]
-   (let [tabs (into (conj perspectives :settings :search) (management-tabs settings))
+   (let [tabs (into (conj (visible-perspectives settings) :settings :search) (management-tabs settings))
          destinations (into (set (map #(attachment "owned" %) owned)) (mapcat (fn [{:keys [id memories]}]
                                                                                 (cons (pane :room id) (map #(attachment id %) memories))) directory))]
      (normalize layout

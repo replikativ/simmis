@@ -37,7 +37,7 @@
                         @result)))
               policy! #(is (:receipt (call :set-agent {:command (uuid) :agent agent :policy %
                                                        :basis (:agent-version (call :workspace {}))})))
-              kept "[(some? (resolve 'counter)) (.exists (io/file \"/notes.md\"))]"]
+              kept "(do (require '[babashka.fs :as fs]) [(some? (resolve 'counter)) (fs/exists? \"/notes.md\")])"]
           (ask "(def counter (atom 1)) (spit \"/notes.md\" \"Mine\")")
           (is (= "=> [true true]" (ask kept)) "The next Run goes on from there.")
           (policy! "pause")

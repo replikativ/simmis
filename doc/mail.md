@@ -1,0 +1,98 @@
+# Private Mail
+
+**Mail** shows one read-only copy of a Gmail label or a folder from a local
+Briefkasten mirror. **Inbox** still tracks work in Simmis. Mail stays outside
+rooms, Memories, agent tools and global search.
+
+In **Settings → Private mail**, check the address and folder, then choose
+**Connect mail**. Open **Mail** in the sidebar. Search matches sender, To,
+subject and message text in the copy. Open a conversation to see messages in
+date order and download small attachments. A match can come from an earlier
+message in the conversation. Go back to the list if a new copy arrives.
+
+**Disconnect mail** removes access in Simmis. Suspension also ends the connection.
+After restoration the person has to connect again. Previously downloaded files
+remain on the device. The operator must stop any external export and remove
+the copy separately to end retention on the host.
+
+## Prepare one copy
+
+The operator and mailbox owner should agree on the account, selection,
+attachments, update frequency and retention before exporting. The optional
+exporter runs separately from the desktop. It writes a plaintext JSON file.
+Use a private directory outside the repository, Memories and web root.
+The examples assume Linux and the same OS user for export and serving.
+
+From the repository root, run the following setup and choose one source.
+
+```sh
+cd desktop
+install -d -m 700 /srv/simmis-mail/ada
+```
+
+### Google Workspace or Gmail
+
+Supply a short-lived access token for the mailbox in a private file. The
+[Google read-only scope](https://developers.google.com/workspace/gmail/api/auth/scopes)
+covers the mailbox even though the exporter selects only a label. Keep the token
+outside the desktop and the output directory. Use the Google label ID, such as
+`INBOX` or `Label_42`. The exporter checks the primary address, lists messages
+with that label and checks the label again on each fetched message. It never
+expands a conversation beyond the selected messages.
+
+```sh
+clojure -M:mail -m is.simm.desktop.mail-import gmail \
+  ada@example.org INBOX /run/secrets/ada-gmail-token /srv/simmis-mail/ada/inbox.json
+```
+
+### Other IMAP services through Briefkasten
+
+First sync the chosen folder using [Briefkasten](https://github.com/replikativ/briefkasten).
+Run the exporter while the mirror writer is stopped. Pass the account key without
+the leading colon, the exact folder name and the account's `:data-path` containing
+`datahike/` and `blobs/`. The exporter reads the account address and last folder
+sync time from that database. It needs no IMAP credentials. This adapter targets
+Briefkasten 0.1.3 with its default local blob store.
+
+```sh
+clojure -M:mail -m is.simm.desktop.mail-import briefkasten \
+  work INBOX /srv/briefkasten/work /srv/simmis-mail/ada/inbox.json
+```
+
+## Offer the copy to its owner
+
+Have the person open **Settings → Person ID**. Map that Simmis ID to the exact
+provider, mailbox address, label ID or folder, and absolute path. For a
+Briefkasten copy use `"briefkasten"` as the provider. Set this on the desktop
+server and restart it. An unset variable disables Mail.
+
+```sh
+export SIMMIS_MAIL_SOURCES='{"1a27c604-4b33-42aa-b4cc-3730e9a0d5fb"
+  {:provider "gmail" :address "ada@example.org" :folder "INBOX"
+   :file "/srv/simmis-mail/ada/inbox.json"}}'
+```
+
+Re-run the export to refresh. The exporter replaces the file atomically.
+A failed export leaves the previous copy in place. Check **Last copied** for
+its age. While Mail is open the desktop checks the local file every 30 seconds.
+A missing, invalid or mismatched copy makes Mail unavailable on refresh.
+The desktop never contacts the provider. Disconnecting only controls access to
+this copy. The operator can still read the files on the host.
+
+## What the copy includes
+
+* Up to 50 messages and 4 MiB of JSON. Gmail uses the first page of
+  [messages for the label](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list).
+  Briefkasten uses its date-ordered folder listing and skips deleted messages.
+  Its local listing can still scan metadata for the entire folder.
+* Gmail groups by thread ID. Briefkasten uses the first message ID in References,
+  then In-Reply-To or Message-ID. Missing headers can split conversations.
+* Messages over 4 MiB of raw MIME or unreadable messages can be skipped.
+  Text is limited to 32,768 characters. HTML is converted to text without loading
+  remote content. The first plain text part takes precedence.
+* Up to 32 attachment names per message and 512 KiB total attachment data per
+  message. Larger files remain in the original mailbox. Treat downloads as untrusted.
+  Partial copies and incomplete messages are marked in the view.
+
+Opening Mail never changes read flags, replies or sends. See the
+[connected sources design](connected-sources.md) for proposed room workflows.

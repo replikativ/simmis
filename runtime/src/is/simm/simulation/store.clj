@@ -96,7 +96,7 @@
   [before known after]
   (if (identical? before after)
     {:state before :known known}
-    (select-keys (pack after known) [:state :known])))
+    (select-keys (pack after known) [:state :known :root])))
 
 (defn- write-blobs! [store blobs]
   (doseq [[id bytes] blobs]

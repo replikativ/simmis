@@ -93,19 +93,19 @@
 (defn- world-of [state] (get-in state [:cells :world]))
 
 (defn- start [{:keys [init]} seed]
-  (let [{:keys [state known]} (store/pack (init {:random (luck seed 0)}))]
-    (assoc (state-of 0 state) :known known)))
+  (let [{:keys [state known root]} (store/pack (init {:random (luck seed 0)}))]
+    (assoc (state-of 0 state) :known known :root root)))
 
 (defn- step-world [{:keys [step]} seed tick world inputs]
   (world-of (dynamics/step transition {:step step} (state-of (dec tick) world)
                            {:inputs inputs :clock {:tick tick :dt dt :random (luck seed tick)}})))
 
-(defn- advance [rules seed state inputs]
+(defn- advance [rules seed {previous-root :root :as state} inputs]
   (let [tick (inc (:tick state))
         before (world-of state)
         after (step-world rules seed tick before inputs)
-        {:keys [state known]} (store/after-step before (:known state) after)]
-    (assoc (state-of tick state) :known known)))
+        {:keys [state known root]} (store/after-step before (:known state) after)]
+    (assoc (state-of tick state) :known known :root (or root previous-root))))
 
 (defn- root [e] (last (take-while some? (iterate ex-cause e))))
 (defn- reason [^Throwable e] (or (ex-message e) (.getSimpleName (class e))))
@@ -214,7 +214,7 @@
                          (note-inputs :ignored inputs) (assoc :taken (count inputs)))
       kept (assoc (stop b kept) :taken 0)
       :else
-      (let [state (dissoc next :known)
+      (let [state (dissoc next :known :root)
             b (-> b (note-inputs :seen inputs)
                   (assoc :taken (count inputs) :state state :known (:known next))
                   (update :past remember state))]
@@ -576,15 +576,12 @@
         (instance? Double x) (Double/isFinite x)
         :else (or (nil? x) (string? x) (keyword? x) (number? x) (boolean? x))))
 
-(defn sample
-  "One repetition for a batch. A fresh interpreter per seed keeps one run's
-   definitions out of the next. Use the live clock, state packing and luck.
-   Only final public numeric metrics leave this calculation."
-  [text seed seconds inputs]
+(defn- run-sample [text seed seconds inputs record!]
   (let [rules (interpreter text)
         events (group-by #(inc (long (* hz (:at %)))) inputs)
         end (* hz seconds)]
     (loop [s (start rules seed)]
+      (when record! (record! (:root s)))
       (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
       (if (< (:tick s) end)
         (recur (advance rules seed s (mapv #(assoc (:value %) :by "Agent") (events (inc (:tick s))))))
@@ -596,6 +593,32 @@
                          (= (count metrics) (count (set (map name (keys metrics))))))
             (throw (ex-info "A batch needs 1 to 32 distinct finite numeric metrics" {:reason :invalid})))
           (into (sorted-map) (map (fn [[k v]] [(name k) (double v)])) metrics))))))
+
+(defn sample
+  "One repetition for a batch. A fresh interpreter per seed keeps one run's
+   definitions out of the next. Use the live clock, state packing and luck.
+   Only final public numeric metrics leave this calculation."
+  [text seed seconds inputs]
+  (run-sample text seed seconds inputs nil))
+
+(defn verified-sample
+  "Repeat from init in a fresh interpreter. Compare the content IDs already
+   computed when packing each state. Keep at most two short vectors of IDs,
+   never a history of the worlds themselves."
+  [text seed seconds inputs]
+  (let [run (fn []
+              (let [ids (volatile! [])
+                    metrics (run-sample text seed seconds inputs #(vswap! ids conj %))]
+                [@ids metrics]))
+        [states metrics] (run)
+        [again replay] (run)]
+    (cond
+      (not= states again)
+      {:mismatch {:seed seed :phase :state
+                  :tick (first (keep-indexed (fn [i id] (when (not= id (again i)) i)) states))}}
+      (not= metrics replay)
+      {:mismatch {:seed seed :phase :metrics :tick (* hz seconds)}}
+      :else {:metrics metrics})))
 
 (defn trial
   "Run rules for some seconds of their time, as fast as they go, and say how

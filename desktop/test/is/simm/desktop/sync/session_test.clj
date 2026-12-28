@@ -628,3 +628,21 @@
     (is (nil? (target "m" {:status :stopping} {} nil)))
     (is (nil? (target "m" {} {:reply "friend"} nil)))
     (is (nil? (target "m" {} {} {:id "b"})))))
+
+(deftest mail-is-only-requested-while-visible-and-connected
+  (let [layout (layout/step (layout/initial) [:open :mail])
+        request {:connection "rev" :query "hello"}
+        state {:layout layout :status :online
+               :enquiries {:settings {:personal {:mail {:connected? true :revision "rev"}}}
+                           :editors {:mail {:query "hello"}}
+                           :mail {:request request :data {:rows ["private"]}}}}
+        rail (session/render-sidebar nil state)
+        result #(-> (session/render-items [] %) first :data :result)]
+    (is (some #{:mail} (get-in rail [:enquiries :perspectives])))
+    (is (nil? (get-in rail [:enquiries :mail])))
+    (is (= request (:mail (session/interests state))))
+    (is (= {:rows ["private"]} (result state)))
+    (is (nil? (result (assoc-in state [:enquiries :settings :personal :mail :revision] "new"))))
+    (is (nil? (:mail (session/interests (assoc state :layout (layout/initial))))))
+    (is (nil? (:mail (session/interests (assoc-in state [:enquiries :settings] {})))))
+    (is (not-any? #{:mail} (layout/tabs (layout/reconcile layout [] [] {}))))))

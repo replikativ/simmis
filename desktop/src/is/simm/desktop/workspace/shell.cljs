@@ -29,6 +29,7 @@
                 "Personal Memory · Browse files and revisions")
       :proposals (str pending " awaiting review · Compare changes and see past decisions.")
       :history "Follow room events, branches and decisions over time."
+      :mail "Read and search your private mailbox."
       :accounting "Review journals, account balances and reporting periods."
       :feed "Browse updates across your rooms."
       :inbox "See what needs your attention."
@@ -101,7 +102,7 @@
         (el/div {:class "nav-title"} "Perspectives")
         (let [link (fn [tab & [caption peer]]
                      (destination layout (:enquiries state) dispatch! tab caption peer))]
-          (el/div {} (mapv link layout/perspectives) (nav/tree state dispatch! link))))
+          (el/div {} (mapv link (get-in state [:enquiries :perspectives])) (nav/tree state dispatch! link))))
       (when (seq notice)
         (el/div {:class "shell-notice" :role "alert"} notice))
       (el/div {:class "shell-account"}

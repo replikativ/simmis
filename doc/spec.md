@@ -116,6 +116,13 @@ added there.
   and stages a bounded batch. Only normal Memory changes and proposals publish files.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
   `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
+* **R13** Only the signed-in person who connected a private Mail copy may browse it.
+  The operator binds the offer to one person, provider, address, folder and file.
+  No room, agent or administrator inherits access. Disconnecting or suspending the
+  person ends access, including pending reads. Provider credentials, messages and
+  attachments stay outside the organization database and Memories.
+  `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
+  `session_test/mail-is-only-requested-while-visible-and-connected`
 
 ## Pages and blocks
 
@@ -393,8 +400,13 @@ A ticket alone never starts a simulation. The live connection service releases i
 
 What makes a simulation something that others can build on:
 
-* **S7 Planned** A simulation can be repeated. It names its model at a commit, its seed, its inputs and the versions of
-  what computed it. Running it again gives the same states, and a model that does not repeat is refused.
+* **S7** A background batch can check repeatability. Its record names the playtest commit,
+  model, seeds, inputs and engine versions. With `verify=true` each seed runs twice from
+  initialization. A mismatch at any tick or in the final metrics refuses the batch, even
+  after a restart. Only a completed, settled check can report `repeatable?` true.
+  `batches_test/replay-includes-init-intermediate-states-and-final-metrics`,
+  `batches_test/a-mismatch-refuses-the-batch-across-restarts`
+  **Planned:** apply the same check to a recorded history of a live simulation or copy.
 * **S8 Planned** What a model assumes is written in it, each with a range, a unit and a source.
 * **S9 Planned** A result names the model, the data, the seed and how many runs it rests on, and says
   in words what Foerster's contract vouches for. It never sounds surer than that.
@@ -419,7 +431,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host opens them in `github_credentials/authorize`. | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. | |
 | Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
