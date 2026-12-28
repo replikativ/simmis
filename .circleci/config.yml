@@ -207,6 +207,8 @@ jobs:
             deploy/meet/setup.sh https://meet.example 203.0.113.7 transcription https://simmis.example
             . deploy/meet/simmis.env && grep -q "SEND_JSON_REMOTE_URLS=https://simmis.example/calls/speech/${SIMMIS_CALL_SPEECH_SECRET:?}$" deploy/meet/transcriber.properties
             docker compose --project-directory deploy/meet config -q
+            docker compose --project-directory deploy/meet build speech
+            docker run --rm -v "$PWD/deploy/meet/speech:/speech:ro" -w /speech simmis-speech python -m unittest
             cat deploy/meet/simmis.env >.env
             export SIMMIS_URL=https://simmis.example COMPOSE_FILE=compose.yaml:deploy/https.yaml:deploy/meet/simmis.yaml:deploy/meet/https.yaml
             docker network create simmis-meet
