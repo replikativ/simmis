@@ -395,6 +395,8 @@ async function roomCall(page) {
   const live = page.locator('.call-speech');
   await live.getByRole('log').getByText(/Lee: Then we are done/).waitFor();
   assert.equal(await live.getByRole('log').locator('p').count(),3);
+  // The open call may lie over the card
+  await button('Minimize call').click();
   await live.locator('summary').click();
   await live.locator('.call-speech-all').getByText(/Lee: The pump arrives on Monday/).waitFor();
   assert.equal(await live.getByText(/Eve/).count(),0);
@@ -403,7 +405,6 @@ async function roomCall(page) {
     end_time:'2024-01-01T09:05:00Z',events:[{event:'SPEECH',timestamp:1704099600000,
       participant:{name:'Lee'},transcript:[{text:'Stock check completed.'}]}]};
   fs.writeFileSync(file, JSON.stringify(meeting));
-  await button('Minimize call').click();
   const finished = page.locator('.meeting-card summary').filter({hasText:/Meeting · .*5 min/});
   await finished.click();
   await page.locator('.meeting-card').getByText(/Lee: Stock check completed/).waitFor();
