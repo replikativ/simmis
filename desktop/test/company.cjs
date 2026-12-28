@@ -29,6 +29,9 @@ function mcp(calls, admin = false) {
     const {status, body} = post('/login', account(file));
     if (status !== 200) throw Error('Could not sign in (' + status + ')');
     tokens[file] = JSON.parse(body).token;
+    post('/mcp', {jsonrpc:'2.0', id:0, method:'initialize', params:{protocolVersion:'2025-11-25', capabilities:{},
+      clientInfo:{name:'simmis-tests', version:'1'}}}, tokens[file]);
+    post('/mcp', {jsonrpc:'2.0', method:'notifications/initialized'}, tokens[file]);
   };
   const call = message => post('/mcp', message, tokens[file]);
   if (!tokens[file]) signIn();
