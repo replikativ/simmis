@@ -19,6 +19,17 @@ the Simmis schema or perform a Simmis move. See [link queries and revisions](lin
 To work on a Memory with Git on your own computer, [clone it](git.md). This
 section is about exchanging a Memory with a repository elsewhere.
 
+For a [one-time public GitHub import](git.md#import-a-repository), the owner
+of an empty Memory without a configured remote can preview a repository at
+`https://github.com/owner/project`. The server contacts GitHub only when the
+owner requests a preview or approves it. The import sends no credentials,
+creates no upstream connection for later use and cannot push. The same review
+limits as for a configured remote apply. With MCP, use `simmis_git-sync` with
+mode `github`, the URL in `repository` and an optional `branch`, then use the
+review flow below.
+
+### Configure an upstream
+
 Use **Memory settings** on the original Memory. Its owner can
 exchange one branch with a GitHub repository or another compatible Git
 server over HTTPS. For an existing Obsidian vault, create an empty standalone

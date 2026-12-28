@@ -1,6 +1,7 @@
 (ns is.simm.desktop.memory.git
-  "A single configured upstream per Memory. Reviewing never starts a transfer."
-  (:require [is.simm.desktop.review.comparison :as comparison]
+  "Git previews from a configured upstream or a public GitHub project."
+  (:require [clojure.string :as str]
+            [is.simm.desktop.review.comparison :as comparison]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn- failure [reason]
@@ -10,7 +11,7 @@
     :managed "The changes redefine a type or remove a record. Do that in Simmis."
     :record "The changes include a record that does not fit its type."
     :referenced "The changes remove a page that a record still uses."
-    :limit "The exchange exceeds the review limits."
+    :limit "This exceeds the review limits. For a larger import, try pushing a branch from a local clone."
     :special "The changes include a symbolic link or submodule. Only ordinary files are possible."
     :missing "No commit found. Check the branch and source."
     :invalid "The changes include an unsupported file, path or history."
@@ -18,32 +19,54 @@
     :denied "Access changed. Reopen Memory settings."
     "Could not complete the exchange. Check the repository and server credentials."))
 
+(defn- github-form [submit! waiting {:keys [url ref]}]
+  (el/form {:class "github-import"
+            :on-submit (fn [event]
+                         (.preventDefault event)
+                         (let [form (js/FormData. (.-currentTarget event))
+                               branch (str/trim (.get form "branch"))]
+                           (when-not waiting
+                             (submit! (cond-> {:mode "github" :repository (str/trim (.get form "repository"))}
+                                        (seq branch) (assoc :branch branch))))))}
+    (el/p {} "Copy a public branch into this empty Memory once. Nothing is pushed to GitHub.")
+    (el/label {} "GitHub repository URL"
+      (el/input {:name "repository" :type "url" :placeholder "https://github.com/owner/project"
+                 :ref (fn [^js node] (when (and node url) (set! (.-defaultValue node) url)))
+                 :required true :maxlength 200 :autocomplete "off"}))
+    (el/label {} "Branch (optional)"
+      (el/input {:name "branch" :placeholder "Default branch" :maxlength 501
+                 :ref (fn [^js node] (when (and node ref (not= ref "HEAD")) (set! (.-defaultValue node) (subs ref 11))))}))
+    (el/button {:type "submit" :disabled (boolean waiting)} "Preview import")))
+
 (defn panel [{:keys [git git-editor waiting]} dispatch! pane {:keys [id room generation]}]
   (when git
-    (let [{:keys [url ref status direction changes review detail reason tip old push?]} git
-          run! (fn [mode]
-                 (dispatch! [:act (cond-> {:op :git-sync :memory id :generation generation :mode mode}
-                                    room (assoc :room room)
-                                    review (assoc :review review)) pane]))
+    (let [{:keys [url ref status direction changes review detail reason tip old push? github?]} git
+          submit! (fn [fields]
+                    (dispatch! [:act (cond-> (assoc fields :op :git-sync :memory id :generation generation)
+                                       room (assoc :room room)
+                                       review (assoc :review review)) pane]))
           button (fn [label mode]
                    (el/button {:class "thread-action" :disabled (boolean waiting)
-                               :on-click #(run! mode)} label))
+                               :on-click #(submit! {:mode mode})} label))
           push (= direction :push)
           edit! #(dispatch! [:editor pane (merge git-editor %)])]
       (el/div {:class "git-sync"}
-        (el/h3 {} "Git synchronization")
-        (el/p {} (str url " · " (subs ref 11)))
+        (el/h3 {} (if github? "Import from GitHub" "Git synchronization"))
+        (when url
+          (el/p {} (str url " · " (if (= ref "HEAD") "Default branch" (subs ref 11)))))
         (case status
           :working (el/p {:role "status"} "Checking repository…")
           :review
           (el/div {}
-            (el/p {} (str (if push "Push to Git" "Pull into Memory") " · " (subs tip 0 10)
+            (el/p {} (str (cond push "Push to Git" github? "Import into Memory" :else "Pull into Memory") " · " (subs tip 0 10)
                           " · " (count changes) " changed files"))
             (el/p {} (if push
                        "This publishes the full reachable history, including older versions and deleted files."
                        "Everyone who can read this Memory will be able to read the imported history, including deleted files."))
             (when (and push (= old (apply str (repeat 40 "0"))))
               (el/p {} "This will create the remote branch."))
+            (when (and github? (some #(= "simmis-checks.edn" (:path %)) changes))
+              (el/p {:role "alert"} "Review simmis-checks.edn before importing. It sets the checks for future proposals."))
             (el/div {:class "git-files"}
               (mapv (fn [{:keys [path change size]}]
                       (el/button {:key path :class "thread-action"
@@ -70,7 +93,13 @@
                   :pushed "Published to Git."
                   :rejected "The remote rejected the update."
                   :unconfirmed "No confirmation from Git. Preview again to check the branch before retrying."
-                  (failure reason))))
-            (el/div {:class "patch-controls"}
-              (button "Preview pull" "pull")
-              (when push? (button "Preview push" "push")))))))))
+                  (if (and github? (= reason :unavailable))
+                    "Could not read this public repository. Check the URL and branch."
+                    (failure reason)))))
+            (if github?
+              (if (= :adopted status)
+                (el/p {} "To work on this project in a room, open Room settings and choose Attach Memory.")
+                (github-form submit! waiting git))
+              (el/div {:class "patch-controls"}
+                (button "Preview pull" "pull")
+                (when push? (button "Preview push" "push"))))))))))

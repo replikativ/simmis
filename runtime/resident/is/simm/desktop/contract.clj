@@ -153,11 +153,12 @@
                       :of {:type "string" :enum ["code" "programs"]}} [:command]]
    :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. With any_site owners may let them reach every public site; without the argument that stays as it is. Allow programs only if you trust everyone here." :manage-people
                     {:command id-field :enabled {:type "boolean"} :any_site {:type "boolean"}} [:command :enabled]]
-   :git-status ["Read a configured Git review for a managed Memory. Optional path selects a file comparison." :admin
+   :git-status ["Read Git import availability or a Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
-   :git-sync ["Preview a pull or push. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin
+   :git-sync ["Preview a configured pull or push. For an empty Memory without a remote, mode github previews a public https://github.com/owner/repo URL in repository and an optional branch. Read git-status for progress. Apply or discard only the reviewed token. Push exports reachable history." :admin
               (assoc file-fields :command id-field :review id-field
-                     :mode {:type "string" :enum ["pull" "push" "apply" "discard"]})
+                     :repository (assoc text-field :maxLength 200) :branch (assoc text-field :maxLength 501)
+                     :mode {:type "string" :enum ["pull" "push" "github" "apply" "discard"]})
               [:memory :generation :command :mode]]
    :knowledge ["Read one Markdown outline and its outgoing references at a published revision. Supply path or explicit page/block identity, or alias to list exact name candidates without merging identities. Alternatively query current file contents by literal word prefixes using query. For graph reads select at most one Geschichte revision, Datahike db-commit or as-of (inclusive Unix milliseconds)." :read
                (assoc file-selector :path text-field :identity id-field :query (assoc text-field :maxLength 128) :alias {:type "string" :maxLength 256}) [:memory :generation]]

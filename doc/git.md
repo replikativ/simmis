@@ -77,22 +77,28 @@ Commits of an agent name the agent, with an address like
 
 ## Import a repository
 
-To try a GitHub project in a room without granting Simmis write access to
-GitHub, start with an empty Memory. Ask the server operator to
-[configure the remote](memory.md#git-synchronization) for the branch you want
-with `:push? false`. In **Memory settings**, choose **Preview pull**, review
-the files and adopt the history.
+To try a public GitHub project, create an empty Memory with **+ Add memory**.
+Open **Memory settings → Import from GitHub**, paste the repository URL and
+choose **Preview import**. Leave the branch blank for the default, or enter a
+branch name such as `release/2.x`.
+
+Check the branch, commit and changed files. If the project includes
+`simmis-checks.edn`, review the checks it will require for future proposals.
+Choose **Import Git history** to adopt the branch as `main` in the Memory.
+This includes earlier commits and deleted files. You can also discard the
+preview without changing the Memory.
 
 Check who belongs to the room and which providers its agents use before
 sharing the history. In **Room settings → Attach Memory**, choose the imported
 Memory and give the room **Propose** access. An agent can now propose changes.
 Once accepted, they appear on `main` in the Memory. GitHub stays unchanged.
 
-If you already have a local clone, you can also import it without configuring
-a remote on the server. Create a Memory, push the branch you want and accept
-the proposal. If the histories have no commit in common, accepting the proposal
-keeps both histories and their files unless a path has different contents in
-each project.
+For private repositories or repeated synchronization, ask the operator to
+[configure a remote](memory.md#git-synchronization). For larger projects or
+a repository on your computer, you can also import from a local clone.
+Create a Memory, push the branch you want and accept the proposal. If the
+histories have no commit in common, accepting the proposal keeps both histories
+and their files unless a path has different contents in each project.
 
 ```bash
 git push https://simmis.example/git/tools-1f0c2a9e.git main:import

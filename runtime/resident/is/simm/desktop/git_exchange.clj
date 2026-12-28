@@ -66,7 +66,8 @@
             (check (push/oid? oid) :missing)
             (with-open [objects (store/open conn)]
               (reachable/require-connected! objects [oid] #{})
-              {:oid oid :bytes (pack-bytes objects oid nil)}))
+              {:oid oid :bytes (pack-bytes objects oid nil)
+               :ref (if (= "HEAD" ref) (get-in result [:refs 0 :attributes :symref-target]) ref)}))
           (finally (d/release conn))))
       (finally (d/delete-database cfg)))))
 
@@ -302,9 +303,15 @@
         (when expected (check (= checkpoint (:checkpoint expected)) :stale))
         (let [basis (files/head child)
               pull? (= direction :pull)
-              result (if pull? (prepare-incoming! child (fetch remote)
-                                           {:message (str "Merge " (subs ref 11) " from " url)
-                                            :author (files/author live actor)}) (outgoing child remote))
+              _ (when (:github? remote) (check (and pull? (= "empty" basis)) :stale))
+              result (if pull?
+                       (let [{branch :ref :as incoming} (fetch remote)]
+                         (check (push/ref? branch) :missing)
+                         (assoc (prepare-incoming! child incoming
+                                  {:message (str "Merge " (subs branch 11) " from " url)
+                                   :author (files/author live actor)})
+                                :ref branch))
+                       (outgoing child remote))
               review (assoc (dissoc result :pack) :basis basis :direction direction :checkpoint checkpoint)]
           (cond
             (nil? expected) review
@@ -312,7 +319,7 @@
             pull?
             (let [target (record-import! child actor command review)]
               (fence! checkpoint #(d/fast-forward! live target))
-              {:status :adopted :revision (files/head child) :tip (:tip result)})
+              {:status :adopted :revision (files/head child) :tip (:tip result) :ref (:ref result)})
             :else
             (let [{:keys [old tip pack]} result
                   op (budget/create (push/recommended-policy 60000))
