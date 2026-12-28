@@ -341,6 +341,7 @@ This book is separate from the credit that pays for agents.
 |---|---|
 | `SIMMIS_ADMIN_EMAIL`, `SIMMIS_ADMIN_NAME` | The first admin, read when a profile is created. |
 | `SIMMIS_DESKTOP_PORT` | Loopback port, `47295` by default. |
+| `SIMMIS_LISTEN` | The address of the interface to listen on, `127.0.0.1` by default. The container uses `0.0.0.0`, where only its proxy gets to it. |
 | `SIMMIS_URL` | Public `https` address when a proxy on this computer forwards to that port. Any other host name is refused. The proxy must keep the `Host` header and append to `X-Forwarded-For`, which limits guessing per address. |
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
@@ -453,7 +454,7 @@ The desktop prints the loopback URL after opening the rooms. ClojureScript
 view edits reproject the current Spindel state on Shadow reload. The
 watch build uses `desktop/target/watch/js`, separate from release assets.
 The launcher retains the profile lock. Set `SIMMIS_NREPL_PORT=47888` to also
-attach an editor to the server over nREPL, on the loopback interface only.
+attach an editor to the server over nREPL, on the loopback interface unless `SIMMIS_LISTEN` says otherwise.
 Shadow writes the port of its own nREPL to `desktop/.shadow-cljs/nrepl.port`.
 In the JVM terminal try
 

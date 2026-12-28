@@ -4,7 +4,7 @@
    A viewer has one topic, named by a ticket that only they get. Frames come
    down on it and what they do goes up on it, each way in order. A slow viewer
    skips frames and never delays others. The JDK's server speaks no WebSocket,
-   so this listens on a port of its own, on this computer only. Behind a proxy
+   so this listens on a port of its own. Behind a proxy
    `SIMMIS_LIVE_URL` says where browsers find it."
   (:require [clojure.core.async :as async]
             [is.simm.desktop.worlds :as worlds]
@@ -19,13 +19,13 @@
 (def ^:private mapper (json/object-mapper {:decode-key-fn keyword}))
 
 (defn open!
-  "Listen. `address` is for browsers, by default the port on the page's host.
+  "Listen on the interface with the address `listen`. `address` is for browsers, by default the port on the page's host.
    `simulations` is the `worlds/service` to show."
-  [port address simulations]
+  [listen port address simulations]
   (let [url (str "ws://127.0.0.1:" port "/")
         id (random-uuid)
         peer (peer/server-peer S (http-kit/create-http-kit-handler! S url id (atom {}) (atom {})
-                                                                    {:server-opts {:ip "127.0.0.1"}
+                                                                    {:server-opts {:ip listen}
                                                                      :max-frame-bytes 5242880})
                                id (pubsub/make-pubsub-peer-middleware {}) cbor)]
     (<?? S (peer/start peer))

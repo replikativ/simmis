@@ -1,0 +1,8 @@
+# On top of compose.yaml: a server of its own, with https. See doc/deploy.md.
+services:
+  proxy:
+    environment:
+      SITE: ${SIMMIS_URL:?the https address of this server, such as https://simmis.example.com}
+      # Nothing stands in front of this proxy
+      TRUSTED: 127.0.0.1/32
+    ports: !override ["80:80", "443:443", "443:443/udp"]

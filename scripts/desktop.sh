@@ -34,7 +34,7 @@ if [[ ${1:-} == --repl ]]; then
     exit 1
   }
   cd desktop
-  exec clojure -M:server:test:dev -m is.simm.desktop.dev "$root" "${SIMMIS_DESKTOP_PORT:-47295}"
+  exec clojure -J-Xmx${SIMMIS_HEAP:-3g} -M:server:test:dev${SIMMIS_MACHINES:+:machines} -m is.simm.desktop.dev "$root" "${SIMMIS_DESKTOP_PORT:-47295}"
 fi
 if [[ ${1:-} != --built ]]; then
   ./scripts/build.sh

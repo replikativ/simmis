@@ -1,5 +1,4 @@
-# Simmis with gVisor, see doc/deploy.md. Build from the root of the repository:
-#   docker build -f deploy/Dockerfile -t simmis .
+# Simmis with gVisor, see doc/deploy.md
 # On x86-64 it has simVisor, our fork of gVisor, which saves only the memory that changed and lets copies of
 # programs share the rest: https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md
 # --build-arg GVISOR_BUILD=official takes the release that the fork is made from, as ARM64 always does.
@@ -37,6 +36,9 @@ COPY starter/deps.edn starter/
 COPY desktop/deps.edn desktop/
 # Everything that the server loads is in the image, and it starts without a network.
 RUN cd desktop && clojure -P -M:server:machines
+# Root of the container has other users than the server, see start.sh. Settings and logins of tools go to /data.
+RUN chmod -R a+rX /root
+ENV CLJ_CONFIG=/root/.clojure CODEX_HOME=/data/codex CLAUDE_CONFIG_DIR=/data/claude XDG_STATE_HOME=/data
 
 FROM simmis AS client
 RUN cd desktop && clojure -P -M:build
@@ -45,11 +47,22 @@ RUN npm ci --prefix desktop
 COPY . .
 RUN ./scripts/build.sh release
 
+FROM simmis AS dev
+RUN cd desktop && clojure -P -M:build && clojure -P -M:server:test:dev:machines && chmod -R a+rX /root
+COPY desktop/package.json desktop/package-lock.json desktop/
+RUN npm ci --prefix desktop
+COPY --from=gvisor /opt/gvisor /opt/gvisor
+COPY . .
+RUN cd desktop && clojure -P -M:build && clojure -P -M:server:test:dev:machines
+VOLUME /data
+ENTRYPOINT ["/simmis/deploy/start.sh"]
+
 FROM simmis
 COPY --from=gvisor /opt/gvisor /opt/gvisor
 COPY . .
+# The files that say what to load are newer now, so note again what follows from them
+RUN cd desktop && clojure -P -M:server:machines
 COPY --from=client /simmis/desktop/target desktop/target
-ENV XDG_STATE_HOME=/data
 VOLUME /data
-HEALTHCHECK --start-period=5m --interval=30s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/47295"]
+HEALTHCHECK --start-period=5m --interval=30s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${SIMMIS_DESKTOP_PORT:-47295}"]
 ENTRYPOINT ["/simmis/deploy/start.sh"]

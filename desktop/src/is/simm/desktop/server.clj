@@ -496,9 +496,12 @@
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
     (let [host (assoc host :tickets (atom {}) :git-handler (git-server/handler host))
-          server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 32)
+          ;; A container has a network of its own, where only its proxy reaches this.
+          listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
+          server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)
           ;; Opens when somebody first runs a scene.
-          live (delay (live/open! (or (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)
+          live (delay (live/open! listen
+                                  (or (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)
                                       (inc (.getPort (.getAddress server))))
                                   (System/getenv "SIMMIS_LIVE_URL")
                                   (:worlds host)))

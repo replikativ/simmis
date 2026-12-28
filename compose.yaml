@@ -1,0 +1,40 @@
+# Simmis on this computer: docker compose up
+# Then open http://127.0.0.1:47295. See doc/deploy.md, also for a server and for development.
+services:
+  simmis:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    image: ${SIMMIS_IMAGE:-simmis}
+    init: true
+    # deploy/start.sh and gVisor need these. The server and the programs run without rights outside of the container.
+    cap_add: [SYS_ADMIN]
+    security_opt: ["seccomp=./deploy/seccomp.json", "apparmor=unconfined"]
+    cgroup: private
+    # The server and the programs of all rooms together
+    mem_limit: ${SIMMIS_MEMORY:-5g}
+    memswap_limit: ${SIMMIS_MEMORY:-5g}
+    pids_limit: 8192
+    environment:
+      SIMMIS_URL: ${SIMMIS_URL:-}
+      SIMMIS_DESKTOP_PORT: ${SIMMIS_PORT:-47295}
+    # Keys of model providers and the other settings of doc/desktop.md
+    env_file: [{path: .env, required: false}]
+    volumes: ["data:/data"]
+    restart: unless-stopped
+    # it saves the programs that run
+    stop_grace_period: 3m
+  proxy:
+    image: caddy:2
+    environment:
+      SITE: ${SIMMIS_SITE:-:80}
+      PORT: ${SIMMIS_PORT:-47295}
+      TRUSTED: ${SIMMIS_TRUSTED:-private_ranges}
+    ports: ["127.0.0.1:${SIMMIS_PORT:-47295}:80"]
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
+    depends_on: [simmis]
+    mem_limit: 256m
+    restart: unless-stopped
+volumes:
+  data:
+  certificates:

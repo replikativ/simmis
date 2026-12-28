@@ -25,7 +25,7 @@
   "A server, which goes on with what an earlier one left."
   [f]
   (let [port (with-open [socket (java.net.ServerSocket. 0)] (.getLocalPort socket))
-        live (live/open! port nil (worlds/service (str *folder*)))]
+        live (live/open! "127.0.0.1" port nil (worlds/service (str *folder*)))]
     (try (binding [*live* live] (f)) (finally (live/close! live) (worlds/close! live)))))
 
 (use-fixtures :each

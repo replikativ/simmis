@@ -1,0 +1,27 @@
+# On top of compose.yaml: a REPL in the running server, and the browser client built anew at every change.
+# docker compose -f compose.yaml -f deploy/dev.yaml up --build --watch
+services:
+  simmis:
+    build:
+      target: dev
+    image: ${SIMMIS_IMAGE:-simmis}-dev
+    mem_limit: ${SIMMIS_MEMORY:-8g}
+    memswap_limit: ${SIMMIS_MEMORY:-8g}
+    environment:
+      SIMMIS_DEV: "1"
+      SIMMIS_NREPL_PORT: "47888"
+    # Whoever reaches this port can do everything that the server can, so it is only for this computer.
+    # The browser hears on 9630 that the client was built.
+    ports: ["127.0.0.1:${SIMMIS_REPL:-47888}:47888", "127.0.0.1:9630:9630"]
+    stdin_open: true
+    develop:
+      watch:
+        - {action: rebuild, path: desktop/package-lock.json}
+        - {action: rebuild, path: desktop/deps.edn}
+        - {action: rebuild, path: runtime/deps.edn}
+        - {action: rebuild, path: sheet/deps.edn}
+        - {action: rebuild, path: starter/deps.edn}
+        - {action: sync, path: desktop, target: /simmis/desktop, ignore: [node_modules/, target/]}
+        - {action: sync, path: runtime, target: /simmis/runtime}
+        - {action: sync, path: sheet, target: /simmis/sheet}
+        - {action: sync, path: starter, target: /simmis/starter}
