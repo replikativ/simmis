@@ -243,6 +243,32 @@
     (doseq [draft [{:text "/help"} {:text "Hi @someone"} {:text "See this" :citation "ref"}]]
       (is (nil? (pick [agent] draft))))))
 
+(deftest a-thread-asks-as-its-room-does
+  (let [mine {:models {:personal? true}} shared {:models {}} open {:id "p" :status :open}]
+    (is (session/asks-in-thread? mine "And Toronto?" nil))
+    (is (not (session/asks-in-thread? shared "And Toronto?" nil)) "people talk to each other there")
+    (is (not (session/asks-in-thread? mine "Looks good" open)) "a comment is no request for a new version")
+    (doseq [workspace [mine shared] proposal [nil open]]
+      (is (session/asks-in-thread? workspace " /ask @var shorter" proposal)))))
+
+(deftest an-answer-below-its-question-needs-no-reply-count
+  (let [question {:id "q" :discussion {:replies 1}}
+        answer {:id "a" :reply "q" :model-run {:run "r"}}]
+    (is (session/only-answered? [question answer] question))
+    (is (not (session/only-answered? [question (assoc answer :discussion-only? true)] question)))
+    (is (not (session/only-answered? [question (dissoc answer :model-run)] question)) "a person replied")
+    (is (not (session/only-answered? [question] question)) "the answer is on another page")
+    (is (not (session/only-answered? [question answer] (assoc-in question [:discussion :replies] 2))))))
+
+(deftest who-is-offered-to-add-an-assistant
+  (let [room {:manage-agents? true :models {} :agents [{:handle "@guide" :active true :policy "addressed"}]}
+        with #(update room :agents conj (merge {:handle "@var" :active true :policy "contextual"} %))]
+    (is (session/lacks-assistant? room))
+    (is (session/lacks-assistant? (with {:active false})))
+    (is (not (session/lacks-assistant? (with {}))))
+    (is (not (session/lacks-assistant? (assoc room :manage-agents? false))) "the owner decides, and pays")
+    (is (not (session/lacks-assistant? (dissoc room :models))) "nothing could answer")))
+
 (deftest an-interrupted-command-is-looked-up-and-not-repeated
   (let [sent {:room "studio" :command "1" :memory "team" :generation 2 :text "private"}
         ask #(session/interrupted (assoc sent :op %))]

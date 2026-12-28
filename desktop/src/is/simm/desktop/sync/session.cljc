@@ -529,6 +529,26 @@
   [workspace agent]
   (boolean (or (:manage-agents? workspace) (= "room" (:ask agent)))))
 
+(defn asks-in-thread?
+  "Whether text in a thread can start an assistant: a mention can, and in a
+   personal room so can plain text. A thread about a proposal needs the mention,
+   because a request there makes a new version."
+  [workspace text proposal]
+  (boolean (or (re-find #"^\s*(?:/ask\s+)?@" (or text ""))
+               (and (get-in workspace [:models :personal?]) (not proposal)))))
+
+(defn only-answered?
+  "Whether the thread of a message holds nothing but the answer that stands
+   below it in the room."
+  [chat {:keys [id discussion]}]
+  (and (= 1 (:replies discussion))
+       (boolean (some #(and (= id (:reply %)) (:model-run %) (not (:discussion-only? %))) chat))))
+
+(defn lacks-assistant?
+  "Whether this person could add an assistant to a room that has none."
+  [{:keys [agents models manage-agents?]}]
+  (boolean (and manage-agents? models (not-any? #(and (:active %) (= "contextual" (:policy %))) agents))))
+
 (defn direct-assistant
   "The one assistant a message mentions, wherever it stands in the text, or
    plain text to the sole contextual assistant in a personal room. In a shared

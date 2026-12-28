@@ -168,6 +168,19 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C10** Undo is a new change on top. History is never rewritten.
   `arrange_test/files-are-deleted-and-brought-back`
 
+## Conversation
+
+* **E1** What somebody says in a room begins a thread, and the answer stands in it. What an assistant
+  remembers does not depend on that. `reading_test/an-assistant-follows-the-discussion`
+* **E2** In a shared room only a mention starts an assistant in a thread, whatever its **Answers** setting
+  says. In **My assistants** plain text does too. `session_test/a-thread-asks-as-its-room-does`
+* **E3** In the thread of a proposal a request makes a new version, so it always needs a mention. Anything
+  else there is a comment and starts nothing. `session_test/a-thread-asks-as-its-room-does`
+* **E4** A proposal is discussed in the thread of the request that it came from, if that made only this one.
+  `run_proposals_test/a-proposal-of-a-later-question-is-discussed-under-it`
+* **E5** An assistant is told the titles of its room and of the Memories that it may read there. A change of
+  a title refuses no waiting request. `discovery_test/the-catalog-summarizes-and-the-model-sees-titles-rights-and-counts`
+
 ## Decisions
 
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).

@@ -1957,6 +1957,17 @@ async function assistants(page, restored) {
     await page.locator('[data-message]').getByText(/Local rehearsal. Nothing was charged/).nth(1).waitFor();
     await page.locator('.active-speaker').waitFor({state:'detached'});
     assert.doesNotMatch(await page.locator('.message-composer').first().innerText(), /wallet closed|charged|budget left/);
+    // Each question has a thread of its own. The answer below it is no hidden reply.
+    assert.equal(await page.locator('.thread-summary').count(),0);
+    const asked = page.locator('[data-message]').filter({hasText:'@var review my meeting notes'}).first();
+    await asked.hover();
+    await asked.getByRole('button',{name:'Open thread'}).click();
+    const side = page.locator('section.column').filter({has:page.locator('.thread-root')});
+    await side.getByLabel('Team message').fill('And the second page?');
+    await side.getByRole('button',{name:'Send to Vár'}).waitFor();
+    await side.getByLabel('Team message').fill('');
+    await page.getByRole('button',{name:'Close Thread · My assistants'}).click();
+    await side.waitFor({state:'detached'});
     await input.fill('Please @typo check');
     await input.press('Enter');
     await page.getByText(/Action refused · unknown-mention/).first().waitFor();

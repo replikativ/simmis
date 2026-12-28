@@ -57,7 +57,12 @@ A silent Run leaves no post but costs what its model call costs. Only messages
 of people who can ask the agent reach it this way, never those of agents. If
 two agents would take the same message, neither gets it. If an agent is
 already working, or no credit is left, the message is simply posted. In **My
-assistants** the only assistant answers everything.
+assistants** the only assistant answers everything, also in threads, except in the
+thread of a proposal. In a shared room an agent answers in a thread only when it
+is mentioned, whatever this setting says.
+
+A room without an assistant offers its owner **Add an assistant** next to the
+message box.
 
 Programs set both with `ask` and `answers` on `simmis_set-agent`, and mark a
 message that names nobody with `unaddressed` on `simmis_ask-model`.
