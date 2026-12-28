@@ -15,6 +15,7 @@
             [is.simm.desktop.model-context :as context]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.rehearsal :as rehearsal]
+            [is.simm.desktop.run-family :as family]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call budget fixture join! native texts decide!]]
             [is.simm.desktop.steps :as steps]
             [is.simm.room-query :as room-query]
@@ -578,3 +579,23 @@
              (is (re-find #"provider said no" (str (:failure-detail (turn/receipt host run)))))
              (is (nil? (:models ((c/as host kim) :workspace {}))) "only the owner sees what was reported"))
            (is (= :too-long (failure call (ask (constantly (apply str (repeat 16001 "a")))))))))))))
+
+(deftest helper-events-invalidate-only-the-active-family
+  (let [root (random-uuid) child (random-uuid) grandchild (random-uuid)
+        listener (atom nil) seen (atom 0) done (promise)
+        event (fn [type room id parent]
+                ((second @listener) {:type type :run {:run/id id :run/room room :run/parent parent}}))]
+    (with-redefs [native-run/watch-runs! (fn [key f] (reset! listener [key f]))
+                  native-run/unwatch-runs! (fn [key] (is (= key (first @listener))) (reset! listener nil))]
+      (is (thrown? Exception
+            (family/during! {:id :here} (str root) #(when (= 3 (swap! seen inc)) (deliver done true))
+              (fn []
+                (is (nil? (event :run/started :elsewhere child root)))
+                (is (nil? (event :run/started :here child (random-uuid))))
+                (event :run/started :here child root)
+                (event :run/started :here grandchild child)
+                (event :run/finished :here grandchild child)
+                (is (= true (deref done 3000 :timeout)))
+                (throw (ex-info "interrupted" {}))))))
+      (is (nil? @listener))
+      (is (= 3 @seen)))))

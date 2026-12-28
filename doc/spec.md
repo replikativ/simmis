@@ -130,7 +130,8 @@ file would be exported from, so every part of the tree has a place in the text:
 * **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
   exactly as it was. `files_test/structural-edits`
 * **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
-  block is known only by its place in one version of the page. `files_test/items-and-sections-are-blocks`
+  block is known only by its place in one version of the page. After a save, block selection waits
+  for the page with the saved text and its positions. `files_test/items-and-sections-are-blocks`
 * **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
   earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
 * **B6** An identity is there once in a Memory. Text that repeats it is refused.
@@ -159,7 +160,9 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C6 Planned** A draft works the same for people and agents. In a draft that a person began, only a
   person proposes.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
-  nobody's work is replaced silently. `files_test/exact-source-history-and-acknowledgement-recovery`
+  nobody's work is replaced silently. An agent that caught up with a Memory proposes only
+  its own changes since that revision, even when the workspace has a different history.
+  `files_test/exact-source-history-and-acknowledgement-recovery`, `memory_fs_test/propose-after-catching-up`
 * **C8** A commit, its records, links and search appear together or not at all.
   `acceptance_test/a-commit-its-records-links-and-search-appear-together`,
   `git_publication_test/git-merge-publication`
@@ -259,6 +262,9 @@ the others follow. An organization is such a room together with the rooms that f
 * **A3** A room runs one agent at a time. That agent can hire helpers, which get only the
   Memories that it hands them. `runs_test/stop-before-physical-join`,
   `run_tools_test/a-hired-run-gets-the-memories-it-is-handed`
+  Owners see a bounded tree of same-room descendants on recent Runs. The Run ledger
+  supplies each outcome independently of the coordinator's answer. Notifications only
+  signal a refresh. `runs_test/helper-events-invalidate-only-the-active-family`
   The owner may request an additional opening hold for simultaneous hires. Existing credit
   and room limits still apply. `run_money_test/concurrent-helpers-can-have-a-larger-opening-hold`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
@@ -271,6 +277,8 @@ the others follow. An organization is such a room together with the rooms that f
   supplies the events. This example grants no right to publish.
   `review_test/a-review-follows-the-current-assignment-across-runs`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
+  In the request thread, the asker can explicitly add guidance while the Run is active.
+  Posting to the thread remains a separate action.
   With Dvergr live messaging, accepted guidance also wakes a coordinator waiting for helpers. The waiting
   flag belongs to this live Run. A recorded step means the host supplied the text, and a reply
   from a helper needs its own evidence. `runs_test/supervise-at-the-next-model-step`

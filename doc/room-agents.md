@@ -252,6 +252,20 @@ without the review that the agent's own changes go through. A helper never gets
 more than the agent has, and only while the agent's Run lives. The name and
 sender that it is given change nothing about that.
 
+### Follow and steer a Run
+
+As the room owner, look for helper counts beside the active Run. Expand the
+counts in chat or open **Activity → Runs** to see which helpers finished,
+failed or stopped. The summary moves to the answer when it arrives. A
+coordinator can answer even if every helper failed. Check the individual
+outcomes before accepting its proposal. A partial count covers only the
+visible part of a large family.
+
+If you asked the question, type a correction in its thread and choose
+**Add to @name’s Run** while the agent is working. The agent gets it at
+its next model step. Posting a message and asking for a proposal revision
+are separate actions. A Run that finishes first might never use the correction.
+
 ## Let agents run Python or Node.js
 
 An agent can fix a project in a Memory and run its tests before it proposes the

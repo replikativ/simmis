@@ -2,6 +2,7 @@
   "Active room work, messages to a working agent and recorded Run evidence."
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
+            [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.memory.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -91,9 +92,12 @@
   (first (filter running? (take 1 (get-in workspace [:models :runs])))))
 
 (defn active-run [state]
-  (when-let [{:keys [status handle]} (current state)]
+  (when-let [{:keys [status handle waiting-for-helpers? family]} (current state)]
     (el/span {:class "active-speaker" :role "status"}
-      (str handle (if (= :stopping status) " stopping…" " working…")))))
+      (str handle (cond (= :stopping status) " stopping…"
+                        waiting-for-helpers? " waiting for helpers…"
+                        :else " working…")
+           (when-let [label (session/helper-summary family)] (str " · " label))))))
 
 (defn stop [{:keys [workspace pane waiting] :as state} dispatch!]
   (when-let [{:keys [status run handle mine?]} (current state)]
@@ -139,23 +143,36 @@
 (defn- owned-runs [rows]
   (mapv (fn [{:keys [run actor status settlement children]}]
           (el/details {:key run :class "run-entry"}
-            (el/summary {} (str actor " · " (name status) " · " (reviews/short-id run)))
+            (el/summary {:class (when (= :failed status) "helper-failed")}
+              (str (str/replace-first actor #"^:" "") " · " (name status) " · " (reviews/short-id run)))
             (el/element :small {} (str run (when settlement (str " · " (name settlement)))))
             (owned-runs children)))
         rows))
 
-(defn- family [{:keys [pane source-file]} dispatch! run]
-  (let [{:keys [root children limited? unavailable?]} (:family source-file)
+(defn- family-tree [{:keys [children limited? unavailable?]}]
+  (el/div {:class "run-family"}
+    (cond unavailable? (el/p {} "Run family unavailable.")
+          (empty? children) (el/p {} "No visible child Runs at inspection.")
+          :else (owned-runs children))
+    (when limited? (el/p {} "Showing a limited family snapshot."))))
+
+(defn helpers
+  "The same disclosure moves from the request to its reply with the steps."
+  [{:keys [workspace]} {:keys [run trigger]} message]
+  (when-let [entry (some #(when (= run (:run %)) %) (get-in workspace [:models :runs]))]
+    (when (= message (or (:message entry) trigger))
+      (when-let [label (session/helper-summary (:family entry))]
+        (el/details {:key (str "helpers-" run) :class "run-helpers"}
+          (el/summary {} label)
+          (family-tree (:family entry)))))))
+
+(defn- inspect-family [{:keys [pane source-file]} dispatch! run]
+  (let [{:keys [root]} (:family source-file)
         selected? (= root run)]
     (el/div {}
       (el/button {:disabled (= run (:run source-file)) :on-click #(dispatch! [:family pane run])}
         (if selected? "Refresh child Runs" "Inspect child Runs"))
-      (when selected?
-        (el/div {:class "run-family"}
-          (cond unavailable? (el/p {} "Run family unavailable.")
-                (empty? children) (el/p {} "No visible child Runs at inspection.")
-                :else (owned-runs children))
-          (when limited? (el/p {} "Showing a limited family snapshot.")))))))
+      (when selected? (family-tree (:family source-file))))))
 
 (defn history [{:keys [workspace pane proposals] :as state} dispatch!]
   (when-let [models (:models workspace)]
@@ -168,14 +185,17 @@
                                       "replied with tool errors" (name status))
                        (when (and started ended)
                          (str " · " (.toFixed (/ (- ended started) 1000) 1) " s"))
-                       (when (:reviews entry) " · proposal")))
+                       (when (:reviews entry) " · proposal")
+                       (when-let [label (session/helper-summary (:family entry))]
+                         (str " · " label))))
+                (when-let [tree (:family entry)] (family-tree tree))
                 (el/p {} (summary entry))
                 (el/element :small {}
                   (str (cond (:published? entry) "Reply published"
                              (:silent? entry) "No reply requested"
                              :else "No published reply")
                        (when-let [s (:settlement-status entry)]
-                         (str " · Settlement " (name s)))))
+                         (str " · Workspace settlement " (name s)))))
                 (when-let [{:keys [basis revision]} (:project entry)]
                   (el/p {} (str "Project base · " basis
                                 (when (not= basis revision) (str " · fork " revision)))))
@@ -189,7 +209,7 @@
                 (el/element :small {} (str "Run " run))
                 (when-let [{:keys [provider model adapter]} (:model-spec entry)]
                   (el/p {} (str "Admitted model · " provider " · " model " · " adapter)))
-                (family state dispatch! run)
+                (when-not (:family entry) (inspect-family state dispatch! run))
                 (review state dispatch! entry)
                 (mapv (fn [id]
                         ;; Without a row, the person cannot read it or it was decided long ago.
