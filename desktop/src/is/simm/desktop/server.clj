@@ -266,6 +266,7 @@
                        #(mapv (fn [entry] (cond-> entry
                                             (:meeting host) (assoc :meeting? true)
                                             (:captions? host) (assoc :captions? true)
+                                            (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
@@ -522,6 +523,10 @@
     (try
       (cond
         status (respond! exchange status "text/plain; charset=utf-8" (.getBytes ^String text StandardCharsets/UTF_8))
+        ;; The transcriber too
+        (and (:hear! host) (= method "POST") (str/starts-with? uri meeting/speech-path))
+        (respond! exchange ((:hear! host) uri #(json/read-value (.readNBytes (.getRequestBody exchange) 65536) json/keyword-keys-object-mapper))
+                  "text/plain" (byte-array 0))
         (nil? origin) (reply! exchange 403 {})
         ;; Git sends no Origin. A browser does with every push, and must not make
         ;; one with a password that it remembered.
@@ -682,6 +687,7 @@
         invitation (accounts/ensure-admin! organization account)
         id (str (organization/id @organization))
         issue (meeting/issuer #(System/getenv %) id)
+        speech-secret (when issue (meeting/speech-secret #(System/getenv %)))
         {:keys [luna? models] :as options} (options)
         address (address)
         metrics-token (health/token)
@@ -730,6 +736,8 @@
                                    (screens/expire! (:screens instance) now)))
                                (when issue (attendance/expire! leases signal! attending?)))
                     receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))
+                    hear! (when speech-secret
+                            (meeting/listener speech-secret (partial ops/hear! instance (partial meeting/conference-id id))))
                     calendar (room-calendar/service (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")
                                                     #(run! channel/invalidate! (vals @streams)))]
                 (with-open [calendars (:service calendar)
@@ -737,7 +745,7 @@
                                                   #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing
-                                 {:mail mailbox :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox)
+                                 {:mail mailbox :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams} metrics-token)})

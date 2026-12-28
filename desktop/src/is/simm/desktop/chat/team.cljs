@@ -113,7 +113,22 @@
         member (str (:handle member) " · " (str/capitalize (name (:role member))))
         :else (or handle "Room participant")))))
 
-(defn- call-card [pane dispatch! id {:keys [participants start end captioned? transcript]}]
+(defn- heard-line [[at text]]
+  (el/p {:key (str at text)} (el/element :small {} (.toLocaleTimeString (js/Date. at))) (str " " text)))
+
+(defn- heard-view
+  "What is said in a call, as it comes in. The newest is always in sight."
+  [{:keys [lines more?]} end]
+  (el/div {:class "call-speech"}
+    (el/div {:role "log" :aria-label "Said in this call"} (mapv heard-line (take-last 3 lines)))
+    (when (< 3 (count lines))
+      (el/details {}
+        (el/summary {} (if more? (str "The last " (count lines) " sentences") "All that was said so far"))
+        (el/div {:class "call-speech-all"} (mapv heard-line lines))))
+    (el/element :small {} (if end "Written down live, with mistakes. The transcript takes its place when it arrives."
+                              "Written down live, with mistakes. Everyone in this room sees it."))))
+
+(defn- call-card [pane dispatch! id {:keys [participants start end captioned? transcript heard]}]
   (el/div {:class "meeting-card"}
     (el/strong {} (if end (str "Call ended · " (max 1 (js/Math.ceil (/ (- end start) 60000))) " min")
                       "Call in progress"))
@@ -126,7 +141,8 @@
                               (and end captioned?) " · No transcript received yet"
                               end " · No transcript"
                               captioned? " · Transcription started"
-                              :else "")))))
+                              :else "")))
+    (when heard (heard-view heard end))))
 
 (defn- meeting-card [dispatch! text review wiki-run]
   (let [[title body] (str/split text #"\n" 2)

@@ -72,14 +72,29 @@
                    "\nParticipants · " (label who) " and others who could be heard\n" body))
             (range) parts))))
 
+(defn- conference-of [room-name]
+  (let [[_ id] (re-matches #"([a-f0-9-]{36})(?:@[^@/\s]+)?" (or room-name ""))]
+    (check (and id (parse-uuid id)))
+    id))
+
+(defn sentence
+  "One finished sentence of a running call as the transcriber of Jitsi sends it,
+   or nil for what else it reports, such as that somebody came."
+  [{:keys [room_name event participant timestamp transcript is_interim]}]
+  (let [words (:text (first transcript))]
+    (when (and (= event "SPEECH") (not is_interim) (string? words) (not (str/blank? words)))
+      (check (and (int? timestamp) (<= (count words) 8000)))
+      {:conference (conference-of room_name) :at timestamp
+       :who (let [who (label (:name participant))] (subs who 0 (min 80 (count who)))) :text (label words)})))
+
 (defn jigasi
   "Only accept a final LocalJsonTranscriptHandler document. A conference
    is reused across calls. The start instant identifies the occurrence."
   [{:keys [room_name start_time end_time initial_participants events]}]
-  (let [[_ conference] (re-matches #"([a-f0-9-]{36})(?:@[^@/\s]+)?" (or room_name ""))
+  (let [conference (conference-of room_name)
         start (java.time.Instant/parse start_time)
         end (java.time.Instant/parse end_time)
-        _ (check (and conference (parse-uuid conference) (not (.isBefore end start))))
+        _ (check (not (.isBefore end start)))
         names (->> (concat initial_participants (map :participant events))
                    (keep :name) (map label) distinct (take 12) (str/join ", "))
         lines (for [{:keys [event participant timestamp transcript is_interim]} events

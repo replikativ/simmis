@@ -1047,6 +1047,9 @@
 .room-call.minimized iframe { display: none; }
 
 .meeting-card { padding: 10px 14px; margin-block: 6px; border-left: 2px solid currentColor; }
+.call-speech { margin-top: 8px; overflow-wrap: anywhere; }
+.call-speech p { margin: 2px 0; max-height: none; }
+.call-speech-all { max-height: 40vh; overflow: auto; }
 .meeting-card summary { cursor: pointer; font-weight: 500; }
 .meeting-card p { max-height: 40vh; overflow: auto; line-height: 1.65; }
 .share-film { position:relative; display:block; width:min(420px, 100%); aspect-ratio:16/9; margin:10px 0 6px; padding:0; border:1px solid var(--mono-border); border-radius:8px; overflow:hidden; background:var(--mono-bg-overlay); color:inherit; cursor:pointer; }

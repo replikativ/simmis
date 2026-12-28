@@ -5,6 +5,7 @@
             [datahike.api :as dh]
             [datahike.index.entity-set :as es]
             [dvergr.search.secondary :as secondary]
+            [is.simm.desktop.screens :as screens]
             [is.simm.desktop.search-index :as index]
             [dvergr.discourse :as d]
             [dvergr.activity :as activity]
@@ -506,6 +507,8 @@
        :author (:author (author people (:message/from last-post)))
        :time (some-> (:message/created-at last-post) inst-ms)})))
 
+(def ^:private heard-limit "How many sentences of a call people see before its transcript is there." 200)
+
 (defn window [{:keys [control conn people state] :as host} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
@@ -568,7 +571,11 @@
                        (get-in snapshot [:issue-posts (str id)])
                        (assoc :issue (issues/view host snapshot actor (get-in snapshot [:issues (get-in snapshot [:issue-posts (str id)])])))
                        (= ::call (get-in msg [:metadata :object :kind]))
-                       (assoc :call (get-in snapshot [:calls (str (get-in msg [:metadata :object :id]))]))
+                       (assoc :call (let [id (str (get-in msg [:metadata :object :id]))
+                                          {:keys [heard?] :as call} (get-in snapshot [:calls id])]
+                                      (cond-> call
+                                        (and heard? (:screens host))
+                                        (assoc :heard (screens/heard (:screens host) (:room-id host) id heard-limit)))))
                        (= ::share (get-in msg [:metadata :object :kind]))
                        (assoc :shared (let [id (str (get-in msg [:metadata :object :id]))
                                            share (get-in snapshot [:shares id])]

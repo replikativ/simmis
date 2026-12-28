@@ -9,7 +9,7 @@ unset SIMMIS_START_CREDIT SIMMIS_START_ALLOWANCE SIMMIS_URL SIMMIS_ADMIN_EMAIL S
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
 # A stale forwarded X display can stall animation frames even in headless Chromium.
-unset DISPLAY SIMMIS_TRANSCRIPTS_DIR DVERGR_WHISPER_SCRIPT SIMMIS_JITSI_URL SIMMIS_JITSI_APP_ID SIMMIS_JITSI_JWT_SECRET
+unset DISPLAY SIMMIS_TRANSCRIPTS_DIR DVERGR_WHISPER_SCRIPT SIMMIS_JITSI_URL SIMMIS_JITSI_APP_ID SIMMIS_JITSI_JWT_SECRET SIMMIS_CALL_SPEECH_SECRET
 # No speech program, whatever this computer has, unless a test brings its own.
 export DVERGR_WHISPER_SCRIPT=
 if [[ ${2:-} == --composer ]]; then
@@ -19,6 +19,7 @@ if [[ ${2:-} == --composer ]]; then
   mkdir -p "$SIMMIS_TRANSCRIPTS_DIR"
   export SIMMIS_JITSI_URL=https://meet.example.invalid
   export SIMMIS_JITSI_JWT_SECRET="$(openssl rand -hex 32)"
+  export SIMMIS_CALL_SPEECH_SECRET="$(openssl rand -hex 32)"
 fi
 export CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}"
 server=

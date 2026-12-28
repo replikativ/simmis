@@ -721,3 +721,65 @@
                 (is (= 2 (:version p)))
                 (is (= :open (:status p)))
                 (is (= :failed (get-in p [:merge :failure :status]))))))))))))
+
+(deftest a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal
+  (doseq [decision [:merge :discard]]
+    (fixture
+     (fn [open request]
+       (open
+        (fn [host call]
+          (let [folder (str "/memories/" c/memory)
+                path (str folder "/Rules.md")
+                conn ((:file-conn host) c/memory)
+                live #(files/source conn "Rules.md" (files/head conn))
+                child "(ns child) (defn main [path & _] (spit path \"Count thrice.\") :written)"
+                steps
+                [(str "(do (require '[dvergr.agent :as agent] '[dvergr.room :as room])"
+                      "(def path " (pr-str path) ")"
+                      "(def team (agent/make-agent (agent/roster) {:id :writer :tools #{} :sandbox #{}"
+                      " :program {:kind :sci :entrypoint 'child/main :timeout-ms 30000 :source " (pr-str child) "}}))"
+                      "(def h (agent/hire! team :writer {:task path :access {" (pr-str folder) " :fork} :settlement :review}))"
+                      "(def answer @(agent/result h)) (def fork (:run/world answer))"
+                      " [(:run/status answer) (:run/value answer) (:run/settlement-status answer)])")
+                 "(do (def review (room/review fork))
+                      (def evidence [(slurp path) (agent/read-file h path) (:tier review)
+                                     (vec (vals (:pending-repositories review)))])
+                      evidence)"
+                 "(try (room/merge! (agent/room-id) fork \"old\")
+                       (catch Exception e
+                         [(:type (ex-data e)) (= (:state review) (:actual (ex-data e)))
+                          (:run/settlement-status (agent/observe (agent/run-id h))) (slurp path)]))"
+                 (if (= decision :merge)
+                   "(if (= evidence [\"Count twice.\" \"Count thrice.\" :reviewable [1]])
+                      (room/merge! (agent/room-id) fork (:state review))
+                      (room/discard! fork))"
+                   "(room/discard! fork)")
+                 "[(slurp path) (:run/settlement-status (agent/observe (agent/run-id h)))]"]
+                seen (atom nil)]
+            (is (:receipt (files/save! conn "owner" {:command (uuid) :path "Rules.md"
+                                                      :text "Count twice." :basis (files/head conn)})))
+            (with-model (fn [{:keys [step results]}]
+                          (reset! seen results)
+                          (if-let [code (get steps step)] (tool-call "clojure_eval" {:code code} 0) "Done"))
+              (let [id (get-in (call :ask-model request) [:receipt :run])]
+                (join! host 120000)
+                (let [run (turn/receipt host id)
+                      outputs (mapv str @seen)]
+                  (is (= :completed (:status run)) (pr-str outputs))
+                  (let [children (get-in (call :model-run {:run id :family true}) [:family :children])]
+                    (is (= [:completed] (mapv :status children)))
+                    (is (= [(if (= :merge decision) :merged :discarded)] (mapv :settlement children))))
+                  (is (= ["=> [:completed :written :review]"
+                          "=> [\"Count twice.\" \"Count thrice.\" :reviewable [1]]"
+                          "=> [:dvergr.rooms.forks/fork-changed true :review \"Count twice.\"]"]
+                         (take 3 outputs)))
+                  (is (= "Count twice." (live)))
+                  (if (= decision :merge)
+                    (let [proposal (proposed host id)]
+                      (is (= "=> [\"Count thrice.\" :merged]" (last outputs)))
+                      (is (= {"Rules.md" "Count thrice."} (texts proposal)))
+                      (is (= (:trigger run) (:thread proposal)))
+                      (is (:receipt (decide! host proposal "accepted")))
+                      (is (= "Count thrice." (live))))
+                    (do (is (= "=> [\"Count twice.\" :discarded]" (last outputs)))
+                        (is (empty? (:reviews run)))))))))))))))
