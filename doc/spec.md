@@ -159,7 +159,9 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C6 Planned** A draft works the same for people and agents. In a draft that a person began, only a
   person proposes.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
-  nobody's work is replaced silently. `files_test/exact-source-history-and-acknowledgement-recovery`
+  nobody's work is replaced silently. An agent that caught up with a Memory proposes only
+  its own changes since that revision, even when the workspace has a different history.
+  `files_test/exact-source-history-and-acknowledgement-recovery`, `memory_fs_test/propose-after-catching-up`
 * **C8** A commit, its records, links and search appear together or not at all.
   `acceptance_test/a-commit-its-records-links-and-search-appear-together`,
   `git_publication_test/git-merge-publication`
