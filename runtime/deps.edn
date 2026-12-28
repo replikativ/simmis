@@ -11,9 +11,7 @@
         org.replikativ/dvergr {:mvn/version "0.2.451" :exclusions [org.replikativ/geschichte]}
         org.replikativ/spindel {:mvn/version "0.2.237"}
         org.replikativ/datahike {:mvn/version "0.8.2078"}
-        org.replikativ/geschichte {:git/url "https://github.com/replikativ/geschichte.git"
-                                   :git/sha "0500ee575a40572d820959573239c45a9e6cd35b"
-                                   :exclusions [org.replikativ/datahike]}
+        org.replikativ/geschichte {:mvn/version "0.1.100" :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.9"}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}
