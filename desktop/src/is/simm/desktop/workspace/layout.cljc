@@ -122,7 +122,7 @@
     (:system settings) (conj :system)))
 
 (defn visible-perspectives [settings]
-  (cond-> perspectives (get-in settings [:personal :mail :connected?]) (conj :mail)))
+  (cond-> perspectives (some :connected? (get-in settings [:personal :mail])) (conj :mail)))
 
 (defn reconcile
   ([layout directory] (reconcile layout directory []))

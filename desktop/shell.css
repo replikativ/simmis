@@ -913,6 +913,7 @@
 .briefing-row p { margin:0; }
 .mail-heading { display:flex; gap:6px 18px; flex-wrap:wrap; align-items:baseline; justify-content:space-between; }
 .mail-view .file-toolbar { margin-block:16px; flex-wrap:wrap; }
+.mail-view select { max-width:100%; }
 .mail-view input { flex:1; min-width:10ch; }
 .mail-letter, .mail-row { border:0; border-top:1px solid var(--mono-border); padding:16px 4px; margin-top:4px; }
 .mail-row { width:100%; display:grid; gap:4px; text-align:left; color:inherit; background:transparent; cursor:pointer; font:inherit; overflow-wrap:anywhere; }

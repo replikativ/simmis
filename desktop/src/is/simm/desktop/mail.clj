@@ -41,43 +41,54 @@
                                    :excerpt (subs (:text last-message) 0 (min 120 (count (:text last-message))))
                                    :attached? (boolean (some (comp seq :attachments) ms))))))))))
 
+(defn- offer [db actor {:keys [id] :as source}]
+  (let [{:keys [revision connected?]} (org/mail-connection db (parse-uuid actor) id)]
+    (assoc (select-keys source [:address :folder :provider])
+           :selection (str id) :revision (some-> revision str) :connected? (boolean connected?))))
+
 (defn settings [{:keys [mail organization]} actor]
-  (when-let [source (get-in mail [:sources actor])]
-    (let [{:keys [revision] :as conn} (org/mail-connection @organization (parse-uuid actor))]
-      (assoc (select-keys source [:address :folder :provider])
-             :selection (str (:id source)) :revision (some-> revision str)
-             :connected? (= (:id source) (:source conn))))))
+  (when-let [sources (get-in mail [:sources actor])]
+    (mapv (partial offer @organization actor) sources)))
+
+(defn- source [mail actor selection]
+  (some #(when (= selection (str (:id %))) %) (get-in mail [:sources actor])))
+
+(defn- current [{:keys [mail organization]} actor selection]
+  (some->> (source mail actor selection) (offer @organization actor)))
+
+(defn snapshot-revision [mail actor request]
+  (get-in @(:cache mail) [[actor (:selection request)] :snapshot :revision]))
 
 (defn observe
-  "Called under the host fence. Only an open Mail tab keeps a folder in memory."
-  [{:keys [mail] :as host} actor request previous]
-  (let [{:keys [connected? revision]} (settings host actor)
+  "Under the host fence. Subscribe only to the selected folder."
+  [{:keys [mail] :as host} actor {:keys [selection] :as request} previous]
+  (let [{:keys [connected? revision]} (current host actor selection)
         cache (:cache mail)
-        entry (get @cache actor)
+        k [actor selection]
+        entry (get @cache k)
         snapshot (:snapshot entry)]
     (when connected?
       (cond
         (not= revision (:connection request)) {:error :changed}
         (not= revision (:connection entry))
-        (do (swap! cache assoc actor {:connection revision :last-read (System/currentTimeMillis)})
-            ((:refresh! mail) actor)
+        (do (swap! cache assoc k {:connection revision :last-read (System/currentTimeMillis)})
+            ((:refresh! mail) k)
             {:error :loading})
         :else
-        (do (swap! cache assoc-in [actor :last-read] (System/currentTimeMillis))
+        (do (swap! cache assoc-in [k :last-read] (System/currentTimeMillis))
             (cond
               (not (contains? entry :snapshot)) {:error :loading}
               (and snapshot (= previous (:revision snapshot))) {:unchanged? true}
               :else (page snapshot request)))))))
 
 (defn change! [{:keys [mail organization] :as host} actor {:keys [selection revision connect]}]
-  (let [current (settings host actor)]
-    (if (and current (boolean? connect) (= selection (:selection current)) (= revision (:revision current))
-             (not= connect (:connected? current)))
+  (let [prior (current host actor selection)]
+    (if (and prior (boolean? connect) (= revision (:revision prior)) (not= connect (:connected? prior)))
       (do
         (org/change! organization (parse-uuid actor)
-                     {:op :select-mail :command (random-uuid)
-                      :source (when connect (parse-uuid selection)) :revision (some-> revision parse-uuid)})
-        (swap! (:cache mail) dissoc actor)
+                     {:op :select-mail :command (random-uuid) :source (parse-uuid selection)
+                      :connect connect :revision (some-> revision parse-uuid)})
+        (swap! (:cache mail) dissoc [actor selection])
         ((:wake! mail) actor)
         {:changed true})
       {:error :stale})))
@@ -86,33 +97,40 @@
   java.io.Closeable
   (close [_] (.shutdownNow worker) (reset! cache {})))
 
-(defn- source [[actor {:keys [address folder provider file] :as selection}]]
-  (fmt/selection! selection)
+(defn- offers [[actor selections]]
   (check (and (string? actor) (= actor (str (parse-uuid actor)))
-              (string? file) (.isAbsolute (java.io.File. file))))
-  [actor (assoc selection :id (hasch/uuid [actor address folder provider file]))])
+              (vector? selections) (seq selections)
+              (apply distinct? (map (juxt :provider :address :folder) selections))))
+  [actor (mapv (fn [{:keys [address folder provider file] :as selection}]
+                 (fmt/selection! selection)
+                 (check (and (string? file) (.isAbsolute (java.io.File. file))))
+                 (assoc selection :id (hasch/uuid [actor address folder provider file])))
+               selections)])
 
-(defn- refresh! [{:keys [fence mail] :as host} actor]
-  (let [{:keys [cache sources wake!]} mail
+(defn- refresh! [{:keys [fence mail] :as host} [actor selection :as k]]
+  (let [{:keys [cache wake!]} mail
+        active (fn []
+                 (let [{:keys [connected? revision]} (current host actor selection)]
+                   (when connected? revision)))
         connection (locking fence
-                     (when-let [{:keys [last-read connection]} (get @cache actor)]
+                     (when-let [{:keys [last-read connection]} (get @cache k)]
                        (if (and (<= (- (System/currentTimeMillis) last-read) 120000)
-                                (= connection (:revision (settings host actor))))
+                                (= connection (active)))
                          connection
-                         (do (swap! cache dissoc actor) nil))))]
+                         (do (swap! cache dissoc k) nil))))]
     (when connection
-      (let [snapshot (try (load-folder (sources actor)) (catch Exception _ nil))]
+      (let [snapshot (try (load-folder (source mail actor selection)) (catch Exception _ nil))]
         ;; Disconnect or suspension during I/O must win over publication.
         (locking fence
-          (let [entry (get @cache actor)]
-            (when (and (= connection (:connection entry) (:revision (settings host actor)))
+          (let [entry (get @cache k)]
+            (when (and (= connection (:connection entry) (active))
                        (or (not (contains? entry :snapshot))
                            (not= (:revision snapshot) (get-in entry [:snapshot :revision]))))
-              (swap! cache assoc-in [actor :snapshot] snapshot)
+              (swap! cache assoc-in [k :snapshot] snapshot)
               (wake! actor))))))))
 
 (defn service [host config wake!]
-  (let [sources (into {} (map source) config)
+  (let [sources (into {} (map offers) config)
         cache (atom {})
         worker (Executors/newSingleThreadScheduledExecutor)
         refresh (partial refresh! (assoc host :mail {:sources sources :cache cache :wake! wake!}))]

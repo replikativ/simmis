@@ -56,10 +56,11 @@
          ;; Moves on suspension and restoration. Work admitted and sessions
          ;; opened under an older epoch stay ended.
          [:simmis.party/epoch :db.type/long]
-         ;; One private mail selection. No address, credentials or content.
-         [:simmis.party/mail :db.type/uuid]
-         [:simmis.party/mail-epoch :db.type/long]
-         [:simmis.party/mail-revision :db.type/uuid]
+         ;; Each private selection has independent consent, even after disconnect.
+         [:simmis.mail/id :db.type/uuid :db.unique/identity]
+         [:simmis.mail/epoch :db.type/long]
+         [:simmis.mail/connected? :db.type/boolean]
+         [:simmis.mail/revision :db.type/uuid]
          ;; An unused invitation. Only the hash of its secret is kept.
          [:simmis.party/invite :db.type/string :db.unique/identity]
          [:simmis.party/invite-until :db.type/instant]
@@ -367,23 +368,23 @@
     (check (and row (= actor (:party/id (:simmis.token/person row)))) :denied)
     {:result token :tx [[:db/retractEntity (:db/id row)]]}))
 
-(defn mail-connection [db actor]
-  (when (can? db actor :signed-in :organization)
-    (let [p (person db actor)]
-      (when (= (:simmis.party/mail-epoch p) (:simmis.party/epoch p 0))
-        {:source (:simmis.party/mail p) :revision (:simmis.party/mail-revision p)}))))
+(defn- mail-id [actor source] (hasch/uuid [::mail actor source]))
 
-(defmethod change :select-mail [db actor {:keys [command source revision]}]
+(defn mail-connection [db actor source]
+  (when (and (uuid? source) (can? db actor :signed-in :organization))
+    (when-let [row (d/entity db [:simmis.mail/id (mail-id actor source)])]
+      (when (= (:simmis.mail/epoch row) (:simmis.party/epoch (person db actor) 0))
+        {:connected? (:simmis.mail/connected? row) :revision (:simmis.mail/revision row)}))))
+
+(defmethod change :select-mail [db actor {:keys [command source revision connect]}]
   (check (can? db actor :signed-in :organization) :denied)
-  (check (or (uuid? source) (nil? source)) :invalid)
-  (check (= revision (:revision (mail-connection db actor))) :stale)
-  (let [p (person db actor)]
+  (check (and (uuid? source) (boolean? connect)) :invalid)
+  (let [current (mail-connection db actor source)]
+    (check (and (= revision (:revision current)) (not= connect (boolean (:connected? current)))) :stale)
     {:result command
-     :tx (cond-> [[:db/add (:db/id p) :simmis.party/mail-revision command]
-                  [:db/add (:db/id p) :simmis.party/mail-epoch (:simmis.party/epoch p 0)]]
-           source (conj [:db/add (:db/id p) :simmis.party/mail source])
-           (and (nil? source) (:simmis.party/mail p))
-           (conj [:db/retract (:db/id p) :simmis.party/mail (:simmis.party/mail p)]))}))
+     :tx [{:simmis.mail/id (mail-id actor source)
+           :simmis.mail/connected? connect :simmis.mail/revision command
+           :simmis.mail/epoch (:simmis.party/epoch (person db actor) 0)}]}))
 
 (defn github-connection [db actor id]
   (when-let [row (when (uuid? id) (d/entity db [:simmis.github/id id]))]

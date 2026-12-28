@@ -119,10 +119,11 @@ added there.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
   `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
 * **R13** Only the signed-in person who connected a private Mail copy may browse it.
-  The operator binds the offer to one person, provider, address, folder and file.
-  No room, agent or administrator inherits access. Disconnecting or suspending the
-  person ends access, including pending reads. Provider credentials, messages and
-  attachments stay outside the organization database and Memories.
+  Each offer binds one person, provider, address, folder and file. A person can
+  connect several separately. Switching folders starts a fresh view. Disconnecting
+  ends pending reads of that copy and leaves the others connected. Suspension ends
+  all of them. No room, agent or administrator inherits access. Provider credentials,
+  messages and attachments stay outside the organization database and Memories.
   `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
   `session_test/mail-is-only-requested-while-visible-and-connected`
 

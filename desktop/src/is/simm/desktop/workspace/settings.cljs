@@ -1,6 +1,7 @@
 (ns is.simm.desktop.workspace.settings
   "Account preferences and the management scopes projected for this actor."
-  (:require [clojure.string :as str]
+  (:require [is.simm.desktop.workspace.mail :as mail]
+            [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.memory.git :as git]
             [is.simm.desktop.ui.controls :as ui]
@@ -511,17 +512,21 @@
         (el/element :summary {} "Person ID")
         (el/element :code {} (:id personal)))
       (when-let [credit (:credit personal)] (my-credit credit))
-      (when-let [{:keys [address folder connected?] :as source} (:mail personal)]
+      (when-let [offers (seq (:mail personal))]
         (el/section {}
           (el/h3 {} "Private mail")
-          (el/p {} (str address " · " folder))
-          (el/p {:class "team-note"} "Only you can browse this read-only copy. Disconnecting hides it here. The source keeps its own copy.")
-          (el/button {:class "desk-action" :disabled (boolean (get-in state [:mail-reply :pending]))
-                      :on-click #(dispatch! [:mail-connection (assoc (select-keys source [:selection :revision])
-                                                                   :connect (not connected?))])}
-            (if connected? "Disconnect mail" "Connect mail"))
-          (when connected?
-            (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open :mail])} "Open mail"))
+          (el/p {:class "team-note"} "Only you can browse these read-only copies. Disconnecting hides a folder here. The source keeps its own copy.")
+          (mapv (fn [{:keys [selection connected?] :as source}]
+                  (el/div {:key selection}
+                    (el/p {} (mail/label source))
+                    (el/button {:class "desk-action" :disabled (boolean (get-in state [:mail-reply :pending]))
+                                :on-click #(dispatch! [:mail-connection (assoc (select-keys source [:selection :revision])
+                                                                              :connect (not connected?))])}
+                      (if connected? "Disconnect mail" "Connect mail"))
+                    (when connected?
+                      (el/button {:class "thread-action" :on-click #(do (dispatch! [:editor :mail {:selection selection}])
+                                                                       (dispatch! [:layout :open :mail]))}
+                        "Open mail")))) offers)
           (when (get-in state [:mail-reply :error])
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))
       (when-let [connections (:github personal)]
