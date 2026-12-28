@@ -13,7 +13,8 @@
             [replikativ.metrics :as metrics]
             [replikativ.metrics.jvm :as jvm]
             [replikativ.metrics.konserve :as store-metrics]
-            [replikativ.metrics.prometheus :as prometheus])
+            [replikativ.metrics.prometheus :as prometheus]
+            [taoensso.trove :as trove])
   (:import [java.io File]
            [java.nio.file Files]
            [java.security MessageDigest]))
@@ -81,14 +82,26 @@
       limit (conj (gauge :simmis_memory_used_bytes "Memory of the server and the programs of rooms, without cached files" used)
                   (gauge :simmis_memory_limit_bytes "The most that they may use together" limit)))))
 
+(defn- counting
+  "A log function that also counts what may need somebody. Only the kind is counted, as the text can tell what
+   people wrote."
+  [write!]
+  (fn [namespace coords level id event]
+    (when (#{:warn :error :fatal} level)
+      (metrics/inc! :simmis_log_total {:level level :kind (if (keyword? id) (subs (str id) 1) (str namespace))}))
+    (write! namespace coords level id event)))
+
 (defn measure!
   "Begin to count. Returns what ends that."
   []
   (database/describe!)
   (store-metrics/describe!)
   (metrics/describe! :simmis_runs_total {:type :counter :help "Runs of agents that ended, by how"})
+  (metrics/describe! :simmis_log_total {:type :counter :help "Warnings and errors in the log, by kind"})
   (store/add-sink! ::measure store-metrics/sink)
-  #(store/remove-sink! ::measure))
+  (let [write! trove/*log-fn*]
+    (trove/set-log-fn! (counting write!))
+    #(do (trove/set-log-fn! write!) (store/remove-sink! ::measure))))
 
 (defn- same? [^String a ^String b]
   (MessageDigest/isEqual (.getBytes a "UTF-8") (.getBytes b "UTF-8")))

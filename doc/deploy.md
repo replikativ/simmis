@@ -101,6 +101,8 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
 - `simmis_disk_free_bytes` below 15% of `simmis_disk_size_bytes`.
 - `simmis_runs_total` with the status `failed` or `interrupted` growing quickly, for example because a login of a model ran out.
 - `konserve_operation_errors_total` growing at all.
+- `simmis_log_total` with the level `error` growing at all, or `warn` much faster than usual. It counts by kind, such as
+  `is.simm.desktop.server/request`. The text is only in the log of the server, because it can tell what people wrote.
 
 The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
 

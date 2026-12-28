@@ -31,7 +31,8 @@
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.sync.excerpt :as excerpt]
-            [jsonista.core :as json])
+            [jsonista.core :as json]
+            [replikativ.logging :as log])
   (:import [com.fasterxml.jackson.databind DeserializationFeature ObjectMapper]
            [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
@@ -558,7 +559,7 @@
       (catch java.io.IOException _ nil)
       (catch InterruptedException _ (.interrupt (Thread/currentThread)))
       (catch Exception e
-        (binding [*out* *err*] (println "Desktop request failed" (class e)))
+        (log/error ::request "A request failed" {:path (re-find #"^/[a-z-]*" uri) :reason (class e)})
         (reply! exchange 500 {:error :unavailable}))
       (finally (.close exchange)))))
 
