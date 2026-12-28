@@ -243,13 +243,18 @@
     (doseq [draft [{:text "/help"} {:text "Hi @someone"} {:text "See this" :citation "ref"}]]
       (is (nil? (pick [agent] draft))))))
 
-(deftest interrupted-adoption-checks-publication-not-just-execution
-  (let [command {:op :adopt-draft :room "studio" :command "note"}
-        check {:op :execution :room "studio" :command "note" :adoption true}]
-    (is (= check (session/interrupted command)))
-    (is (= check (session/interrupted check)))
-    (is (= (dissoc check :adoption)
-           (session/interrupted (assoc command :op :repl :draft true :text "private"))))))
+(deftest an-interrupted-command-is-looked-up-and-not-repeated
+  (let [sent {:room "studio" :command "1" :memory "team" :generation 2 :text "private"}
+        ask #(session/interrupted (assoc sent :op %))]
+    (is (= {:op :execution :room "studio" :command "1"} (ask :repl) (ask :evaluate)))
+    (is (= {:op :file-receipt :room "studio" :command "1" :memory "team" :generation 2}
+           (ask :save-file) (ask :run-action) (ask :post-entry)))
+    (is (= {:op :recover :room "studio" :command "1"} (ask :post)))
+    (is (= {:op :receipt :command "1"} (ask :transfer)))
+    (is (= {:op :receipt :room "studio" :command "1"} (ask :ask-model)))
+    (is (nil? (ask :decide-proposal)) "the next look at the proposal shows what became of it")
+    (doseq [op [:repl :save-file :post :transfer :ask-model] :let [lookup (ask op)]]
+      (is (= lookup (session/interrupted lookup)) (name op)))))
 
 (deftest an-open-proposal-is-read-again-when-its-row-changes
   (let [[memory id other] (repeatedly #(str (random-uuid)))

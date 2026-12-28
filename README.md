@@ -1,6 +1,6 @@
 # Simmis
 
-Simmis is a collaborative desktop where people and agents share conversations, files and running programs. A team can turn a discussion into a wiki page, test a change to a workflow, and review what an agent did before adopting its work.
+Simmis is a collaborative desktop where people and agents share conversations, files and running programs. A team can turn a discussion into a wiki page, test a change to a workflow, and review what an agent did before accepting its work.
 
 Imagine a shop deciding how much stock to order. The team keeps supplier notes and sales records in a shared **Memory**. An agent can write a demand model on a branch, run it against a fixed revision of those records and submit the code for review. The team can compare the estimates, ask for a revision or reject the approach. The experiment and its evidence remain available either way. [Juniper House](doc/experiments.md) explores this workflow with a fictional business.
 

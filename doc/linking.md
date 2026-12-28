@@ -123,7 +123,7 @@ for the same operations exposed over MCP.
 In a room agent's REPL, use the Memory snapshot to join a changed page
 to the receipt of the accepted proposal by Datahike transaction. `?review` is
 the id of the proposal and `?commit` the merge that accepted it.
-For example, pass the path of an adopted Markdown page in the team Memory.
+For example, pass the path of a Markdown page in the team Memory.
 
 ```clojure
 (require '[simmis.memory :as mem] '[datahike.api :as d])
@@ -139,7 +139,7 @@ For example, pass the path of an adopted Markdown page in the team Memory.
          db path)))
 ```
 
-This finds the adoption that established the current content fact. A
-direct edit has no adoption receipt. An approval that leaves the bytes
+This finds the proposal that established the current content fact. A
+direct edit has none. Accepting a proposal that leaves the bytes
 unchanged does not establish a new content fact. For an earlier version,
 run the join on the corresponding historical snapshot in the host.

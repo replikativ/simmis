@@ -153,7 +153,8 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. `files_test/exact-source-history-and-acknowledgement-recovery`
 * **C8** A commit, its records, links and search appear together or not at all.
-  `adoption_test/typed-page-and-failed-publication`, `git_publication_test/git-merge-publication`
+  `acceptance_test/a-commit-its-records-links-and-search-appear-together`,
+  `git_publication_test/git-merge-publication`
 * **C9** A command has an identity. Repeated, it returns its first result. With other content it is refused.
   `organization_test/commands-are-retried-safely-and-audited`
 * **C10** Undo is a new change on top. History is never rewritten.
@@ -168,7 +169,8 @@ file would be exported from, so every part of the tree has a place in the text:
   also accept what they proposed themselves. `organization_test/sharing-a-memory-through-a-room`
 * **D3** A decision holds for the version that was shown, and only once. If there is a newer
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
-  accepted is merged into it as it is now. `git_server_test/two-people-with-git-alone`
+  accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
+  `git_server_test/two-people-with-git-alone`
 * **D4 Planned** One function answers "Is this decided, and if not, what is missing?".
   Proposals and actions both ask it. At first it knows only D2.
 * **D5 Planned** A room can write down how it decides: who has to agree to which kind of change,
@@ -309,10 +311,10 @@ What makes a simulation something that others can build on:
 * **V1** A control appears only if the server allows it, and the server checks again when it is used.
   `session_test/offered-commands-follow-the-room`
 * **V2** Whatever somebody does has a visible answer. If it is not known whether it worked, Simmis says so and
-  repeats nothing by itself. `session_test/interrupted-adoption-checks-publication-not-just-execution`
+  repeats nothing by itself. `session_test/an-interrupted-command-is-looked-up-and-not-repeated`
 * **V3** Unsaved text is never replaced or closed without asking.
   `session_test/typing-during-a-save-stays-unsaved`
-* **V4** The screens use the [words](#words) of this page. **Gap:** adopt, approve, fork, world and workspace are still on some.
+* **V4** The screens use the [words](#words) of this page. **Gap:** approve, fork, world and workspace are still on some.
   No test.
 
 ## One mechanism for each concern
@@ -322,7 +324,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` | The checks for a Run move from `operations` to a place of their own |
-| Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | `adoption` and "Adopt note": a note that is drafted beside a Memory becomes a proposal |
+| Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |
@@ -357,7 +359,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | R4 | `dispatch-requires-authority` | No test |
 | A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
 | V1 | `observation-trace`, `observed-progress` | No test |
-| D3 | `publication-requires-review`, for the older adoption only | `adoption_test` |
+| D3 | `acceptance-requires-review` | `acceptance_test/acceptance-conformance` |
 
-The next models are accepting a proposal (D3 with C5) and the decision rule (D4 to D7). The second is written
-before the code, as one function that the server and the proof share.
+The next model is the decision rule (D4 to D7). It is written before the code, as one function that the
+server and the proof share.

@@ -249,10 +249,8 @@
       true (merge (when-let [view (turn/view host (:actor args))] {:models view})
                   (when-let [use (memory-use host)] {:memory-use use}))
       (and (:admin? args) (:execution args))
-      (assoc :selected-execution (draft/projection (:file-conn host) (:actor args)
-                                                   (:execution (notebook/lookup host (:actor args) (:execution args)))))
-      (:admin? args) (assoc :executions (mapv (partial draft/projection (:file-conn host) (:actor args))
-                                                (notebook/history host (:actor args))))
+      (assoc :selected-execution (:execution (notebook/lookup host (:actor args) (:execution args))))
+      (:admin? args) (assoc :executions (notebook/history host (:actor args)))
       (and source (:admin? args)) (assoc :source source))))
 
 (def can? access/can?)
@@ -578,9 +576,8 @@
           ((:notify! host))
           result)))))
 
-(defn- repl-source [{:keys [state models control read-source draft-config]} actor
-                    {:keys [agent text command citation decision draft room]}]
-  (when draft (require! (and agent citation (nil? decision)) :invalid))
+(defn- repl-source [{:keys [state models control read-source]} actor
+                    {:keys [agent text command citation decision]}]
   (when citation (require! (and agent (nil? decision)) :invalid))
   (when decision
     (let [turn (get-in @state [:turns command])]
@@ -597,8 +594,7 @@
           (participant/join! control (:listeners models) (:actor a)))
         (cond-> {:code text :agent agent :handle (:handle a)
                  :decision decision :endpoint (:actor a)}
-          proof (assoc :input proof :citation citation)
-          draft (assoc :room room :grants (draft/grants (draft-config {:agent agent :input proof}) agent)))))
+          proof (assoc :input proof :citation citation))))
     {:code text}))
 
 (defn- run-family [control id]
@@ -682,7 +678,7 @@
           (require! (contract/valid? (contract/object props required) args) :invalid)
           (let [cmd (cond-> (assoc args :op op)
                       ;; The room is the context, not part of what it records.
-                      (not (or (host-ops op) (#{:repl :adopt-draft :propose-file :import-transcript} op))) (dissoc :room)
+                      (not (or (host-ops op) (#{:propose-file :import-transcript} op))) (dissoc :room)
                       (:decision args) (update :decision keyword))]
             (case op
               :rooms (describe host actor)
@@ -717,21 +713,7 @@
               (:git-status :git-sync) (git-operation! host actor cmd)
               (:file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :run-action :save-collection
                              :book-report :create-book :post-entry :reverse-entry) (file-operation! host actor cmd)
-              :execution (let [result (notebook/lookup host actor (:command cmd))
-                               row (draft/projection (:file-conn host) actor (:execution result))]
-                           (if (:adoption cmd)
-                             {:recorded (boolean (:adopted row))}
-                             (cond-> result row (assoc :execution row))))
-              :adopt-draft
-              (let [{:keys [agent input grants draft] :as execution}
-                    (:execution (notebook/lookup host actor (:command cmd)))
-                    _ (require! (and (= :complete (:status execution)) draft grants
-                                     (= (:room cmd) (:room execution))) :denied)
-                    config ((:draft-config host) execution)]
-                (require! (= grants (draft/grants config agent)) :stale)
-                (let [ack (draft/adopt! ((:lookup config) (:memory input)) actor execution)]
-                  ((:notify! host))
-                  ack))
+              :execution (notebook/lookup host actor (:command cmd))
               :repl (notebook/submit! host actor cmd #(repl-source host actor cmd)
                                       #(require! (can? host actor :admin) :denied))
               :program (merge (select-keys @state [:guide-enabled :guide-version :checklist])
@@ -1082,40 +1064,15 @@
 
 (defn- agent-workspace
   "The assignment’s default workspace or a fresh one for maintenance, with the
-   room's Memories registered first so that it can mount them. Adoption from
-   it is refused until proposals are reviewed."
+   room's Memories registered first so that it can mount them."
   [host room endpoint fresh?]
   (let [desk (room-host host room)
         control (:control desk)
         memories (locking (:fence host)
                    (let [{:keys [catalog scope]} (directory-view host (:owner desk))]
                      (mapv (comp first :target) (memory/paths catalog scope {:room room}))))]
-    (memory-fs/attach! control (:file-conn host) memories
-                       (fn [id]
-                         {:room room :target [id :main] :fence (:fence host)
-                          :current (fn [_] (throw (ex-info "Adoption from a workspace is not open" {:reason :denied})))
-                          :decision (constantly nil)}))
+    (memory-fs/attach! control (:file-conn host) memories)
     ((if fresh? ws/open! ws/default!) control endpoint)))
-
-(defn- draft-config [host desk actor room {:keys [agent input]}]
-  ;; One execution delegates only the selected note. Bind both admission
-  ;; and later use to the same assignment version and attachment.
-  (let [target [(:memory input) :main]
-        current (fn [principal]
-                  (locking (:fence host)
-                    (let [{:keys [catalog scope]} (directory-view host actor)
-                          {:keys [roster agent-version]} @(:state desk)
-                          assignment (roster agent)]
-                      (require! (and (= agent principal) (:active assignment)
-                                     (can? desk actor :admin)) :denied)
-                      (let [basis (memory/admit catalog scope room target :decide)]
-                        (require! (= (:generation input) (:generation basis)) :stale)
-                        {:catalog catalog
-                         :scope {:organization (:organization basis) :actor principal
-                                 :grants {[room target] {:rights #{:read :propose}
-                                                        :epoch (:epoch basis)
-                                                        :revision [actor (:revision basis) agent-version]}}}}))))]
-    {:lookup (:file-conn host) :fence (:fence host) :room room :target target :current current}))
 
 (defn- approved-summary
   "What a batch says about itself in the wiki, once its proposal is accepted."
@@ -1299,7 +1256,7 @@
                                              (require! (= generation (:generation grant)) :stale)
                                              (require! (not (get-in catalog [:rooms room :personal?])) :denied)
                                              #(assoc (draft/suggestion ((:file-conn host) memory) actor cmd) :memory memory))))
-                        (#{:workspace :execution :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
+                        (#{:workspace :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model :repl} op)
                         (assoc :read-source #(cited-file host actor room op %))
                         (#{:agent-memories :model-context :ask-model} op)
@@ -1322,15 +1279,7 @@
                                                 ((:file-conn host) memory))))
                         (#{:post :ask-model :model-context} op)
                         (assoc :proposal #(git-server/in-room host actor room %)
-                               :discuss! #(git-server/discuss! host (git-server/in-room host actor room %)))
-                        (#{:repl :adopt-draft} op)
-                        (assoc :draft-config #(draft-config host target actor room %))
-                        (and (= :repl op) (:draft args))
-                        (assoc :evaluate-draft!
-                               (fn [source opts]
-                                 (draft/evaluate! (:control target)
-                                                  (draft-config host target actor room source)
-                                                  source opts))))
+                               :discuss! #(git-server/discuss! host (git-server/in-room host actor room %))))
               reply (execute! context actor op args)]
           (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
             (link-history host actor op args reply)
