@@ -23,6 +23,9 @@
             [taoensso.trove :as trove]
             [taoensso.trove.console :as console]))
 
+(defn- remember-mode []
+  (some-> (.querySelector js/document "meta[name=simmis-remember]") .-content))
+
 (defn- login [{:keys [busy? notice join]} dispatch!]
   (el/div {:class "landing-container"}
     (el/div {:class "landing-hero"}
@@ -36,13 +39,18 @@
                              (let [data (js/FormData. (.-currentTarget e))]
                                (dispatch! [:login (if join
                                                     {:invitation join :password (.get data "password")}
-                                                    {:email (.get data "email") :password (.get data "password")})])))}
+                                                    (cond-> {:email (.get data "email") :password (.get data "password")}
+                                                      (.has data "remember") (assoc :remember true)))])))}
         (when-not join
           (el/label {:class "login-field"} "Email"
             (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"})))
         (el/label {:class "login-field"} "Password"
           (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
                      :autocomplete (if join "new-password" "current-password")}))
+        (when (and (not join) (remember-mode))
+          (el/label {}
+            (el/input {:type "checkbox" :name "remember"})
+            " Stay signed in on this device for this session"))
         (when notice (el/p {:role "alert" :class "login-error"} notice))
         (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} (if join "Join" "Sign in"))))))
 
@@ -270,7 +278,7 @@
                            ((:login! transport) x
                             (fn [result]
                               (if (:token result) (enter! (cond-> result (:dev-login x) (assoc :dev? true)))
-                                (reset! state (cond-> {:notice (refusal (:error result))}
+                                (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
                 :password ((:password! transport) (:token @link) x
@@ -520,5 +528,7 @@
           (do (.replaceState js/history nil "" "/") (reset! state {:join joining}))
           (if-let [session (read-item js/sessionStorage session-key)]
             (enter! session)
-            (when (and dev-login (not (read-item js/sessionStorage signed-out-key)))
-              (dispatch! [:login {:dev-login dev-login}]))))))))
+            (when-not (read-item js/sessionStorage signed-out-key)
+              (cond
+                dev-login (dispatch! [:login {:dev-login dev-login}])
+                (= "resume" (remember-mode)) (dispatch! [:login {:resume true}])))))))))

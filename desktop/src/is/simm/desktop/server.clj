@@ -206,6 +206,45 @@
                      :else (accounts/sign-in organization limiter address data))]
     (if (:id person) (locking fence (open-session! host person)) person)))
 
+(defn- remember? [{:keys [origin remember-until]} ^HttpExchange exchange]
+  (and remember-until (< (System/currentTimeMillis) remember-until)
+       (str/starts-with? (or origin "") "https://")
+       (= origin (str "https://" (.getFirst (.getRequestHeaders exchange) "Host")))))
+
+(defn- browser-key [^HttpExchange exchange]
+  (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
+           (re-find #"(?:^|; *)__Host-simmis-remember=([0-9a-f-]{36})(?:;|$)") second))
+
+;; A link from another site may open the desktop. Only a same-origin
+;; POST can resume a session. Other endpoints do not accept the cookie.
+(defn- remember! [^HttpExchange exchange key seconds]
+  (.set (.getResponseHeaders exchange) "Set-Cookie"
+        (str "__Host-simmis-remember=" key "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=" seconds)))
+
+(defn- browser-login!
+  "Opt in on a trusted browser. The cookie is specific to one existing session.
+   It cannot extend its lifetime or survive sign-out, revocation or a restart."
+  [{:keys [sessions fence remember-until remember-actors] :as host} ^HttpExchange exchange data]
+  (let [key (browser-key exchange)]
+    (if (= data {:resume true})
+      (or (when key
+            (locking fence
+              (some (fn [[token {:keys [actor name browser]}]]
+                      (when (and (= key browser) (contains? remember-actors actor) (active host token))
+                        {:actor actor :name name :token (subs token (count "Bearer "))}))
+                    @sessions)))
+          (do (remember! exchange "" 0) {:error :login}))
+      (let [{:keys [token actor name] :as reply} (login! host (client-address host exchange) "/login" data)]
+        (when token
+          (if (and (true? (:remember data)) (contains? remember-actors actor))
+            (locking fence
+              (let [id (str "Bearer " token) browser (str (random-uuid))]
+                (when-let [{:keys [until]} (active host id)]
+                  (swap! sessions update id assoc :browser browser :name name)
+                  (remember! exchange browser (quot (- (min until remember-until) (System/currentTimeMillis)) 1000)))))
+            (when key (remember! exchange "" 0))))
+        reply))))
+
 (defn- change-password! [{:keys [organization limiter sessions fence]} address token actor data]
   (let [reply (accounts/change-password! organization limiter address (parse-uuid actor) data)]
     ;; Whoever else is signed in with the old password is signed out.
@@ -323,11 +362,17 @@
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
       (#{"/login" "/join"} uri)
-      (let [{:keys [error] :as result} (login! host (client-address host exchange) uri data)]
+      (let [{:keys [error] :as result} (if (and (= uri "/login") (not (json? exchange)) (remember? host exchange))
+                                         (browser-login! host exchange data)
+                                         (login! host (client-address host exchange) uri data))]
         (reply! exchange (case error nil 200 :limit 429 :busy 503 :password 400 401) result))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
       (= uri "/logout")
-      (do (locking fence (swap! sessions dissoc token))
+      (do (locking fence
+            (when (and (remember? host exchange) (some? (browser-key exchange))
+                       (= (browser-key exchange) (:browser (get @sessions token))))
+              (remember! exchange "" 0))
+            (swap! sessions dissoc token))
           (channel/invalidate! (stream-of host signed-in))
           (reply! exchange 200 {}))
       (= uri "/password")
@@ -453,11 +498,16 @@
           (let [file (io/file path)]
             (doseq [[name value] (policies uri)] (.set (.getResponseHeaders exchange) name value))
             (if (.isFile file)
-              (if (and (= uri "/") (:dev-login host) (= origin (str "http://" local)))
+              (if-let [meta-tag (when (= uri "/")
+                                  (cond
+                                    (and (:dev-login host) (= origin (str "http://" local)))
+                                    (str "<meta name=\"dev-login\" content=\"" (:token (:dev-login host)) "\">")
+                                    (remember? host exchange)
+                                    (str "<meta name=\"simmis-remember\" content=\""
+                                         (if (browser-key exchange) "resume" "offer") "\">")))]
                 (respond! exchange 200 mime
                           (.getBytes (str/replace-first (slurp file :encoding "UTF-8") "<head>"
-                                                        (str "<head><meta name=\"dev-login\" content=\""
-                                                             (:token (:dev-login host)) "\">"))
+                                                        (str "<head>" meta-tag))
                                      StandardCharsets/UTF_8))
                 (respond! exchange 200 mime (Files/readAllBytes (.toPath file))))
               (reply! exchange 404 {})))
@@ -510,9 +560,9 @@
     (let [host (assoc host :tickets (atom {}) :git-handler (git-server/handler host))
           server (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 32)
           ;; Opens when somebody first runs a scene.
-          live (delay (live/open! (or (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)
+          live (delay (live/open! (or (:live-port host) (some-> (System/getenv "SIMMIS_LIVE_PORT") parse-long)
                                       (inc (.getPort (.getAddress server))))
-                                  (System/getenv "SIMMIS_LIVE_URL")
+                                  (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
           host (assoc host :live live)]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))

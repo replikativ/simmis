@@ -200,6 +200,31 @@
         (is (= [:login 401] ((juxt :error :status) late)))
         (is (= 200 (:status (login "battery staple"))))))))
 
+(deftest remembering-a-browser-is-optional-and-bounded
+  (let [request (doto (com.sun.net.httpserver.Headers.) (.set "Host" "simmis.example"))
+        response (com.sun.net.httpserver.Headers.)
+        exchange (proxy [com.sun.net.httpserver.HttpExchange] []
+                   (getRequestHeaders [] request)
+                   (getResponseHeaders [] response))
+        host {:origin "https://simmis.example" :remember-until (+ (System/currentTimeMillis) 60000)
+              :remember-actors #{"player"} :fence (Object.) :sessions (atom {})}]
+    (is (#'server/remember? host exchange))
+    (is (not (#'server/remember? (dissoc host :remember-until) exchange)))
+    (is (not (#'server/remember? (assoc host :remember-until 0) exchange)))
+    (is (not (#'server/remember? (assoc host :origin "http://simmis.example") exchange)))
+    (.set request "Host" "127.0.0.1:47295")
+    (is (not (#'server/remember? host exchange)))
+    (.set request "Host" "simmis.example")
+    (let [key (str (random-uuid))]
+      (#'server/remember! exchange key 30)
+      (let [cookie (.getFirst response "Set-Cookie")]
+        (is (str/includes? cookie "Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=30"))
+        (.set request "Cookie" (first (str/split cookie #";")))
+        (is (= key (#'server/browser-key exchange)))
+        (is (= {:error :login} (#'server/browser-login! host exchange {:resume true}))
+            "a cookie after a restart grants no access")
+        (is (str/ends-with? (.getFirst response "Set-Cookie") "Max-Age=0"))))))
+
 (deftest who-is-asking
   (let [address (fn [host from]
                   (#'server/client-address {:authority "simmis.example"}
