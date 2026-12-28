@@ -83,6 +83,27 @@ no settings. Their limits of memory should fit into the computer together.
   may have to be started again.
 - **Stop** with `docker compose stop`. It takes up to three minutes while running programs are saved.
 
+## Watch it
+
+| Address | Answer |
+|---|---|
+| `/health/live` | `live`, while the server answers at all. Docker asks for it. |
+| `/health/ready` | `ready` when every open database can be read and takes changes, and at least 256 MB of the disk are free. Otherwise status 503, and the log of the server says why. |
+| `/prometheus` | Measurements in the format of [Prometheus](https://prometheus.io), for who has the token. |
+
+Docker starts a server again that ended, but not one that hangs. So let another computer ask for `/health/ready` every
+minute, and tell you when it fails. This one cannot report that it is gone.
+
+For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `openssl rand -hex 32`, and send it as
+`Authorization: Bearer …`. They hold numbers and the ids of databases, and no names or content. Worth an alert:
+
+- `simmis_memory_used_bytes` above 90% of `simmis_memory_limit_bytes` for some minutes. It counts the server and all programs of rooms.
+- `simmis_disk_free_bytes` below 15% of `simmis_disk_size_bytes`.
+- `simmis_runs_total` with the status `failed` or `interrupted` growing quickly, for example because a login of a model ran out.
+- `konserve_operation_errors_total` growing at all.
+
+The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
+
 ## Which gVisor
 
 On x86-64 the container has [simVisor](https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md), our fork of gVisor,

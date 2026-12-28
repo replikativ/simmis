@@ -6,6 +6,7 @@
             [dvergr.activity :as activity]
             [dvergr.agent.checkpoint :as checkpoint]
             [replikativ.logging :as log]
+            [replikativ.metrics :as metrics]
             [dvergr.agent.program :as program]
             [dvergr.room.operation :as operation]
             [dvergr.resource.statement :as statement]
@@ -583,6 +584,7 @@
            (future
              (let [outcome (try (perform! host turn stop?)
                                 (catch Throwable _ {:status :interrupted :usage-incomplete? true}))]
+               (metrics/inc! :simmis_runs_total {:status (:status outcome)})
                (locking state
                  (when (= :interrupted (:status outcome)) (reset! (:blocked? models) true))
                  (try

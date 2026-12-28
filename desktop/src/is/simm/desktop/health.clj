@@ -1,0 +1,122 @@
+(ns is.simm.desktop.health
+  "Whether this server works, and its measurements. The paths and the names are those of Datahike's server, so
+   the same monitoring reads both. They hold numbers and ids, and nothing that anybody wrote."
+  (:require [clojure.core.async.impl.protocols :as channel]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [datahike.connections :as connections]
+            [datahike.metrics :as database]
+            datahike.writer
+            [konserve.core :as k]
+            [konserve.metrics :as store]
+            [replikativ.logging :as log]
+            [replikativ.metrics :as metrics]
+            [replikativ.metrics.jvm :as jvm]
+            [replikativ.metrics.konserve :as store-metrics]
+            [replikativ.metrics.prometheus :as prometheus])
+  (:import [java.io File]
+           [java.nio.file Files]
+           [java.security MessageDigest]))
+
+(defn- works?
+  "Read from the store of a connection, and see that it still takes changes. A key that is missing is fine."
+  [[[id _] {:keys [conn]}]]
+  (try
+    (let [{:keys [store writer]} @(:wrapped-atom conn)]
+      (k/get store ::probe nil {:sync? true})
+      ;; After an error while writing a store can be read, but takes nothing any more
+      (or (not (instance? datahike.writer.LocalWriter writer))
+          (not (channel/closed? (:transaction-queue writer)))
+          (do (log/warn ::closed "A database takes no changes any more" {:database id}) false)))
+    (catch Exception e
+      (log/warn ::unreadable "A database cannot be read" {:database id :error (class e)})
+      false)))
+
+(defn- spare
+  "Bytes left and in all where the data is."
+  [path]
+  (let [file ^File (io/file path)] [(.getUsableSpace file) (.getTotalSpace file)]))
+
+(def ^:private least-spare (* 256 1024 1024))
+
+(defn ready? [path]
+  (let [[left] (spare path)
+        ;; all of them, so that the log names each that fails
+        broken (into [] (remove works?) (filter (comp :conn val) @connections/*connections*))]
+    (when (< left least-spare) (log/warn ::full "The disk is almost full" {:bytes left}))
+    (and (empty? broken) (<= least-spare left))))
+
+(defn- text
+  "A file of the system, which has no length. Nil if there is none."
+  [file]
+  (try (str/trim (Files/readString (.toPath ^File file)))
+       (catch java.nio.file.NoSuchFileException _)))
+
+(defn- groups
+  "The control group of this process and those around it, as far as they can be seen."
+  []
+  (let [root (io/file "/sys/fs/cgroup")
+        own (some-> (text (io/file "/proc/self/cgroup")) (->> (re-find #"(?m)^0::/(.*)$")) second)]
+    (when own
+      (take-while some? (iterate #(when (not= root %) (.getParentFile ^File %))
+                                 (if (str/blank? own) root (io/file root own)))))))
+
+(defn- memory
+  "Bytes in use and allowed, of the closest limit. What the system only keeps to read files faster is not in use."
+  []
+  (some (fn [group]
+          (when-let [limit (some-> (text (io/file group "memory.max")) parse-long)]
+            (let [idle (parse-long (second (re-find #"(?m)^inactive_file (\d+)$" (text (io/file group "memory.stat")))))]
+              [(max 0 (- (parse-long (text (io/file group "memory.current"))) idle)) limit])))
+        (groups)))
+
+(defn- samples [path {:keys [sessions streams]}]
+  (let [[left total] (spare path)
+        gauge (fn [name help value] {:name name :type :gauge :help help :labels {} :value value})
+        [used limit] (memory)]
+    (cond-> [(gauge :simmis_disk_free_bytes "What is left of the disk with the data" left)
+             (gauge :simmis_disk_size_bytes "The size of that disk" total)
+             (gauge :simmis_sessions "People and programs signed in" (count @sessions))
+             (gauge :simmis_streams "People who have it open or had it lately" (count @streams))]
+      limit (conj (gauge :simmis_memory_used_bytes "Memory of the server and the programs of rooms, without cached files" used)
+                  (gauge :simmis_memory_limit_bytes "The most that they may use together" limit)))))
+
+(defn measure!
+  "Begin to count. Returns what ends that."
+  []
+  (database/describe!)
+  (store-metrics/describe!)
+  (metrics/describe! :simmis_runs_total {:type :counter :help "Runs of agents that ended, by how"})
+  (store/add-sink! ::measure store-metrics/sink)
+  #(store/remove-sink! ::measure))
+
+(defn- same? [^String a ^String b]
+  (MessageDigest/isEqual (.getBytes a "UTF-8") (.getBytes b "UTF-8")))
+
+(defn token
+  "Who may read the measurements, from the environment."
+  []
+  (when-let [token (not-empty (System/getenv "SIMMIS_METRICS_TOKEN"))]
+    (when (< (count token) 32) (throw (ex-info "SIMMIS_METRICS_TOKEN needs 32 characters or more" {})))
+    token))
+
+(defn service
+  "Answers a path with a status and text, or nil if the path is none of these. Anybody may ask for the health,
+   so all who ask within some seconds get the same answer."
+  [path host token]
+  (let [checked (atom nil)
+        fresh? #(and % (< (- (System/nanoTime) (:at %)) 5000000000))
+        check! #(locking checked
+                  (:ready? (if (fresh? @checked) @checked
+                               (reset! checked {:ready? (ready? path) :at (System/nanoTime)}))))]
+    (fn [uri authorization]
+      (case uri
+        "/health/live" [200 "live\n"]
+        "/health/ready" (if (check!) [200 "ready\n"] [503 "not ready\n"])
+        "/prometheus" (cond
+                        (nil? token) [404 ""]
+                        (not (same? (str "Bearer " token) (or authorization ""))) [401 ""]
+                        :else [200 (prometheus/text (metrics/snapshot)
+                                                    (concat (samples path host) (jvm/samples)
+                                                            (database/connection-samples connections/*connections*)))])
+        nil))))

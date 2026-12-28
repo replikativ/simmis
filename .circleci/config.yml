@@ -154,11 +154,13 @@ jobs:
       - run:
           name: Start it, keep strangers out, and restart it behind its proxy
           command: |
+            echo "SIMMIS_METRICS_TOKEN=$(openssl rand -hex 32)" >.env
             docker compose up -d
-            answers() { timeout 240 sh -c 'until curl -sf -m 3 -o /dev/null http://127.0.0.1:47295/; do sleep 2; done' || { docker compose logs --tail 60; exit 1; }; }
+            answers() { timeout 240 sh -c 'until curl -sf -m 3 -o /dev/null http://127.0.0.1:47295/health/ready; do sleep 2; done' || { docker compose logs --tail 60; exit 1; }; }
             answers
             curl -sf -o /dev/null http://127.0.0.1:47295/js/app.js
             test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: other.example' http://127.0.0.1:47295/)" = 403
+            . ./.env; curl -sf -H "Authorization: Bearer $SIMMIS_METRICS_TOKEN" http://127.0.0.1:47295/prometheus | grep -x 'simmis_memory_limit_bytes 5368709120'
             docker compose restart simmis && answers
             docker compose logs simmis | grep -q 'Simmis desktop closed'
             docker compose down
