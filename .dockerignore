@@ -6,3 +6,6 @@
 **/*.log
 **/*.local.edn
 deploy/watch/local
+deploy/meet/transcripts
+deploy/meet/models
+deploy/meet/simmis.env

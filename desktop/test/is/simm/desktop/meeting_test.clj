@@ -1,6 +1,22 @@
 (ns is.simm.desktop.meeting-test
   (:require [clojure.test :refer [deftest is]]
-            [is.simm.desktop.attendance :as attendance]))
+            [clojure.string :as str]
+            [jsonista.core :as json]
+            [is.simm.desktop.attendance :as attendance]
+            [is.simm.desktop.meeting :as meeting]))
+
+(deftest an-invitation-is-for-one-room-and-allows-a-transcript-only
+  (let [issue (meeting/issuer {"SIMMIS_JITSI_URL" "https://meet.example"
+                               "SIMMIS_JITSI_JWT_SECRET" (apply str (repeat 32 "x"))} "owner")
+        claims (fn [room]
+                 (let [[_ token] (re-find #"jwt=([^#]+)" (:src (issue room "ada" "Ada")))]
+                   (json/read-value (.decode (java.util.Base64/getUrlDecoder) ^String (second (str/split token #"\.")))
+                                    json/keyword-keys-object-mapper)))
+        {:keys [room nbf exp context]} (claims "studio")]
+    (is (= (meeting/conference-id "owner" "studio") room))
+    (is (not= room (:room (claims "team"))))
+    (is (<= (- exp nbf) 310))
+    (is (= {:user {:id "ada" :name "Ada"} :features {:transcription true}} context))))
 
 (deftest only-confirmed-attendance-counts
   (let [leases (atom {})
