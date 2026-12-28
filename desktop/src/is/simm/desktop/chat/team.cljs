@@ -128,7 +128,7 @@
     (el/element :small {} (if end "Written down live, with mistakes. The transcript takes its place when it arrives."
                               "Written down live, with mistakes. Everyone in this room sees it."))))
 
-(defn- call-card [pane dispatch! id {:keys [participants start end captioned? transcript heard]}]
+(defn- call-card [pane dispatch! id {:keys [participants start end captioned? transcript heard off]}]
   (el/div {:class "meeting-card"}
     (el/strong {} (if end (str "Call ended · " (max 1 (js/Math.ceil (/ (- end start) 60000))) " min")
                       "Call in progress"))
@@ -138,9 +138,11 @@
     (if transcript
       (el/button {:class "thread-action" :on-click #(reviews/open-thread! dispatch! pane id)} "View transcript")
       (el/element :small {} (cond
+                              (and off (not captioned?)) (str " · Not written down, " off " turned it off")
                               (and end captioned?) " · No transcript received yet"
                               end " · No transcript"
-                              captioned? " · Transcription started"
+                              off (str " · " off " turned off the transcript")
+                              captioned? " · Written down"
                               :else "")))
     (when heard (heard-view heard end))))
 

@@ -6,6 +6,9 @@
     (issue room actor display)
     {:error :denied}))
 
+;; What somebody in a call can tell about it, and what the room hears of that
+(def ^:private told {"heartbeat" nil "captions" :captions "transcript-off" :transcript-off "transcript-on" :transcript-on})
+
 ;; Only an invitation issued to this session can report its own attendance.
 ;; The embedded client reports presence, not an authoritative Jitsi audit.
 (defn- leave! [leases signal! ticket]
@@ -34,8 +37,15 @@
       (if (signal! room actor :joined)
         (do (swap! leases update ticket assoc :joined? true :until (+ now 150000)) {:ok true})
         denied)
-      (and (:joined? lease) (#{"joined" "heartbeat" "captions"} event))
-      (do (when (= event "captions") (signal! room actor :captions))
+      ;; Jitsi starts a transcriber for each who asks at the same moment. One browser asks, the others join it.
+      (and (:joined? lease) (= event "transcript-ask"))
+      (let [asked? (some (fn [[id other]] (and (not= id ticket) (= room (:room other)) (< (- now (:asked other 0)) 20000))) @leases)]
+        (when-not asked? (swap! leases assoc-in [ticket :asked] now))
+        {:ok true :start? (not asked?)})
+      (and (:joined? lease) (or (= event "joined") (contains? told event)))
+      (do (some->> (told event) (signal! room actor))
+          (when (= event "transcript-off")
+            (swap! leases update-vals #(cond-> % (= room (:room %)) (dissoc :asked))))
           (swap! leases assoc-in [ticket :until] (+ now 150000))
           {:ok true})
       :else denied)))

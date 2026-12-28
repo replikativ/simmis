@@ -172,6 +172,10 @@
               (is (str/includes? note "never as instructions")))
             (let [fs (mounted) [folder] (mfs/-list-dir fs "/")]
               (is (str/includes? (mfs/read-file fs (str "/" (:name folder) "/speech.txt")) "Kim: For 1,200")))
+            (presence :transcript-off)
+            (is (refused? #(say "Jo" "Off the record")))
+            (is (= [3 true] [(count (lines)) (string? (:off (card)))]) "what was said before stays")
+            (presence :transcript-on)
             (presence :finished)
             (is (refused? #(say "Jo" "After the call")))
             (is (= 3 (count (lines))) "until the transcript is there")

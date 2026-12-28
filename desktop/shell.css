@@ -1035,6 +1035,8 @@
 .room-call .call-bar { display: flex; flex-wrap: wrap; align-items: center; padding: 8px; gap: 8px; }
 .room-call strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .room-call iframe { flex: 1; width: 100%; border: 0; }
+.room-call .call-choice { display: inline-flex; align-items: center; gap: 6px; }
+.room-call .call-notice { margin: 0; padding: 0 8px 8px; font-size: 13px; }
 .room-call.minimized { inset: auto 12px 12px auto; max-width: calc(100% - 24px); }
 .room-call.minimized iframe { display: none; }
 
