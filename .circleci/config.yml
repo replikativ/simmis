@@ -69,7 +69,7 @@ jobs:
       - run:
           name: Check the rules of rooms, Memories and agents
           command: |
-            files=$(cd runtime && circleci tests glob 'test/is/simm/**/*_test.clj' | circleci tests split --split-by=timings --timings-type=file)
+            files=$(cd runtime && circleci tests glob 'test/is/simm/**/*_test.clj' | circleci tests split --split-by=timings --timings-type=filename)
             ./scripts/room-contracts.sh resident $files
           no_output_timeout: 15m
       - store_test_results:
