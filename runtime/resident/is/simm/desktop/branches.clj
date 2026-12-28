@@ -14,7 +14,8 @@
    The host authorizes. `accept!` and `close!` enter its fence while they hold a
    repository. So nobody may wait for a repository inside the fence: there, only
    `listing` is allowed."
-  (:require [clojure.string :as str]
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
             [datahike.api :as d]
             [geschichte.git.checkout :as checkout]
             [geschichte.git.project :as project]
@@ -64,6 +65,7 @@
          [:simmis.version/run :db.type/string :db/index true]
          [:simmis.version/base :db.type/uuid] ; the last commit it then had in common with main
          [:simmis.version/paths :db.type/string :db/cardinality :db.cardinality/many]
+         [:simmis.version/reports :db.type/string]
          ;; The programs that ran on exactly these files.
          [:simmis.version/checks :db.type/ref :db/cardinality :db.cardinality/many :db/isComponent true]
          [:simmis.check/position :db.type/long]
@@ -343,8 +345,8 @@
    Never wait for a repository while admitting a Run."
   [service memory tip]
   (when-let [{:keys [live merges]} (opened service memory :review)]
-    (let [result (:sci (get @merges [tip (files/state live)]))]
-      (when (and result (not= :passed (:status result))) result))))
+    (let [{:keys [failure attempts]} (get @merges [tip (files/state live)])]
+      (cond-> failure attempts (assoc :attempts attempts)))))
 
 (def ^:private shown-commits 100)
 (def ^:private shown-text (* 256 1024))
@@ -356,12 +358,27 @@
      :time (inst-ms (:geschichte.commit/time commit))}))
 
 (defn- checked-merge [child before revision]
-  (if-let [result (when before
-                    (checks/check #(hidden/read-at child before %)
-                                  #(hidden/read-at child revision %)))]
-    (cond-> {:state :ready :sci result}
-      (not= :passed (:status result)) (assoc :state :refused :reason :checks))
-    {:state :ready}))
+  (let [result (when before
+                 (checks/evaluate #(hidden/read-at child before %)
+                                  #(hidden/read-at child revision %)
+                                  (delay (exchange/both-files child before revision))))]
+    (cond-> (assoc result :state :ready)
+      (:failure result) (assoc :state :refused :reason :checks))))
+
+(defn- reports [version]
+  (some-> version :simmis.version/reports edn/read-string))
+
+(defn- record-checks!
+  "Record bounded summaries on submission and acceptance attempts only.
+   Output stays out of history because files can later be hidden."
+  [{:keys [conn] :as repository} id before phase result]
+  (when-let [results (:results result)]
+    (let [version (peek (versions (find! repository id)))
+          row {:at (System/currentTimeMillis) :basis (str before) :phase phase
+               :results (mapv #(dissoc % :report) results)}
+          history (vec (take-last 12 (conj (or (reports version) []) row)))]
+      (d/transact conn [{:db/id (:db/id version) :simmis.version/reports (pr-str history)}])))
+  result)
 
 (defn- trial
   "Try to merge `oid` into the Memory, without publishing. Remembered until
@@ -370,7 +387,7 @@
   (let [k [oid (files/state conn)]
         cached (get @merges k)]
     ;; Retain errors for the agent but allow another review to retry them.
-    (or (when-not (#{:error :timeout} (get-in cached [:sci :status])) cached)
+    (or (when-not (some #(#{:error :timeout} (:status %)) (:results cached)) cached)
         (let [result
               (try
                 (checkout/with-workspace! conn
@@ -456,6 +473,7 @@
           (:simmis.proposal/parent proposal)
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))
+          (:simmis.version/reports shown) (assoc :reports (reports shown))
           (open? proposal) (assoc :merge (trial repository (tip proposal))))))))
 
 (defn compared
@@ -539,7 +557,7 @@
                                               (cond-> (assoc given :paths paths)
                                                 continue? (dissoc :title :text)))]
               (when (and (main conn) (repo/read-at conn (:geschichte.commit/id (main conn)) checks/settings))
-                (trial repository oid))
+                (record-checks! repository id (:geschichte.commit/id (main conn)) :trial (trial repository oid)))
               (assoc (summary (find! repository id)) :event event)))))))))
 
 (defn pushed!
@@ -552,7 +570,8 @@
                    {:keys [id event] :as made} (settle! repository branch new actor (options push-options))]]
          (cond-> {:branch branch :event (or event :unchanged)}
            id (merge (summary (find! repository (str id))) made {:id (str id)})
-           (#{:opened :updated} event) (assoc :merge (trial repository new))))))
+           (#{:opened :updated} event) (assoc :merge (record-checks! repository id (:geschichte.commit/id (main (:conn repository)))
+                                                                :trial (trial repository new)))))))
 
 (defn files-of
   "What a proposal's commit `oid` has different from the Memory's `revision`:
@@ -617,7 +636,9 @@
                         (check revision :merged)
                         ;; The trial is feedback only. Test this exact candidate on
                         ;; every retry, outside the publication fence.
-                        (check (= :ready (:state (checked-merge child before revision))) :checks)
+                        (let [result (checked-merge child before revision)]
+                          (record-checks! repository id before :accept result)
+                          (check (= :ready (:state result)) :checks))
                         (fence! (fn []
                                   (locking live
                                     (when (= checkpoint (d/commit-id @live))
