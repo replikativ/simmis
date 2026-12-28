@@ -5,6 +5,7 @@
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.files :as files]
             [is.simm.memory :as memory]
             [jsonista.core :as json])
@@ -142,3 +143,20 @@
     (is (= ["studio" "team"] (mapv :id (:memories result))))
     (is (str/ends-with? (discovery/prompt result)
                         "- memory studio \"Research studio\" (project, read, propose)\n- memory team \"Team room\" (default, read)"))))
+
+(deftest a-runs-rights-have-a-ceiling-even-outside-the-prompt
+  (let [target #(vector (str %) :main)
+        path #(vector "studio" (target %))
+        catalog (reduce #(memory/attach %1 "studio" (target %2) memory/actions)
+                        (memory/catalog "org") (range 18))
+        grants (into {} (for [i (range 17)] [(path i) {:epoch 1 :revision 2 :rights #{:read}}]))
+        pinned (discovery/authority (discovery/catalog catalog {:organization "org" :actor agent-id :grants grants}
+                                                      "studio" (constantly nil)))
+        later (-> grants (assoc (path 17) (grants (path 0)))
+                  (assoc-in [(path 9) :rights] memory/actions)
+                  (update-in [(path 0) :revision] inc))
+        current (authority/restrict later (memory/attach catalog "studio" (target 1) memory/actions) pinned)]
+    (is (= 16 (count (:memories pinned))))
+    (is (= 17 (count (:bounds pinned))))
+    (is (= (dissoc grants (path 0) (path 1)) current))
+    (is (empty? (authority/restrict grants catalog {})))))

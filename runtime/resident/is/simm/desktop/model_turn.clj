@@ -16,6 +16,7 @@
             [dvergr.discourse.enrichment :as enrichment]
             [dvergr.tools :as tools]
             [is.simm.desktop.model-context :as context]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
@@ -34,6 +35,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
+            [is.simm.desktop.run-family :as family]
             [is.simm.desktop.world-tools :as world-tools]
             [is.simm.rooms.journal :as journal]))
 
@@ -93,7 +95,7 @@
       {:preferences *preferences* :personal? personal?
        :aliases routes
        :routes (offered *live?* *extra-models*)
-       :listeners (atom {}) :active active :blocked? (atom false)})))
+       :families (atom {}) :listeners (atom {}) :active active :blocked? (atom false)})))
 
 (defn route-spec [models route]
   (when (some #{route} (:routes models))
@@ -147,6 +149,7 @@
     (let [{:keys [run recent-tools preview step waiting-for-helpers?]} @(:active models)]
       (cond-> (select-keys turn [:run :command :agent :handle :route :model :model-spec :status :started :ended
                                  :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation :proposal])
+        (and (:parent turn) (not (:direct turn))) (assoc :request-thread (:parent turn))
         (and (= run id) waiting-for-helpers? (= :running (:status turn))) (assoc :waiting-for-helpers? true)
         (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview (steps/prose preview) :step step)
         (= :failed (:status turn)) (assoc :failure (steps/failure turn))
@@ -194,7 +197,7 @@
                      (let [mine? (= actor (get-in s [:turns id :actor]))]
                        (cond-> (select-keys (receipt host id)
                                             (cond-> [:run :agent :handle :trigger :status :published? :silent? :failure]
-                                              mine? (conj :preview :step :guidance :waiting-for-helpers?)))
+                                              mine? (conj :request-thread :preview :step :guidance :waiting-for-helpers?)))
                          mine? (assoc :mine? true))))
                    (take 12 (:run-order s)))})))
 
@@ -212,9 +215,10 @@
      :route (:room-route @state) :version (:model-version @state 0)
      :microdollars available :unfunded unfunded :budget budget
      :blocked? @(:blocked? models)
-     :runs (mapv #(cond-> (receipt host %)
-                    (= actor (get-in @state [:turns % :actor])) (assoc :mine? true))
-                 (take 12 (:run-order @state)))}))
+     :runs (family/recent control (:families models)
+                          (mapv #(cond-> (receipt host %)
+                                   (= actor (get-in @state [:turns % :actor])) (assoc :mine? true))
+                                (take 12 (:run-order @state))))}))
 
 (defn view
   "Models, money and recent Runs of a room, as far as they concern this person."
@@ -405,8 +409,7 @@
                                         change))
                                      change)
                             prior (when-not seed (get-in @state [:submitted [workspace memory]]))]
-                        (check (some #(and (= memory (:id %)) (contains? (:rights %) :propose))
-                                     (get-in turn [:memory-authority :memories])) :denied)
+                        (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
                         (merge change
                                {:ran (programs/ran (parse-uuid run) memory)
                                 :files (memory-fs/written change (:revision (or seed prior) basis))}
@@ -584,7 +587,7 @@
     (reset! active {:run run :stop? stop? :guidance-ready? (atom false) :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
     (swap! active assoc :worker
            (future
-             (let [outcome (try (perform! host turn stop?)
+             (let [outcome (try (family/during! (:control host) run notify! #(perform! host turn stop?))
                                 (catch Throwable _ {:status :interrupted :usage-incomplete? true}))]
                (metrics/inc! :simmis_runs_total {:status (:status outcome)})
                (locking state

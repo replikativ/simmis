@@ -29,7 +29,9 @@
                 conference (conference-id owner room)
                 token (jwt/sign-hs256 secret
                         {:iss app :aud app :sub "*" :room conference :nbf (- now 10) :exp (+ now 300)
-                         :context {:user {:id actor :name display}}})]
+                         :context {:user {:id actor :name display}
+                                   ;; Whoever may join may ask for a transcript. Jitsi refuses what is not named.
+                                   :features {:transcription true}}})]
             {:src (str (.resolve uri (str "/" conference)) "?jwt=" token
                        "#config.disableDeepLinking=true")}))))))
 

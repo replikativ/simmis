@@ -134,6 +134,7 @@
                   (let [{:keys [agent status mine?] :as run} (first runs)]
                     (when (and mine? (= :running status))
                       (assoc run :name (or (some #(when (= agent (:id %)) (:name %)) agents) (:handle run))))))
+        thread-run (session/thread-steering workspace draft addressed)
         adding (when (and direct? (not aside?) (= (:agent working) (:id addressed))) working)
         disabled? (or (and direct? run-busy? (not adding))
                       waiting paused? blank?)
@@ -218,7 +219,7 @@
         (el/element :small {:style {:color "var(--mono-text-secondary)"}}
             (cond
               paused? "Guide is paused. Remove @guide to post to the room."
-              adding (str (:name adding) " is working and takes this into account")
+              adding (str (:name adding) " receives this at the next step")
               (and direct? unfunded) (models/unfunded unfunded)
               (and direct? run-busy?) (str (:handle (first runs)) " is still working here. One request at a time.")
               (and direct? aside?) (str (:name addressed) (if (= "decides" (:answers addressed)) " reads this and decides whether to answer" " answers this question"))
@@ -232,6 +233,12 @@
         (when (and (not (:thread workspace)) (session/lacks-assistant? workspace))
           (el/button {:class "thread-action" :title "No assistant takes part in this room, so only people answer. Add one in Room settings."
                       :on-click #(dispatch! [:layout :open (layout/settings-tab pane)])} "Add an assistant"))
+        (when thread-run
+          (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))
+                      :title "Send this text to the current Run at its next model step."
+                      :on-click #(dispatch! [:send-chat {:op :steer-model :room (layout/room pane)
+                                                         :run (:run thread-run)} pane])}
+            (str "Add to " (:handle thread-run) "’s Run")))
         (models/stop state dispatch!)
         (when direct?
           (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))

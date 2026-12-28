@@ -3,23 +3,31 @@
   (:require [dvergr.mcp.json-rpc :as rpc]
             [clojure.string :as str]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.room-client :as client]
             [jsonista.core :as json]))
 
 (def ^:private prefix "simmis_")
 
+(defn- context [discover names invoke]
+  {:session (atom (rpc/create-session {:server-info {:name "simmis-local" :version "1"}}))
+   :discover discover
+   :tool-defs (atom (discover))
+   :resource-defs (atom {:resources [] :templates []})
+   :tool-handlers
+   (atom (into {} (for [tool names]
+                    [tool (fn [_ args]
+                            (let [result (invoke tool args)]
+                              {:isError (boolean (:error result))
+                               :content [{:type "text" :text (json/write-value-as-string result)}]}))])))})
+
 (defn session [host actor]
-  (let [tools (vec (ops/available-tools host actor))
-        handler (fn [op]
-                  (fn [_ args]
-                    (let [result (ops/invoke! host actor op args)]
-                      {:isError (boolean (:error result))
-                       :content [{:type "text" :text (json/write-value-as-string result)}]})))]
-    {:session (atom (rpc/create-session {:server-info {:name "simmis-local" :version "1"}}))
-     :discover #(vec (ops/available-tools host actor))
-     :tool-defs (atom tools)
-     :resource-defs (atom {:resources [] :templates []})
-     :tool-handlers (atom (into {} (map (fn [op] [(str prefix (name op)) (handler op)]))
-                                 (keys (ops/catalog))))}))
+  (context #(vec (ops/available-tools host actor))
+           (map #(str prefix (name %)) (keys (ops/catalog)))
+           #(ops/invoke! host actor (keyword (subs %1 (count prefix))) %2)))
+
+(defn limited [host path]
+  (context (constantly client/tools) (map :name client/tools)
+           (partial client/invoke host path)))
 
 (defn slow?
   "Whether a message calls one of the operations that `ops/slow?` names."

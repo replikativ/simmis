@@ -15,7 +15,7 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.model-turn :as turn]
-            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.participant :as participant]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call fixture join! proposed decide! with-composite]]
@@ -303,7 +303,7 @@
             (is (str/includes? (:answer (ask bob [(evaluate "(shared-score 6)")])) "43")))))))))
 
 (deftest a-hired-run-gets-the-memories-it-is-handed
-  (let [asked (atom []) scope @#'ops/agent-scope
+  (let [asked (atom []) scope @#'authority/agent-scope
         rules (str "/memories/" c/memory "/Rules.md")
         code (fn [id opts body]
                (str "(do (require '[dvergr.agent :as agent])
@@ -325,17 +325,33 @@
       (fn [open agent]
         (open
           (fn [{:keys [owner] :as host} call]
-            (let [conn ((:file-conn host) c/memory) results (atom [])]
+            (let [conn ((:file-conn host) c/memory) results (atom [])
+                  first-hire (promise) proceed (promise)]
               (is (:receipt (files/save! conn "owner" {:command (uuid) :path "Rules.md" :text "Count twice." :basis (files/head conn)})))
               (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
-              (with-redefs [ops/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
+              (with-redefs [authority/agent-scope (fn [host initiator & more] (swap! asked conj initiator) (apply scope host initiator more))]
                 (with-model (fn [{:keys [step] seen :results}]
                               (reset! results seen)
+                              (when (= 1 step)
+                                (deliver first-hire true)
+                                (deref proceed 60000 nil))
                               (if-let [[_ code] (get steps step)]
                                 (tool-call "clojure_eval" {:code code} 0)
                                 "Done"))
                   (is (:receipt (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Try it"})))
-                  (join! host 120000)))
+                  (try
+                    (is (= true (deref first-hire 60000 :timeout)))
+                    (let [live (first (:runs (turn/view host owner)))]
+                      (is (= :running (:status live)))
+                      (is (= 1 (count (get-in live [:family :children])))))
+                    (finally (deliver proceed true) (join! host 120000)))))
+              (let [entry (first (:runs (turn/view host owner)))
+                    tree (:family entry)]
+                (is (= 5 (count (:children tree))))
+                (is (= tree (:family (call :model-run {:run (:run entry) :family true}))))
+                (reset! (:families (:models host)) {})
+                (is (= tree (get-in (turn/view host owner) [:runs 0 :family]))
+                    "The ledger can reconstruct the view after dropping the cache"))
               (let [[none read written dropped copy] (map str @results)
                     count-of (fn [re s] (count (re-seq re s)))]
                 (is (= 5 (count @results)))

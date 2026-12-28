@@ -1,0 +1,5 @@
+# Secrets, and what people said
+/.env
+/simmis.env
+/transcripts
+/models
