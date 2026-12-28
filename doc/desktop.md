@@ -26,7 +26,7 @@ Everyone has **My assistants**, a room with an agent that nobody else can open.
 Neither it nor its Memory can be shared or handed over. Everyone can add rooms
 and Memories, up to 50 rooms each. The
 person who creates a room owns it, decides who is in it, which agents take part
-and what is adopted into its Memory. In **Room settings** the owner adds and
+and which proposals are accepted into its Memory. In **Room settings** the owner adds and
 removes people or makes a member the owner. The agents of a room work for its
 owner, so they are handed over with it. A running agent is stopped, all of them
 start with a fresh workspace, and the new owner turns on scheduled wiki work

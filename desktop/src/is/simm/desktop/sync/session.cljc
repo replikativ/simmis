@@ -46,7 +46,6 @@
     ;; The next look at the job or the proposal says what became of these.
     (#{:git-sync :decide-proposal} op) nil
     (nil? command) cmd
-    (or (= op :adopt-draft) (:adoption cmd)) {:op :execution :command command :room room :adoption true}
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (or (file-writes op) (book-writes op) (= :file-receipt op))
     (assoc (select-keys cmd [:room :memory :generation :command]) :op :file-receipt)

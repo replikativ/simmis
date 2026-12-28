@@ -83,13 +83,12 @@
 
 (defn attach!
   "Prepare `room`'s seeded world for agent workspaces by registering
-   the Memory ids with `config` (a function of an id
-   returning the `memory-mount/register!` config) unless it already is.
+   its Memories unless they already are.
    A workspace has the Memories registered when it opened, and those that
    `reach!` gives it."
-  [room lookup memories config]
+  [room lookup memories]
   (doseq [id memories :when (not (registered? room id))]
-    (memory-mount/register! (:ctx room) lookup (config id))))
+    (memory-mount/register! (:ctx room) lookup id)))
 
 (defn reach!
   "Give workspace `w` of `room` the Memory ids that the room got after `w` was
