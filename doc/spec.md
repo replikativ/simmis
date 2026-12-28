@@ -222,6 +222,9 @@ file would be exported from, so every part of the tree has a place in the text:
   reader. Neither a source message nor the card linking it starts an assistant or paid work.
   A local reply stays in the room. Sending outside it requires a separate decision for the
   reviewed sender, audience and content (C4, C5, D8).
+* **E10** A call is written down unless somebody in it turns that off, or the room is set otherwise. Everyone is told
+  before they join. The no of one person counts for the whole call, and what is still said is then refused.
+  `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`
 
 ## Decisions
 

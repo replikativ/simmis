@@ -66,13 +66,14 @@
       (dissoc state :meeting)
       state)))
 
-(defn- consent? [live?]
-  (js/confirm (str "Does everyone agree to transcription? "
-                   (if live? "Everyone in the room can read what is said right away, also people who are not in the call, and so can its assistants when somebody asks them."
-                       "Speech will be shared with the entire room.")
-                   " It may go to an enabled wiki model.")))
+(defn follow!
+  "Do what the people of the call decided. Jitsi writes down as long as one browser
+   asks for it, so all of them stop asking when somebody turns it off."
+  [{:keys [meeting enquiries]}]
+  (when-let [decided! (:decided! meeting)]
+    (decided! (:call-off (nav/room-info (:directory enquiries) (:room meeting))))))
 
-(defn- connect! [state request! token room key src ticket offer? live?]
+(defn- connect! [state request! token room key src ticket {:keys [title captions? offer-captions? call-off]}]
   ;; Use the scoped Jitsi iframe event protocol. Do not execute remote
   ;; external_api.js in the desktop origin or consume live transcript text.
   (let [scope-id (js/Date.now)
@@ -85,26 +86,37 @@
                 (when-let [target (frame)]
                   (.postMessage target (js/JSON.stringify #js {:postis true :scope scope :method method :params params}) origin)))
         joined? (atom false)
-        wanted? (atom (and offer? (consent? live?)))
-        captions! (fn []
-                    (patch! {:status :requesting})
-                    (send! "message" #js {:type "event" :data #js {:name "set-subtitles" :data #js [true true]}}))
-        signal! (fn [event]
+        wanted? (atom (boolean (and captions? offer-captions?)))
+        ;; Only who unticks the box decides for the others. A room that is not written down by default does not.
+        refused? (atom false)
+        off (atom call-off)
+        running? (atom false)
+        captions! (fn [on?]
+                    (send! "message" #js {:type "event" :data #js {:name "set-subtitles" :data #js [on? on?]}}))
+        signal! (fn [event & [then!]]
                   (request! token {:room room :ticket ticket :event event}
-                            #(when (:error %) (patch! {:unconfirmed? true}))))
+                            #(if (:error %) (patch! {:unconfirmed? true}) (when then! (then! %)))))
+        ;; One browser starts the transcriber. The others ask for it when it runs, so that it stays for them.
+        ask! (fn []
+               (when (and @joined? @wanted? (not @off))
+                 (if @running? (captions! true)
+                     (do (patch! {:status :requesting})
+                         (signal! "transcript-ask" #(when (and (:start? %) @wanted? (not @off)) (captions! true)))))))
         handle! (fn [data]
                   (case (.-name data)
                     "video-conference-joined"
                     (when (compare-and-set! joined? false true)
                       (patch! {:joined? true})
-                      (signal! "joined")
-                      (when @wanted? (captions!)))
+                      (signal! "joined" #(if (and @refused? (not @off)) (signal! "transcript-off") (ask!))))
                     ("video-conference-left" "video-ready-to-close")
                     (swap! state dissoc :meeting)
                     "transcribing-status-changed"
-                    (if (.-on data)
-                      (do (patch! {:status :running}) (signal! "captions"))
-                      (patch! {:status :off}))
+                    (do (reset! running? (boolean (.-on data)))
+                        (patch! {:status (if @running? :running :off)})
+                        (cond (and @running? @off) (captions! false)
+                              @running? (do (signal! "captions") (ask!))
+                              ;; It was turned off and on again, and this was the one that left
+                              :else (ask!)))
                     nil))
         listener (fn [e]
                    (when (and (current?) (= origin (.-origin e)) (identical? (frame) (.-source e))
@@ -117,13 +129,29 @@
                              "message" (when (and (= "event" (some-> params .-type)) (.-data params))
                                          (handle! (.-data params)))
                              nil))))))
-        heartbeat (js/setInterval #(when @joined? (signal! "heartbeat")) 45000)]
+        heartbeat (js/setInterval #(when @joined? (signal! "heartbeat") (when-not @running? (ask!))) 45000)]
     (.addEventListener js/window "message" listener)
-    (patch! {:src (str src "&jitsi_meet_external_api_id=" scope-id)
-             :status (if @wanted? :queued :off)
-             :enable! #(when (consent? live?)
-                         (reset! wanted? true)
-                         (if @joined? (captions!) (patch! {:status :queued})))
+    (patch! {:src (str src "&config.localSubject=" (js/encodeURIComponent (js/JSON.stringify title))
+                       "&jitsi_meet_external_api_id=" scope-id)
+             :status :off
+             :wanted? @wanted?
+             ;; Before joining
+             :choose! (fn [on?]
+                        (reset! wanted? on?)
+                        (reset! refused? (not on?))
+                        (patch! {:wanted? on?}))
+             ;; In the call
+             :turn! (fn [on?]
+                      (reset! wanted? on?)
+                      (if (and on? (not @off)) (ask!)
+                          (signal! (if on? "transcript-on" "transcript-off"))))
+             :decided! (fn [now]
+                         (let [before @off]
+                           (when (not= before now)
+                             (reset! off now)
+                             (when @joined?
+                               (cond (and now (not before)) (captions! false)
+                                     (and before (not now)) (do (reset! wanted? true) (ask!)))))))
              :dispose! (fn []
                          (.removeEventListener js/window "message" listener)
                          (js/clearInterval heartbeat)
@@ -131,7 +159,7 @@
 
 (defn join! [state request! token room]
   (let [current (:meeting @state)
-        info (nav/room-info (get-in @state [:enquiries :directory]) room)]
+        info #(nav/room-info (get-in @state [:enquiries :directory]) room)]
     (cond
       (= room (:room current)) (swap! state assoc-in [:meeting :small?] false)
       (or (nil? current) (js/confirm "Leave the current call and open this room’s call?"))
@@ -141,27 +169,50 @@
                   (fn [{:keys [src ticket]}]
                     (when (= key (get-in @state [:meeting :ticket]))
                       (if src
-                        (connect! state request! token room key src ticket (and (:captions? info) (:offer-captions? info)) (:live-speech? info))
+                        (connect! state request! token room key src ticket (info))
                         (swap! state assoc-in [:meeting :failed?] true)))))))))
 
+(defn- who-reads [{:keys [live-speech?]}]
+  (str (if live-speech? "Everyone in this room can read it right away, and its assistants when somebody asks them."
+           "Everyone in this room can read it after the call.")
+       " It may go to an enabled wiki model. Anyone in the call can turn it off."))
+
+(defn- written-down
+  "Whether the call is written down, and the way out."
+  [{:keys [call-off] :as info} {:keys [joined? wanted? choose! turn! status]}]
+  (cond
+    call-off
+    (el/span {:class "call-choice"}
+      (el/span {:role "status"} (str "Not written down · turned off by " call-off))
+      (when joined? (el/button {:class "thread-action" :on-click #(turn! true)} "Write down for everyone")))
+    (not joined?)
+    (el/element :label {:class "call-choice" :title (who-reads info)}
+      (el/input {:type "checkbox" :checked (boolean wanted?) :on-change #(choose! (.. % -target -checked))})
+      " Write down what is said")
+    :else
+    (el/span {:class "call-choice" :title (who-reads info)}
+      (case status
+        :running (el/span {:role "status"} "Writing down · shared with room")
+        :requesting (el/span {:role "status"} "Waiting for the transcriber")
+        nil)
+      (if (= status :off)
+        (el/button {:class "thread-action" :on-click #(turn! true)} "Write down what is said")
+        (el/button {:class "thread-action" :on-click #(turn! false)} "Turn off for everyone")))))
+
 (defn view [{:keys [meeting enquiries]} dispatch!]
-  (when-let [{:keys [room src small? failed? joined? enable! status unconfirmed?]} meeting]
+  (when-let [{:keys [room src small? failed? joined? unconfirmed?]} meeting]
     (let [info (nav/room-info (:directory enquiries) room)]
       (when (:meeting? info)
         (el/section {:class (str "room-call" (when small? " minimized")) :aria-label "Room call"}
           (el/div {:class "call-bar"}
-            (el/strong {} (str (:title info) " · Jitsi"))
+            (el/strong {} (:title info))
             (when unconfirmed? (el/element :small {:role "alert"} "Room history not confirmed"))
-            (when (and (:captions? info) src)
-              (case status
-                :running (el/span {:role "status"} "Transcribing · shared with room")
-                :queued (el/span {:role "status"} "Transcription selected · join below")
-                :requesting (el/span {:role "status"} "Waiting for transcription · check CC in Jitsi")
-                (el/button {:class "thread-action" :on-click enable!}
-                  (if joined? "Start transcription" "Join with transcription"))))
+            (when (and (:captions? info) src) (written-down info meeting))
             (el/button {:class "thread-action" :on-click #(dispatch! [:toggle-call])}
               (if small? "Restore call" "Minimize call"))
             (el/button {:class "thread-action" :on-click #(dispatch! [:leave-call])} "Leave call"))
+          (when (and (:captions? info) src (not joined?) (not small?) (not (:call-off info)) (:wanted? meeting))
+            (el/p {:class "call-notice"} (str "This call is written down. " (who-reads info))))
           (cond
             failed? (el/p {:role "alert"} "Could not join. Check room access and try again.")
             src (el/element :iframe {:title "Jitsi meeting" :src src :referrerpolicy "no-referrer"

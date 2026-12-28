@@ -88,6 +88,9 @@
                                   (update-in [:calls call :start] #(or % at))
                                   (update-in [:calls call :participants] (fnil conj #{}) participant))
                       :captions (assoc-in s [:calls call :captioned?] true)
+                      ;; Somebody in the call does not want it written down, or wants it again.
+                      :off (assoc-in s [:calls call :off] participant)
+                      :on (update-in s [:calls call] dissoc :off)
                       ;; What is said comes in. The words are not in the journal.
                       :heard (update-in s [:calls call] assoc :captioned? true :heard? true)
                       :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
@@ -323,6 +326,9 @@
                 id))
             :captions (when (and live (not (get-in s [:calls live :captioned?])))
                         (call-event! desk live :captions {}))
+            :transcript-off (when (and live (not (get-in s [:calls live :off])))
+                              (call-event! desk live :off {:participant (get (:people desk) actor)}))
+            :transcript-on (when (get-in s [:calls live :off]) (call-event! desk live :on {}))
             :finished (when live (call-event! desk live :finished {}))))))))
 
 (defn- conference-room
@@ -345,8 +351,8 @@
     (let [desk (conference-room host conference-id conference)]
       (locking (:state desk)
         (let [{:keys [live-call calls]} @(:state desk)
-              {:keys [start heard?]} (get calls live-call)]
-          (require! (and screens live-call) :denied)
+              {:keys [start heard? off]} (get calls live-call)]
+          (require! (and screens live-call (not off)) :denied)
           (require! (screens/hear! screens (:room-id desk) live-call (-> at (min (System/currentTimeMillis)) (max start)) who text) :limit)
           (if heard? ((:notify! desk)) (call-event! desk live-call :heard {})))))))
 
@@ -412,7 +418,8 @@
         permissions (fn [{:keys [id] :as room}]
                       (let [desk (room-host host id) s @(:state desk) owner? (can? desk actor :admin)]
                         (assoc room
-                               :offer-captions? (:offer-captions? s) :call-version (:call-version s 0)
+                               :offer-captions? (:offer-captions? s true) :call-version (:call-version s 0)
+                               :call-off (get-in s [:calls (:live-call s) :off])
                                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))

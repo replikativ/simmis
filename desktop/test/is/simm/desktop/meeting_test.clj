@@ -55,11 +55,28 @@
     (is (:ok (event "second" b "joined")))
     (is (:ok (event "first" a "left")))
     (is (= :denied (:error (event "first" a "joined"))))
-    (is (= [:joined :joined] (mapv last @events)))
+    (is (= :denied (:error (event "first" a "transcript-off"))) "who left decides nothing")
+    (is (= [{:ok true} {:ok true}] (map #(event "second" b %) ["transcript-off" "transcript-on"])))
+    (is (= :denied (:error (event "second" b "finished"))))
+    (is (= [:joined :joined :transcript-off :transcript-on] (mapv last @events)))
     (swap! leases assoc-in [b :until] 0)
     (attendance/expire! leases signal! (constantly true))
-    (is (= [:joined :joined :finished] (mapv last @events)))
+    (is (= [:joined :joined :transcript-off :transcript-on :finished] (mapv last @events)))
     (is (empty? @leases))))
+
+(deftest one-browser-starts-the-transcriber
+  (let [leases (atom {})
+        send! #(attendance/presence! leases (constantly true) "session" "actor" 0 (constantly {:src "preview"}) "Name" %)
+        [a b elsewhere] (map #(:ticket (send! {:room %})) ["team" "team" "studio"])
+        event #(send! {:room (if (= elsewhere %1) "studio" "team") :ticket %1 :event %2})
+        start? #(:start? (event % "transcript-ask"))]
+    (is (= :denied (:error (event a "transcript-ask"))) "only who is in the call")
+    (run! #(event % "joined") [a b elsewhere])
+    (is (= [true false true true] (map start? [a b a elsewhere])))
+    (event a "transcript-off")
+    (is (= [true false] (map start? [b a])) "whoever wants it on again first")
+    (event b "left")
+    (is (start? a))))
 
 (deftest withdrawal-retires-only-the-lost-room
   (let [leases (atom {}) events (atom [])

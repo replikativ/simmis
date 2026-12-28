@@ -475,7 +475,9 @@
                             (show-location!)))]
       (add-watch state ::call (fn [_ _ old next]
                                 (when (not= (get-in old [:meeting :ticket]) (get-in next [:meeting :ticket]))
-                                  (when-let [close! (get-in old [:meeting :dispose!])] (close!)))))
+                                  (when-let [close! (get-in old [:meeting :dispose!])] (close!)))
+                                (when (not= (get-in old [:enquiries :directory]) (get-in next [:enquiries :directory]))
+                                  (call/follow! next))))
       (add-watch state ::project
                  (fn [_ _ old next]
                    (let [typing? (session/typing? old next)

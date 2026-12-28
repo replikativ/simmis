@@ -208,7 +208,7 @@
                          :on-change #(dispatch! [:act {:op :set-call-default :room id
                                                        :enabled (.. % -target -checked)
                                                        :basis (:call-version info)}])})
-              " Offer transcription on join · asks for consent each time"))))
+              " Write down what is said · anyone in a call can turn it off"))))
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}
           (el/h3 {} "Agents")

@@ -542,11 +542,16 @@
        (open
         (fn [host call]
           (let [join #(ops/call-presence! host c/room % :joined)
-                settings {:command (uuid) :room c/room :enabled true :basis 0}]
+                settings {:command (uuid) :room c/room :enabled false :basis 0}
+                room #(some (fn [r] (when (= c/room (:id r)) r)) (:directory (call :rooms {})))]
+            (is (true? (:offer-captions? (room))) "a call is written down unless somebody turns it off")
             (is (nil? (join (uuid))))
             (is (:receipt (call :set-call-default settings)))
+            (is (false? (:offer-captions? (room))))
             (is (= :stale (:error (call :set-call-default (assoc settings :command (uuid))))))
             (is (= (join (:owner host)) (join (:owner host))))
+            (let [tell #(do (ops/call-presence! host c/room (:owner host) %) (:call-off (room)))]
+              (is (= ["Owner" "Owner" nil] (map tell [:transcript-off :transcript-off :transcript-on]))))
             (let [card (last (:chat (call :workspace {})))
                   start (get-in card [:call :start])
                   event {:conference "sample" :start (str (java.time.Instant/ofEpochMilli start))
