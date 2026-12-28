@@ -11,11 +11,11 @@ Imagine a shop deciding how much stock to order. The team keeps supplier notes a
 On Linux, with Docker Compose:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker compose exec simmis cat /data/simmis/desktop/account.edn
 ```
 
-The second command shows the generated admin account. Open [Simmis](http://127.0.0.1:47295/) after about a minute and sign in with it. Agents can run Python and Node.js in sandboxes there. [Run Simmis in a container](doc/deploy.md) has the settings, how to **develop with a Clojure REPL in the running server**, and how to put it on a server with https.
+The second command shows the generated admin account. Open [Simmis](http://127.0.0.1:47295/) when it is ready, in less than a minute, and sign in with it. Agents can run Python and Node.js in sandboxes there. [Run Simmis in a container](doc/deploy.md) has the settings, how to **develop with a Clojure REPL in the running server**, and how to put it on a server with https.
 
 ## Start locally
 

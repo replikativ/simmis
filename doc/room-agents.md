@@ -150,7 +150,8 @@ prices that came with Dvergr apply.
 For `claude-code-sonnet-5-6`, `claude-code-opus-5-6`, `claude-code-haiku` and
 the older `claude-code-sonnet` and `claude-code-opus` (Claude 5.5), install Claude Code, sign in as the user that runs Simmis and keep `claude` on the
 server's `PATH`. Everyone's agents then use that one login. Providers are read
-when the server starts, so restart it after signing in.
+when the server starts, so restart it after signing in. In the container
+[one command](deploy.md#use-a-subscription-of-claude-or-chatgpt) does this.
 
 A new room has no model. Its owner chooses one in **Room settings**. Until
 then a question to an agent says that nobody can answer it and links there.

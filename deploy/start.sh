@@ -63,8 +63,9 @@ else
 fi
 # The proxy finds both ports in the network of these containers
 export SIMMIS_LISTEN=0.0.0.0 SIMMIS_LIVE_PORT=47297 SIMMIS_LIVE_URL="${live%/}/live/"
-export HOME=/data/home
-mkdir -p "$HOME"
+# What sign-in.sh installs comes last, so that it replaces nothing of the image
+export HOME=/data/home PATH="$PATH:/data/tools/bin"
+mkdir -p "$HOME" "$CODEX_HOME"
 cd /simmis
 [ $# = 0 ] || exec "$@"
 if [ -n "${SIMMIS_DEV:-}" ]; then

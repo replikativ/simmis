@@ -13,10 +13,11 @@ Compose 2.24 or newer, and 8 GB of memory. We have not tried Docker Desktop on m
 ```sh
 git clone https://github.com/replikativ/simmis.git
 cd simmis
-docker compose up -d --build
+docker compose up -d
 ```
 
-The first build takes some minutes, a start about one. Then open <http://127.0.0.1:47295>. Only this computer
+This downloads the image that GitHub builds from every change of `main`, about 500 MB, for both processors. With
+`--build` you make one from your checkout instead, in some minutes. A start takes less than a minute. Then open <http://127.0.0.1:47295>. Only this computer
 can. Read the password of the first admin and sign in with it:
 
 ```sh
@@ -37,8 +38,32 @@ there too. `SIMMIS_ADMIN_EMAIL` counts only at the first start.
 | `SIMMIS_PORT` | The port on this computer, `47295` by default. |
 | `SIMMIS_MEMORY` | The most memory for the server and all programs of rooms together, `5g`. With the REPL `8g`. |
 | `SIMMIS_HEAP` | What the server itself may take of it, `3g`. |
+| `SIMMIS_IMAGE` | Another image than `ghcr.io/replikativ/simmis:edge`. A release has its version as its name, and the newest is `latest`. |
 | `COMPOSE_PROJECT_NAME` | Tells several instances on one computer apart, and names their volumes. |
 | `COMPOSE_FILE` | The files to use, so that you need not name them in every command. |
+
+## Use a subscription of Claude or ChatGPT
+
+Agents of rooms can ask their models through a subscription instead of an API key. Sign in once:
+
+```sh
+docker compose run --rm simmis deploy/sign-in.sh claude   # or codex
+```
+
+It shows an address. Open it in any browser, and paste back the code from Claude, or enter the code that is shown at
+ChatGPT. Then name what you signed in to in `.env`, such as `SIMMIS_MODELS=claude-code,codex-subscription`, and run
+`docker compose up -d`. If the names were there already, use `docker compose restart simmis`.
+
+- The logins stay in the volume, so they are part of a backup. Sign in here instead of copying the
+  login of your own computer, because each renews itself and can end the other.
+- For Claude this also installs Claude Code into the volume, which takes about 350 MB. Run it again to update it.
+  Each answer of Claude runs it once, within `SIMMIS_MEMORY`.
+- Neither works on its own here. Simmis gives them the conversation, and runs the tools that they ask for with
+  the rights of the agent. They see no files and run no commands of the server.
+- Agents of everybody use this one login. Whether your plan allows that is between you and the provider. With several people
+  use an API key.
+
+To work the other way round, with your own Claude Code or Codex in the rooms of Simmis, see [MCP](mcp.md).
 
 ## Develop with a REPL
 
@@ -79,7 +104,7 @@ no settings. Their limits of memory should fit into the computer together.
 
 - **Back up** the volume `data` while Simmis is [stopped](desktop.md#back-up-and-restore-an-instance), with the
   owners of its files. `machines` in it holds running programs and may be left out.
-- **Upgrade** with `git pull` and `docker compose up -d --build`, after a backup. Programs that ran
+- **Upgrade** with `git pull`, `docker compose pull` and `docker compose up -d`, after a backup. Programs that ran
   may have to be started again.
 - **Stop** with `docker compose stop`. It takes up to three minutes while running programs are saved.
 

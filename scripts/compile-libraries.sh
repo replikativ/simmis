@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compile the libraries once. Clojure otherwise does it at every start, for more than a minute.
-# For computers that start Simmis often with the same dependencies, such as CI. Run it again when they change.
+# CI and the container do this. Run it again when the dependencies change.
 # usage: compile-libraries.sh FOLDER server|runtime
 # `server` is for what runs in desktop with :server, `runtime` for the tests in runtime. Their versions differ.
 # Then start them with CLJ_CONFIG=FOLDER.
