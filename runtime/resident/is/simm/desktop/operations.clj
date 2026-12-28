@@ -1059,8 +1059,9 @@
 
 (defn- agent-workspace
   "The assignment’s default workspace or a fresh one for maintenance, with the
-   room's Memories registered first so that it can mount them. Adoption from
-   it is refused until proposals are reviewed."
+   room's Memories registered first so that it can mount them, also those that
+   were attached since it opened. Adoption from it is refused until proposals
+   are reviewed."
   [host room endpoint fresh?]
   (let [desk (room-host host room)
         control (:control desk)
@@ -1072,7 +1073,9 @@
                          {:room room :target [id :main] :fence (:fence host)
                           :current (fn [_] (throw (ex-info "Adoption from a workspace is not open" {:reason :denied})))
                           :decision (constantly nil)}))
-    ((if fresh? ws/open! ws/default!) control endpoint)))
+    (let [w ((if fresh? ws/open! ws/default!) control endpoint)]
+      (memory-fs/reach! control w memories)
+      w)))
 
 (defn- draft-config [host desk actor room {:keys [agent input]}]
   ;; One execution delegates only the selected note. Bind both admission
@@ -1143,9 +1146,11 @@
     (assoc (select-keys (memory/admit catalog scope room [id :main] :propose)
                         [:generation :epoch :revision]) :memory id)))
 
-(defn- busy? [desk]
-  (boolean (or (some-> desk :models :active deref) (:endpoint @(:notebook desk))
-               (seq (ws/workspaces (:control desk))))))
+(defn- busy?
+  "Whether something evaluates in the room. A workspace that waits for the next
+   Run gets what the room can reach by then, see `agent-workspace`."
+  [desk]
+  (boolean (or (some-> desk :models :active deref) (:endpoint @(:notebook desk)))))
 
 (def ^:private invitation-days 7)
 
@@ -1191,8 +1196,8 @@
             (let [cmd (assoc args :op op)
                   known? (organization/receipt? @organization (access/id (:command args)))
                   token (when (and (#{:add-person :invite :create-token} op) (not known?)) (organization/secret))]
-              ;; A fork keeps its interpreter and mounts. Finish or refresh it
-              ;; before giving the room more to reach.
+              ;; A Run keeps the mounts that it began with. Let it finish before
+              ;; giving the room more to reach.
               (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?) (not (narrows? host args)))
                 (when-let [desk ((:lookup host) (:destination args))]
                   (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
