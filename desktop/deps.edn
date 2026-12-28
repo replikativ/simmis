@@ -15,7 +15,7 @@
                       org.replikativ/datahike {:mvn/version "0.8.2080"}
                       org.replikativ/konserve {:mvn/version "0.9.427"}
                       org.jsoup/jsoup {:mvn/version "1.24.1"}
-                      metosin/jsonista {:mvn/version "0.3.13"}
+                      metosin/jsonista {:mvn/version "1.1.1"}
                       com.sun.mail/javax.mail {:mvn/version "1.6.2"}}}
   :dev {:extra-paths ["dev"]
         :extra-deps {nrepl/nrepl {:mvn/version "1.8.0"}}
