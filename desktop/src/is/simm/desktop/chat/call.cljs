@@ -90,25 +90,33 @@
         ;; Only who unticks the box decides for the others. A room that is not written down by default does not.
         refused? (atom false)
         off (atom call-off)
+        running? (atom false)
         captions! (fn [on?]
-                    (patch! {:status (if on? :requesting :off)})
                     (send! "message" #js {:type "event" :data #js {:name "set-subtitles" :data #js [on? on?]}}))
         signal! (fn [event & [then!]]
                   (request! token {:room room :ticket ticket :event event}
-                            #(if (:error %) (patch! {:unconfirmed? true}) (when then! (then!)))))
+                            #(if (:error %) (patch! {:unconfirmed? true}) (when then! (then! %)))))
+        ;; One browser starts the transcriber. The others ask for it when it runs, so that it stays for them.
+        ask! (fn []
+               (when (and @joined? @wanted? (not @off))
+                 (if @running? (captions! true)
+                     (do (patch! {:status :requesting})
+                         (signal! "transcript-ask" #(when (and (:start? %) @wanted? (not @off)) (captions! true)))))))
         handle! (fn [data]
                   (case (.-name data)
                     "video-conference-joined"
                     (when (compare-and-set! joined? false true)
                       (patch! {:joined? true})
-                      (signal! "joined" #(when (and @refused? (not @off)) (signal! "transcript-off")))
-                      (when (and @wanted? (not @off)) (captions! true)))
+                      (signal! "joined" #(if (and @refused? (not @off)) (signal! "transcript-off") (ask!))))
                     ("video-conference-left" "video-ready-to-close")
                     (swap! state dissoc :meeting)
                     "transcribing-status-changed"
-                    (if (.-on data)
-                      (do (patch! {:status :running}) (signal! "captions"))
-                      (patch! {:status :off}))
+                    (do (reset! running? (boolean (.-on data)))
+                        (patch! {:status (if @running? :running :off)})
+                        (cond (and @running? @off) (captions! false)
+                              @running? (do (signal! "captions") (ask!))
+                              ;; It was turned off and on again, and this was the one that left
+                              :else (ask!)))
                     nil))
         listener (fn [e]
                    (when (and (current?) (= origin (.-origin e)) (identical? (frame) (.-source e))
@@ -121,7 +129,7 @@
                              "message" (when (and (= "event" (some-> params .-type)) (.-data params))
                                          (handle! (.-data params)))
                              nil))))))
-        heartbeat (js/setInterval #(when @joined? (signal! "heartbeat")) 45000)]
+        heartbeat (js/setInterval #(when @joined? (signal! "heartbeat") (when-not @running? (ask!))) 45000)]
     (.addEventListener js/window "message" listener)
     (patch! {:src (str src "&config.localSubject=" (js/encodeURIComponent (js/JSON.stringify title))
                        "&jitsi_meet_external_api_id=" scope-id)
@@ -135,7 +143,7 @@
              ;; In the call
              :turn! (fn [on?]
                       (reset! wanted? on?)
-                      (if (and on? (not @off)) (captions! true)
+                      (if (and on? (not @off)) (ask!)
                           (signal! (if on? "transcript-on" "transcript-off"))))
              :decided! (fn [now]
                          (let [before @off]
@@ -143,7 +151,7 @@
                              (reset! off now)
                              (when @joined?
                                (cond (and now (not before)) (captions! false)
-                                     (and before (not now)) (do (reset! wanted? true) (captions! true)))))))
+                                     (and before (not now)) (do (reset! wanted? true) (ask!)))))))
              :dispose! (fn []
                          (.removeEventListener js/window "message" listener)
                          (js/clearInterval heartbeat)

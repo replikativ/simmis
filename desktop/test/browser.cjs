@@ -409,6 +409,9 @@ async function roomCall(page) {
   await page.getByText(/Not written down · turned off by/).waitFor();
   assert.equal(await say('Lee','Off the record.'),403);
   await button('Write down for everyone').click();
+  // Even if the transcriber that was sent away only leaves now
+  await page.getByText('Writing down · shared with room',{exact:true}).waitFor();
+  await emit('transcribing-status-changed',false);
   await page.getByText('Waiting for the transcriber',{exact:true}).waitFor();
   assert.equal(await say('Lee','On the record.'),200);
   await button('Minimize call').click();

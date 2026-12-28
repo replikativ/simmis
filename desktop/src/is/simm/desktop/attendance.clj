@@ -37,8 +37,15 @@
       (if (signal! room actor :joined)
         (do (swap! leases update ticket assoc :joined? true :until (+ now 150000)) {:ok true})
         denied)
+      ;; Jitsi starts a transcriber for each who asks at the same moment. One browser asks, the others join it.
+      (and (:joined? lease) (= event "transcript-ask"))
+      (let [asked? (some (fn [[id other]] (and (not= id ticket) (= room (:room other)) (< (- now (:asked other 0)) 20000))) @leases)]
+        (when-not asked? (swap! leases assoc-in [ticket :asked] now))
+        {:ok true :start? (not asked?)})
       (and (:joined? lease) (or (= event "joined") (contains? told event)))
       (do (some->> (told event) (signal! room actor))
+          (when (= event "transcript-off")
+            (swap! leases update-vals #(cond-> % (= room (:room %)) (dissoc :asked))))
           (swap! leases assoc-in [ticket :until] (+ now 150000))
           {:ok true})
       :else denied)))
