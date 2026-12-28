@@ -353,7 +353,7 @@
   (cond-> (update row :room str)
     (organization/can? db person :read [:room room]) (assoc :title (organization/title db room))))
 
-(defn- settings [{:keys [organization template routes]} actor]
+(defn- settings [{:keys [organization template routes git-sync]} actor]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
@@ -364,6 +364,7 @@
              :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
+      (:credential-key git-sync) (assoc-in [:personal :github] (organization/github-connections db id))
       (organization/room-model db) (assoc :room-model (organization/room-model db))
       true (assoc :catalog (models/catalog turn/routes (cond->> routes
                                                          (not (organization/can? db id :manage-people :organization))
@@ -477,6 +478,9 @@
   ;; attachment does not confer that, and private notes never leave.
   (let [authorize! (fn []
                      (let [{:keys [catalog scope]} (directory-view host actor)
+                           db @(:organization host)
+                           owner {:actor actor :epoch (organization/epoch db (access/id actor))
+                                  :ownership (organization/ownership db (access/id memory))}
                            private? (fn [[id {:keys [personal?]}]] (and personal? (= memory (native catalog id))))]
                        (require! (and (access/memory-can? host actor :manage memory)
                                       (not-any? private? (:rooms catalog))) :denied)
@@ -484,17 +488,20 @@
                          (let [_ (require! (= memory (native catalog room)) :denied)
                                grant (memory/admit catalog scope room [memory :main] :decide)]
                            (require! (= generation (:generation grant)) :stale)
-                           (assoc grant :actor actor))
+                           (merge grant owner))
                          (do (require! (= generation directory/owned-generation) :stale)
-                             {:actor actor :memory memory :generation generation}))))
-        service (:git-sync host)]
-    ;; Whether a remote is configured is nobody else's business.
-    (authorize!)
+                             (assoc owner :memory memory :generation generation)))))
+        ;; Whether a remote is configured is nobody else's business.
+        authority (authorize!)
+        service (some-> (:git-sync host) (assoc :organization (:organization host)))]
     (if (= :git-status (:op cmd))
-      (let [live ((:file-conn host) memory)]
-        {:git (or (git-sync/view service memory (authorize!) path live)
-                  (when (and service (= "empty" (files/head live)))
-                    {:github? true :status :idle}))})
+      (let [live ((:file-conn host) memory)
+            git (or (git-sync/view service memory authority path live)
+                    (when (and service (= "empty" (files/head live)))
+                      {:github? true :status :idle}))]
+        {:git (cond-> git
+                (and (:github? git) (:credential-key service))
+                (assoc :credentials (organization/github-connections @(:organization host) (access/id actor))))})
       (do (require! service :unavailable)
           (require! (not (hidden/some? ((:file-conn host) memory))) :hidden)
           (git-sync/submit! service (assoc cmd :actor actor)

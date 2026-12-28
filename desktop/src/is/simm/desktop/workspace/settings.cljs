@@ -405,6 +405,43 @@
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
+(defn- github-connections [connections {:keys [pending changed error]} dispatch!]
+  (let [form (fn [{:keys [id name revision]}]
+               (el/form {:class "settings-password" :key (or revision "add")
+                         :on-submit (fn [event]
+                                      (.preventDefault event)
+                                      (let [node (.-currentTarget event)
+                                            data (js/FormData. node)]
+                                        (.reset node)
+                                        (dispatch! [:github (cond-> {:name (or name (.get data "name"))
+                                                                     :token (.get data "token")}
+                                                              id (assoc :id id :revision revision))])))}
+                 (if id (el/strong {} name)
+                   (el/input {:name "name" :aria-label "GitHub connection name" :placeholder "Connection name"
+                              :maxlength 80 :required true}))
+                 (el/input {:name "token" :type "password" :autocomplete "off" :required true :maxlength 511
+                            :aria-label (if id (str "Replacement token for " name) "GitHub token")
+                            :placeholder (if id "Replacement token" "Fine-grained GitHub token")})
+                 (el/button {:type "submit" :disabled (boolean pending)} (if id "Replace token" "Add GitHub connection"))
+                 (when id
+                   (el/button {:type "button" :disabled (boolean pending)
+                               :on-click #(when (js/confirm (str "Remove " name "? All Memories using it will stop pulling. Files and history will stay."))
+                                            (dispatch! [:github {:remove true :id id :revision revision}]))}
+                     "Remove connection"))))]
+    (el/div {}
+      (el/h3 {} "GitHub connections")
+      (el/p {} "Use a fine-grained token with read-only Contents access to selected repositories. Choose a connection when importing in Memory settings.")
+      (mapv form connections)
+      (form nil)
+      (when (or pending changed error)
+        (el/p {:role "status"}
+          (cond pending "Updating connection…"
+                changed "GitHub connections updated. Access is checked when you preview an import or pull."
+                (= :invalid error) "Enter a name and a fine-grained GitHub token."
+                (= :conflict error) "That connection name is already in use."
+                (= :stale error) "The connection changed. Check it again."
+                :else "Could not confirm the change. Check your connections before retrying."))))))
+
 (defn- git-address
   "How to use a Memory with Git."
   [address dispatch!]
@@ -471,6 +508,8 @@
                   (el/element :option {:key k :value (name k) :selected (= k theme)} label))
                 [[:system "Use device theme"] [:light "Light"] [:dark "Dark"]])))
       (when-let [credit (:credit personal)] (my-credit credit))
+      (when-let [connections (:github personal)]
+        (github-connections connections (:github-reply state) dispatch!))
       (access-tokens state dispatch!)
       (password password-reply dispatch!))
     :organization

@@ -123,6 +123,27 @@ async function check() {
       if (process.env.SIMMIS_SCREENSHOTS) { await python.scrollIntoViewIfNeeded(); await admin.screenshot({path:process.env.SIMMIS_SCREENSHOTS + '/room-programs.png'}); }
     }
 
+    // Use synthetic values only. Never submit a GitHub request in this test.
+    const connections = () => mcp([['rooms',{}]],true)[0].settings.personal.github;
+    if (process.env.SIMMIS_CREDENTIAL_KEY_FILE) {
+      await admin.goto(origin + '/?workspace=settings');
+      await admin.getByLabel('GitHub connection name').fill('Work');
+      const field = admin.getByLabel('GitHub token',{exact:true});
+      await field.fill('github_pat_' + 'a'.repeat(40));
+      await button(admin,'Add GitHub connection').click();
+      await admin.getByLabel('Replacement token for Work').waitFor();
+      assert.equal(await field.inputValue(),'');
+      const [first] = connections();
+      assert.deepEqual(Object.keys(first).sort(),['id','name','revision']);
+      assert.deepEqual(mcp([['rooms',{}]])[0].settings.personal.github,[]);
+      await admin.getByLabel('Replacement token for Work').fill('github_pat_' + 'b'.repeat(40));
+      await button(admin,'Replace token').click();
+      await admin.getByText(/GitHub connections updated/).waitFor();
+      const [next] = connections();
+      assert.equal(first.id,next.id);
+      assert.notEqual(first.revision,next.revision);
+    }
+
     // The owner can start a public import in an empty standalone Memory.
     // Opening settings alone must leave the preview idle and keep the operator setup available.
     await admin.getByText('+ Add memory',{exact:true}).click();
@@ -132,6 +153,12 @@ async function check() {
     await button(admin,'Memory settings').click();
     await admin.getByLabel('GitHub repository URL').waitFor();
     assert.equal(await admin.getByLabel('Branch (optional)',{exact:true}).inputValue(),'');
+    if (process.env.SIMMIS_CREDENTIAL_KEY_FILE) {
+      const access = admin.getByLabel('GitHub access');
+      assert.equal(await access.inputValue(),'');
+      await access.selectOption({label:'Personal · Work'});
+      assert.equal(await access.inputValue(),connections()[0].revision);
+    }
     const after = admin.getByLabel('After import');
     assert.equal(await after.inputValue(),'once');
     await after.selectOption('keep');
@@ -140,6 +167,14 @@ async function check() {
     assert.equal(await button(admin,'Preview push').count(),0);
     await admin.getByText('Git synchronization',{exact:true}).click();
     await admin.getByText(/Ask the server operator to configure an upstream/).waitFor();
+
+    if (process.env.SIMMIS_CREDENTIAL_KEY_FILE) {
+      await admin.goto(origin + '/?workspace=settings');
+      admin.once('dialog', d => d.accept());
+      await button(admin,'Remove connection').click();
+      await button(admin,'Remove connection').waitFor({state:'hidden'});
+      assert.deepEqual(connections(),[]);
+    }
 
     // The colleague ends the token.
     mine.on('dialog', d => d.accept());
