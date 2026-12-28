@@ -336,6 +336,9 @@ the others follow. An organization is such a room together with the rooms that f
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
   Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
   `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`
+* **A11** The code and files of an agent live in one workspace, and nobody runs code in there but the agent. What a Run
+  leaves there is private and waits for the next one. It ends when the agent is paused or removed.
+  `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
 
 ## Money
 
@@ -449,10 +452,10 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. | |
 | Reading conversations **Planned** | One view over room threads and approved source messages (E7–E9). Each stays with its own reader. | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
-| Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
+| Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |
-| Code of agents | The workspace of the agent | The second interpreter in `participant` |
+| Code of agents | The workspace of the agent | |
 | Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |

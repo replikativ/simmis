@@ -4,7 +4,6 @@
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.review.reviews :as reviews]
-            [is.simm.desktop.memory.notebook :as notebook]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn unsubmitted
@@ -45,27 +44,10 @@
               (when (pos? (or cache-read 0)) (str " · " cache-read " cache read"))))
        (when usage-incomplete? " · usage unknown")))
 
-(defn review [{:keys [pane waiting]} dispatch! {:keys [proposal handle agent run published? review]}]
-  (when (and proposal published?)
-    (el/div {:class "room-source"}
-      (el/strong {} (str handle " · SCI proposal"))
-      (el/pre {} proposal)
-      (if-let [row review]
-        (if (= :rejected (:status row)) (el/span {} "Rejected") (notebook/output row))
-        (el/div {:class "file-toolbar"}
-          (el/element :small {} "Review before running. Changes the agent’s interpreter. Output stays private.")
-          (mapv (fn [[decision label]]
-                  (el/button {:key decision :disabled (boolean waiting)
-                              :on-click #(dispatch! [:act {:op :repl :command run :room (layout/room pane)
-                                                           :agent agent :decision decision :text proposal} pane])}
-                    label))
-                [[:approved "Approve and run"] [:rejected "Reject"]]))))))
-
-(defn stream [{:keys [workspace] :as state} dispatch! message]
+(defn stream [{:keys [workspace]} message]
   (let [{:keys [handle source] :as latest}
         (some #(when (= message (:trigger %)) %) (get-in workspace [:models :runs]))]
-    (if-not (running? latest)
-      (review state dispatch! latest)
+    (when (running? latest)
       (el/div {:class "room-source" :aria-live "polite"}
         (el/element :small {} (str handle (when source (str " · Read " (:path source) " at " (:revision source)))))
         (when-let [text (not-empty (:preview latest))]
@@ -131,14 +113,14 @@
                       "Send now"))))
               additions)))))
 
-(defn controls [{:keys [workspace] :as state} dispatch!]
+(defn controls [{:keys [workspace] :as state}]
   (let [blocked? (get-in workspace [:models :blocked?])
         {:keys [trigger] :as active} (current state)
         elsewhere? (and active (not-any? #(= trigger (:id %)) (:chat workspace)))]
     (when (or blocked? elsewhere?)
       (el/div {:class "memory-links"}
         (when blocked? (el/p {:role "alert"} "Run interrupted. Restart Studio to reconcile before another request."))
-        (when elsewhere? (stream state dispatch! trigger))))))
+        (when elsewhere? (stream state trigger))))))
 
 (defn- owned-runs [rows]
   (mapv (fn [{:keys [run actor status settlement children]}]
@@ -210,7 +192,6 @@
                 (when-let [{:keys [provider model adapter]} (:model-spec entry)]
                   (el/p {} (str "Admitted model · " provider " · " model " · " adapter)))
                 (when-not (:family entry) (inspect-family state dispatch! run))
-                (review state dispatch! entry)
                 (mapv (fn [id]
                         ;; Without a row, the person cannot read it or it was decided long ago.
                         (when-let [row (some #(when (= id (:id %)) %) proposals)]

@@ -22,7 +22,6 @@
             [is.simm.desktop.rollup :as rollup]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.actions :as actions]
-            [is.simm.desktop.participant :as participant]
             [is.simm.desktop.requests :as requests]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.run-family :as family]
@@ -137,7 +136,7 @@
                         (ws/workspaces (:control host) (:actor a)))]
             (require! (and (:active a) (:models host)) :denied)
             (require! (and w (= basis (:position s))) :stale)
-            (require! (not (or @(get-in host [:models :active]) (:endpoint @(:notebook host)))) :busy)
+            (require! (nil? @(get-in host [:models :active])) :busy)
             (journal/acknowledge-duplicate! host)
             (ws/discard! w)
             (programs/forget-saved! host (:actor a)))
@@ -188,7 +187,7 @@
                       (if (and run (= op :set-agent) (= (:agent cmd) (get-in s [:turns run :agent])))
                         (do (require! (and (:route cmd) (= "contextual" (:policy cmd))
                                            (= "contextual" (get-in s [:roster (:agent cmd) :policy]))
-                                           (not-any? #(contains? cmd %) [:listen :compact :instructions :ask :answers :proposals])
+                                           (not-any? #(contains? cmd %) [:listen :compact :instructions :ask :answers])
                                            (nil? (:pending-route s))) :busy)
                             (assoc prepared :after-run run))
                         prepared))
@@ -614,27 +613,6 @@
           ((:notify! host))
           result)))))
 
-(defn- repl-source [{:keys [state models control read-source]} actor
-                    {:keys [agent text command citation decision]}]
-  (when citation (require! (and agent (nil? decision)) :invalid))
-  (when decision
-    (let [turn (get-in @state [:turns command])]
-      (require! (and (:published? turn) (= actor (:actor turn))
-                     (= agent (:agent turn)) (= (:proposal turn) text)) :denied)
-      (when (= :approved decision)
-        (require! (= (:assignment-version turn) (:agent-version @state)) :stale))))
-  (if agent
-    (let [a (get-in @state [:roster agent])]
-      (require! (and models (:active a)) :denied)
-      (require! (nil? @(:active models)) :busy)
-      (let [proof (when citation (:proof (read-source citation)))]
-        (when-not (= :rejected decision)
-          (participant/join! control (:listeners models) (:actor a)))
-        (cond-> {:code text :agent agent :handle (:handle a)
-                 :decision decision :endpoint (:actor a)}
-          proof (assoc :input proof :citation citation))))
-    {:code text}))
-
 (defn- share-event! [desk share event data]
   (journal/record! desk fold (merge {:op :share-event :share share :event event :at (System/currentTimeMillis)} data))
   ((:notify! desk)))
@@ -737,7 +715,7 @@
               (:file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :install-crm :install-evidence :extend-crm :save-entity :run-action :save-collection
                              :book-report :create-book :post-entry :reverse-entry) (file-operation! host actor cmd)
               :execution (notebook/lookup host actor (:command cmd))
-              :repl (notebook/submit! host actor cmd #(repl-source host actor cmd)
+              :repl (notebook/submit! host actor cmd (constantly {:code (:text cmd)})
                                       #(require! (can? host actor :admin) :denied))
               :program (merge (select-keys @state [:guide-enabled :guide-version :checklist])
                               {:name speaker/label :source speaker/source :operations []})
@@ -788,9 +766,7 @@
                           (conversation/post! host actor cmd)))
               (:refresh-workspace :set-room-model :add-agent :set-agent :set-monitor :set-call-default :set-guide :install-checklist :wiki-note :propose-file
                                   :raise-issue :change-issue :settle-issue :change-message)
-              (do (when (and (= op :set-agent) (:models host) (not (get-in @state [:receipts (:command cmd)])))
-                    (require! (nil? (:endpoint @(:notebook host))) :busy))
-                  (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
+              (do (require! (nil? (conversation/message (:control host) (:command cmd))) :conflict)
                   (let [result (record! host actor cmd)]
                     (when (or (= op :set-monitor) (and (= op :set-room-model) (:agent cmd)))
                       (automation/supervise! host fold))
@@ -803,15 +779,14 @@
         (let [{:keys [reason problem]} (ex-data e)]
           (cond-> {:error (or reason :unavailable)} problem (assoc :problem problem)))))))
 
-(defn- cited-file [host actor room destination uri]
-  ;; Local operator delegation may select an attached file. Provider
-  ;; disclosure still requires the room's own native Memory.
+(defn- cited-file [host actor room uri]
+  ;; What goes to a provider comes from the room's own native Memory.
   (locking (:fence host)
     (let [[_ memory gen revision encoded]
           (re-matches #"simmis:memory/([a-z0-9-]{1,64})/([0-9]+)/([0-9a-f-]{36})/([^\s]+)" uri)
           {:keys [catalog scope]} (directory-view host actor)]
       (require! (and memory
-                     (or (= :repl destination) (= memory (native catalog room)))
+                     (= memory (native catalog room))
                      (can? (room-host host room) actor :admin)) :denied)
       (let [basis (memory/admit catalog scope room [memory :main] :read)
             path (java.net.URLDecoder/decode encoded "UTF-8")]
@@ -1108,10 +1083,10 @@
                         [:generation :epoch :revision]) :memory id)))
 
 (defn- busy?
-  "Whether something evaluates in the room. A workspace that waits for the next
+  "Whether an agent works in the room. A workspace that waits for the next
    Run gets what the room can reach by then, see `agent-workspace`."
   [desk]
-  (boolean (or (some-> desk :models :active deref) (:endpoint @(:notebook desk)))))
+  (boolean (some-> desk :models :active deref)))
 
 (def ^:private invitation-days 7)
 
@@ -1162,9 +1137,6 @@
               (when (and (= op :link-memory) (not= "default" (:mode args)) (not known?) (not (narrows? host args)))
                 (when-let [desk ((:lookup host) (:destination args))]
                   (require! (not (and (can? desk actor :read) (busy? desk))) :busy)))
-              ;; What a person evaluates in the workspace of an agent ends by itself.
-              (when-let [desk (when (and (= op :transfer) (:room args) (not known?)) ((:lookup host) (:room args)))]
-                (require! (not (and (can? desk actor :read) (:endpoint @(:notebook desk)))) :busy))
               (let [id (organization/change! organization (access/id actor)
                          (cond-> (directory/request cmd)
                            (and token (= :create-token op)) (merge (access-token token (:days args)))
@@ -1244,8 +1216,8 @@
                                              (require! (not (get-in catalog [:rooms room :personal?])) :denied)
                                              #(assoc (draft/suggestion ((:file-conn host) memory) actor cmd) :memory memory))))
                         (#{:workspace :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
-                        (#{:model-context :ask-model :repl} op)
-                        (assoc :read-source #(cited-file host actor room op %))
+                        (#{:model-context :ask-model} op)
+                        (assoc :read-source #(cited-file host actor room %))
                         (#{:agent-memories :model-context :ask-model} op)
                         (assoc :discover #(authority/agent-catalog host actor room %))
                         (= :ask-model op)

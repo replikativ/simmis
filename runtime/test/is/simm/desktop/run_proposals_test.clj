@@ -19,36 +19,6 @@
             [is.simm.schema.managed :as managed]
             [jsonista.core :as json]))
 
-(deftest reviewed-sci
-  (binding [turn/*live?* true]
-    (fixture
-     (fn [open {:keys [agent] :as req}]
-       (open
-        (fn [host call]
-          (let [code "(+ 3 4)"
-                propose (fn []
-                          (let [run (get-in (call :ask-model (assoc req :command (uuid) :route "luna")) [:receipt :run])]
-                            (join! host)
-                            (is (= code (get-in (call :model-run {:run run}) [:run :proposal])))
-                            (is (false? (:recorded (call :execution {:command run}))))
-                            {:room c/room :command run :text code :agent agent :decision "approved"}))]
-            (is (:receipt (call :set-agent {:agent agent :command (uuid) :basis 1 :policy "contextual" :proposals true})))
-            (with-model (fn [{:keys [step]}]
-                          (if (zero? step) (tool-call "propose_sci" {:code code} 0) "Proposed."))
-             (do
-              (let [cmd (propose)]
-                (is (= :denied (:error (call :repl (assoc cmd :text "(+ 2 3)")))))
-                (is (:receipt (call :repl cmd)))
-                (deref (:worker @(:notebook host)) 10000 :timeout)
-                (is (= "7" (get-in (call :execution {:command (:command cmd)}) [:execution :value])))
-                (is (:receipt (call :repl cmd)))
-                (is (= :conflict (:error (call :repl (assoc cmd :decision "rejected"))))))
-              (let [cmd (propose)]
-                (is (:receipt (call :repl (assoc cmd :decision "rejected"))))
-                (deref (:worker @(:notebook host)) 10000 :timeout)
-                (is (= :rejected (get-in (call :execution {:command (:command cmd)}) [:execution :status])))
-                (is (= :conflict (:error (call :repl cmd))))))))))))))
-
 (deftest office-proposal-survives-restart
   (fixture
    (fn [open request]

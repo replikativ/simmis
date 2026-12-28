@@ -207,7 +207,7 @@
   (let [outcome #(#'turn/outcome (merge {:run/status :completed :run/settlement-status :merged} %) %2)]
     (is (= [:completed "answer"] ((juxt :status :answer) (outcome {:run/value "answer"} nil))))
     (is (:silent? (outcome {:run/value "[SKIP]"} nil)))
-    (is (= "(+ 1 2)" (:proposal (outcome {:run/value "done"} "(+ 1 2)"))))
+    (is (= {:title "Prices"} (:suggestion (outcome {:run/value "done"} {:title "Prices"}))))
     (is (:silent? (outcome {:run/value ""} nil)) "a silent Run's value is empty")
     (is (= :failed (:status (outcome {:run/value (apply str (repeat 16001 "x"))} nil))))
     (is (= :cancelled (:status (outcome {:run/status :cancelled} nil))))
@@ -294,14 +294,11 @@
         exact (+ (:estimated-input budget) (- (harness/turn-window rehearsal/model) (:capacity budget)))]
     (is (= 0 (:output-reserve budget)))
     (is (some #{"read_file"} (:tools budget)))
-    (is (not (some #{"propose_sci"} (:tools budget))))
-    (is (some #{"propose_sci"} (get-in (context/prepare host (assoc req :proposals true)) [:context :tools])))
     (with-redefs [harness/turn-window (constantly exact)]
       (let [narrow (context/prepare host (assoc req :continue-from "1"))]
         (is (:trimmed? narrow))
         (is (= [] (:history narrow)))
-        (is (= ["system" "user"] (map :role (context/messages host narrow)))))
-      (is (thrown? Exception (context/prepare host (assoc req :proposals true)))))
+        (is (= ["system" "user"] (map :role (context/messages host narrow))))))
     (with-redefs [harness/turn-window (constantly (dec exact))]
       (is (thrown? Exception (context/prepare host req))))))
 
