@@ -293,3 +293,26 @@
 
 (defn same? "Whether two states would be stored as the same bytes." [a b]
   (Arrays/equals (bytes-of a) (bytes-of b)))
+
+;; A batch has a separate clock from a live simulation. Commit the next
+;; seed and its accumulated figures in one transaction, never one without
+;; the other. One host owns the writer, as for a live simulation.
+(defn open-batches! [place]
+  (let [config (assoc (config place) :value-caps {:max-bytes-length 0})]
+    (when-not (d/database-exists? config) (d/create-database config))
+    (let [conn (d/connect config)]
+      (try
+        (when-not (d/entity @conn [:db/ident :batch/id])
+          (d/transact conn [{:db/ident :batch/id :db/valueType :db.type/uuid
+                             :db/cardinality :db.cardinality/one :db/unique :db.unique/identity}
+                            {:db/ident :batch/progress :db/valueType :db.type/bytes
+                             :db/cardinality :db.cardinality/one}]))
+        conn
+        (catch Throwable e (d/release conn) (throw e))))))
+
+(defn batch [conn id]
+  (some-> (d/entity @conn [:batch/id id]) :batch/progress boring/decode))
+
+(defn checkpoint! [conn {:keys [id] :as progress}]
+  (d/transact conn [{:batch/id id :batch/progress (bytes-of progress)}])
+  progress)

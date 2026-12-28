@@ -205,7 +205,7 @@ the others follow. An organization is such a room together with the rooms that f
 
 ## Agents
 
-* **A1** Every Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
+* **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
   It is recorded before it starts. `model_turn_test/crash-cuts`
 * **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
   `model_turn_test/completed-execution-without-a-journaled-answer-is-never-redispatched`
@@ -296,6 +296,17 @@ A ticket alone never starts a simulation. The live connection service releases i
 `live_test/an-unfinished-reconnect-cannot-keep-an-old-viewer-playing`,
 `live_test/stopping-the-transport-releases-its-viewers`
 
+* **S11** A background batch belongs to one open playtest version, room,
+  Memory attachment and continuous grant of its owner. The owner can start it
+  directly or through an assignment acting for them. It computes only the model,
+  without an agent, scene, viewer or copy. Dvergr Jobs own its attempts.
+  The completed seed count and its figures are saved together. An explicit
+  resume starts a new attempt after the old one stopped and continues in seed
+  order. Only a completed and settled attempt gives final means. A new version
+  cannot use the old result as its own.
+  `batches_test/a-batch-belongs-to-one-version-across-restarts`,
+  `batches_test/a-batch-tool-call-can-be-checkpointed`
+
 What makes a simulation something that others can build on:
 
 * **S7 Planned** A simulation can be repeated. It names its model at a commit, its seed, its inputs and the versions of
@@ -332,6 +343,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |
+| Background simulation batches | Dvergr Jobs and `simulation.store` | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 

@@ -9,6 +9,7 @@
             [clojure.string :as str]
             [replikativ.logging :as log]
             [is.simm.desktop.agents :as agents]
+            [is.simm.desktop.batches :as batches]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -999,6 +1000,42 @@
                       (require! (= generation (:generation basis)) :stale)
                       [actor]))))
 
+(defn- simulation-job!
+  "The owner may commission a finite computation, directly or through their
+   active assignment. It has no workspace or agent rights once admitted."
+  [host actor {:keys [room memory generation path batch seconds repetitions seed] :as args}]
+  (let [[_ _ props required] (get (catalog) :simulation-job)
+        _ (require! (contract/valid? (contract/object props required) args) :invalid)
+        pin (select-keys args [:proposal :version :tip])
+        authority (fn []
+                    (locking (:fence host)
+                      (let [desk (room-host host room)
+                            version (when desk (access/management-version desk actor))]
+                        (require! (and version (= actor (:owner desk))) :denied)
+                        (let [{:keys [catalog scope]} (directory-view host actor)
+                              grant (memory/admit catalog scope room [memory :main] :read)]
+                          (require! (= generation (:generation grant)) :stale)
+                          [version grant]))))
+        basis (authority)
+        source (proposed-world host room memory generation path pin
+                               (fn [] (require! (= basis (authority)) :stale) [actor]))
+        {:keys [key text]} (source)
+        start? (= "start" batch)
+        inputs (when start?
+                 (require! (and seconds repetitions seed) :invalid)
+                 (try (or (world-tools/inputs-of args) [])
+                      (catch clojure.lang.ExceptionInfo _ (require! false :invalid))))
+        _ (require! (every? #(< (:at %) seconds) inputs) :invalid)
+        request (cond-> (assoc (select-keys args [:batch_id :attempt :workers :seed :seconds :repetitions]) :action batch)
+                  start? (assoc :inputs inputs))]
+    (require! (or start? (not (contains? args :inputs))) :invalid)
+    (require! (:batches host) :unavailable)
+    {:job (batches/execute! (:batches host)
+                            {:scope {:key key :playtest pin :actor actor :basis basis}
+                             :control (:control (room-host host room)) :actor actor :text text
+                             :authorize! source}
+                            request)}))
+
 (defn- simulations
   "Finds the simulation of a room for a tool call. Check the Run's grant even
    when the rules come from a proposal instead of the published Memory."
@@ -1020,7 +1057,15 @@
                                                 (fn []
                                                   (require! (= access (admit)) :stale)
                                                   [(:owner access) (:initiator access)]))]
-                     (source))
+                     (assoc (source) :batch!
+                            (fn [request]
+                              (locking (:fence host)
+                                (let [{:keys [hired? turn]} (run-scope host control-id run-id)]
+                                  (require! (and (= access (admit)) (not hired?) (not (:maintenance turn))
+                                                 (= (:owner access) (:initiator access))) :denied)))
+                              (:job (simulation-job! host (:initiator access)
+                                                     (assoc request :room room :memory memory
+                                                            :path path :generation generation))))))
                    (let [snapshot (atom @((:file-conn host) memory))]
                      {:key [room memory generation path] :text (files/source snapshot path (files/head snapshot))}))))))))
 
@@ -1290,7 +1335,7 @@
    outside the fence, which it enters by itself to check what the person may do
    and to publish."
   [op]
-  (or (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
+  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
 
 (defn- suggest!
   "Make a person's edit a proposal. The room checks it, then it is committed to a
@@ -1309,6 +1354,7 @@
     (let [[_ _ props required] (get (catalog) op)]
       (require! (contract/valid? (contract/object props required) args) :invalid)
       (case op
+        :simulation-job (simulation-job! host actor args)
         :read-proposal (git-server/read! host actor args)
         :decide-proposal (git-server/decide! host actor args)
         (:wiki-note :propose-file) (suggest! host actor op args)))

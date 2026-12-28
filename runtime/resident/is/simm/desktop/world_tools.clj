@@ -16,6 +16,7 @@
             [dvergr.model.registry :as registry]
             [dvergr.tools :as tools]
             [dvergr.tools.llm-call :as llm-call]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.worlds :as worlds]
             [jsonista.core :as json]
             [muschel.fs :as mfs])
@@ -111,7 +112,7 @@
 
 (def ^:private inputs-shape "inputs must be JSON such as [{\"at\": 5, \"value\": {\"type\": \"bread\", \"x\": 3}}], at most 100, with at in seconds")
 
-(defn- inputs-of [input]
+(defn inputs-of [input]
   (let [inputs (parsed (:inputs input) inputs-shape)]
     (check (or (nil? inputs) (and (vector? inputs) (<= (count inputs) 100)
                                   (every? #(and (number? (:at %)) (<= 0 (:at %)) (map? (:value %))) inputs)))
@@ -134,8 +135,11 @@
       refused? (assoc :budget-refused? true))))
 
 (defn- effect [{:keys [question] :as input}]
-  (if (str/blank? (or question (get input "question"))) :reads
-      {:effect :model/call :resource {:model "vision"}}))
+  (cond
+    (#{"start" "cancel" "resume"} (or (:batch input) (get input "batch")))
+    {:effect :task/write :resource {:op :simulation-job}}
+    (str/blank? (or question (get input "question"))) :reads
+    :else {:effect :model/call :resource {:model "vision"}}))
 
 (defn- attempt! [input ctx]
   (let [{:keys [path seconds question]} input
@@ -273,9 +277,13 @@
     (check memory "path must be a .model.clj or .scene.js file of a Memory, under /memories/<id>")
     (let [pin (not-empty (select-keys input [:proposal :version :tip]))
           _ (when pin
-              (check (and (contains? input :observe) (string? (:proposal pin))
+              (check (and (or (:batch input) (contains? input :observe)) (string? (:proposal pin))
                           (pos-int? (:version pin)) (string? (:tip pin)))
-                     "A playtest requires observe, proposal, version and tip."))
+                     "A playtest requires observe or batch, proposal, version and tip."))
+          _ (when (some #(contains? input %) (keys contract/batch-fields))
+              (check (and pin (:batch input)
+                          (not-any? #(contains? input %) [:copy :picture :question :observe :title :recent :from]))
+                     "A batch requires a pinned playtest. Use it separately from observe and trials."))
           ctx (assoc ctx :playtest pin)
           {:keys [text code key] :as place}
           (or (some #(% ctx memory rules) (vals @hosts)) (check false "There are no simulations here."))]
@@ -286,10 +294,15 @@
         (check (= text (text-of ctx (str "/memories/" memory "/" rules)))
                "Your draft has other rules than the simulation that people have. Try the draft with simmis_world."))
       (try
-        (if (contains? input :observe)
+        (cond
+          (:batch input)
+          (do (check (:batch! place) "This room cannot start a batch.")
+              {:type :success :content (pr-str ((:batch! place) (dissoc input :path)))})
+          (contains? input :observe)
           (do (check (not-any? #(contains? input %) [:title :inputs :seconds :from])
                      "Use observe separately from a trial.")
               (observe! place ctx (str "/memories/" memory "/" file) input))
+          :else
           (do (check (not-any? #(contains? input %) [:picture :question :recent]) "Use picture, question and recent only with observe.")
               (experiment! place memory file input)))
         (catch clojure.lang.ExceptionInfo e
@@ -303,26 +316,28 @@
                      "To run a trial instead, omit observe and supply title, seconds and inputs. "
                      "It happens in a copy, the simulation of the others stays as it is. Runs it with your inputs and without them, "
                      "from the same moment and with the same luck, and returns the key figures of both over time. "
-                     "Read the rules first to know which inputs they take. If they take none for what you want to try, "
+                     contract/batch-guide " Read the rules first to know which inputs they take. If they take none for what you want to try, "
                      "propose rules that do. Returns EDN.")
    :effect effect
    :parameters {:type "object"
-                :properties {:path {:type "string" :description "The .model.clj or .scene.js file, as for read_file."}
-                             :proposal {:type "string" :description "With observe, the proposal ID of a playtest. Also supply version and tip. Uses both files of that exact version."}
-                             :version {:type "integer" :description "Playtest version number, starting at 1."}
-                             :tip {:type "string" :description "The complete commit ID shown for this playtest version."}
-                             :picture {:type "boolean" :description "With observe, draw this tick with the playtest or workspace scene and report problems and HTML text. No viewer positions or local camera."}
-                             :question {:type "string" :maxLength 1000 :description "With observe, also ask your model about the rendered picture. Costs a model call."}
-                             :recent {:type "integer" :minimum 1 :maximum 8
-                                      :description "With observe, last 1–8 ticks with recorded inputs. Counts and selected public fields before and after each tick. Nil means unavailable. No dropped inputs or evidence of what a player saw."}
-                             :observe {:type "string" :description "A JSON list of 1–16 top-level view fields such as [\"metrics\",\"flags\"] (4096 characters of output)."}
-                             :title {:type "string" :maxLength 60 :description "What you try, as people should read it, such as Third boat."}
-                             :inputs {:type "string" :maxLength 20000
-                                      :description (str "What happens in the copy, as JSON: when in seconds from its beginning, and the value as the scene would send it. "
+                :properties
+                (merge contract/batch-fields
+                       {:path {:type "string" :description "The .model.clj or .scene.js file, as for read_file."}
+                        :proposal {:type "string" :description "With observe or batch, the proposal ID of a playtest. Also supply version and tip. Uses both files of that exact version."}
+                        :version {:type "integer" :description "Playtest version number, starting at 1."}
+                        :tip {:type "string" :description "The complete commit ID shown for this playtest version."}
+                        :picture {:type "boolean" :description "With observe, draw this tick with the playtest or workspace scene and report problems and HTML text. No viewer positions or local camera."}
+                        :question {:type "string" :maxLength 1000 :description "With observe, also ask your model about the rendered picture. Costs a model call."}
+                        :recent {:type "integer" :minimum 1 :maximum 8
+                                 :description "With observe, last 1–8 ticks with recorded inputs. Counts and selected public fields before and after each tick. Nil means unavailable. No dropped inputs or evidence of what a player saw."}
+                        :observe {:type "string" :description "A JSON list of 1–16 top-level view fields such as [\"metrics\",\"flags\"] (4096 characters of output)."}
+                        :title {:type "string" :maxLength 60 :description "What you try, as people should read it, such as Third boat."}
+                        :inputs {:type "string" :maxLength 20000
+                                 :description (str "What happens in the copy, as JSON: when in seconds from its beginning, and the value as the scene would send it. "
                                                         "Example: [{\"at\": 0, \"value\": {\"type\": \"boats\", \"count\": 3}}]")}
-                             :seconds {:type "number" :description "How long to go on, in seconds of the simulation's clock, at most 3600."}
-                             :from {:type "string" :enum ["now" "start"] :description "Begin where the simulation is now, which is the default, or at its start."}
-                             :copy {:type "integer" :description "The number of an earlier copy to go on from, instead of the original."}}
+                        :seconds {:type "number" :description "How long to go on, in seconds of the simulation's clock, at most 3600."}
+                        :from {:type "string" :enum ["now" "start"] :description "Begin where the simulation is now, which is the default, or at its start."}
+                        :copy {:type "integer" :description "The number of an earlier copy to go on from, instead of the original."}})
                 :required ["path"]}
    :execute (fn [input ctx]
               (try (try-in-room! (walk/keywordize-keys input) ctx)

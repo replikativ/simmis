@@ -575,6 +575,27 @@
         (instance? Double x) (Double/isFinite x)
         :else (or (nil? x) (string? x) (keyword? x) (number? x) (boolean? x))))
 
+(defn sample
+  "One repetition for a batch. A fresh interpreter per seed keeps one run's
+   definitions out of the next. Use the live clock, state packing and luck.
+   Only final public numeric metrics leave this calculation."
+  [text seed seconds inputs]
+  (let [rules (interpreter text)
+        events (group-by #(inc (long (* hz (:at %)))) inputs)
+        end (* hz seconds)]
+    (loop [s (start rules seed)]
+      (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+      (if (< (:tick s) end)
+        (recur (advance rules seed s (mapv #(assoc (:value %) :by "Agent") (events (inc (:tick s))))))
+        (let [metrics (:metrics ((:view rules) (world-of s)))]
+          (when-not (and (map? metrics) (<= 1 (count metrics) 32)
+                         (every? (fn [[k v]] (and (or (keyword? k) (string? k))
+                                                 (<= 1 (count (name k)) 80)
+                                                 (number? v) (Double/isFinite (double v)))) metrics)
+                         (= (count metrics) (count (set (map name (keys metrics))))))
+            (throw (ex-info "A batch needs 1 to 32 distinct finite numeric metrics" {:reason :invalid})))
+          (into (sorted-map) (map (fn [[k v]] [(name k) (double v)])) metrics))))))
+
 (defn trial
   "Run rules for some seconds of their time, as fast as they go, and say how
    that went. `inputs` are `{:at second :value input}`. Also gives the last

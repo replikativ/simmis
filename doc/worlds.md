@@ -76,6 +76,44 @@ are skipped so **Continue** can still get through. If the rules fail on
 a step, the simulation pauses and discards that step’s inputs. Check the
 scene after reconnecting or seeing a warning before repeating an action.
 
+## Repeat a playtest in the background
+
+The room owner can ask the room agent to start a batch. Give it the model
+path and the proposal ID, version and tip shown in the playtest. For example,
+ask it to run 64 repetitions of 10 seconds starting at seed 7, add a shop at
+second 2 each time and report the means. Each repetition begins at `init`.
+Seeds run from 7 through 70. The batch leaves the shared world alone. Closing
+the browser or ending the conversation lets it continue.
+
+Use the agent's `simmis_simulation` tool or the MCP command
+`simmis_simulation-job`. MCP takes the room, memory and generation separately
+and a Memory-relative model path. Both take the same playtest fields on every call.
+
+| batch | Other fields |
+|---|---|
+| start | seed, repetitions, seconds, optional inputs as in a trial, optional workers |
+| status | batch_id |
+| cancel | batch_id, attempt |
+| resume | batch_id, attempt, optional workers |
+
+Save the receipt. Sending the same start request returns the same experiment.
+The first seed is between 0 and 2147483647. Choose 1–100000 repetitions of
+1–60 whole seconds. The host has two worker slots for batches. Each batch
+uses one by default. A busy host refuses the request until slots are available.
+Parallel workers return the same seed order. They cannot accelerate a single
+long step. A batch needs 1–32 distinct, finite numeric metrics from the final view.
+
+`done` counts saved repetitions. The host saves every eight and at the end.
+After cancellation or a server restart check status. Once the old attempt has
+stopped, resume it explicitly. An unfinished group may be computed again.
+Only a completed batch with `settled?` true returns `means`. Keep the original
+inputs with the input ID. Access ends when the proposal closes or the grant
+changes. A revision has a separate pin. A resumed batch requires the original
+model and engine version. Nothing is accepted or applied to a running world.
+
+These are sample means under the rules. Repetition cannot measure model bias
+or improve a deterministic answer. Use matched seeds to compare two proposals.
+
 ## Let an agent inspect a copy
 
 Tell an agent which simulation and copy to inspect and what to check.
