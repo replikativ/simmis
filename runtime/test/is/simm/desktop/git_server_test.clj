@@ -635,6 +635,18 @@
                (is (= (result p) (:check-failure (git-server/in-room host owner c/room (:id p)))))
                (is (= :checks (:error (decide host owner p "accepted"))))
                (is (= before (files/head conn)))))
+           (testing "a pinned edit is checked against the Memory's required tests"
+             (let [path "src/shop/total.clj"
+                   p (propose {path "(ns shop.total) (defn total [n] (+ n 2))"})
+                   _ (is (= :passed (:status (result p))))
+                   edit {:memory memory :proposal (:id p) :version (:version p) :tip (:tip p)
+                         :mode "version" :path path :command (c/id)
+                         :text "(ns shop.total) (defn total [n] (+ n 3))"}
+                   saved (:receipt (ops/invoke! host owner :edit-proposal edit))
+                   edited (assoc saved :id (:proposal saved))]
+               (is (= 2 (:version saved)))
+               (is (= :failed (:status (result edited))))
+               (is (= :checks (:error (decide host owner edited "accepted"))))))
            (testing "a change to main after review invalidates a pass"
              (let [p (propose {"src/shop/total.clj" "(ns shop.total (:require [shop.tax :as tax])) (defn total [n] (+ n tax/amount))"})]
                (is (= {:status :passed :tests 1 :assertions 1} (result p)))
