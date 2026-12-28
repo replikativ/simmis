@@ -522,3 +522,42 @@
                    (is (:receipt (arrange owner "show")))
                    (git! laptops "Bob" "clone" "-q" bob-url "bob")
                    (is (str/includes? (git! laptops "Bob" "-C" "bob" "log" "-p") "zebra"))))))))))))
+
+(deftest required-tests-of-the-merge
+  (c/with-rooms {:owner-name "Ada"}
+    (fn [{owner :owner :keys [open]}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               save #(save! host owner memory %1 %2)
+               propose (fn [changes]
+                         (git-server/propose! host owner memory
+                           {:from {:revision (files/head conn)} :branch "scout/total"
+                            :files (update-vals changes #(.getBytes ^String % "UTF-8"))
+                            :message "Total" :author "scout <scout@agents.simmis.invalid>"
+                            :agent "scout" :room c/room :run (c/id)}))
+               result #(get-in (proposal! host owner %) [:merge :sci])
+               test-path "test/shop/total_test.clj"
+               rules "(ns shop.total-test (:require [shop.total :as t] [clojure.test :refer [is deftest]]))
+                      (deftest invoice (is (= 42 (t/total 40))))"]
+           (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 2)")
+           (save test-path rules)
+           (save "simmis-checks.edn" "{:sci [shop.total-test]}")
+           (testing "changing the policy and its tests does not exempt this proposal"
+             (let [p (propose {"src/shop/total.clj" "(ns shop.total) (defn total [n] n)"
+                               "simmis-checks.edn" "{}" test-path "(ns shop.total-test)"})
+                   before (files/head conn)]
+               (is (= :failed (:status (result p))))
+               (is (str/includes? (:report (result p)) "expected:"))
+               (is (= (result p) (:check-failure (git-server/in-room host owner c/room (:id p)))))
+               (is (= :checks (:error (decide host owner p "accepted"))))
+               (is (= before (files/head conn)))))
+           (testing "a change to main after review invalidates a pass"
+             (let [p (propose {"src/shop/total.clj" "(ns shop.total (:require [shop.tax :as tax])) (defn total [n] (+ n tax/amount))"})]
+               (is (= {:status :passed :tests 1 :assertions 1} (result p)))
+               (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 3)")
+               (is (= :checks (:error (decide host owner p "accepted"))))
+               (is (= :failed (:status (result p))))
+               (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 2)")
+               (is (nil? (:check-failure (git-server/in-room host owner c/room (:id p)))))
+               (is (:receipt (decide host owner p "accepted")))))))))))

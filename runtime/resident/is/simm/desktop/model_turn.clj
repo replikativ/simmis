@@ -635,10 +635,10 @@
   "The version of a proposal from which a Run starts, to revise it or to build
    another one on it."
   [{:keys [proposal]} {:keys [review stack]}]
-  (let [{:keys [id memory status tip paths space thread-id started?]} (proposal review)]
+  (let [{:keys [id memory status tip paths space thread-id started? check-failure]} (proposal review)]
     (check (and (= :open status) (= :review space)) :stale)
     {:review id :stack (boolean stack) :memory memory :tip tip :paths paths
-     :thread thread-id :started? started?}))
+     :thread thread-id :started? started? :check-failure check-failure}))
 
 (defn- plain-request?
   "What people other than the owner can ask for: their own words to the agent

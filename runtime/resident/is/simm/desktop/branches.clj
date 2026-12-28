@@ -27,7 +27,8 @@
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
-            [is.simm.desktop.hidden :as hidden])
+            [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.proposal-checks :as checks])
   (:import [java.io ByteArrayInputStream]))
 
 (defn- check
@@ -337,6 +338,14 @@
   (when-let [space (space-of service memory id)]
     (assoc (summary (find! (opened service memory space) id)) :space space)))
 
+(defn check-failure
+  "Feedback for Request changes, only for the same proposal tip and Memory.
+   Never wait for a repository while admitting a Run."
+  [service memory tip]
+  (when-let [{:keys [live merges]} (opened service memory :review)]
+    (let [result (:sci (get @merges [tip (files/state live)]))]
+      (when (and result (not= :passed (:status result))) result))))
+
 (def ^:private shown-commits 100)
 (def ^:private shown-text (* 256 1024))
 
@@ -346,19 +355,30 @@
      :author (files/author-id (:geschichte.commit/author commit))
      :time (inst-ms (:geschichte.commit/time commit))}))
 
+(defn- checked-merge [child before revision]
+  (if-let [result (when before
+                    (checks/check #(hidden/read-at child before %)
+                                  #(hidden/read-at child revision %)))]
+    (cond-> {:state :ready :sci result}
+      (not= :passed (:status result)) (assoc :state :refused :reason :checks))
+    {:state :ready}))
+
 (defn- trial
   "Try to merge `oid` into the Memory, without publishing. Remembered until
    either side moves."
   [{:keys [live merges conn]} oid]
-  (let [head (files/head live) k [oid head]]
-    (or (get @merges k)
+  (let [k [oid (files/state conn)]
+        cached (get @merges k)]
+    ;; Retain errors for the agent but allow another review to retry them.
+    (or (when-not (#{:error :timeout} (get-in cached [:sci :status])) cached)
         (let [result
               (try
                 (checkout/with-workspace! conn
                   (fn [child]
-                    (if (exchange/try-incoming! child @live (:geschichte.commit/id (commit-of conn oid))
-                                                {:commit? true :message "Trial" :author "simmis"})
-                      {:state :ready} {:state :merged})))
+                    (if-let [revision (exchange/try-incoming! child @live (:geschichte.commit/id (commit-of conn oid))
+                                                              {:commit? true :message "Trial" :author "simmis"})]
+                      (checked-merge child (:geschichte.commit/id (main conn)) revision)
+                      {:state :merged})))
                 (catch clojure.lang.ExceptionInfo e
                   (let [{:keys [reason path paths detail by]} (ex-data e)]
                     (when-not reason (throw e))
@@ -518,6 +538,8 @@
             (let [{:keys [id event]} (settle! repository branch oid actor
                                               (cond-> (assoc given :paths paths)
                                                 continue? (dissoc :title :text)))]
+              (when (and (main conn) (repo/read-at conn (:geschichte.commit/id (main conn)) checks/settings))
+                (trial repository oid))
               (assoc (summary (find! repository id)) :event event)))))))))
 
 (defn pushed!
@@ -584,6 +606,7 @@
                   (checkout/with-workspace! live
                     (fn [child]
                       (let [checkpoint (d/commit-id @child)
+                            before (:geschichte.commit/id (main child))
                             revision (exchange/merge-incoming!
                                       child incoming (assoc exchange-limits :commit? true :message message
                                                             :author (files/author live actor)
@@ -592,6 +615,9 @@
                                                                          :file-save/revision revision :file-save/published revision
                                                                          :file-save/digest (hasch/uuid [::accepted id oid])}])))]
                         (check revision :merged)
+                        ;; The trial is feedback only. Test this exact candidate on
+                        ;; every retry, outside the publication fence.
+                        (check (= :ready (:state (checked-merge child before revision))) :checks)
                         (fence! (fn []
                                   (locking live
                                     (when (= checkpoint (d/commit-id @live))
