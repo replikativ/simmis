@@ -26,6 +26,7 @@
             [geschichte.repo :as repo]
             [geschichte.workspace :as ws]
             [hasch.core :as hasch]
+            [is.simm.decision :as decision]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
@@ -668,6 +669,9 @@
 
 (def ^:private attempts "How often to start over when somebody else changes the Memory meanwhile." 5)
 
+(defn- accepted! "Refuse unless a yes decides it now." [subject]
+  (when-let [reason (decision/refusal subject)] (check false reason)))
+
 (defn accept!
   "Merge the reviewed version `oid` of a proposal into the Memory. The merge is
    made aside. `fence!` gets a function that publishes it and calls that, if the
@@ -680,9 +684,11 @@
           (if (and (= :accepted (:simmis.proposal/status proposal)) (= oid (tip proposal)))
             (do (check (= actor (:simmis.proposal/decided-by proposal)) :decided)
                 (summary proposal))
-            (let [_ (check (open? proposal) :decided)
-                  _ (check (= oid (tip proposal)) :stale)
-                  _ (check (not (waiting-for repository proposal)) :parent)
+            (let [subject {:status (:simmis.proposal/status proposal) :seen oid :tip (tip proposal)
+                           :parent (some-> (waiting-for repository proposal) summary)
+                           ;; Whose yes this is, `fence!` checks when it counts.
+                           :agrees? true}
+                  _ (accepted! subject)
                   incoming {:oid oid :source objects :haves (keep identity [(main-oid repository)])}
                   published?
                   (checkout/with-workspace! live
@@ -697,16 +703,13 @@
                                                                  [{:file-save/id (parse-uuid id) :file-save/actor actor
                                                                    :file-save/revision revision :file-save/published revision
                                                                    :file-save/digest (hasch/uuid [::accepted id oid])}])})]
-                        (check revision :merged)
                         ;; The trial is feedback only. Test this exact candidate on
                         ;; every retry, outside the publication fence.
-                        (let [result (checked-merge child before revision (:checker repository))]
+                        (let [result (if revision (checked-merge child before revision (:checker repository)) {:state :merged})]
                           (when (some #(= :machine (:runner %)) (:results result))
                             (remember! (:merges repository) key result))
                           (record-checks! repository id before :accept result)
-                          (check (and (= :ready (:state result))
-                                      (not-any? #(and (:required %) (not= :passed (:status %))) (:results result)))
-                                 :checks))
+                          (accepted! (assoc subject :merge result :final? true)))
                         (fence! (fn []
                                   (locking live
                                     (when (= checkpoint (d/commit-id @live))

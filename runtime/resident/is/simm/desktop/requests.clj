@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [hasch.core :as hasch]
+            [is.simm.decision :as decision]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.actions :as actions]
             [is.simm.desktop.arrange :as arrange]
@@ -138,7 +139,10 @@
           (journal/acknowledge-duplicate! host)
           {:receipt intent})
       (let [_ (check row :missing)
-            _ (check (= status (if (= "undo" answer) :done :open)) :decided)
+            _ (if (= "undo" answer)
+                (check (= :done status) :decided)
+                ;; Whose yes this is, `edit-memory` checks below.
+                (when-let [reason (decision/refusal {:status status :agrees? true})] (check false reason)))
             _ (when (= "always" answer) (check (access/can? host actor :admin) :denied))
             conn (edit-memory memory generation)]
         (try

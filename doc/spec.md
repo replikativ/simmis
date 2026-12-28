@@ -258,8 +258,9 @@ file would be exported from, so every part of the tree has a place in the text:
   The author or reviewer may revise the current tip. A contributor can build on a
   visible version in the same repository. The original must be accepted first.
   `git_server_test/a-person-can-edit-and-build-on-a-pinned-file`
-* **D4 Planned** One function answers "Is this decided, and if not, what is missing?".
-  Proposals and actions both ask it. At first it knows only D2.
+* **D4** One function answers "Is this decided, and if not, what is missing?". Accepting a proposal, its
+  page and the answer to an action all ask it. So far a yes of one person from D2 is enough.
+  `decision_test/what-is-missing`, `git_server_test/two-people-with-git-alone`
 * **D5 Planned** A room can write down how it decides: who has to agree to which kind of change,
   up to which amount, and who may object until when. Without this, D2 holds.
 * **D6 Planned** Agents may explain these rules and say what is missing. Only the server counts
@@ -544,5 +545,5 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 | V1 | `observation-trace`, `observed-progress` | No test |
 | D3 | `acceptance-requires-review` | `acceptance_test/acceptance-conformance` |
 
-The next model is the decision rule (D4 to D7). It is written before the code, as one function that the
-server and the proof share.
+The next model is the decision rule (D5 to D7). It extends the function of D4, `is.simm.decision/missing`, and is
+written before the server uses it, so that the server and the proof share it.

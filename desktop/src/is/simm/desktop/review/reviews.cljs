@@ -122,16 +122,25 @@
 
 ;; The page
 
-(defn- merge-state [{:keys [state explanation]} {:keys [title status] :as parent}]
-  (let [waiting? (and parent (not= :accepted status))]
-    (when (or state waiting?)
-      (el/p {:class (when (or waiting? (#{:conflict :refused} state)) "patch-warning") :role "status"}
-        (cond
-          (and waiting? (= :open status)) (str "This builds on “" title "”. Accept that one first.")
-          waiting? (str "This builds on “" title "”, which was not accepted.")
-          (= :ready state) "This merges cleanly into the Memory as it is now."
-          (= :merged state) "The Memory already has these commits."
-          :else explanation)))))
+(defn- needs [missing need] (some #(when (= need (:need %)) %) missing))
+
+(defn- acceptable?
+  "Whether only the yes of this person is missing."
+  [missing]
+  (and (seq missing) (every? :yours? missing)))
+
+(defn- merge-state
+  "What stands in the way first, or that nothing does."
+  [{:keys [missing] {:keys [explanation]} :merge}]
+  (when-let [{:keys [need title status]} (first (remove #(= :version (:need %)) missing))]
+    (el/p {:class (when-not (#{:agreement :commits} need) "patch-warning") :role "status"}
+      (case need
+        :parent (if (= :open status)
+                  (str "This builds on “" title "”. Accept that one first.")
+                  (str "This builds on “" title "”, which was not accepted."))
+        :agreement "This merges cleanly into the Memory as it is now."
+        :commits "The Memory already has these commits."
+        explanation))))
 
 (defn- wiki-impact [pages room dispatch!]
   (when (seq pages)
@@ -431,7 +440,7 @@
                 (el/span {:class "team-note"}
                   (if funded? "Enable an agent model in room settings to request changes" "No credit left for agents"))))))))))
 
-(defn- decisions [{:keys [pane waiting]} {:keys [memory id tip merge decide? mine? shown builds-on] :as proposal} dispatch!]
+(defn- decisions [{:keys [pane waiting]} {:keys [memory id tip missing decide? mine? shown] :as proposal} dispatch!]
   (when (= :open (:status proposal))
     (let [latest? (= tip (:oid shown))
           button (fn [label decision enabled? warning]
@@ -442,12 +451,14 @@
                      label))]
       (el/div {:class "file-toolbar"}
         (when-not latest? (el/span {} "This is an earlier version. Open the last one to decide."))
-        (when decide? (button "Accept" "accepted" (and latest? (= :ready (:state merge))
-                                                       (or (nil? builds-on) (= :accepted (:status builds-on)))) nil))
+        (when decide? (button "Accept" "accepted" (acceptable? missing) nil))
         (when decide? (button "Reject" "rejected" latest? nil))
         (when mine? (button "Withdraw" "withdrawn" latest? "Withdraw this proposal?\n\nThe branch stays. Pushing it again opens a new proposal."))
         (when-not (or decide? mine?)
-          (el/span {:class "team-note"} "People who can change this Memory decide."))))))
+          (el/span {:class "team-note"}
+            (if-let [people (:people (needs missing :agreement))]
+              (str "Waiting for " (str/join " or " people) ".")
+              "People who can change this Memory decide.")))))))
 
 (defn- playtest-target [mount id shown]
   (assoc (select-keys mount [:room :memory :generation])
@@ -577,7 +588,7 @@
                 (when (and room thread)
                   (el/button {:on-click #(open-thread! dispatch! (layout/pane :room room) thread pane)} "Open room thread")))
               (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
-              (merge-state (:merge p) builds-on)
+              (merge-state p)
               (when-let [results (seq (get-in p [:merge :results]))]
                 (el/div {} (el/strong {} "Latest version merged with main") (mapv check-result results)))
               (check-history p)

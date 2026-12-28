@@ -9,6 +9,7 @@
             [geschichte.repo :as repo]
             [geschichte.server :as server]
             [hasch.core :as hasch]
+            [is.simm.decision :as decision]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.allowance :as allowance]
@@ -446,6 +447,15 @@
              (-> (named host (placed host actor (assoc found :space (:space row) :memory memory)))
                  (assoc :propose? (access/memory-can? host actor :propose memory)
                         :decide? (access/memory-can? host actor :decide memory)
+                        :missing (decision/missing
+                                  {:status (:status found) :seen (get-in found [:shown :oid]) :tip (:tip found)
+                                   :parent (:builds-on found) :merge (:merge found)
+                                   :agrees? (access/memory-can? host actor :decide memory)
+                                   ;; Only people whom one meets in the room of the proposal anyway.
+                                   :people (when enter?
+                                             (for [{:keys [name] who :actor} (access/members desk)
+                                                   :when (and (not= who actor) (access/memory-can? host who :decide memory))]
+                                               name))})
                         :mine? (= actor (:author found)))
                  (dissoc :thread)
                  (update :versions (partial mapv #(cond-> (assoc % :by-name (person host (:by %))) (not enter?) (dissoc :run))))

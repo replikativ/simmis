@@ -133,6 +133,9 @@
                          (is (= [["Plan.md" "Plan"]] (map (juxt :path :name) (:rows answer))))
                          (is (= (files/head ((:file-conn host) memory)) (:revision answer))))
                        (is (= {:state :ready} merge))
+                       (testing "the page says what is missing, and to whom one can turn"
+                         (is (= [{:need :agreement :yours? true}] (:missing (proposal! host owner row))))
+                         (is (= [{:need :agreement :yours? false :people ["Ada"]}] (:missing (proposal! host bob row)))))
                        (is (some #(= thread (:id %)) (:chat (ops/invoke! host bob :workspace {:room c/room}))) "the room hears of it"))))
                  (testing "another push is another version, and what was reviewed is what gets accepted"
                    (let [[reviewed] (proposals host owner)]
@@ -182,6 +185,8 @@
                      (is (= :conflict (:error (decide host owner (by-branch "more") "accepted"))))
                      (is (= {:state :conflict :paths ["Budget.md"]}
                             (select-keys (:merge (proposal! host owner (by-branch "more"))) [:state :paths])))
+                     (is (= [{:need :conflict :paths ["Budget.md"]} {:need :agreement :yours? true}]
+                            (:missing (proposal! host owner (by-branch "more")))))
                      (git! b "Bob" "fetch" "-q")
                      (is (not (:ok? (git b "Bob" "merge" "origin/main"))))
                      (commit! b "Bob" "Settle on 110" {"Budget.md" "# Budget\n\n110\n"})
@@ -614,6 +619,7 @@
            (is (= :stale (:error (send! owner (assoc edit :command (c/id) :text "late")))))
            (is (= "one" (proposed address)))
            (is (= "two" (proposed (assoc address :version 2))))
+           (is (= [[:version :agreement] [:agreement]] (map #(mapv :need (:missing (read! (assoc address :version %)))) [1 2])))
            (let [request (assoc edit :mode "child" :command (c/id) :text "alternative")
                  receipt (:receipt (send! owner request))
                  child (assoc address :proposal (:proposal receipt))]
@@ -622,6 +628,7 @@
              (is (not= (:proposal address) (:proposal child)))
              (is (= (:proposal address) (get-in (read! child) [:builds-on :id])))
              (is (= "alternative" (proposed child)))
+             (is (= [:parent :agreement] (mapv :need (:missing (read! child)))))
              (is (= :parent (:error (decide host owner (assoc receipt :id (:proposal receipt)) "accepted"))))
              (is (= "published" (source host memory path))))))))))
 
