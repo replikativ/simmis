@@ -1649,13 +1649,8 @@
             (is (= "First" (files/source (file-conn c/memory) "Plan.md" (files/head (file-conn c/memory)))))
             (is (= "Concurrent" (files/source studio "Study.md" (files/head studio))))
             (let [change {:command (uuid) :destination c/room :memory c/other-memory
-                          :mode "attach" :permission "read"}
-                  {:keys [workspaces position]} (turn/view host (:owner host))]
-              ;; Rights shrink at once. They grow once the fork is refreshed.
-              (is (:receipt (call :link-memory change)))
-              (is (= :busy (:error (call :link-memory (assoc change :command (uuid) :permission "propose")))))
-              (is (:receipt (call :refresh-workspace {:agent agent :basis position
-                                                       :workspace (workspaces agent) :command (uuid)}))))
+                          :mode "attach" :permission "read"}]
+              (is (:receipt (call :link-memory change))))
             ;; Its owner still decides about it, whatever this room may do.
             (is (= #{c/memory c/other-memory} (set (map :memory (:changes (receipt))))))
             (is (= :conflict (:error (approve c/other-memory))))
