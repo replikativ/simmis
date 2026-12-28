@@ -2,7 +2,7 @@
 
 Design and acceptance cases for [A1–A10](spec.md#agents). The [review program](../runtime/resident/is/simm/rooms/review.clj)
 runs today from Clojure. The live question protocol is a change to Dvergr under test.
-The desktop still depends on Dvergr 0.2.450. The integration steps below require a release.
+The desktop still depends on Dvergr 0.2.452. The integration steps below require a release.
 
 ## One project, many bounded Runs
 
@@ -85,6 +85,16 @@ Memory reference including generation and revision for large artifacts.
 Apply existing visibility checks to every observation. A UI should display
 who is waiting on whom and the current revision without exposing a private
 model conversation.
+
+## Follow the work in the desktop
+
+The owner's recent Runs carry the same bounded family as `model-run` with
+`family` requested. Chat and Activity count descendants by execution status.
+Settlement is separate. Only same-room parent edges connect the tree. A
+helper in another room or a causal reference grants no access. Neither tool
+arguments nor messages travel with the tree. Live events trigger refreshes,
+and reopening the desk reconstructs the view from recorded Runs. See
+[Follow and steer a Run](room-agents.md#follow-and-steer-a-run).
 
 ## Hand a Run to a room agent
 
