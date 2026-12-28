@@ -190,6 +190,8 @@ file would be exported from, so every part of the tree has a place in the text:
   something is decided (D4), and whether there is money for it (M1). A library for relationships
   such as [EACL](https://github.com/theronic/eacl) can take over the first behind `can?`, once
   rules need more than members and owners.
+* **D9** What checks find in the code of a proposal informs whoever decides. It does not decide.
+  Which checks there are is what `main` says, not the proposal. `git_server_test/checks-of-a-pushed-branch`
 
 ## Rooms that follow rooms
 

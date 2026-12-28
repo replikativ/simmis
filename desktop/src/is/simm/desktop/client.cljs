@@ -275,8 +275,13 @@
                          (when (and path (not (media/kind path)))
                            (read-file! (assoc target :path path :side "after")
                                        #(put! :source (proposal-source %)) #(put! :source :unavailable)))
-                         ((:send! transport) (:token @link) (assoc target :op :read-proposal :effects true)
-                          (fn [{:keys [effects]}] (put! :effects (or effects :unavailable)))))))))))
+                         (do
+                           ((:send! transport) (:token @link) (assoc target :op :read-proposal :effects true)
+                            (fn [{:keys [effects]}] (put! :effects (or effects :unavailable))))
+                           (when (session/checkable? (:proposal result))
+                             (put! :findings :running)
+                             ((:send! transport) (:token @link) (assoc target :op :read-proposal :findings true)
+                              (fn [{:keys [findings]}] (put! :findings (or findings :unavailable)))))))))))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))

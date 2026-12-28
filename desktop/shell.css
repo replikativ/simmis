@@ -823,6 +823,9 @@
 .review-file:focus { outline:1px solid var(--accent); outline-offset:4px; }
 .patch-controls, .patch-blocks > p, .patch-warning, .file-effects { font-size:12px; color:var(--mono-text-secondary); }
 .patch-controls { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:6px 0 12px; }
+.review-finding { margin:0 0 12px; }
+.review-finding p { margin:8px 0 0; }
+.review-finding .schedule-result { margin-top:4px; }
 .review-checks { font-size:13px; margin:0 0 12px; }
 .review-checks ul { list-style:none; margin:4px 0 0; padding:0; }
 .review-checks li { display:flex; flex-wrap:wrap; gap:4px 12px; padding:2px 0; }
@@ -1110,6 +1113,8 @@
 .word-document summary,.office-corrections summary { cursor:pointer;font-size:13px; }
 .word-document .word-layout { border-radius:6px; }
 .word-document details { padding-block:4px; }
+.office-macros { padding-block:4px;font-size:13px; } .office-macros summary { cursor:pointer; }
+.office-macros pre { max-height:40vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text; }
 .office-corrections textarea { width: 100%; min-height: 6em; }
 .office-corrections > button { display: block; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 

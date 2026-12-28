@@ -552,3 +552,10 @@
     (is (not (session/unsaved? (finish q) pane)))
     (is (session/unsaved? (finish (assoc-in q [:editors pane :draft :text] "more")) pane))
     (is (session/unsaved? (session/finish-command q cmd {:error :stale} false) pane))))
+
+(deftest proposals-that-can-be-checked
+  (let [checkable? #(session/checkable? {:status %1 :changes (map (partial hash-map :path) %2)})]
+    (is (checkable? :open ["Plan.md" "src/shop.cljc"]))
+    (is (not (checkable? :open ["Plan.md" "shop.clj.txt" "shop.py"])))
+    (is (not (checkable? :accepted ["src/shop.clj"])))
+    (is (not (checkable? :open [])))))

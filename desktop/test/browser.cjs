@@ -1220,6 +1220,23 @@ async function workbook(page, call, ref) {
   console.log('New workbook, calculation, saving and an edit from outside passed');
 }
 
+// Text of older Windows programs is shown but not edited.
+async function windowsText(page, call, ref) {
+  const path = 'Invoice.vbs', back = page.getByRole('button',{name:'All files',exact:true}).first();
+  assert.ok(call('save-file',{...ref,path,basis:call('files',ref).head,'create-only':true,base64:Buffer.from('MsgBox "Gr\u00fc\u00dfe"\r\n','latin1').toString('base64'),
+                              command:require('node:crypto').randomUUID()}).receipt);
+  await page.locator('.file-listing [data-file="'+path+'"]').click();
+  await page.getByText(/^Read as Windows-1252/).waitFor();
+  await page.locator('.file-editor').getByText('Gr\u00fc\u00dfe').waitFor();
+  assert.equal(await page.locator('.file-editor [contenteditable="true"]').count(),0);
+  await back.click();
+  const row = page.locator('.file-listing [data-file="'+path+'"]');
+  await row.hover();
+  await page.getByRole('button',{name:'Delete '+path,exact:true}).click();
+  await row.waitFor({state:'detached'});
+  console.log('Text in Windows-1252 passed');
+}
+
 async function officeImport(page, call, ref) {
   const bytes = execFileSync('python3', ['-c', `
 import io, sys, zipfile
@@ -1323,6 +1340,7 @@ sys.stdout.buffer.write(out.getvalue())`]);
   await listings.nth(1).waitFor({state:'detached'});
   await arrangeFiles(page, call, ref);
   await workbook(page, call, ref);
+  await windowsText(page, call, ref);
   console.log('Office import, preview, access and exact download passed');
 }
 

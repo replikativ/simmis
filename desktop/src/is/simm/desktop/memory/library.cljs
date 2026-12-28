@@ -614,6 +614,10 @@
             (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!
                         (when (and (not readonly?) (not locked?) (some :narration? directory))
                           #(dispatch! [:write-down pane (assoc (session/file-request directory pane) :path path)])))
+            (:legacy document)
+            (el/div {:class "file-editor"}
+              (el/p {} (str "Read as " (get-in document [:legacy :encoding]) ". Save it as UTF-8 to edit and search it here."))
+              (source/view {:id (layout/route pane) :path path :value (get-in document [:legacy :text]) :label "File text" :read-only? true}))
             (:binary document)
             (el/p {} (str (:size document) " bytes · Download to open this file."))
             (:domain document)

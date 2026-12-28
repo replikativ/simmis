@@ -187,6 +187,16 @@
                                    (map (fn [[path a b]] [path (raw old a) (raw new b)]) fits))
      :more? (not= (count fits) (count rows))}))
 
+(defn both-files
+  "The files of the commits `before`, nil for none, and `after` for `meaning/findings`.
+   They can be read after `conn` has moved on."
+  [conn before after]
+  (mapv (fn [commit]
+          (let [{:keys [tree] :as view} (at conn commit)]
+            {:files (into {} (comp (filter (comp #{33188 33261} :mode val)) (map (fn [[path {:keys [content]}]] [path (str content)]))) tree)
+             :read #(raw view (tree %))}))
+        [before after]))
+
 (defn- incoming-facts
   "Check every file that the merge `revision` changes in main, `base`, as a
    user's edit would be. Returns the facts that links, search and records need

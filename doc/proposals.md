@@ -51,6 +51,9 @@ document, cells, properties. **Used elsewhere** lists what the rest of the Memor
 has that uses these, and first what still uses something that the proposal
 removes. See [what uses this?](code.md) for how that is found.
 
+**Checks** lists what was [found in the Clojure code](code.md#what-checks-find) of the
+proposal and is not in `main`. It informs you and decides nothing.
+
 If the agent [ran programs](room-agents.md#let-agents-run-python-or-nodejs) on
 exactly these files, for example the tests, the page lists them with their
 result.

@@ -22,6 +22,20 @@ index follows.
 A [proposal](proposals.md) shows what changes in each file by name, and under
 **Used elsewhere** what refers to that in the rest of the Memory.
 
+## What checks find
+
+If a proposal changes Clojure code, Simmis follows values through all of it and
+shows what is new: text from a request that names a file, a database or a command,
+output in `swap!`, a lazy sequence that is read after its file was closed, private
+definitions that nothing uses, and [more](https://github.com/replikativ/lesart).
+Each finding names the place, and where the value came from.
+
+The file `lesart.edn` in the Memory can leave checks out and add some of its own. The
+one in `main` counts, so that a proposal cannot turn off the check that would find it.
+
+This takes a few seconds, or a minute for 10,000 lines that nobody has looked at
+yet. More than about 100,000 lines are too much. Nothing found is no proof either.
+
 ## Ask an agent
 
 Ask it what breaks if you change something. In `clojure_eval` it has
@@ -38,6 +52,15 @@ An answer has the `:revision` that it is about and `:rows` with `:path`, `:line`
 `:name`, `:text` and a `:citation` to open the file at that revision. Rows of
 `impact` have a `:distance`, 1 for what uses the name itself. MCP clients ask the
 same with `simmis_code`.
+
+That is about `main`. For the files that it is working on, with what it has changed and
+not proposed yet, an agent has `code`, which also runs the checks:
+
+```clojure
+(code/affected {:tests? true})   ; the tests to run for what it changed
+(code/check)                     ; what its changes brought
+(code/ask :callers "shop.price/total")
+```
 
 The index is in the database of the Memory, so one query can join code, documents
 and history. This finds who last touched functions that a page describes:
@@ -60,4 +83,5 @@ and history. This finds who last touched functions that a page describes:
   not said, or a name that only a macro makes. No uses found is a hint and no
   proof.
 * Source files of more than 1 MB, and scanned pages.
-* Branches. The index is of `main`. A proposal is compared to it.
+* Branches. The index is of `main`. A proposal is compared to it. Only the checks read all
+  of its code.
