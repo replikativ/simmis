@@ -7,11 +7,10 @@
             [is.simm.desktop.asking-test :as asking]
             [is.simm.desktop.company :as c :refer [do!]]
             [is.simm.desktop.conversation :as conversation]
-            [is.simm.desktop.operations :as ops]))
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.scripted :as scripted]))
 
 (def ^:private with-team #'asking/with-team)
-(def ^:private with-model #'asking/with-model)
-(def ^:private tool-call #'asking/tool-call)
 
 (defn- posts [task] (keep #(when (str/starts-with? % "{") (edn/read-string %)) (str/split-lines task)))
 
@@ -23,7 +22,7 @@
             say (fn [who text & [reply]] (get-in (do! host who :post (cond-> {:room room :text text} reply (assoc :reply reply))) [:receipt :message]))
             stored #(let [conn (:conn ((:lookup host) room))]
                       (filter string? (map :v (d/datoms @conn :eavt))))]
-        (with-model (fn [step] (swap! seen conj step) (let [a @answer] (if (fn? a) (a step) a)))
+        (scripted/with-model* (fn [step] (swap! seen conj step) (let [a @answer] (if (fn? a) (a step) a)))
           (fn []
             (testing "with nothing said before, the request stands alone"
               (ask! sam "Hello")
@@ -58,10 +57,10 @@
               (testing "it can search and read further back"
                 (reset! answer (fn [{:keys [step results]}]
                                  (case step
-                                   0 (tool-call "simmis_chat" {:search "zebra"} 0)
-                                   1 (tool-call "simmis_chat" {:before side :limit 1} 0)
-                                   2 (tool-call "simmis_chat" {:thread side} 0)
-                                   3 (tool-call "simmis_chat" {:limit 500} 0)
+                                   0 (scripted/tool-call "simmis_chat" {:search "zebra"} 0)
+                                   1 (scripted/tool-call "simmis_chat" {:before side :limit 1} 0)
+                                   2 (scripted/tool-call "simmis_chat" {:thread side} 0)
+                                   3 (scripted/tool-call "simmis_chat" {:limit 500} 0)
                                    (do (reset! seen [{:task "" :results results}]) "Done"))))
                 (ask! sam "Look it up")
                 (let [[found earlier thread refused] (:results (first @seen))]

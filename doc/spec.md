@@ -216,7 +216,7 @@ file would be exported from, so every part of the tree has a place in the text:
   smaller of the request and Memory limits and at most two. A repair never accepts a proposal.
   `git_server_test/checks-of-a-pushed-branch`, `git_server_test/required-tests-of-the-merge`,
   `proposal_checks_test/named-checks`, `proposal_checks_test/machine-policy`,
-  `model_turn_test/bounded-automatic-repair`
+  `run_proposals_test/bounded-automatic-repair`
 
 ## Rooms that follow rooms
 
@@ -240,14 +240,14 @@ the others follow. An organization is such a room together with the rooms that f
 ## Agents
 
 * **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
-  It is recorded before it starts. `model_turn_test/crash-cuts`
+  It is recorded before it starts. `runs_test/crash-cuts`
 * **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
-  `model_turn_test/completed-execution-without-a-journaled-answer-is-never-redispatched`
+  `runs_test/completed-execution-without-a-journaled-answer-is-never-redispatched`
 * **A3** A room runs one agent at a time. That agent can hire helpers, which get only the
-  Memories that it hands them. `model_turn_test/stop-before-physical-join`,
-  `model_turn_test/a-hired-run-gets-the-memories-it-is-handed`
+  Memories that it hands them. `runs_test/stop-before-physical-join`,
+  `run_tools_test/a-hired-run-gets-the-memories-it-is-handed`
   The owner may request an additional opening hold for simultaneous hires. Existing credit
-  and room limits still apply. `model_turn_test/concurrent-helpers-can-have-a-larger-opening-hold`
+  and room limits still apply. `run_money_test/concurrent-helpers-can-have-a-larger-opening-hold`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
   `asking_test/the-owner-decides-who-may-ask`
 * **A5** Recurring work belongs to who approved it. It stops when their access changes, also if
@@ -260,10 +260,10 @@ the others follow. An organization is such a room together with the rooms that f
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
   With Dvergr live messaging, accepted guidance also wakes a coordinator waiting for helpers. The waiting
   flag belongs to this live Run. A recorded step means the host supplied the text, and a reply
-  from a helper needs its own evidence. `model_turn_test/supervise-at-the-next-model-step`
+  from a helper needs its own evidence. `runs_test/supervise-at-the-next-model-step`
 * **A9** A failed revision leaves the preceding proposal and its thread available after restart.
   The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
-  `model_turn_test/a-failed-revision-keeps-the-last-proposal`
+  `run_proposals_test/a-failed-revision-keeps-the-last-proposal`
 * **A10 Planned** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
   Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
@@ -406,12 +406,15 @@ behind it can be replaced.
 * **T2** Room and company tests act through operations, and look at what the caller gets to see. They reach inside only for
   what no operation can cause, such as a crash between two steps. **Gap:** many read the state of the
   host or private functions. No test.
-* **T3** A test sets up only what its rule needs. What is about one subject shares a company, as long as no part
-  needs what another one left behind. **Gap:** `model_turn_test` opens a new room for nearly every test. No test.
+* **T3** A test sets up only what its rule needs. A company or a room is made once by ordinary commands, and each test
+  gets a copy of its own in another folder. So no test sees what another one left behind, and every test also opens a
+  moved instance (R9). Two tests become one only if they need the same setup and it stays clear what failed. What
+  protects from crashes, or concerns access and money, stays on its own. No test.
 * **T4** Tests that decide about a pull request use no real language model and no internet. They wait for an event and not for
   a time. A time limit only ends a test that hangs. No test.
 * **T5** A pull request has its answer in ten minutes. When a job takes longer, it fails and lists its slowest tests, and
-  one makes room instead of raising the limit. **Gap:** it takes 31 minutes, and nothing enforces a limit. No test.
+  one makes room instead of raising the limit. Studies and example companies, which nothing in the server uses, run
+  after the merge. **Gap:** the main pass in the browser takes longer, and only the room tests have a limit. No test.
 * **T6** A fault that somebody found gets a test before it is fixed, of the first kind above that shows it. No test.
 * **T7 Planned** The company tests are one invented company with the work below. People, agents and programs each do
   their own part, through operations. A test asks for nothing that Simmis cannot do for real. The server is stopped in the

@@ -7,15 +7,12 @@
             [is.simm.desktop.operations :as ops]))
 
 (deftest authors-change-and-owners-delete
-  (c/with-company
-    (fn [{:keys [admin open]}]
+  (c/with-company {:prepare c/team}
+    (fn [{:keys [admin sam kim room open]}]
       (let [kept (atom nil)]
         (open
           (fn [host]
-            (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim") lee (c/add-person! host admin "Lee")
-                  room (c/room! host sam "Launch")
-                  _ (do! host sam :add-member {:room room :person kim})
-                  look (fn [who] (:chat (ops/invoke! host who :workspace {:room room})))
+            (let [look (fn [who] (:chat (ops/invoke! host who :workspace {:room room})))
                   row (fn [who id] (some #(when (= id (:id %)) %) (look who)))
                   said (fn [who args] (get-in (do! host who :post (merge {:room room} args)) [:receipt :message]))
                   found (fn [who word] (seq (mapcat :messages (:groups (ops/invoke! host who :search {:query word})))))
@@ -30,7 +27,7 @@
                        [(:may (row kim hers)) (:may (row sam hers)) (:may (row kim his)) (:may (row sam his))]))
                 (is (= :denied (refused host sam :change-message {:room room :message hers :text "Mine now"})))
                 (is (= :denied (refused host kim :change-message {:room room :message his :delete true})))
-                (is (= :denied (refused host lee :change-message {:room room :message his :delete true})))
+                (is (= :denied (refused host admin :change-message {:room room :message his :delete true})))
                 (is (= :invalid (refused host kim :change-message {:room room :message hers})))
                 (is (= :missing (refused host kim :change-message {:room room :message (c/id) :delete true}))))
               (is (found sam "zebra"))
@@ -50,11 +47,10 @@
                 (is (= hers (:reply (row kim reply))))
                 (is (nil? (found sam "safe")))
                 (is (= :denied (refused host kim :change-message {:room room :message hers :text "Again"}))))
-              (reset! kept {:sam sam :room room :hers hers}))))
+              (reset! kept hers))))
         (testing "it stays that way after a restart"
           (open (fn [host]
-                  (let [{:keys [sam room hers]} @kept]
-                    (is (= conversation/deleted (:text (some #(when (= hers (:id %)) %) (:chat (ops/invoke! host sam :workspace {:room room}))))))))))))))
+                  (is (= conversation/deleted (:text (some #(when (= @kept (:id %)) %) (:chat (ops/invoke! host sam :workspace {:room room})))))))))))))
 
 (deftest assistants-go-on-from-the-new-text
   (let [s {:trigger-run {"q" "r"} :turns {"r" {:text "old question" :answer "old answer" :response "a"}}}

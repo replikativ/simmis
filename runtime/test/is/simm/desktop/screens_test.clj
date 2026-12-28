@@ -89,18 +89,15 @@
               (is (= #{} (files))))))))))
 
 (deftest a-share-in-its-room
-  (c/with-company
-    (fn [{:keys [admin open]}]
-      (let [ids (atom nil)]
+  (c/with-company {:prepare c/team}
+    (fn [{:keys [admin sam kim room open]}]
+      (let [open-share (atom nil)]
         (open
           (fn [{root :screens :as host}]
-            (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim") lee (c/add-person! host admin "Lee")
-                  room (c/room! host sam "Launch")
-                  share! (fn [actor event data] (ops/share-screen! host room actor event data))
+            (let [share! (fn [actor event data] (ops/share-screen! host room actor event data))
                   card (fn [actor] (some :shared (:chat (ops/invoke! host actor :workspace {:room room}))))
                   ask (fn [actor op args] (ops/invoke! host actor op (merge {:room room} args)))]
-              (do! host sam :add-member {:room room :person kim})
-              (is (nil? (share! lee :started {})) "only people of the room share into it")
+              (is (nil? (share! admin :started {})) "only people of the room share into it")
               (let [id (share! kim :started {:sound true})]
                 (screens/save-picture! root room id 5000 (jpeg 7))
                 (screens/add-speech! root room id 5000 "This total is wrong")
@@ -109,13 +106,13 @@
                   (is (:mine? (card kim)))
                   (is (= [5000] (:times (ask kim :screen-pictures {:share id}))))
                   (is (= "/9j/Bw==" (:base64 (ask kim :screen-pictures {:share id :at 5000}))))
-                  (is (= [:denied :denied] (map #(:error (ask % :screen-pictures {:share id})) [sam lee])))
+                  (is (= [:denied :denied] (map #(:error (ask % :screen-pictures {:share id})) [sam admin])))
                   (is (= :busy (:error (ask kim :clear-screen {:share id})))))
                 (testing "and the video"
                   (let [bytes (byte-array (map unchecked-byte [0x1A 0x45 0xDF 0xA3])) ask-video (fn [actor] (ops/screen-video host actor {:room room :share id :start 6000}))]
                     (screens/add-video! root room id 6000 7000 true bytes)
                     (is (= 4 (.length ^java.io.File (ask-video kim))))
-                    (is (= [nil nil nil] [(ask-video sam) (ask-video lee) (ops/screen-video host kim {:room room :share id :start "../x"})]))
+                    (is (= [nil nil nil] [(ask-video sam) (ask-video admin) (ops/screen-video host kim {:room room :share id :start "../x"})]))
                     (is (= [[6000] false] ((juxt #(map :start (:videos %)) :kept?) (ask kim :screen-pictures {:share id}))))
                     (is (= :denied (:error (ask sam :keep-screen {:share id :keep true}))))
                     (is (:ok (ask kim :keep-screen {:share id :keep true})))
@@ -132,10 +129,9 @@
                 (is (:ok (ask kim :clear-screen {:share id})))
                 (is (:cleared? (card sam)))
                 (is (= {:times []} (ask kim :screen-pictures {:share id}))))
-              (reset! ids {:sam sam :room room :open (share! sam :started {})}))))
+              (reset! open-share (share! sam :started {})))))
         (testing "a restart ends what was running"
           (open
             (fn [host]
-              (let [{:keys [sam room open]} @ids]
-                (is (some? (:end (some #(when (= open (:id (:shared %))) (:shared %))
-                                       (:chat (ops/invoke! host sam :workspace {:room room}))))))))))))))
+              (is (some? (:end (some #(when (= @open-share (:id (:shared %))) (:shared %))
+                                     (:chat (ops/invoke! host sam :workspace {:room room})))))))))))))

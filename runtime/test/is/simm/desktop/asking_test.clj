@@ -8,7 +8,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.model-turn :as turn]
-            [is.simm.desktop.model-turn-test :as scripted]
+            [is.simm.desktop.scripted :as scripted]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.programs :as programs]))
 
@@ -22,37 +22,28 @@
 
 (defn- held [host room] (credit/open-holds @(:organization host) (parse-uuid room)))
 
-(defn- with-model [respond f] (#'scripted/with-model* respond f))
-(def ^:private tool-call #'scripted/tool-call)
 
 (defn- with-team
-  "Sam owns a room with Kim in it and the assistant Mira, who answers with the
-   scripted model."
+  "The team in its open room, and what its people do again and again."
   [f]
-  (c/with-company
-    (fn [{:keys [admin open]}]
+  (c/with-company {:prepare c/team}
+    (fn [{:keys [room agent open] :as team}]
       (open
        (fn [host]
-         (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim")
-               room (c/room! host sam "Launch") agent (c/id)]
-           (do! host sam :add-member {:room room :person kim})
-           (do! host sam :set-room-model {:room room :basis 0 :route "rehearsal"})
-           (do! host sam :add-agent {:command agent :room room :basis (:agent-version (view host sam room))
-                                     :name "Mira" :handle "mira" :persona "researcher" :policy "contextual"})
-           (f {:host host :admin admin :sam sam :kim kim :room room :agent agent
-               :change! (fn [actor settings]
-                       (do! host actor :set-agent (merge {:room room :agent agent :policy "contextual"
-                                                          :basis (:agent-version (view host actor room))} settings)))
-               :request (fn [text] {:room room :agent agent :text text})
-               :ask! (fn [actor text & [more]]
-                       (let [run (get-in (do! host actor :ask-model (merge {:room room :agent agent :text text} more)) [:receipt :run])]
-                         (finish! host room)
-                         (run-of host room run)))})))))))
+         (f (assoc team :host host
+                   :change! (fn [actor settings]
+                              (do! host actor :set-agent (merge {:room room :agent agent :policy "contextual"
+                                                                 :basis (:agent-version (view host actor room))} settings)))
+                   :request (fn [text] {:room room :agent agent :text text})
+                   :ask! (fn [actor text & [more]]
+                           (let [run (get-in (do! host actor :ask-model (merge {:room room :agent agent :text text} more)) [:receipt :run])]
+                             (finish! host room)
+                             (run-of host room run))))))))))
 
 (deftest the-owner-decides-who-may-ask
   (with-team
     (fn [{:keys [host sam kim admin room agent change! ask! request]}]
-      (with-model (constantly {:content "Two cohorts." :usage {:input-tokens 0 :output-tokens 700}})
+      (scripted/with-model* (constantly {:content "Two cohorts." :usage {:input-tokens 0 :output-tokens 700}})
         (fn []
           (testing "nobody but the owner, unless they say so"
             (is (= :denied (refused host kim :ask-model (request "Compare"))))
@@ -115,9 +106,9 @@
     (fn [{:keys [host sam kim room change! ask!]}]
       (change! sam {:ask "room"})
       (let [{:keys [memory] :as wiki} (c/native host sam room)]
-        (with-model (fn [{:keys [step task]}]
+        (scripted/with-model* (fn [{:keys [step task]}]
                       (if (zero? step)
-                        (tool-call "write_file" {:path (str "/memories/" memory "/" (last (str/split task #" ")) ".md") :content "# Plan"} 0)
+                        (scripted/tool-call "write_file" {:path (str "/memories/" memory "/" (last (str/split task #" ")) ".md") :content "# Plan"} 0)
                         "Written."))
           #(let [{:keys [run reviews]} (ask! kim "Write Plan")]
              (is (= 1 (count reviews)))
@@ -147,15 +138,15 @@
             seen (atom nil)
             look (fn [{:keys [step results system]}]
                    (case step
-                     0 (tool-call "shell" {:command "cat /private.md || echo nothing"} 0)
-                     1 (tool-call "clojure_eval" {:code records} 0)
+                     0 (scripted/tool-call "shell" {:command "cat /private.md || echo nothing"} 0)
+                     1 (scripted/tool-call "clojure_eval" {:code records} 0)
                      (do (reset! seen {:system system :results results}) "Looked.")))
             looked (fn [actor] (is (= :completed (:status (ask! actor "Look")))) @seen)]
         (link {:mode "attach" :permission "read"})
-        (with-model (fn [{:keys [step]}]
-                      (if (zero? step) (tool-call "shell" {:command "echo from-notes > /private.md"} 0) "Kept."))
+        (scripted/with-model* (fn [{:keys [step]}]
+                      (if (zero? step) (scripted/tool-call "shell" {:command "echo from-notes > /private.md"} 0) "Kept."))
           #(ask! sam "Read the notes"))
-        (with-model look
+        (scripted/with-model* look
           (fn []
             (testing "while everyone may read them, the agent is the same for everyone"
               (let [{[file rows] :results} (looked kim)]
@@ -185,9 +176,9 @@
             link (fn [memory permission] {:destination room :memory memory :mode "attach" :permission permission})
             shell! (fn [& commands]
                      (let [seen (atom nil)]
-                       (with-model (fn [{:keys [step results]}]
+                       (scripted/with-model* (fn [{:keys [step results]}]
                                      (if-let [command (nth commands step nil)]
-                                       (tool-call "shell" {:command command} 0)
+                                       (scripted/tool-call "shell" {:command command} 0)
                                        (do (reset! seen (vec results)) "Done.")))
                          #(is (= :completed (:status (ask! sam "Go on")))))
                        @seen))
@@ -196,7 +187,7 @@
         (shell! "echo kept > /private.md")
         (testing "not while it works, since a Run keeps what it began with"
           (let [asked (promise) resume (promise)]
-            (with-model (fn [_] (deliver asked true) (deref resume 30000 nil) "Done.")
+            (scripted/with-model* (fn [_] (deliver asked true) (deref resume 30000 nil) "Done.")
               (fn []
                 (do! host sam :ask-model (request "Wait"))
                 (is (deref asked 30000 nil))
@@ -226,15 +217,15 @@
       (let [notes (get-in (do! host sam :create-memory {:title "Notes"}) [:receipt :id])
             link #(do! host sam :link-memory (merge {:destination room :memory notes} %))
             keep! (fn [actor text]
-                    (with-model (fn [{:keys [step]}]
-                                  (if (zero? step) (tool-call "shell" {:command (str "echo " text " > /private.md")} 0) "Kept."))
+                    (scripted/with-model* (fn [{:keys [step]}]
+                                  (if (zero? step) (scripted/tool-call "shell" {:command (str "echo " text " > /private.md")} 0) "Kept."))
                       #(is (= :completed (:status (ask! actor "Keep this"))))))
             look (fn [actor]
                    (let [seen (atom nil)]
-                     (with-model (fn [{:keys [step results system]}]
+                     (scripted/with-model* (fn [{:keys [step results system]}]
                                    (case step
-                                     0 (tool-call "shell" {:command "cat /private.md || echo nothing"} 0)
-                                     1 (tool-call "clojure_eval" {:code "(do (require '[is.simm.room-query :as chat]) (some? (chat/db)))"} 0)
+                                     0 (scripted/tool-call "shell" {:command "cat /private.md || echo nothing"} 0)
+                                     1 (scripted/tool-call "clojure_eval" {:code "(do (require '[is.simm.room-query :as chat]) (some? (chat/db)))"} 0)
                                      (do (reset! seen {:file (first results) :rows (second results)
                                                        :told? (boolean (re-find #"cannot query the records" system))}) "Looked.")))
                        #(is (= :completed (:status (ask! actor "Look")))))
@@ -261,7 +252,7 @@
             (is (not told?))))
         (testing "a Run that is active ends, and is not paid by the old owner any longer"
           (let [asked (promise) resume (promise)]
-            (with-model (fn [_] (deliver asked true) (deref resume 30000 nil) "Done.")
+            (scripted/with-model* (fn [_] (deliver asked true) (deref resume 30000 nil) "Done.")
               (fn []
                 (let [run (get-in (do! host sam :ask-model (request "Compare")) [:receipt :run])]
                   (is (deref asked 30000 nil))
@@ -275,31 +266,25 @@
 (deftest programs-do-not-outlast-a-handover
   ;; Programs are saved for the next start of the server, also when it was
   ;; stopped before it could end them.
-  (c/with-company
-    (fn [{:keys [admin open]}]
-      (let [forgotten (atom []) room (atom nil)]
+  (c/with-company {:prepare c/team}
+    (fn [{:keys [sam kim room agent open]}]
+      (let [forgotten (atom [])]
         (try
           (open (fn [host]
-                  (let [sam (c/add-person! host admin "Sam") kim (c/add-person! host admin "Kim") agent (c/id)]
-                    (reset! room (c/room! host sam "Launch"))
-                    (do! host sam :add-member {:room @room :person kim})
-                    (do! host sam :set-room-model {:room @room :basis 0 :route "rehearsal"})
-                    (do! host sam :add-agent {:command agent :room @room :basis (:agent-version (view host sam @room))
-                                              :name "Mira" :handle "mira" :persona "researcher" :policy "contextual"})
-                    (with-model (constantly "Here.")
-                      #(do! host sam :ask-model {:room @room :agent agent :text "Look"}))
-                    (finish! host @room)
-                    (programs/keep-in! {:end! identity :forget! #(swap! forgotten conj %)})
-                    (with-redefs [turn/change-hands! (constantly nil)]
-                      (do! host sam :transfer {:room @room :person kim})))))
+                  (scripted/with-model* (constantly "Here.")
+                    #(do! host sam :ask-model {:room room :agent agent :text "Look"}))
+                  (finish! host room)
+                  (programs/keep-in! {:end! identity :forget! #(swap! forgotten conj %)})
+                  (with-redefs [turn/change-hands! (constantly nil)]
+                    (do! host sam :transfer {:room room :person kim}))))
           (reset! forgotten [])
-          (open (fn [_] (is (some #(str/starts-with? % @room) @forgotten))))
+          (open (fn [_] (is (some #(str/starts-with? % room) @forgotten))))
           (finally (programs/keep-in! nil)))))))
 
 (deftest what-fails-before-an-agent-starts-stops-nobody-else
   (with-team
     (fn [{:keys [host sam room ask!]}]
-      (with-model (constantly "Here.")
+      (scripted/with-model* (constantly "Here.")
         (fn []
           (let [{:keys [status]} (with-redefs [memory-fs/catch-up! (fn [& _] (throw (ex-info "The disk is full" {})))]
                                    (ask! sam "Compare"))]
@@ -315,7 +300,7 @@
       (do! host kim :post {:room room :text "The venue is booked for May"})
       (let [task (atom nil)
             aside (fn [] {:unaddressed true})]
-        (with-model (fn [request] (reset! task (:task request)) (if (re-find #"when is it" (:task request)) "In May." "[SKIP]"))
+        (scripted/with-model* (fn [request] (reset! task (:task request)) (if (re-find #"when is it" (:task request)) "In May." "[SKIP]"))
           (fn []
             (testing "it reads along and says nothing"
               (is (:silent? (ask! sam "Great, thanks" (aside))))
@@ -349,7 +334,7 @@
         (is (= [:denied :denied] (map #(:error (limit! % 1000)) [kim admin])))
         (is (= {:spent 0 :held 0} (budget)))
         (is (:receipt (limit! sam 1000000)))
-        (with-model (constantly {:content "Yes." :usage {:input-tokens 0 :output-tokens 4000}})
+        (scripted/with-model* (constantly {:content "Yes." :usage {:input-tokens 0 :output-tokens 4000}})
           (fn []
             (testing "what agents spend here counts, whoever asked"
               (ask! kim "One") (ask! sam "Two")
