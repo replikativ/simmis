@@ -6,7 +6,8 @@
    `app.model.Task.run`, `doc/guide.md#use` or `budget.xlsx#Costs!B3`, see the
    documentation of lesart. They are found by reading, nothing is run, so a use
    that the source leaves open is missing."
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [datahike.api :as d]
             [geschichte.code :as code]
             [geschichte.code.checks :as checks]
@@ -174,6 +175,10 @@
               settings (assoc checks/settings-file settings))
      :read #(if (= checks/settings-file %) ((:read main) %) (read %))}))
 
+(def ^:private lint
+  (delay (when (io/resource "is/simm/desktop/kondo.clj")
+           (requiring-resolve 'is.simm.desktop.kondo/find-new))))
+
 (defn- find-new [before after]
   (let [end (+ (System/currentTimeMillis) longest-ms)
         limits {:cancel (reify clojure.lang.IDeref (deref [_] (< end (System/currentTimeMillis))))
@@ -182,7 +187,10 @@
     (try
       (binding [checks/*limits* limits]
         (let [rows (project/check @project "main")
-              {:keys [checks light? unread]} (meta rows)]
+              {:keys [checks light? unread]} (meta rows)
+              extra (when-let [run @lint] (run before after))
+              rows (concat extra rows)
+              checks (cond-> checks (seq extra) (assoc :clj-kondo {:about "New Clojure errors found by clj-kondo"}))]
           (cond-> {:rows (mapv #(select-keys % [:check :path :line :code :from]) (take max-findings rows))
                    :about (into {} (map (fn [check] [check (get-in checks [check :about])])) (set (map :check rows)))}
             (< max-findings (count rows)) (assoc :more? true)

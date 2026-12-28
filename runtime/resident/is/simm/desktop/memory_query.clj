@@ -80,27 +80,31 @@
     (when-not commit (throw (ex-info "Room snapshot unavailable" {:reason :stale})))
     (sdh/query-source #(snapshot-at (resolve! run :room-db {}) commit))))
 
+(def office-api
+  "The same Vars supply sandbox functions and their signatures for linting."
+  {'workbook #'sheet/workbook
+   'analyze #'sheet/analyze
+   'inspect #'office/inspect
+   'macros #'legacy/macros
+   'text #'legacy/text
+   'runs #'package/runs
+   'correct #'package/correct
+   'xml #'package/xml
+   'with-xml #'package/with-xml
+   'grid #'grid/describe
+   'edit #'grid/edit
+   'create #'grid/create
+   'simulate #'grid/simulate
+   'with-simulation #'grid/with-simulation
+   'replace-text #'office/replace-text})
+
 (defn inject! [ctx _]
   (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source
                                                     'definitions (ask "definitions")
                                                     'uses (ask "uses")
                                                     'impact (ask "impact")
                                                     'history (ask "history")}
-                                    'simmis.office {'workbook sheet/workbook
-                                                    'analyze sheet/analyze
-                                                    'inspect office/inspect
-                                                    'macros legacy/macros
-                                                    'text legacy/text
-                                                    'runs package/runs
-                                                    'correct package/correct
-                                                    'xml package/xml
-                                                    'with-xml package/with-xml
-                                                    'grid grid/describe
-                                                    'edit grid/edit
-                                                    'create grid/create
-                                                    'simulate grid/simulate
-                                                    'with-simulation grid/with-simulation
-                                                    'replace-text office/replace-text}
+                                    'simmis.office (update-vals office-api deref)
                                     'is.simm.memory-query {'rules memory-query/rules}
                                     'is.simm.room-query {'rules room-query/rules
                                                          'db room-db}}}))
