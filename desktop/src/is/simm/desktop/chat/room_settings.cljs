@@ -78,7 +78,7 @@
         policies [["contextual" "Contextual"] ["mention" "Local · mention"]
                   ["always" "Local · every post"] ["manual" "Local · /ask"]]]
     (el/div {:class "memory-links"}
-      (mapv (fn [{:keys [handle id name active policy persona override instructions template proposals ask answers] :as assignment}]
+      (mapv (fn [{:keys [handle id name active policy persona override instructions template ask answers] :as assignment}]
               (el/details {:key id :class "assignment"}
                 (el/summary {:class "assignment-name"}
                   (el/strong {} name) (el/span {} (str handle " · " (if active persona "Paused"))))
@@ -150,16 +150,11 @@
                                            (.preventDefault e)
                                            (let [data (js/FormData. (.-currentTarget e))]
                                              (dispatch! [:act (assoc base :op :set-agent :agent id :policy policy
-                                                                    :proposals (.has data "proposals")
                                                                     :instructions (.get data "instructions"))])))}
                       (el/element :textarea {:name "instructions" :maxlength 1500 :rows 3
                                     :aria-label (str "Room instructions for " handle)
                                     :placeholder "Additional instructions in this room"
                                     :ref (fn [^js node] (when node (set! (.-defaultValue node) (or instructions ""))))})
-                      (el/element :label {}
-                        (el/input {:type "checkbox" :name "proposals"
-                                   :ref (fn [^js node] (when node (set! (.-defaultChecked node) (boolean proposals))))})
-                        "Allow SCI proposals for review")
                       (el/button {:type "submit" :disabled (boolean waiting)} "Save and start fresh"))))))
             (filterv :id (:agents workspace)))
       (when manage?

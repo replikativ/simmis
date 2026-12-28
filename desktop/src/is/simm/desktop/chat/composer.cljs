@@ -163,7 +163,7 @@
     (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
              :class "team-stack message-composer"}
       (when (and (:models workspace) (not replying))
-        (models/controls state dispatch!))
+        (models/controls state))
       (when (:reply draft)
         (el/button {:class "thread-action" :on-click #(dispatch! [:reply pane nil])}
           (str "Reply to " (or (:author parent) "earlier message") " · cancel")))

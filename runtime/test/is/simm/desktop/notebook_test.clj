@@ -105,43 +105,28 @@
   (is (thrown? Exception (nb/report :table ["Name"] [["ok"] [(fn [])]])))
   (is (thrown? Exception (nb/report :table ["Name" "Name"] [["a" "b"]]))))
 
-(deftest named-session-input-is-one-pinned-delegation
+(deftest a-provider-gets-only-files-of-the-rooms-own-memory
   (c/with-rooms {:rooms [c/room c/other-room]}
    (fn [{actor :owner :keys [open]}]
-     (let [id #(str (random-uuid)) agent (id)]
-       (open
-            (fn [host]
-                  (let [conn ((:file-conn host) c/other-memory)
-                        desk host
-                        call (partial ops/invoke! host actor)
-                        link! #(call :link-memory {:command (id) :destination c/room :memory c/other-memory
-                                                  :mode %})
-                        submit #(do (is (:receipt (call :repl %)))
-                                    (deref (:worker @(:notebook desk)) 12000 :timeout)
-                                    (:execution (nb/lookup desk actor (:command %))))
-                        file {:room c/other-room :memory c/other-memory :generation 1 :path "Note.md"}]
-                    (is (:receipt (call :save-file (assoc file :command (id) :basis "empty" :text "Pinned"))))
-                    (is (:receipt (call :add-agent {:room c/room :command agent :basis 0 :handle "ada"
-                                                    :name "Ada" :persona "reviewer" :policy "contextual"})))
-                    (is (:receipt (link! "attach")))
-                    (let [rev (files/head conn)
-                          citation (str "simmis:memory/" c/other-memory "/2/" rev "/Note.md")
-                          cmd {:room c/room :command (id) :agent agent :citation citation
-                               :text "(def later simmis.memory/input) (= \"Pinned\" (:text (later)))"}]
-                      (is (:receipt (call :save-file (assoc file :command (id) :basis rev :text "New"))))
-                      (is (= :invalid (:error (call :repl (dissoc cmd :agent)))))
-                      (is (= :denied (:error (call :ask-model (assoc cmd :route "rehearsal")))))
-                      (let [receipt (submit cmd)]
-                        (is (= "true" (:value receipt)) (pr-str receipt))
-                        (is (= rev (get-in receipt [:input :revision])))
-                        (is (not (contains? (:input receipt) :text))))
-                      (is (= "true" (:value (submit (-> cmd (dissoc :citation)
-                                                        (assoc :command (id) :text "(nil? (later))"))))))
-                      (is (:receipt (link! "detach")))
-                      (is (= :denied (:error (call :repl (assoc cmd :command (id))))))
-                      (is (:receipt (link! "attach")))
-                      (is (= :stale (:error (call :repl (assoc cmd :command (id))))))
-                      (is (:receipt (call :repl cmd)))))))))))
+     (open
+      (fn [host]
+        (let [id #(str (random-uuid)) agent (id)
+              call (partial ops/invoke! host actor)
+              save (fn [room memory]
+                     (is (:receipt (call :save-file {:room room :memory memory :generation 1 :path "Note.md" :command (id)
+                                                     :basis "empty" :text "Pinned"}))))
+              cite (fn [memory generation]
+                     (call :model-context {:room c/room :agent agent :route "rehearsal" :text "Check"
+                                           :citation (str "simmis:memory/" memory "/" generation "/"
+                                                          (files/head ((:file-conn host) memory)) "/Note.md")}))]
+          (save c/room c/memory)
+          (save c/other-room c/other-memory)
+          (is (:receipt (call :add-agent {:room c/room :command agent :basis 0 :handle "ada"
+                                          :name "Ada" :persona "reviewer" :policy "contextual"})))
+          (is (:receipt (call :link-memory {:command (id) :destination c/room :memory c/other-memory :mode "attach"})))
+          (is (= "Note.md" (get-in (cite c/memory 1) [:source :path])))
+          (is (= :stale (:error (cite c/memory 7))))
+          (is (= :denied (:error (cite c/other-memory 2))))))))))
 
 (deftest explicit-memory-mount
   (c/with-rooms {:peers ["Reader"] :rooms [c/room c/other-room]}

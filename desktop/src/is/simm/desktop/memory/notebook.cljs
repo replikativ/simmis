@@ -303,34 +303,22 @@
 (defn controls [{:keys [pane workspace waiting editor]} dispatch!]
   (let [rows (:executions workspace)
         busy? (boolean (or (session/changed? (:draft editor)) waiting (some #(= :running (:status %)) rows)))
-        agents (when (:models workspace) (filterv #(and (:id %) (:active %)) (:agents workspace)))
-        agent (some #(when (= (:id %) (:repl-agent editor)) %) agents)
         scratch (:scratch editor)
         text (or (:text scratch) "")
         run! #(when-not (or busy? (str/blank? %))
-                (dispatch! [:act (cond-> {:op :repl :room (layout/room pane) :text %}
-                                  agent (assoc :agent (:id agent))) pane]))]
+                (dispatch! [:act {:op :repl :room (layout/room pane) :text %} pane]))]
     (el/div {:class "notebook"}
       (el/details {}
         (el/summary {} "Personal REPL")
-        (when (seq agents)
-          (el/element :select {:aria-label "Interpreter" :disabled busy?
-                               :on-change #(dispatch! [:editor pane (assoc editor :repl-agent (.. % -target -value))])}
-            (el/element :option {:value "" :selected (nil? agent)} "My session")
-            (mapv (fn [{:keys [id handle]}]
-                    (el/element :option {:key id :value id :selected (= id (:id agent))}
-                      (str handle " · live SCI"))) agents)))
-        (el/p {} (if agent
-                   (str "Changes " (:handle agent) "’s working state. Output stays private. Errors reset this interpreter.")
-                   "Private to you in this room · session resets on restart. Saved files and scratch input share definitions."))
+        (el/p {} "Private to you in this room · session resets on restart. Saved files and scratch input share definitions.")
         (source/view {:id [(layout/route pane) :scratch] :path "scratch.clj" :value text
                       :selection (:selection scratch) :label "Scratch Clojure" :on-evaluate run!
                       :on-change (fn [v selection]
                                    (dispatch! [:editor pane (assoc editor :scratch {:text v :selection selection})]))})
         (el/button {:disabled (or busy? (str/blank? text)) :on-click #(run! text)} "Evaluate · Ctrl+Enter")
-        (mapv (fn [{:keys [command path basis code handle] :as row}]
+        (mapv (fn [{:keys [command path basis code] :as row}]
                 (el/details {:key command}
-                  (el/summary {} (when handle (str handle " · ")) (if path (str path " · " (subs basis 0 8)) (subs code 0 (min 60 (count code)))))
+                  (el/summary {} (if path (str path " · " (subs basis 0 8)) (subs code 0 (min 60 (count code)))))
                   (el/button {:on-click #(js/prompt "Copy Markdown link"
                                                      (str "[Evaluation](simmis:execution/" (layout/room pane) "/" command ")"))}
                     "Copy link")

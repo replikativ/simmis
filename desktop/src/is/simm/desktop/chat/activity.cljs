@@ -262,10 +262,8 @@
   (let [room (layout/room pane)
         selected (:activity-tab editor :runs)
         pending (session/awaiting (session/room-proposals state room))
-        scripts (filterv #(and (:proposal %) (:published? %) (nil? (:review %)))
-                         (get-in workspace [:models :runs]))
         suggestions (get-in workspace [:automations :monitor :suggestions])
-        n (+ (count pending) (count scripts) (count suggestions))
+        n (+ (count pending) (count suggestions))
         open-history (fn []
                        (dispatch! [:editor :history {:room room :source (if (= selected :waiting) :changes :runs)}])
                        (dispatch! [:layout :open :history]))]
@@ -284,14 +282,13 @@
         :waiting
         (el/div {:class "memory-links"}
           (if (zero? n)
-            (el/span {:class "team-note"} "No pending Memory proposals or recent SCI requests.")
+            (el/span {:class "team-note"} "Nothing is waiting for you.")
             (el/div {:class "proposal-list"}
               (el/strong {} "For your review")
               (when (seq suggestions)
                 (el/button {:on-click #(dispatch! [:editor pane (assoc editor :activity-tab :automations)])}
                   (str "Review automation suggestions · " (count suggestions))))
-              (mapv #(reviews/card dispatch! %) pending)
-              (mapv #(models/review state dispatch! %) scripts))))
+              (mapv #(reviews/card dispatch! %) pending))))
         (if (and (:models workspace) (:manage-agents? workspace))
           (models/history state dispatch!)
           (el/span {:class "team-note"} (if (:manage-agents? workspace) "Model Runs are unavailable in this room." "The owner of the room sees its Runs."))))

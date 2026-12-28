@@ -294,8 +294,6 @@
         exact (+ (:estimated-input budget) (- (harness/turn-window rehearsal/model) (:capacity budget)))]
     (is (= 0 (:output-reserve budget)))
     (is (some #{"read_file"} (:tools budget)))
-    (is (not (some #{"propose_sci"} (:tools budget))))
-    (is (some #{"propose_sci"} (get-in (context/prepare host (assoc req :proposals true)) [:context :tools])))
     (with-redefs [harness/turn-window (constantly exact)]
       (let [narrow (context/prepare host (assoc req :continue-from "1"))]
         (is (:trimmed? narrow))

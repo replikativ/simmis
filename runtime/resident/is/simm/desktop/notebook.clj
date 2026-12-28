@@ -6,7 +6,6 @@
             [datahike.api :as d]
             [dvergr.room.ownership :as own]
             [dvergr.sandbox :as sandbox]
-            [is.simm.desktop.participant :as participant]
             [hasch.core :as hasch]
             [lesart.markdown.syntax :as md]
             [sci.core :as sci]))
@@ -132,20 +131,15 @@
                                 'simmis.report {'table (comp emit! (partial report :table))
                                                 'bars (comp emit! (partial report :bars))}}}))
 
-(defn- evaluate [{:keys [control read-source wiki-query]} actor {:keys [code endpoint input citation]} authorize!]
+(defn- evaluate [{:keys [control wiki-query]} actor {:keys [code]} authorize!]
   (try
     (let [slot (atom nil)
           r (binding [*print-level* 8 *print-length* 100]
               (.set active-report slot)
               (.set active-wiki wiki-query)
-              (let [opts {:authorize! authorize! :timeout-ms 3000 :output-limit 4000 :realize? true}]
-                (cond
-                  endpoint (participant/evaluate! control endpoint code
-                                         (cond-> opts
-                                           input (assoc :input! #(let [file (read-source citation)]
-                                                                   (check (= input (:proof file)) :stale)
-                                                                   (assoc input :text (:text file))))))
-                  :else (sandbox/eval-document! control actor code (assoc opts :configure! configure-report!)))))]
+              (sandbox/eval-document! control actor code
+                                      {:authorize! authorize! :timeout-ms 3000 :output-limit 4000 :realize? true
+                                       :configure! configure-report!}))]
       (cond-> (assoc (select-keys r [:value :stdout :stderr :session-quarantined?
                                      :value-truncated? :stdout-truncated? :stderr-truncated?])
                      :status (if (:success r) :complete :failed))
@@ -169,19 +163,17 @@
                          (conj (if (installed? @conn) [] schema)
                                {:notebook/id id :notebook/request digest :notebook/actor actor
                                 :notebook/source (pr-str (assoc source :created (System/currentTimeMillis)))}))
-          (swap! notebook assoc :command command :endpoint (:endpoint source))
+          (swap! notebook assoc :command command)
           (let [worker (future
                          (try
-                           (let [result (if (= :rejected (:decision source))
-                                          {:status :rejected}
-                                          (evaluate desk actor source authorize!))]
+                           (let [result (evaluate desk actor source authorize!)]
                              (own/transact! conn ticket
                                             [{:db/id [:notebook/id id] :notebook/result (pr-str result)}]))
                            ;; Durable admission with no result is interrupted.
                            ;; A retry can inspect it, never re-enter the session.
                            (catch Exception _ nil)
                            (finally
-                             (swap! notebook dissoc :command :endpoint)
+                             (swap! notebook dissoc :command)
                              (notify!))))]
             (swap! notebook assoc :worker worker))
           (notify!)))

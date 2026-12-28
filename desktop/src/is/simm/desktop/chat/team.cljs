@@ -301,7 +301,7 @@
                           (el/div {} (steps/view state dispatch! model-run)
                             (models/helpers state model-run id) (steps/failure state model-run)
                             (models/additions state dispatch! model-run)))
-                        (models/stream state dispatch! id)
+                        (models/stream state id)
                         (when (= id (:id unanswered)) (models/silence state dispatch! unanswered))
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}

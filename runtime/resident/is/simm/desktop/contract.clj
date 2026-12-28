@@ -196,8 +196,8 @@
                      [:memory :generation :path :command :basis :as-type]]
    :evaluate ["Evaluate an exact saved Clojure unit in your private Room SCI session. Use the unit ID returned by files." :admin
               (assoc collection-command :unit id-field) [:room :memory :generation :path :basis :unit :command]]
-   :repl ["Run scratch Clojure privately or supply agent to change its live SCI session. With agent, optionally delegate one attached file by pinned simmis:memory citation for (simmis.memory/input). For a proposal set command to its Run ID, agent to the assignment, text to the exact expression and decision to approved or rejected. Receipts are private." :admin
-          {:text (assoc text-field :maxLength 32768) :command id-field :agent id-field :citation text-field :decision {:type "string" :enum ["approved" "rejected"]}} [:room :text :command]]
+   :repl ["Run scratch Clojure in your private session of this room. Nobody else sees the result." :admin
+          {:text (assoc text-field :maxLength 32768) :command id-field} [:room :text :command]]
    :execution ["Read your own execution receipt without starting work." :admin {:command id-field} [:command]]
    :preview-markdown ["Parse unsaved Markdown into inline editor sections without reading or publishing files." :read
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 262144 :minLength 0)}
@@ -314,7 +314,7 @@
                     [:command :basis :route]]
    :set-agent ["Set policy, pause or remove an assignment. With contextual policy set route to a workspace model for direct mentions, inherit for the room default or off to disable direct replies. listen, on unless set to false, gives the agent the latest of the room's conversation with each request. Agents can look it up either way. compact allows same-model summaries during a Run. ask says who may start the agent at your cost: owner, or room for everyone in it. answers says which messages reach it in a shared room: mentions, also unaddressed questions, or decides for every unaddressed message. Changing route or room instructions starts a fresh conversation. Empty instructions restores template defaults." :manage-agents
                {:command id-field :basis {:type "integer" :minimum 0} :agent id-field
-                :proposals {:type "boolean"} :ask {:type "string" :enum agents/askers} :answers {:type "string" :enum agents/answering} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
+                :ask {:type "string" :enum agents/askers} :answers {:type "string" :enum agents/answering} :listen {:type "boolean"} :compact {:type "boolean"} :instructions (assoc text-field :minLength 0 :maxLength 1500)
                 :route text-field :policy {:type "string" :enum (into agents/policies ["pause" "remove"])}}
                [:command :basis :agent :policy]]
    :import-transcript ["Share a short WebVTT meeting or plain screen narration (format narration) as one room post. Existing wiki automation may process it. No direct dispatch." :contribute

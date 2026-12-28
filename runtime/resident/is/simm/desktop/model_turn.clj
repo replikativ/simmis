@@ -26,10 +26,8 @@
             [is.simm.desktop.rehearsal :as rehearsal]
             [is.simm.desktop.requests :as requests]
             [is.simm.desktop.research :as research]
-            [is.simm.desktop.participant :as participant]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.models :as catalog]
-            [is.simm.desktop.notebook :as notebook]
             [is.simm.desktop.allowance :as allowance]
             [org.replikativ.spindel.core :as sp]
             [hasch.core :as hasch]
@@ -95,7 +93,7 @@
       {:preferences *preferences* :personal? personal?
        :aliases routes
        :routes (offered *live?* *extra-models*)
-       :families (atom {}) :listeners (atom {}) :active active :blocked? (atom false)})))
+       :families (atom {}) :active active :blocked? (atom false)})))
 
 (defn route-spec [models route]
   (when (some #{route} (:routes models))
@@ -144,11 +142,11 @@
           (get-in s [:turns run :suggestion]) (assoc-in [:suggestions run] (get-in s [:turns run :suggestion]))
           session (assoc-in [:direct-head [actor agent session]] run))))))
 
-(defn receipt [{:keys [state models] :as host} id]
+(defn receipt [{:keys [state models]} id]
   (when-let [turn (get-in @state [:turns id])]
     (let [{:keys [run recent-tools preview step waiting-for-helpers?]} @(:active models)]
       (cond-> (select-keys turn [:run :command :agent :handle :route :model :model-spec :status :started :ended
-                                 :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation :proposal])
+                                 :budget-at-start :handoff :guidance :usage :usage-incomplete? :charged :accounting :settlement-status :execution-status :settled? :published? :trigger :direct :silent? :continue-from :history :trimmed? :context :presented :project :harness :recent-tools :tool-events :suggestion :review-unavailable :source :citation])
         (and (:parent turn) (not (:direct turn))) (assoc :request-thread (:parent turn))
         (and (= run id) waiting-for-helpers? (= :running (:status turn))) (assoc :waiting-for-helpers? true)
         (and (= run id) (seq preview) (= :running (:status turn))) (assoc :preview (steps/prose preview) :step step)
@@ -160,7 +158,6 @@
         (:maintenance turn) (assoc :wiki-sources (mapv :id (get-in turn [:maintenance :posts]))
                                    :wiki-basis (select-keys (:maintenance turn) [:memory :basis :policy :journal]))
         (seq (:reviews turn)) (assoc :reviews (:reviews turn))
-        (:proposal turn) (assoc :review (:execution (notebook/lookup host (:actor turn) id)))
         (:published? turn) (assoc :message (:response turn))))))
 
 (defn history [{:keys [state]} {:keys [before]}]
@@ -310,10 +307,10 @@
   ;; The ledger has closed the wallets of Runs that a restart interrupted.
   (allowance/settle! host))
 
-(defonce ^:private proposals (atom {}))
+(defonce ^:private suggestions (atom {}))
 
 (defn- offer! [id offer]
-  (let [[before _] (swap-vals! proposals
+  (let [[before _] (swap-vals! suggestions
                                #(if (and (contains? % id) (nil? (get % id)))
                                   (assoc % id offer) %))]
     (and (contains? before id) (nil? (get before id)))))
@@ -329,24 +326,10 @@
                         {:type :success :content "Suggested for review in Activity → Automations. Nothing is scheduled."}
                         {:type :error :error "Choose a listed source and frequency. One proposal per Run."})))))
 
-(def proposal-tool
-  "`model-context/proposal-tool` as a Dvergr tool: the Run records one
-   expression for review and goes on; nothing runs."
-  (assoc context/proposal-tool
-         :effect :reads
-         :authorize (fn [_ _] {:decision :authorized :sources #{::proposal}})
-         :execute (fn [{:strs [code] :as input} {:keys [run-id]}]
-                    (let [code (or code (:code input))]
-                      (if (and (string? code) (not (str/blank? code)) (<= (count code) 4000)
-                               (offer! run-id code))
-                        {:type :success :content "Proposed for review. It has not run."}
-                        {:type :error :error "One proposal of at most 4000 characters per Run."})))))
-
 (defn install! []
   (rehearsal/install!)
   (tools/register! suggestion-tool)
-  (tools/register! requests/tool)
-  (tools/register! proposal-tool))
+  (tools/register! requests/tool))
 
 (defn- usage [{:keys [run/metrics]}]
   (let [{:keys [used by-type unreported-types]} (:usage metrics)]
@@ -356,19 +339,17 @@
      :usage (cond-> {:tokens (or by-type {})}
               used (assoc :microdollars (long used)))}))
 
-(defn- outcome [result proposal]
+(defn- outcome [result suggestion]
   (let [value (:run/value result)]
     (merge
      (usage result)
      (case (:run/status result)
        :completed
        (cond
-         (map? proposal)
-         {:status :completed :suggestion proposal
-          :answer (str "I suggest checking " (:title proposal) " via " (:provider proposal)
-                       ". " (:label proposal) ". The room administrator can review the schedule here.")}
-         proposal {:status :completed :proposal proposal
-                   :answer "I proposed a Clojure expression for review. It has not run."}
+         suggestion
+         {:status :completed :suggestion suggestion
+          :answer (str "I suggest checking " (:title suggestion) " via " (:provider suggestion)
+                       ". " (:label suggestion) ". The room administrator can review the schedule here.")}
          (enrichment/silent-reply? value) {:status :completed :silent? true}
          (and (string? value) (not (str/blank? value)) (<= (count value) 16000))
          {:status :completed :answer value}
@@ -496,7 +477,7 @@
     (let [[system & conversation] (context/messages host turn)
           presented (context/presented (into [system] conversation))
           w (workspace! endpoint (context/separate? turn))]
-      (swap! proposals assoc id nil)
+      (swap! suggestions assoc id nil)
       (requests/open! id)
       (try
         (when-not (context/separate? turn) (programs/go-on! host w endpoint))
@@ -529,7 +510,7 @@
                 ;; Like its files and its REPL session, what it left running is there for the next Run.
                 (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
                   (programs/hand-over! host id w endpoint))
-                (let [reply (merge (outcome result (get @proposals id))
+                (let [reply (merge (outcome result (get @suggestions id))
                                    {:presented presented :workspace (str (:workspace/id w))}
                                    (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
                                    (submit! host w turn result seed))
@@ -545,7 +526,7 @@
                                                          (:answer reply) "Wiki work could not settle. No changes submitted."))
                     reply))))))
         (finally
-          (swap! proposals dissoc id)
+          (swap! suggestions dissoc id)
           (requests/forget! id)
           (programs/forget! id)
           (world-tools/forget! id)
@@ -617,8 +598,8 @@
   [{:keys [models state control] :as host}]
   (when models
     (locking state
-      (when-let [{:keys [run finishing?] :as active} @(:active models)]
-        (when-not (or finishing? (entitled? host (get-in @state [:turns run])))
+      (when-let [{:keys [run] :as active} @(:active models)]
+        (when-not (entitled? host (get-in @state [:turns run]))
           (cancel! control active))))))
 
 (defn change-hands!
@@ -635,8 +616,7 @@
   (when models
     (when-let [a (get-in @state [:roster agent])]
       (when-not (:active a)
-        (participant/retire! control (:listeners models) (:actor a))
-        ;; a paused or removed assignment's session and unadopted files end
+        ;; What a paused or removed agent defined and did not propose ends.
         (run! ws/discard! (ws/workspaces control (:actor a)))
         (programs/forget-saved! host (:actor a))))))
 
@@ -645,12 +625,11 @@
     (when-let [worker (locking state
                         (reset! (:blocked? models) true)
                         (when-let [active @(:active models)]
-                          (when-not (:finishing? active) (cancel! control active))
+                          (cancel! control active)
                           (:worker active)))]
       @worker)
-    (try (participant/close! control (:listeners models))
-         ;; Workspaces are process-local and end with their room's desk.
-         (finally (run! ws/discard! (ws/workspaces control))))))
+    ;; Workspaces are process-local and end with their room's desk.
+    (run! ws/discard! (ws/workspaces control))))
 
 (defn- direct-context [state a {:keys [actor agent route text message citation continue-from direct]}]
   (check (and (= "contextual" (:policy a)) (= (:session a) direct) (= route (:route a))
@@ -737,7 +716,7 @@
                    (when direct
                      (cond-> (direct-context @state a request)
                        (:compact a) (assoc :compact true)))
-                   (select-keys a (cond-> [:persona :handle] owner? (conj :proposals)))
+                   (select-keys a [:persona :handle])
                    (when-not open? {:closed-records? true})
                    ;; What agents keep began with this owner, see `change-hands!`.
                    (when-not (or owner? open?) {:apart? true})
@@ -764,7 +743,7 @@
       (case op
         :ask-model
         (do
-          (check (and (nil? active) (nil? (:endpoint @(:notebook host)))) :busy)
+          (check (nil? active) :busy)
           (check (not @(:blocked? models)) :busy)
           (let [plan (request-context host request)
                 id (random-uuid)
@@ -792,7 +771,7 @@
           (reset! (:guidance-ready? active) true))
         :stop-model
         (do (check (or (access/can? host actor :admin) (= actor (get-in @state [:turns run :actor]))) :denied)
-            (check (and (= run (:run active)) (not (:finishing? active))) :stale)
+            (check (= run (:run active)) :stale)
             (journal/record! host fold (assoc request :intent request))
             (cancel! control active))))
     (notify!)

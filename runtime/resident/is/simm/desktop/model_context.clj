@@ -75,7 +75,7 @@
    system message and workspace status as its prompt, tools and model.
    The room balance replaces the draw-only program default. Dvergr
    still authorizes each reservation against the live funding chain."
-  [{:keys [endpoint proposals] :as turn} prompt]
+  [{:keys [endpoint] :as turn} prompt]
   (let [policy (if-let [spec (:model-spec turn)]
                  (select-keys spec [:provider :model])
                  (model-policy turn))]
@@ -85,7 +85,7 @@
       :sandbox (if (:maintenance turn) #{} #{:foerster/inference})
       :tools (if (:maintenance turn)
                maintenance/tools
-               (cond-> tools proposals (conj :propose-sci)))
+               tools)
       :model-policy policy
       :program (cond-> {:kind :llm :auto-compact? (boolean (:compact turn))}
                  (:compact turn) (assoc :compaction-model (:model policy) :compact-tool-steps? true)
@@ -99,12 +99,6 @@
               (str/join "\n\n" (map (fn [{:keys [role content]}] (str (if (= "user" role) "Request: " "You answered: ") content)) pairs))
               "\n\nNow the request:\n\n"))
        content))
-
-(def proposal-tool
-  {:name "propose_sci"
-   :description "Only when asked to run code, propose one Clojure expression for human review in your room SCI session. No automatic execution or output. Never claim you executed it."
-   :parameters {:type "object" :properties {:code {:type "string"}} :required ["code"]
-                :additionalProperties false}})
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -175,7 +169,7 @@
        "Current request" (when-let [by (get (:people host) actor)] (str " from " by)) ":\n"))
 
 (defn- project [{:keys [state read-source discover] :as host}
-                {:keys [prompt handle text citation continue-from model proposals] :as turn}]
+                {:keys [prompt handle text citation continue-from model] :as turn}]
   (let [s @state
         turns (:turns s)
         posts (room-evidence/snapshot host turn)
@@ -286,7 +280,7 @@
                                                            (conj (into [(assoc system :content base)] pairs) (request nil))
                                                            authority posts (:compact turn)
                                                            history (:proof file)
-                                                           refs (when proposals proposal-tool) (:tools budget)])))}
+                                                           refs (:tools budget)])))}
                      authority (assoc :memory-authority authority)
                      file (assoc :source (:proof file))
                      prior (assoc :parent (:response prior) :history history :evidence refs

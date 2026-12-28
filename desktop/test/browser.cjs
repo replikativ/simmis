@@ -1820,16 +1820,11 @@ async function studioRun(page, restored) {
     await page.getByText('Instructions',{exact:true}).click();
     await checkAssignmentPanel(page);
     await page.getByLabel('Room instructions for @mira').fill('Always include units.');
-    await page.getByLabel('Allow SCI proposals for review').check();
     await page.getByRole('button',{name:'Save and start fresh'}).click();
     await page.getByLabel('Room instructions for @mira').waitFor({state:'hidden'});
     const changed=call('workspace',{}).agents.find(a=>a.id===agent);
     assert.equal(changed.instructions,'Always include units.');
-    assert.equal(changed.proposals,true);
     await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
-    await page.getByText('Personal REPL',{exact:true}).click();
-    await page.getByLabel('Interpreter',{exact:true}).selectOption(agent);
-    await page.getByText(/Changes @mira/).waitFor();
     assert.equal(await page.getByText('One-off request',{exact:true}).count(),0);
     const detached = view.chat.find(x=>x.text.startsWith('simmis:memory/')).text.trim();
     assert.equal(call('ask-model',{agent,route:'rehearsal',text:'Check',citation:detached,

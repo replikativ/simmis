@@ -64,7 +64,7 @@
 
 (defn- endpoint [id] (keyword (str "agent-" id)))
 
-(defn change [s {:keys [op actor command position agent policy route instructions proposals ask answers listen compact handle name persona identity program]}]
+(defn change [s {:keys [op actor command position agent policy route instructions ask answers listen compact handle name persona identity program]}]
   (let [id (if (= op :add-agent) command agent)]
     (-> s
         (assoc :agent-version position)
@@ -76,7 +76,6 @@
                          (some? compact) (assoc :compact compact :session command)
                          ask (assoc :ask ask :ask-by actor)
                          answers (assoc :answers answers)
-                         (some? proposals) (assoc :proposals proposals :session command)
                          (some? instructions) (assoc :instructions instructions :session command)
                          ;; Pause changes participation, never the chosen provider or opt-out.
                          (or route (not= policy "contextual")) (assoc :session command)

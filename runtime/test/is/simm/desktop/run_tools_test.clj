@@ -16,45 +16,34 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.run-authority :as authority]
-            [is.simm.desktop.participant :as participant]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call fixture join! proposed decide! with-composite]]
             [is.simm.memory :as memory]
             [jsonista.core :as json]
             [org.replikativ.spindel.core :as sp]))
 
-(deftest assignment-interpreters
+(deftest a-paused-agent-keeps-nothing-it-did-not-propose
   (fixture
-   (fn [open {:keys [agent]}]
+   (fn [open {:keys [agent] :as req}]
      (open
       (fn [host call]
-        (let [other (uuid)
-              evaluate (fn [id code]
-                         (let [cmd {:room c/room :text code :command (uuid) :agent id}]
-                           (is (:receipt (call :repl cmd)))
-                           (deref (:worker @(:notebook host)) 10000 :timeout)
-                           (is (:receipt (call :repl cmd)))
-                           (:execution (call :execution {:command (:command cmd)}))))]
-          (is (:receipt (call :add-agent {:command other :basis 1 :name "Bea" :handle "bea"
-                                          :persona "reviewer" :policy "manual"})))
-          (is (= :complete (:status (evaluate agent "(def counter (atom 1))"))))
-          (is (= :complete (:status (evaluate other "(def counter (atom 12))"))))
-          (is (= "2" (:value (evaluate agent "(swap! counter inc)"))))
-          (is (= "2" (:value (evaluate agent "@counter"))))
-          (is (= "12" (:value (evaluate other "@counter"))))
-          (let [child (d/fork-room (:control host) {:isolation :ctx})
-                endpoint (get-in @(:state host) [:roster agent :actor])]
-            (try
-              (is (= "3" (:value (participant/evaluate! child endpoint "(swap! counter inc)"
-                                                         {:timeout-ms 3000 :authorize! (constantly nil)
-                                                          :output-limit 4000 :realize? true}))))
-              (is (= "2" (:value (evaluate agent "@counter"))))
-              (finally (d/discard child))))
-          (is (= :denied (:error (call :repl {:room c/room :agent (uuid) :command (uuid) :text "0"}))))
-          (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis (:agent-version (call :workspace {})) :policy "pause"})))
-          (is (= :denied (:error (call :repl {:room c/room :agent agent :command (uuid) :text "0"}))))
-          (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 3 :policy "manual"})))
-          (is (= :failed (:status (evaluate agent "@counter"))))))))))
+        (let [result (atom nil)
+              ask (fn [code]
+                    (with-model (fn [{:keys [step results]}]
+                                  (if (zero? step) (tool-call "clojure_eval" {:code code} 0) (do (reset! result (last results)) "Done")))
+                      (let [run (get-in (call :ask-model (assoc req :command (uuid))) [:receipt :run])]
+                        (join! host)
+                        (is (= :completed (:status (turn/receipt host run))))
+                        @result)))
+              policy! #(is (:receipt (call :set-agent {:command (uuid) :agent agent :policy %
+                                                       :basis (:agent-version (call :workspace {}))})))
+              kept "[(some? (resolve 'counter)) (.exists (io/file \"/notes.md\"))]"]
+          (ask "(def counter (atom 1)) (spit \"/notes.md\" \"Mine\")")
+          (is (= "=> [true true]" (ask kept)) "The next Run goes on from there.")
+          (policy! "pause")
+          (is (= :denied (:error (call :ask-model (assoc req :command (uuid))))))
+          (policy! "manual")
+          (is (= "=> [false false]" (ask kept)))))))))
 
 (deftest an-assignment-finds-the-attached-memories-in-its-model-context
   (fixture
