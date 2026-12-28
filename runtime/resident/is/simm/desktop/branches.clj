@@ -93,7 +93,8 @@
   [service memory {:keys [create? space] :or {space :shared}} f]
   (let [{:keys [lock] :as entry} (entry service memory space)]
     (locking lock
-      (when-let [repository (repository! service entry memory space create?)] (f repository)))))
+      (when-let [repository (repository! service entry memory space create?)]
+        (f (assoc repository :checker (:checker service)))))))
 
 (defn with-service
   "Call `f` with a service for the repositories of the Memories that `lookup`
@@ -340,12 +341,15 @@
   (when-let [space (space-of service memory id)]
     (assoc (summary (find! (opened service memory space) id)) :space space)))
 
+(defn- merge-key [tip conn checker]
+  [tip (files/state conn) (:programs checker)])
+
 (defn check-failure
   "Feedback for Request changes, only for the same proposal tip and Memory.
    Never wait for a repository while admitting a Run."
   [service memory tip]
   (when-let [{:keys [live merges]} (opened service memory :review)]
-    (let [{:keys [failure attempts]} (get @merges [tip (files/state live)])]
+    (let [{:keys [failure attempts]} (get @merges (merge-key tip live (:checker service)))]
       (cond-> failure attempts (assoc :attempts attempts)))))
 
 (def ^:private shown-commits 100)
@@ -357,11 +361,11 @@
      :author (files/author-id (:geschichte.commit/author commit))
      :time (inst-ms (:geschichte.commit/time commit))}))
 
-(defn- checked-merge [child before revision]
+(defn- checked-merge [child before revision checker]
   (let [result (when before
                  (checks/evaluate #(hidden/read-at child before %)
                                   #(hidden/read-at child revision %)
-                                  (delay (exchange/both-files child before revision))))]
+                                  (delay (exchange/both-files child before revision)) checker))]
     (cond-> (assoc result :state :ready)
       (:failure result) (assoc :state :refused :reason :checks))))
 
@@ -380,21 +384,28 @@
       (d/transact conn [{:db/id (:db/id version) :simmis.version/reports (pr-str history)}])))
   result)
 
+(defn- remember! [merges k result]
+  (swap! merges #(assoc (if (< (count %) 64) % {}) k result))
+  result)
+
 (defn- trial
   "Try to merge `oid` into the Memory, without publishing. Remembered until
    either side moves."
-  [{:keys [live merges conn]} oid]
-  (let [k [oid (files/state conn)]
+  [{:keys [live merges conn checker]} oid]
+  (let [k (merge-key oid conn checker)
         cached (get @merges k)]
-    ;; Retain errors for the agent but allow another review to retry them.
-    (or (when-not (some #(#{:error :timeout} (:status %)) (:results cached)) cached)
+    ;; A read may retry an SCI or analyzer error. It must never start a
+    ;; machine, nor replace a completed machine result with a preview.
+    (or (when (or (and (:preview? checker) (some #(= :machine (:runner %)) (:results cached)))
+                  (not (some #(#{:error :timeout :pending} (:status %)) (:results cached))))
+          cached)
         (let [result
               (try
                 (checkout/with-workspace! conn
                   (fn [child]
                     (if-let [revision (exchange/try-incoming! child @live (:geschichte.commit/id (commit-of conn oid))
                                                               {:commit? true :message "Trial" :author "simmis"})]
-                      (checked-merge child (:geschichte.commit/id (main conn)) revision)
+                      (checked-merge child (:geschichte.commit/id (main conn)) revision checker)
                       {:state :merged})))
                 (catch clojure.lang.ExceptionInfo e
                   (let [{:keys [reason path paths detail by]} (ex-data e)]
@@ -403,8 +414,7 @@
                       (or path (seq paths)) (assoc :paths (vec (take 20 (or paths [path]))))
                       detail (assoc :detail detail)
                       by (assoc :by by)))))]
-          (swap! merges #(assoc (if (< (count %) 64) % {}) k result))
-          result))))
+          (remember! merges k result)))))
 
 (defn- waiting-for
   "The proposal that has to be accepted before this one, if any."
@@ -489,7 +499,7 @@
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))
           (:simmis.version/reports shown) (assoc :reports (reports shown))
-          (open? proposal) (assoc :merge (trial repository (tip proposal))))))))
+          (open? proposal) (assoc :merge (trial (assoc-in repository [:checker :preview?] true) (tip proposal))))))))
 
 (defn compared
   "What a version of a proposal changes, see `git-exchange/compared`."
@@ -679,6 +689,7 @@
                   (checkout/with-workspace! live
                     (fn [child]
                       (let [checkpoint (d/commit-id @child)
+                            key (merge-key oid child (:checker repository))
                             before (:geschichte.commit/id (main child))
                             revision (exchange/merge-incoming!
                                       child incoming (assoc exchange-limits :commit? true :message message
@@ -690,9 +701,13 @@
                         (check revision :merged)
                         ;; The trial is feedback only. Test this exact candidate on
                         ;; every retry, outside the publication fence.
-                        (let [result (checked-merge child before revision)]
+                        (let [result (checked-merge child before revision (:checker repository))]
+                          (when (some #(= :machine (:runner %)) (:results result))
+                            (remember! (:merges repository) key result))
                           (record-checks! repository id before :accept result)
-                          (check (= :ready (:state result)) :checks))
+                          (check (and (= :ready (:state result))
+                                      (not-any? #(and (:required %) (not= :passed (:status %))) (:results result)))
+                                 :checks))
                         (fence! (fn []
                                   (locking live
                                     (when (= checkpoint (d/commit-id @live))

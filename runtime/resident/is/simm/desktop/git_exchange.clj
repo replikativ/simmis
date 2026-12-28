@@ -194,6 +194,7 @@
   (mapv (fn [commit]
           (let [{:keys [tree] :as view} (at conn commit)]
             {:files (into {} (comp (filter (comp #{33188 33261} :mode val)) (map (fn [[path {:keys [content]}]] [path (str content)]))) tree)
+             :executable (into #{} (keep (fn [[path {:keys [mode]}]] (when (= 33261 mode) path))) tree)
              :read #(raw view (tree %))}))
         [before after]))
 

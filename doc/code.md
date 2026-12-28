@@ -94,7 +94,7 @@ an interpreter, so a pass cannot establish that unfamiliar code is trustworthy.
 ## Combining checks and requesting repairs
 
 For more control, replace the short form in `simmis-checks.edn` with named checks.
-Use each runner at most once. This example requires the tests and zero new
+Use SCI, Lesart and clj-kondo at most once each. This example requires the tests and zero new
 clj-kondo errors. Lesart findings are advisory.
 
 ```clojure
@@ -119,6 +119,42 @@ usual rules. The lower limit wins. Only a single submitted proposal with
 ordinary required failures qualifies. A timeout, runner error, invalid settings,
 a changed tip or unavailable credit stops retries. Use manual review after
 a restart. Acceptance remains a separate decision.
+
+## Python and Node.js checks
+
+First [enable programs](room-agents.md#let-agents-run-python-or-nodejs) in the room
+the Memory came with. That room supplies permissions and pays for machine resources
+even when someone proposes from another room. A Memory without an open home room
+cannot run machine checks.
+
+Add entries to the same `:checks` map in `simmis-checks.edn` on `main`. For example,
+this requires Python tests and reports the Node.js results for advice.
+
+```clojure
+{:checks {:invoice {:runner :machine :command ["python" "-m" "unittest" "discover"]
+                    :timeout-ms 30000 :required true}
+          :frontend {:runner :machine :command ["npm" "test"] :required false}}}
+```
+
+The first argument chooses the program. Use one Python command (`python`, `python3`
+or `pytest`) and one Node.js command (`node` or `npm`) at most. To run your own
+test driver, use a command such as `["python" "tools/check.py"]`. Each argument is
+literal. No shell expands it. The command comes from main, but scripts, tests and
+package definitions come from the proposed merge. Review changes to those too.
+
+Each command starts in `/project` on its own disposable machine. It sees the visible
+files of the candidate, with no network, agent session or installed workspace
+dependencies. Use libraries available in the server image or include them in the
+project. Even `pytest` needs the module to be present. Writes are discarded.
+The checkout limit is 5,000 files and 64 MiB. Each command has up to 64 arguments
+including its name. The timeout defaults to 30 seconds and accepts 100 to 60,000 ms.
+
+A push or proposal runs the checks. A review shows cached results or **Pending**
+after main changes. Accepting always checks the current merge again. Exit zero
+passes. An unavailable machine blocks a required check and leaves an advisory
+check marked unavailable. A timeout or a reported resource limit stops automatic
+repair. Up to 4,096 characters of failure output can appear in the review and
+agent feedback. Keep sensitive data out of it.
 
 ## Ask an agent
 

@@ -196,3 +196,14 @@
                                                   (finished! run result))})
                                {:commands []})))))
     (try (f) (finally (jail/unregister! id)))))
+
+(defn checker
+  "Use the home room's account for disposable checks. Recheck the grant
+   after preparing files. Never use a Run's persistent machine or proxy."
+  [desk]
+  (when desk
+    {:programs (set (available desk))
+     :once (fn [kit]
+             (when-let [k @keeper]
+               (when (some #{kit} (available desk))
+                 (:once ((:settings k) (get-in desk [:control :ctx]) {:network (constantly {})})))))}))

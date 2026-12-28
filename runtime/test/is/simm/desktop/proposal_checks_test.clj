@@ -72,3 +72,43 @@
                  #(checks/evaluate (reader {checks/settings config}) (reader {}) nil))]
     (is (= :timeout (get-in result [:failure :status])))
     (is (nil? (:attempts result)))))
+
+(deftest machine-policy
+  (let [spec {:runner :machine :required true :command ["python" "-m" "unittest"]}
+        view (delay [nil {:files {"src/value" 1} :read (reader {"src/value" "42"})}])
+        evaluate (fn [spec checker]
+                   (checks/evaluate (reader {checks/settings (pr-str {:checks {:unit spec}
+                                                                      :repair {:automatic true :max-attempts 1}})})
+                                    (reader {}) view checker))
+        roots (atom [])
+        machine (fn [exit]
+                  {:programs #{"python"}
+                   :once (fn [kit]
+                           (is (= "python" kit))
+                           (fn [{:keys [binds dir env timeout-ms err]} argv]
+                             (let [[[root target]] binds]
+                               (swap! roots conj root)
+                               (is (= ["42" "/project" "/project"] [(slurp (str root "/src/value")) dir target]))
+                               (is (= ["/usr/bin/python3" "-m" "unittest"] argv))
+                               (is (= 30000 timeout-ms))
+                               (is (nil? (get env "HTTPS_PROXY")))
+                               (.write err (.getBytes ^String (apply str (repeat 5000 "x")) "UTF-8"))
+                               exit)))})]
+    (doseq [bad [(assoc spec :command ["sh" "-c" "false"]) (assoc spec :command "python")
+                 (assoc spec :command []) (assoc spec :command ["node" nil])
+                 (assoc spec :timeout-ms 0) (assoc spec :timeout-ms 60001)
+                 (assoc spec :env {"PATH" "."}) (dissoc spec :required)]]
+      (is (= :invalid (get-in (evaluate bad nil) [:failure :status]))))
+    (is (= :unavailable (get-in (evaluate spec nil) [:failure :status])))
+    (is (nil? (:failure (evaluate (assoc spec :required false) nil))))
+    (is (= :pending (get-in (evaluate spec (assoc (machine 0) :preview? true)) [:results 0 :status])))
+    (is (empty? @roots))
+    (let [failed (evaluate spec (machine 3))]
+      (is (= 1 (:attempts failed)))
+      (is (= 4096 (count (get-in failed [:failure :report])))))
+    (doseq [[exit status] [[0 :passed] [124 :timeout] [137 :error] [122 :error] [127 :error]]]
+      (let [r (evaluate spec (machine exit))]
+        (is (= status (get-in r [:results 0 :status])))
+        (is (nil? (:attempts r)))))
+    (is (apply distinct? @roots))
+    (is (not-any? #(.exists (java.io.File. ^String %)) @roots))))
