@@ -384,6 +384,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Moving files and their links | `arrange` | |
 | Background simulation batches | Dvergr Jobs and `simulation.store` | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
+| Health and measurements | `desktop.health`, with the paths and names of Datahike's server | |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 
 ## How it is tested

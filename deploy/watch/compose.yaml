@@ -1,0 +1,72 @@
+# Watch Simmis instances and the computer that this runs on, see doc/deploy.md. It uses the network like anybody
+# else, so it can run on another computer than the instances, and should when people depend on them.
+name: simmis-watch
+x-common: &common
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+services:
+  prometheus:
+    <<: *common
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=60d
+      - --storage.tsdb.retention.size=4GB
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./local:/etc/prometheus/local:ro
+      - measurements:/prometheus
+    mem_limit: 512m
+  alertmanager:
+    <<: *common
+    image: prom/alertmanager:v0.35.1
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./local:/etc/alertmanager/local:ro
+      - alerts:/alertmanager
+    mem_limit: 128m
+  # Opens the sites as a visitor does
+  blackbox:
+    <<: *common
+    image: prom/blackbox-exporter:v0.30.0
+    command: [--config.file=/etc/blackbox.yml]
+    volumes: ["./blackbox.yml:/etc/blackbox.yml:ro"]
+    mem_limit: 64m
+  # Memory, disk and processor of this computer
+  node:
+    <<: *common
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.filesystem
+      - --collector.pressure
+    pid: host
+    volumes: ["/:/host:ro,rslave"]
+    mem_limit: 64m
+  grafana:
+    <<: *common
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?a password for Grafana, in the file .env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/simmis.json
+    volumes:
+      - ./grafana/sources.yml:/etc/grafana/provisioning/datasources/sources.yml:ro
+      - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./grafana/simmis.json:/etc/grafana/dashboards/simmis.json:ro
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:${GRAFANA_PORT:-47600}:3000"]
+    mem_limit: 512m
+volumes:
+  measurements:
+  alerts:
+  grafana:

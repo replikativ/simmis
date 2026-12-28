@@ -83,6 +83,52 @@ no settings. Their limits of memory should fit into the computer together.
   may have to be started again.
 - **Stop** with `docker compose stop`. It takes up to three minutes while running programs are saved.
 
+## Watch it
+
+| Address | Answer |
+|---|---|
+| `/health/live` | `live`, while the server answers at all. Docker asks for it. |
+| `/health/ready` | `ready` when every open database can be read and takes changes, and at least 256 MB of the disk are free. Otherwise status 503, and the log of the server says why. |
+| `/prometheus` | Measurements in the format of [Prometheus](https://prometheus.io), for who has the token. |
+
+Docker starts a server again that ended, but not one that hangs. So let another computer ask for `/health/ready` every
+minute, and tell you when it fails. This one cannot report that it is gone.
+
+For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `openssl rand -hex 32`, and send it as
+`Authorization: Bearer …`. They hold numbers and the ids of databases, and no names or content. Worth an alert:
+
+- `simmis_memory_used_bytes` above 90% of `simmis_memory_limit_bytes` for some minutes. It counts the server and all programs of rooms.
+- `simmis_disk_free_bytes` below 15% of `simmis_disk_size_bytes`.
+- `simmis_runs_total` with the status `failed` or `interrupted` growing quickly, for example because a login of a model ran out.
+- `konserve_operation_errors_total` growing at all.
+- `simmis_log_total` with the level `error` growing at all, or `warn` much faster than usual. It counts by kind, such as
+  `is.simm.desktop.server/request`. The text is only in the log of the server, because it can tell what people wrote.
+
+The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
+
+### With charts and alerts in Telegram
+
+[`deploy/watch`](../deploy/watch/compose.yaml) has Prometheus, Grafana and Alertmanager set up for this, with
+[rules](../deploy/watch/alerts.yml) for instances, certificates and the computer. It takes about 350 MB of memory. It asks over
+https like anybody else, so it can watch several instances and run on another computer. On the same one it
+cannot tell you that the whole computer is gone.
+
+```sh
+cd deploy/watch
+mkdir local
+cp instance.example.yml local/instance-company.yml   # for each instance: its name and its SIMMIS_METRICS_TOKEN
+cp sites.example.yml local/sites.yml                 # what has to answer
+echo "GRAFANA_PASSWORD=$(openssl rand -hex 12)" > .env
+docker compose up -d
+```
+
+For Telegram create a bot with @BotFather, add it to a group, and put its token into `local/telegram-token` and the id of
+the group into `local/telegram-chat`. The programs in these containers have users of their own and must be able to read
+`local`, so keep other people of the computer out of the directory above it, with `chmod 700 .`.
+
+Grafana listens on this computer only. From another, use `ssh -L 47600:127.0.0.1:47600 server`, open
+<http://127.0.0.1:47600> and sign in as `admin`. After changing a file, use `docker compose restart`.
+
 ## Which gVisor
 
 On x86-64 the container has [simVisor](https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md), our fork of gVisor,

@@ -15,6 +15,7 @@
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
+            [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.live :as live]
@@ -30,7 +31,8 @@
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.sync.excerpt :as excerpt]
-            [jsonista.core :as json])
+            [jsonista.core :as json]
+            [replikativ.logging :as log])
   (:import [com.fasterxml.jackson.databind DeserializationFeature ObjectMapper]
            [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress]
@@ -483,9 +485,13 @@
         ;; Any other name is refused, so a hostile page cannot reach this
         ;; server by rebinding its own.
         origin (get {local (str "http://" local) (:authority host) (:origin host)}
-                    (.getFirst headers "Host"))]
+                    (.getFirst headers "Host"))
+        ;; What asks for these is no browser, and may know this server under any name
+        [status text] (when (and (:health host) (= method "GET"))
+                        ((:health host) uri (.getFirst headers "Authorization")))]
     (try
       (cond
+        status (respond! exchange status "text/plain; charset=utf-8" (.getBytes ^String text StandardCharsets/UTF_8))
         (nil? origin) (reply! exchange 403 {})
         ;; Git sends no Origin. A browser does with every push, and must not make
         ;; one with a password that it remembered.
@@ -553,7 +559,7 @@
       (catch java.io.IOException _ nil)
       (catch InterruptedException _ (.interrupt (Thread/currentThread)))
       (catch Exception e
-        (binding [*out* *err*] (println "Desktop request failed" (class e)))
+        (log/error ::request "A request failed" {:path (re-find #"^/[a-z-]*" uri) :reason (class e)})
         (reply! exchange 500 {:error :unavailable}))
       (finally (.close exchange)))))
 
@@ -648,6 +654,8 @@
         issue (meeting/issuer #(System/getenv %) id)
         {:keys [luna? models] :as options} (options)
         address (address)
+        metrics-token (health/token)
+        end-measuring! (if metrics-token (health/measure!) (fn []))
         end-programs! (keep-programs!)
         dev-login (dev-login account address)
         streams (atom {})
@@ -696,7 +704,8 @@
                   (serve! (merge instance address sharing
                                  {:meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox)
                                   :limiter (accounts/limiter) :dev-login dev-login
-                                  :leases leases :signal! signal! :sessions sessions :streams streams})
+                                  :leases leases :signal! signal! :sessions sessions :streams streams
+                                  :health (health/service path {:sessions sessions :streams streams} metrics-token)})
                           (parse-long port)
                           (fn [bound]
                             (let [local (str "http://127.0.0.1:" bound)]
@@ -708,4 +717,4 @@
       (println "Simmis desktop closed")
       (flush)
       (finally
-        (try (end-programs!) (finally (deliver closed true)))))))
+        (try (end-measuring!) (end-programs!) (finally (deliver closed true)))))))

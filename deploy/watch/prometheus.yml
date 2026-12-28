@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+rule_files: [alerts.yml]
+alerting:
+  alertmanagers: [{static_configs: [{targets: ["alertmanager:9093"]}]}]
+# One file for each instance, with its address and its token
+scrape_config_files: ["local/instance-*.yml"]
+scrape_configs:
+  - job_name: computer
+    static_configs: [{targets: ["node:9100"]}]
+    relabel_configs: [{target_label: instance, replacement: this computer}]
+  - job_name: watch
+    static_configs: [{targets: ["localhost:9090", "alertmanager:9093"]}]
+  - job_name: sites
+    metrics_path: /probe
+    params: {module: [works]}
+    file_sd_configs: [{files: ["local/sites.yml"]}]
+    relabel_configs:
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [__address__], target_label: instance, regex: "https?://([^/]+).*"}
+      - {target_label: __address__, replacement: "blackbox:9115"}
