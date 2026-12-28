@@ -1,0 +1,5 @@
+modules:
+  works:
+    prober: http
+    timeout: 10s
+    http: {preferred_ip_protocol: ip4}

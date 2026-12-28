@@ -1,0 +1,23 @@
+route:
+  receiver: telegram
+  group_by: [alertname, instance]
+  group_wait: 30s
+  repeat_interval: 1d
+  routes:
+    - matchers: [severity="now"]
+      repeat_interval: 2h
+inhibit_rules:
+  - source_matchers: [alertname="Unreachable"]
+    target_matchers: [alertname="NoMeasurements"]
+    equal: [instance]
+  - source_matchers: [alertname="DiskFull"]
+    target_matchers: [alertname="DiskFillsUp"]
+receivers:
+  - name: telegram
+    telegram_configs:
+      - bot_token_file: /etc/alertmanager/local/telegram-token
+        chat_id_file: /etc/alertmanager/local/telegram-chat
+        parse_mode: ""
+        message: |-
+          {{ range .Alerts }}{{ if eq .Status "resolved" }}Over: {{ else if eq .Labels.severity "now" }}🔴 {{ else }}🟡 {{ end }}{{ .Annotations.summary }}
+          {{ end }}

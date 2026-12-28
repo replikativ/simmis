@@ -1,0 +1,3 @@
+# Copy to local/sites.yml. These have to answer with success.
+- targets:
+    - https://simmis.example.com/health/ready
