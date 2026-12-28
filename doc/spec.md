@@ -268,6 +268,13 @@ This is untrusted output from the scene. It gives no assurance about what people
 Asking a model about the picture is a separate, funded call under M1 and M2.
 `camera_test/html-text-comes-from-the-last-frame`, `world_tools_test/a-picture-is-looked-at-only-when-asked`
 
+An agent can observe named fields of the public view of one copy at one tick.
+The same Memory access and published rules checks apply as for a trial.
+Observation creates no copy. The camera can draw that tick with the workspace
+scene, without viewer presence or other copies. `world_tools_test/observing-a-copy-reads-only-its-public-view`
+The live connection service releases its viewers when it stops.
+`live_test/stopping-the-transport-releases-its-viewers`
+
 What makes a simulation something that others can build on:
 
 * **S7 Planned** A simulation can be repeated. It names its model at a commit, its seed, its inputs and the versions of

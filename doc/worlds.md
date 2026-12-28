@@ -39,6 +39,37 @@ database each. They clear themselves while they run and when the last person
 leaves. What people did, the saved states and the originals stay. Nothing deletes
 the simulations of earlier rules yet.
 
+## Copies and proposals
+
+Use a copy to play under the same rules with different decisions. Other people
+in the room can join by choosing that copy. A copy gives no privacy from
+the other participants. A proposal lets you review changes to files, such as
+a new rule. You cannot choose a proposal as a live server in the copy menu.
+An agent can try draft rules on their own with `simmis_world`.
+
+The server advances each watched copy ten times a second. Kabel carries inputs
+and complete views. A slow connection can skip a view. The scene can draw
+between views. What a viewer reports about their position belongs to the
+connection. Put any movement that has consequences in the model's inputs and
+state. Closing the live connection service releases its viewers even if the
+simulation service stays up.
+
+## Let an agent inspect a copy
+
+Tell an agent which simulation and copy to inspect and what to check.
+For example, “In copy 4, which trees did we flag? Does the map agree with
+the shop counts?” It can read fields of the model's public view at one tick
+with `simmis_simulation`. This also works when nobody is playing. Reading
+a saved copy counts as opening it for the 30-day rule. The agent does not
+join, advance the clock or create a copy.
+
+For a picture, the camera draws that same tick with the scene file in the
+agent's workspace. The scene can include draft edits. The camera has no
+players' positions, personal controls or earlier frames. Its image can differ
+from what somebody sees on their screen. Asking the model to interpret it
+costs a model call. The camera keeps the original PNG for measurement. The
+model may receive a smaller JPEG of the same dimensions.
+
 ## Let an agent build one
 
 Ask an agent of the room, for example “Build a 3D simulation of our ferry that shows

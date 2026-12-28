@@ -652,6 +652,26 @@
       (let [{:keys [branch conn] :as b} (load-branch world b)]
         (try (f b) (finally (when branch (store/close! conn))))))))
 
+(defn observe
+  "The public view of one immutable tick. Opening a saved copy counts as use.
+   No viewer joins, no inputs are queued and no new copy is made."
+  [service key text copy]
+  (let [[rules branch]
+        (with-world service key text
+          (fn [world]
+            (with-branch world copy
+              (fn [b] [(:rules world) (select-keys b [:id :name :state :failure :running?])]))))
+        {:keys [state failure]} branch
+        result (viewed rules state)
+        tick (:tick state)
+        ;; A detached frame of this copy alone. Never include who is there,
+        ;; their positions, input acknowledgements or other copies.
+        snapshot {:branches {copy (assoc branch :past [state] :seen {})} :viewers {}}]
+    (assoc (if-let [problem (or failure (:failure result))]
+             {:failure problem}
+             {:frame (frame snapshot {copy result} [copy tick] result)})
+           :copy copy :tick tick :hz hz)))
+
 (defn- run-on
   "Go on for some ticks as fast as it goes, exactly as a simulation would.
    `inputs` are values by tick. Gives the end and the `:figures` on the way."

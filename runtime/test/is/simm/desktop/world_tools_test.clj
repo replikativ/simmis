@@ -8,9 +8,10 @@
             [dvergr.tools :as tools]
             [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.worlds :as worlds]
+            [jsonista.core :as json]
             [muschel.fs.virtual :as virtual])
   (:import [java.awt.image BufferedImage]
-           [java.io ByteArrayOutputStream]
+           [java.io ByteArrayInputStream ByteArrayOutputStream]
            [javax.imageio ImageIO]))
 
 (def guide (:content ((:execute world-tools/tool) {} {})))
@@ -127,10 +128,76 @@
             (is (nil? (world-tools/tried run))))))
       (finally (world-tools/unbind! token) (worlds/close! service)))))
 
+(deftest observing-a-copy-reads-only-its-public-view
+  (world-tools/register!)
+  (let [service (worlds/service nil) run (random-uuid)
+        code (rules "(defn step [s inputs _] (update s :n + (count inputs)))"
+                    "(defn view [s] {:flags [(:n s)] :on false :empty nil :large (vec (range 2000))})")
+        published (atom code)
+        token (world-tools/bind!
+               (fn [_ memory path]
+                 (when-not (= "m" memory) (throw (ex-info "denied" {:reason :denied})))
+                 {:service service :key [(str run) memory 1 path] :text @published :name "mira" :actor "m1" :run run}))
+        ctx {:filesystem (virtual/make {"/memories/m/lab.model.clj" code "/memories/m/lab.scene.js" "draft scene"})
+             :cwd "/memories/m" :actor :ada :tools (tools/normalize-tools world-tools/tool-keys)}
+        input {:path "lab.scene.js" :observe "[\"flags\",\"on\",\"empty\",\"n\"]"}
+        call (fn [m]
+               (let [{:keys [type content error]} (tools/execute "simmis_simulation" m ctx)]
+                 (if (= :success type) (edn/read-string content) error)))
+        observe #(call (merge input %))]
+    (try
+      (is (= {:copy 0 :tick 0 :hz worlds/hz :view {"flags" [1] "on" false "empty" nil} :missing ["n"]}
+             (observe {})))
+      (is (nil? (world-tools/tried run)))
+      (is (= 1 (:id (call {:path "lab.model.clj" :title "Add one" :seconds 1
+                           :inputs "[{\"at\":0,\"value\":{}}]"}))))
+      (testing "the camera sees the same tick through the workspace scene, without other viewers"
+        (let [jobs (atom [])]
+          (with-redefs [world-tools/camera (atom (fn [job] (swap! jobs conj job) {:png (png true) :html-text "Hello"}))]
+            (is (= [2] (get-in (observe {:copy 1}) [:view "flags"])))
+            (is (empty? @jobs))
+            (let [result (observe {:copy 1 :picture true})
+                  [{:keys [code frames]}] @jobs
+                  frame (json/read-value (first frames) json/keyword-keys-object-mapper)]
+              (is (= "draft scene" code))
+              (is (= "Hello" (get-in result [:scene :html-text])))
+              (is (= 1 (:branch frame) (:copy result)))
+              (is (= worlds/hz (:tick frame) (:tick result)))
+              (is (= [2] (get-in frame [:state :flags])))
+              (is (= [1] (mapv :id (:branches frame))))
+              (is (= [{} [] false] ((juxt :seen :viewers :live) frame)))))))
+      (is (= :reads ((:effect world-tools/room-tool) {:picture true})))
+      (is (= :model/call (:effect ((:effect world-tools/room-tool) {"question" "Which shop?"}))))
+      (is (= 0 (:tick (observe {}))))
+      (is (= 1 (count (world-tools/tried run))))
+      (is (= input (tool-schema/input-entity->args (tool-schema/tool-input->entity world-tools/room-tool input))))
+      (doseq [[pattern changes] [[#"4096" {:observe "[\"large\"]"}]
+                                 [#"observe" {:observe "[]"}] [#"observe" {:observe "bad"}]
+                                 [#"observe" {:inputs "[]"}] [#"observe" {:seconds 1}]
+                                 [#"no copy" {:copy 5}] [#"denied" {:path "/memories/other/lab.model.clj"}]]]
+        (is (re-find pattern (str (observe changes)))))
+      (reset! published (str code "\n"))
+      (is (re-find #"other rules" (observe {})))
+      (finally (world-tools/forget! run) (world-tools/unbind! token) (worlds/close! service)))))
+
 (deftest a-model-sees-its-earlier-calls-as-they-were
   (let [input {:path "a.model.clj" :seconds 3.0 :question "?" :from "[0, 9, 0]"
                :inputs "[{\"at\": 5, \"value\": {\"type\": \"bread\"}}]"}]
     (is (= input (tool-schema/input-entity->args (tool-schema/tool-input->entity world-tools/tool input))))))
+
+(deftest a-detailed-picture-needs-fewer-bytes-for-vision
+  (let [image (BufferedImage. 400 300 BufferedImage/TYPE_INT_ARGB)
+        pixels (.getData ^java.awt.image.DataBufferInt (.getDataBuffer (.getRaster image)))
+        random (java.util.Random. 7)
+        out (ByteArrayOutputStream.)]
+    (dotimes [i (alength pixels)] (aset-int pixels i (bit-or -16777216 (.nextInt random 16777216))))
+    (ImageIO/write image "png" out)
+    (let [original (.toByteArray out)
+          [encoded mime] (#'world-tools/for-vision original image)
+          shown (ImageIO/read (ByteArrayInputStream. encoded))]
+      (is (= "image/jpeg" mime))
+      (is (< (alength encoded) (alength original)))
+      (is (= [400 300] [(.getWidth shown) (.getHeight shown)])))))
 
 (deftest a-picture-is-looked-at-only-when-asked
   (let [asked (atom [])]

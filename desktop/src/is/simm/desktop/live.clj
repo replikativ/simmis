@@ -29,11 +29,14 @@
                                                                      :max-frame-bytes 5242880})
                                id (pubsub/make-pubsub-peer-middleware {}) cbor)]
     (<?? S (peer/start peer))
-    (assoc simulations :peer peer :address (or address port) :topics (atom {}))))
+    (assoc simulations :peer peer :address (or address port) :topics (atom {}) :stopping (promise))))
 
-(defn close! [{:keys [peer topics]}]
-  (reset! topics {})
-  (<?? S (peer/stop peer)))
+(defn close! [{:keys [peer topics stopping]}]
+  ;; Keep ownership until each attendance loop has left its world, including
+  ;; one in the middle of opening a saved copy. The service can outlive us.
+  (when (locking topics
+          (when-not (realized? stopping) (deliver stopping true)))
+    (<?? S (peer/stop peer))))
 
 (defn- done [result] (doto (async/chan 1) (async/put! result) async/close!))
 
@@ -57,18 +60,18 @@
 (defn- attend!
   "Follow a viewer until they go or lose access. Checks who they are, and picks
    up changed rules, every two seconds. Delivers `there` once they first came in."
-  [{:keys [peer topics] :as live} ticket there key {:keys [viewer actor source]}]
+  [{:keys [peer topics stopping] :as live} ticket there key {:keys [viewer actor source]}]
   (let [send! (fn [ids frame]
                 (let [text (json/write-value-as-string frame)]
-                  (doseq [id ids :let [topic (get @topics [key id])] :when topic]
+                  (doseq [id ids :let [topic (get @topics [key id])] :when (and topic (not (realized? stopping)))]
                     (pubsub/publish! peer topic text))))
-        connected? #(seq (pubsub/get-subscribers peer ticket))]
+        connected? #(and (not (realized? stopping)) (seq (pubsub/get-subscribers peer ticket)))]
     (Thread/startVirtualThread
      (fn []
        (try
          (loop [round 0 met? false tried nil failure nil]
            (let [met? (or met? (boolean (connected?)))]
-             (when (and (= ticket (get @topics [key viewer])) (if met? (connected?) (< round 40)))
+             (when (and (not (realized? stopping)) (= ticket (get @topics [key viewer])) (if met? (connected?) (< round 40)))
                (let [check? (zero? (mod round 8))
                      {:keys [text person]} (if check? (source) {:text tried})]
                  (if-not text
@@ -81,31 +84,33 @@
                                           (or (ex-message e) "The rules failed"))))]
                      (deliver there true)
                      (when failure (send! [viewer] {:failure failure}))
-                     (Thread/sleep 250)
+                     (deref stopping 250 nil)
                      (recur (inc round) met? text failure)))))))
          (finally
            (deliver there true)
-           (when (= ticket (get @topics [key viewer]))
-             (swap! topics dissoc [key viewer])
-             (worlds/leave! live key viewer))
+           (locking topics
+             (when (= ticket (get @topics [key viewer]))
+               (swap! topics dissoc [key viewer])
+               (worlds/leave! live key viewer)))
            ;; Let the last frame out.
-           (Thread/sleep 1000)
-           (pubsub/unregister-topic! peer ticket)))))))
+           (when-not (deref stopping 1000 nil)
+             (pubsub/unregister-topic! peer ticket))))))))
 
 (defn ticket!
   "Start to follow a viewer, who has ten seconds to connect. The id of a viewer
    is known to the others, so nobody can take over that of somebody else.
    `source` gives the text of the rules and the name of the reader, or nil when
    they may not read it now."
-  [{:keys [peer worlds topics address] :as live} key {:keys [viewer actor] :as watching}]
-  (when (= actor (get-in @worlds [key :viewers viewer :actor] actor))
-    (let [ticket (random-uuid)
-          there (promise)]
-      ;; What a viewer does while the simulation still opens waits for it.
-      (pubsub/register-topic! peer ticket {:strategy (acts #(and (realized? there) (worlds/act! live key viewer %)))
-                                           :live-overflow :latest
-                                           :max-queued-publishes 1
-                                           :live-window 2})
-      (swap! topics assoc [key viewer] ticket)
-      (attend! live ticket there key watching)
-      {:ticket ticket :address address})))
+  [{:keys [peer worlds topics address stopping] :as live} key {:keys [viewer actor] :as watching}]
+  (locking topics
+    (when (and (not (realized? stopping)) (= actor (get-in @worlds [key :viewers viewer :actor] actor)))
+      (let [ticket (random-uuid)
+            there (promise)]
+        ;; What a viewer does while the simulation still opens waits for it.
+        (pubsub/register-topic! peer ticket {:strategy (acts #(and (realized? there) (worlds/act! live key viewer %)))
+                                             :live-overflow :latest
+                                             :max-queued-publishes 1
+                                             :live-window 2})
+        (swap! topics assoc [key viewer] ticket)
+        (attend! live ticket there key watching)
+        {:ticket ticket :address address}))))

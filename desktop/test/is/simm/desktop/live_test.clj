@@ -114,6 +114,18 @@
       (is (= 51 (count (:branches (peek @(:frames b)))))))
     ((:close! a)) ((:close! b))))
 
+(deftest stopping-the-transport-releases-its-viewers
+  (let [a (watch! "Ada") b (watch! "Ben")]
+    (try
+      ((:act! a) :fork)
+      (is (within 5000 #(= 1 (:branch (peek @(:frames a))))))
+      (is (within 5000 #(= 2 (count (:viewers (peek @(:frames b)))))))
+      (live/close! *live*)
+      (is (within 5000 #(empty? @(:topics *live*))))
+      (is (within 5000 #(empty? @(:worlds *live*))) "the simulation saves and stops with no viewers")
+      (is (nil? (live/ticket! *live* :town {:viewer "new" :actor "Ben" :source (constantly {:text rules})})))
+      (finally ((:close! a)) ((:close! b))))))
+
 (deftest a-simulation-goes-on-with-another-server
   (let [last-of #(within 5000 (fn [] (let [f (peek @(:frames %))] (when (:state f) f))))
         before (atom nil)]
