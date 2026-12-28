@@ -24,8 +24,8 @@
   #{:read :propose})
 
 (def operations
-  "The tools an agent can call, by the right they need. A right without
-   tools is held but never offered: proposing arrives with forks."
+  "The tools an agent can call, by the right they need. Proposing needs none:
+   what a Run writes to the files of a Memory is proposed when it succeeds."
   {:read [memory-tools/files-tool-name memory-tools/knowledge-tool-name]})
 
 (def limits {:memories 16 :folders 12 :types 16 :collections 12})
@@ -139,7 +139,7 @@
   ;; agent can read a Memory, it learns only its id, rights and size.
   (str "- memory " id
        " (" (str/join ", " (concat (when native? ["project"]) (when default? ["default"])
-                                   (map name (filter #(and (rights %) (operations %)) [:read :propose]))))
+                                   (map name (filter rights [:read :propose]))))
        ")"
        (when files (str ": " files " files, " pages " pages, " sources " Clojure sources" (when book? ", a business book") (when actions? ", actions")))))
 
