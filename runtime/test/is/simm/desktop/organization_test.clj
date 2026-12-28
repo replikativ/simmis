@@ -357,3 +357,17 @@
           (let [after (new-room!)]
             (is (= [nil "some-model"] [(route @conn before) (route @conn after)]))))
         (finally (d/release conn) (d/delete-database config))))))
+
+(deftest mail-consent-ends-with-the-account-epoch
+  (let [source (random-uuid)
+        revision (run! :member :select-mail :source source)
+        read-selection #(org/mail-connection @*conn* (ids %))]
+    (is (= {:source source :revision revision} (read-selection :member)))
+    (is (nil? (read-selection :admin)))
+    (refused :stale (run! :member :select-mail :source source))
+    (run! :admin :set-status :person (ids :member) :status :suspended)
+    (is (nil? (read-selection :member)))
+    (refused :denied (run! :member :select-mail :source source))
+    (run! :admin :set-status :person (ids :member) :status :active)
+    (is (nil? (read-selection :member)))
+    (refused :stale (run! :member :select-mail :revision revision))))

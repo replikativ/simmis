@@ -1,7 +1,8 @@
 # Connected sources and room programs
 
 The [limited relay](mcp.md) supports read
-access to one room attachment. The controlled mirror, personal Google connections
+access to one room attachment. [Private Mail](mail.md) lets a person read an
+operator-prepared Gmail or Briefkasten copy. The controlled mirror, personal Google connections
 and outbound actions below remain [proposals](connector-authority.md).
 
 ## What a person sees

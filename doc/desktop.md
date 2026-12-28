@@ -261,6 +261,12 @@ MCP clients can call `simmis_import-transcript` with `room`, `title`,
 `text` (WebVTT) and a fresh UUID `command`. Retry with the same arguments
 to recover the same message. Choosing the file again creates a new post.
 
+## Mail
+
+Open **Settings → Private mail** to connect a [private mailbox copy](mail.md)
+offered by your operator. **Mail** appears in the sidebar once connected.
+Search and read conversations there. **Inbox** continues to show work in Simmis.
+
 ## Calendar
 
 Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.
@@ -347,6 +353,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |
+| `SIMMIS_MAIL_SOURCES` | Optional EDN map from person IDs to [private mail selections](mail.md#offer-the-copy-to-its-owner). |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 | `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
 | `SIMMIS_HEAP`, `SIMMIS_PROCESSORS` | The Java heap and the processors of the server itself, `3g` and `4`. |

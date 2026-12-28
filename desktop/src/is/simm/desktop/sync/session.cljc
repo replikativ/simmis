@@ -332,11 +332,18 @@
                     nil))]
     {:desk desk :picker (:picker selection) :mount mount :source source :point point :slot slot :card card :cursor cursor :trail trail :request request}))
 
+(defn- mail-request [q]
+  (let [{:keys [connected? revision]} (get-in q [:settings :personal :mail])]
+    (when connected?
+      (assoc (select-keys (get-in q [:editors :mail]) [:query :thread :revision]) :connection revision))))
+
 (defn interests [{:keys [layout enquiries]}]
   (let [base (panes/interests layout)
         activity (when (some #{:history} (panes/showing layout)) (:request (history-scope enquiries)))
         accounting (when (some #{:accounting} (panes/showing layout)) (:request (book-scope enquiries)))
+        mail (when (some #{:mail} (panes/showing layout)) (mail-request enquiries))
         basic (cond-> base
+                mail (assoc :mail mail)
                 accounting (assoc :accounting accounting)
                 activity (assoc :activity activity)
                 (some #{:feed :inbox} (panes/showing layout))
@@ -407,7 +414,7 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
+      :settings (assoc (select-keys q [:password-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
                            :credit (get-in q [:settings :organization :credit])
                            :programs (get-in q [:settings :programs])
@@ -425,8 +432,11 @@
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
                          :files files :effects effects :source source :findings findings))
+      :mail (let [request (mail-request q)]
+              {:request request :source (get-in q [:settings :personal :mail])
+               :result (when (and request (= request (get-in q [:mail :request]))) (get-in q [:mail :data]))})
       :search (let [request (get-in q [:editors :search])]
-                {:request request :result (when (= request (get-in q [:search :request]))
+                {:request request :perspectives (panes/visible-perspectives (:settings q)) :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})
       :accounting (let [{:keys [request] :as scope} (book-scope q)]
                     (merge scope (select-keys q [:waiting :working? :issue :recovered])
@@ -500,6 +510,7 @@
           q (assoc q :waiting (some-> (:waiting enquiries) (select-keys [:op]))
                      :room-model (get-in enquiries [:settings :room-model])
                      :catalog (get-in enquiries [:settings :catalog])
+                   :perspectives (panes/visible-perspectives (:settings enquiries))
                    :management (panes/management-tabs (:settings enquiries))
                    :pending (count (awaiting (:proposals enquiries))))
           prior (:enquiries previous)

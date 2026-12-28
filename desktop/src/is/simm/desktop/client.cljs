@@ -178,13 +178,13 @@
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
                                                                      :proposals (:proposals result)
-                                                                     :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
+                                                                     :mail nil :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
                                                                                  (= (:owned result) (get-in % [:enquiries :owned]))
                                                                                  (= (:proposals result) (get-in % [:enquiries :proposals])))
                                                                               (get-in % [:enquiries :names])
                                                                               (nav/labels (:directory result) (:owned result) (:proposals result)))}
-                                                   (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing :issues])))))))))
+                                                   (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :mail :accounting :activity :search :briefing :issues])))))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
@@ -305,6 +305,12 @@
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
+                :mail-connection
+                (let [session (:token @link)]
+                  (swap! state assoc-in [:enquiries :mail-reply] {:pending true})
+                  ((:mail! transport) session x
+                   #(when (= session (:token @link))
+                      (swap! state assoc-in [:enquiries :mail-reply] %))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})
                           ((:github! transport) session x

@@ -1,0 +1,39 @@
+(ns is.simm.desktop.mail-format
+  "The only data that can cross from an offline mail copy to the desktop.")
+
+(def max-bytes (* 4 1024 1024))
+(def max-messages 50)
+(def max-attachment (* 512 1024))
+
+(defn check [ok]
+  (when-not ok (throw (ex-info "Invalid mail selection" {:reason :invalid}))))
+
+(defn text? [s n] (and (string? s) (<= (count s) n)))
+
+(defn selection! [{:keys [address folder provider]}]
+  (check (and (text? address 254) (seq address) (text? folder 255) (seq folder)
+              (#{"gmail" "briefkasten"} provider))))
+
+(defn- attachment [{:keys [name data]}]
+  (check (and (text? name 200) (or (nil? data) (string? data))))
+  {:name name :data data})
+
+(defn- message [m]
+  (let [{:keys [id thread subject from to date text attachments]} m]
+    (check (and (text? id 160) (seq id) (text? thread 160) (seq thread)
+                (text? subject 512) (text? from 512) (text? to 1024)
+                (nat-int? date) (text? text 32768) (vector? attachments) (<= (count attachments) 32)))
+    (let [files (mapv attachment attachments)
+          sizes (for [{:keys [data]} files :when data]
+                  (alength (.decode (java.util.Base64/getDecoder) ^String data)))]
+      (check (<= (reduce + 0 sizes) max-attachment))
+      (assoc (select-keys m [:id :thread :subject :from :to :date :text])
+             :partial? (true? (:partial m)) :attachments files))))
+
+(defn validate [selection {:keys [messages observed] :as snapshot}]
+  (selection! selection)
+  (let [fields [:address :folder :provider]]
+    (check (and (= (select-keys selection fields) (select-keys snapshot fields))
+                (pos-int? observed) (vector? messages) (<= (count messages) max-messages)
+                (= (count messages) (count (set (map :id messages))))))
+    (mapv message messages)))

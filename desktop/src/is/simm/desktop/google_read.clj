@@ -11,13 +11,13 @@
 
 (defn encode [v] (str/replace (URLEncoder/encode (str v) StandardCharsets/UTF_8) "+" "%20"))
 
-(defn reader [token-file]
+(defn- fixed-reader [origin pattern token!]
   (fn [path params limit]
-    (check (and (re-matches #"/(?:drive|calendar)/v3/[a-zA-Z0-9._%/~-]+" path)
+    (check (and (re-matches pattern path)
                 (not (str/includes? path ".."))) :invalid)
     (let [query (str/join "&" (for [[k v] params :when (some? v)] (str (name k) "=" (encode v))))
-          ^HttpURLConnection connection (.openConnection (.toURL (URI. (str "https://www.googleapis.com" path "?" query))))
-          token (str/trim (slurp token-file))]
+          ^HttpURLConnection connection (.openConnection (.toURL (URI. (str origin path "?" query))))
+          token (str/trim (token!))]
       (try
         (check (and (seq token) (not (re-find #"\s" token))) :unavailable)
         (doto connection
@@ -31,8 +31,18 @@
           (let [body (.readNBytes stream (inc (int limit)))]
             (check (<= (alength body) limit) :limit)
             body))
+        (catch clojure.lang.ExceptionInfo e (throw e))
         (catch Exception _ (check false :unavailable))
         (finally (.disconnect connection))))))
+
+(defn reader [token-file]
+  (fixed-reader "https://www.googleapis.com" #"/(?:drive|calendar)/v3/[a-zA-Z0-9._%/~-]+"
+                #(slurp token-file)))
+
+(defn gmail-reader [token-file]
+  ;; Keep the same identity from the profile check through the last message.
+  (fixed-reader "https://gmail.googleapis.com" #"/gmail/v1/users/me/(?:profile|messages(?:/[A-Za-z0-9_-]+)?)"
+                (constantly (slurp (java.io.File. ^String token-file)))))
 
 (defn request [fetch path params]
   (let [result (json/read-value (fetch path params 2097152) json/keyword-keys-object-mapper)]

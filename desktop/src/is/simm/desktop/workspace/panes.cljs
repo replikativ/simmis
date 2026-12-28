@@ -6,6 +6,7 @@
             [org.replikativ.spindel.dom.elements :as el]
             [is.simm.desktop.issues.board :as issues]
             [is.simm.desktop.workspace.finder :as finder]
+            [is.simm.desktop.workspace.mail :as mail]
             [is.simm.desktop.review.history :as history]
             [is.simm.desktop.accounting.book :as accounting]
             [is.simm.desktop.workspace.frame :as frame]))
@@ -16,6 +17,7 @@
       (:settings :organization :system) (settings/view state dispatch! perspective)
       :proposals (reviews/perspective state dispatch!)
       :issues (issues/view state dispatch!)
+      :mail (mail/view state dispatch!)
       :search (finder/view state dispatch!)
       :accounting (accounting/view state dispatch!)
       :history (history/view state dispatch!)
