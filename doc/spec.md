@@ -206,9 +206,10 @@ file would be exported from, so every part of the tree has a place in the text:
 * **E6** What is said in a transcribed call is there for the people of the room and for the assistants they
   ask, while the call goes on. It is quoted to an assistant and starts none. The transcript of the call takes its
   place. The journal of the room never has the words. `screens_test/a-call-is-read-while-it-goes-on`
-* **E7 Planned** The Conversations view lists each visible room thread once. The thread
+* **E7** The Conversations view lists each visible room thread once. The thread
   whose visible post arrived last comes first. A reply brings the thread forward even
   if its date is older. Chat and Conversations open the same thread and use the same composer.
+  `conversation_test/conversations-by-latest-visible-post`
 * **E8 Planned** A private mailbox stays personal. A room can attach a separate conversation
   Memory to read selected messages for an approved audience. Check the selection and the
   specific attachment before revealing even a count (R1–R4). The display changes no rights.

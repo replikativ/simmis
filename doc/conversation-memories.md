@@ -1,8 +1,9 @@
 # Mail and room conversations
 
-[E7–E9 in the specification](spec.md#conversation) define the planned behavior.
+[E7–E9 in the specification](spec.md#conversation) distinguish the native room
+view from planned source access and external delivery.
 This design proposes how to implement it. [Open questions](spec.md#open) remain
-about consent, retention, agents and delivery. No new access is enabled.
+about consent, retention, agents and delivery. The native view grants no new access.
 
 ## One conversation, two audiences
 
@@ -311,6 +312,16 @@ provider context and Run records under the same restrictions or refuse the Run.
 An ordinary room post is an independent disclosure. A fork can read only pinned
 authorized evidence. It cannot refresh, send, consume a live cursor or inherit an
 approval. Expiry stops replay. Missing information is an incomplete result.
+
+**Simulation evidence (S7–S10).** A successful repeatability check describes the
+original batch. Show current replay availability separately. Record the source,
+revision and scope only for as long as allowed. If inputs expire, retain only
+permitted provenance. If permission for the result itself ends, stop serving it.
+Before sharing a source, test a room with file and conversation Memories together.
+Exercise discovery, mounts, delegated helpers, forks, batch jobs and withdrawal
+during replay. Require the file work to continue independently and reject source
+access by default. Use a common action description in a simulation and a draft.
+Only a fresh live decision can release an external effect.
 
 **External action.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
 for the whole lifecycle. Begin with a simulated outbox. A human edits a local
