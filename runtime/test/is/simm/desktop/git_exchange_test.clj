@@ -50,6 +50,21 @@
                               :direction direction :expected expected}
                  (fn [checkpoint f] (is (= checkpoint (d/commit-id @live))) (f))))
 
+(deftest resuming-a-proposal-copies-bounded-batches
+  (stores
+    (fn [source target _]
+      (let [commit! #(repo/commit-files! %1 %2 {:author "owner" :message "seed"})
+            initial {"old" (.getBytes "one" "UTF-8")}
+            before (commit! source initial)
+            _ (commit! target initial)
+            after (commit! source {"old" nil "a" (.getBytes "two" "UTF-8") "b" (.getBytes "three" "UTF-8")})
+            batches (atom [])]
+        (with-redefs [git/seed-bytes 5]
+          (git/copy-difference! source (:geschichte.commit/id before) (:geschichte.commit/id after)
+                                (fn [batch] (swap! batches conj (set (keys batch))) (commit! target batch))))
+        (is (= [#{"old"} #{"a"} #{"b"}] @batches))
+        (is (= (repo/tree-at source) (repo/tree-at target)))))))
+
 (deftest authenticated-round-trip
   (stores
     (fn [live other endpoint]
@@ -552,3 +567,23 @@
           (repo/commit-files! other {"Page.md" (utf8 "---\nsimmis-id: [\n---\nText\n")} {:message "Broken"})
           (is (= :invalid (try (exchange live remote :pull) nil
                                (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))))))
+
+(deftest bounded-network-and-disposable-fetch
+  (is (= (* 512 1024 1024) (git/pack-limit nil)))
+  (is (= (* 4096 1024 1024) (git/pack-limit "4096")))
+  (doseq [setting ["0" "-1" "auto" "9223372036854775807"]]
+    (is (thrown? Exception (git/pack-limit setting))))
+  (stores
+    (fn [live remote endpoint]
+      (let [dir (.toFile (git/scratch-root live))
+            staging #(filter (fn [n] (str/starts-with? n ".simmis-fetch-")) (.list dir))]
+        (save! remote "Notes.md" "one")
+        (with-redefs [http/fetch! (fn [_ conn & _]
+                                    (is (= :file (get-in @conn [:config :store :backend])))
+                                    (is (= 1 (count (staging))))
+                                    (throw (ex-info "interrupted" {})))]
+          (is (thrown? Exception (exchange live endpoint :pull))))
+        (is (empty? (staging)))
+        (is (= "empty" (files/head live)))
+        (is (= :review (:status (exchange live endpoint :pull))))
+        (is (empty? (staging)))))))

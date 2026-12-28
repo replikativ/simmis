@@ -1229,7 +1229,7 @@
                                                      (when (= memory (get-in s [:turns (:last-run item) :maintenance :memory]))
                                                        (approved-summary host actor s item))))
                                :propose! (partial git-server/propose! host)
-                               :proposal-files (partial branches/files-of (:branches host))
+                               :copy-proposal! (partial branches/copy-files! (:branches host))
                                :workspace! (partial agent-workspace host room)
                                :do-allowed! (partial do-allowed! host room))
                         (= :answer-request op)

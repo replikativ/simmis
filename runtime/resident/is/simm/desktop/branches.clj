@@ -29,15 +29,13 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
-            [is.simm.desktop.proposal-checks :as checks])
-  (:import [java.io ByteArrayInputStream]))
+            [is.simm.desktop.proposal-checks :as checks]))
 
 (defn- check
   ([ok reason] (check ok reason nil))
   ([ok reason data] (when-not ok (throw (ex-info (name reason) (assoc data :reason reason))))))
 
-(def max-pack "Bytes that one push may bring." (* 64 1024 1024))
-(def ^:private exchange-limits {:max-pack max-pack :max-objects 200000})
+(def ^:private max-objects 200000)
 
 (def ^:private schema
   (mapv (fn [[ident type & {:as more}]]
@@ -116,7 +114,7 @@
   (let [conn (d/connect (assoc (:config @live) :branch (ws/branch-key (spaces space))))]
     (when-let [missing (seq (remove #(d/entity @conn [:db/ident (:db/ident %)]) schema))]
       (d/transact conn (vec missing)))
-    {:conn conn :objects (store/open conn) :live live :space space :merges (atom {})}))
+    {:conn conn :objects (exchange/open-objects conn) :live live :space space :merges (atom {})}))
 
 (defn- main [conn] (repo/head-commit conn))
 (defn- oid-of [conn id] (:geschichte.commit/git-oid (repo/commit-by-id conn id)))
@@ -519,12 +517,12 @@
 
 ;; Changing them
 
-(defn- commit-aside!
+(defn- with-commit!
   "Commit `files`, bytes or nil by path, on top of the commit `from`, nil for
    none, and of the Memory's commit `onto`, if `from` does not have it yet.
-   Returns the OID, the paths that `files` change, and a pack, which leaves the
-   refs as they are. Nil if they change nothing."
-  [{:keys [conn] main-objects :objects} from onto files {:keys [message author]}]
+   Call publish! with the exact commit and a borrowed source store while its
+   workspace is live. Nil if the files change nothing."
+  [{:keys [conn] main-objects :objects} from onto files {:keys [message author]} publish!]
   (checkout/with-workspace! conn
     (fn [child]
       (if from
@@ -536,22 +534,23 @@
       (when-let [commit (let [before (:geschichte.commit/id (main child))]
                           (some-> (repo/commit-files! child files {:message message :author author :discard-changes? true})
                                   (assoc ::before before)))]
-        (with-open [objects (store/open child)]
+        (with-open [objects (exchange/open-objects child)]
           (project/persist-missing! child objects (:geschichte.commit/id commit))
-          (let [oid (oid-of child (:geschichte.commit/id commit))]
-            {:oid oid :paths (sort (keys (exchange/difference child (::before commit) (:geschichte.commit/id commit))))
-             :bytes (exchange/pack-bytes objects oid (filter #(store/stored? main-objects %)
-                                                                   (keep #(some->> % (oid-of child)) [(:geschichte.commit/id from) onto]))
-                                                           exchange-limits)}))))))
+          (publish! {:oid (oid-of child (:geschichte.commit/id commit))
+                     :paths (exchange/changed-paths child (::before commit) (:geschichte.commit/id commit))
+                     :source objects
+                     :haves (filterv #(store/stored? main-objects %)
+                                     (keep #(some->> % (oid-of child)) [(:geschichte.commit/id from) onto]))}))))))
 
 (defn- free-branch [conn name]
   (let [taken (set (keys (heads conn)))]
     (first (remove #(or (taken %) (seq (proposals-of @conn %)))
                    (cons name (map #(str name "-" %) (iterate inc 2)))))))
 
-(defn- record-version! [{:keys [objects] :as repository} actor branch old {:keys [oid paths bytes]} given]
+(defn- record-version! [{:keys [objects] :as repository} actor branch old {:keys [oid paths] :as commit} given]
+  (exchange/transfer! objects commit max-objects)
   (let [update {:ref (str "refs/heads/" branch) :old old :new oid}
-        result (receive/update-refs! objects [update] {:pack (ByteArrayInputStream. bytes) :max-pack-bytes max-pack})]
+        result (receive/update-refs! objects [update])]
     (check (= [update] (:updates result)) :unavailable)
     (let [{:keys [id event]} (settle! repository branch oid actor (assoc given :paths paths))]
       (assoc (summary (find! repository id)) :event event))))
@@ -584,14 +583,15 @@
                 bytes (files/write-bytes path text)
                 _ (check (hidden/read-at conn (:geschichte.commit/id from) path) :missing)
                 message (str "Edit " path)
-                commit (commit-aside! repository from nil {path bytes}
-                                      {:message message :author (files/author conn actor)})
-                branch (if child? (free-branch conn (str "edit/" id)) (:simmis.proposal/branch prior))]
-            (check commit :invalid)
-            (let [given (when child? {:id id :parent parent :room (:simmis.proposal/room prior)
-                                      :title (shorten message 100)})]
-              (check-submission! repository
-                (fence! #(record-version! repository actor branch (when-not child? oid) commit given))))))))))
+                branch (if child? (free-branch conn (str "edit/" id)) (:simmis.proposal/branch prior))
+                given (when child? {:id id :parent parent :room (:simmis.proposal/room prior)
+                                    :title (shorten message 100)})
+                made (with-commit! repository from nil {path bytes}
+                       {:message message :author (files/author conn actor)}
+                       (fn [commit]
+                         (fence! #(record-version! repository actor branch (when-not child? oid) commit given))))]
+            (check made :invalid)
+            (check-submission! repository made)))))))
 
 (defn propose!
   "Commit `files`, bytes or nil by path, to a branch of the review repository.
@@ -618,11 +618,11 @@
             prior (some->> proposal (proposal-at repository))
             continue? (and prior (open? prior) (= oid (tip prior)))
             branch (if continue? (:simmis.proposal/branch prior) (free-branch conn branch))]
-        (when-let [{:keys [oid paths bytes]} (commit-aside! repository start (when-not (= "empty" onto) (some-> onto parse-uuid)) files {:message message :author author})]
-          (check-submission! repository
-            (record-version! repository actor branch (when continue? (tip prior))
-                             {:oid oid :paths paths :bytes bytes}
-                             (cond-> given continue? (dissoc :title :text))))))))))
+        (when-let [made (with-commit! repository start (when-not (= "empty" onto) (some-> onto parse-uuid))
+                          files {:message message :author author}
+                          #(record-version! repository actor branch (when continue? (tip prior))
+                                            % (cond-> given continue? (dissoc :title :text))))]
+          (check-submission! repository made)))))))
 
 (defn pushed!
   "Record what a push did to the branches of `repository`, which `call` gave to
@@ -637,14 +637,13 @@
            (#{:opened :updated} event) (assoc :merge (record-checks! repository id (:geschichte.commit/id (main (:conn repository)))
                                                                 :trial (trial repository new)))))))
 
-(defn files-of
-  "What a proposal's commit `oid` has different from the Memory's `revision`:
-   bytes by path, nil where it has no file."
-  [service memory id oid revision]
+(defn copy-files!
+  "Copy the difference from revision to the proposal tip while its store is open."
+  [service memory id oid revision write!]
   (call service memory {:space (space-of service memory id)}
     (fn [{:keys [conn]}]
-      (exchange/difference conn (when-not (= "empty" revision) (parse-uuid revision))
-                           (:geschichte.commit/id (commit-of conn oid))))))
+      (exchange/copy-difference! conn (when-not (= "empty" revision) (parse-uuid revision))
+                                 (:geschichte.commit/id (commit-of conn oid)) write!))))
 
 (defn author?
   "Whether `actor` opened the last proposal from this branch, or nobody did."
@@ -684,7 +683,7 @@
             (let [_ (check (open? proposal) :decided)
                   _ (check (= oid (tip proposal)) :stale)
                   _ (check (not (waiting-for repository proposal)) :parent)
-                  incoming {:oid oid :bytes (exchange/pack-bytes objects oid (keep identity [(main-oid repository)]) exchange-limits)}
+                  incoming {:oid oid :source objects :haves (keep identity [(main-oid repository)])}
                   published?
                   (checkout/with-workspace! live
                     (fn [child]
@@ -692,12 +691,12 @@
                             key (merge-key oid child (:checker repository))
                             before (:geschichte.commit/id (main child))
                             revision (exchange/merge-incoming!
-                                      child incoming (assoc exchange-limits :commit? true :message message
-                                                            :author (files/author live actor)
-                                                            :receipt (fn [revision]
-                                                                       [{:file-save/id (parse-uuid id) :file-save/actor actor
-                                                                         :file-save/revision revision :file-save/published revision
-                                                                         :file-save/digest (hasch/uuid [::accepted id oid])}])))]
+                                      child incoming {:max-objects max-objects :commit? true :message message
+                                                      :author (files/author live actor)
+                                                      :receipt (fn [revision]
+                                                                 [{:file-save/id (parse-uuid id) :file-save/actor actor
+                                                                   :file-save/revision revision :file-save/published revision
+                                                                   :file-save/digest (hasch/uuid [::accepted id oid])}])})]
                         (check revision :merged)
                         ;; The trial is feedback only. Test this exact candidate on
                         ;; every retry, outside the publication fence.

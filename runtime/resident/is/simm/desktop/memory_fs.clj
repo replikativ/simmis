@@ -268,10 +268,9 @@
 
 (defn seed!
   "Put the files of a proposal into a disposable workspace of a new Run, so that
-   it goes on from there. `files` gets the revision that the workspace has, and
-   returns the bytes that differ from it by path. Returns the revision to compare
-   the Run's work with."
-  [w lookup memory files]
+   it goes on from there. Copy in batches from the current revision. Returns the
+   revision to compare the Run's work with."
+  [w lookup memory copy!]
   (let [world (:ctx (ws/room-of w))
         handle (systems/system world (system-id memory))
         conn (gy/connection handle)]
@@ -279,7 +278,7 @@
                    (not= (gy/workspace-id handle) (gy/workspace-id (gy/create (lookup memory))))
                    (:clean? (repo/status conn)))
       (refuse memory :propose))
-    (repo/commit-files! conn (files (files/head conn)) {:message "Resume a proposal" :author "simmis"})
+    (copy! (files/head conn) #(repo/commit-files! conn % {:message "Resume a proposal" :author "simmis"}))
     (files/head conn)))
 
 (defn written

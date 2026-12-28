@@ -16,6 +16,7 @@
             [is.simm.desktop.comparison :as comparison]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.maintenance :as maintenance]
@@ -24,7 +25,10 @@
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.speaker :as speaker])
   (:import [com.sun.net.httpserver HttpExchange]
-           [java.io ByteArrayInputStream File]))
+           [java.io ByteArrayInputStream InputStream]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]
+           [java.util.concurrent Semaphore]))
 
 (defn- require! [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -163,56 +167,65 @@
       "only its author or a reviewer may replace or delete this branch"
       :else true)))
 
-(defn- received
-  "The body of a push in a file, so that a slow client keeps nobody waiting.
-   Nil if it is too large."
-  ^File [{:keys [body]}]
-  (let [file (File/createTempFile "simmis-push-" ".pack")
-        limit (+ branches/max-pack (* 1024 1024))]
-    (try
-      (with-open [out (io/output-stream file)]
-        (let [buffer (byte-array 65536)]
-          (loop [total 0]
-            (let [n (.read ^java.io.InputStream body buffer)]
-              (cond (neg? n) file
-                    (> (+ total n) limit) (do (.delete file) nil)
-                    :else (do (.write out buffer 0 n) (recur (+ total n))))))))
-      (catch Throwable e (.delete file) (throw e)))))
+(defn- receive-body!
+  "Spool outside the repository lock. Allow a MiB for protocol framing.
+   Geschichte enforces the exact pack limit after parsing the command."
+  [file ^InputStream body]
+  (let [limit (+ exchange/max-pack (* 1024 1024))
+        buffer (byte-array 65536)]
+    (with-open [out (io/output-stream file)]
+      (loop [total 0]
+        (let [n (.read body buffer)]
+          (cond (neg? n) true
+                (> (+ total n) limit) false
+                :else (do (.write out buffer 0 n) (recur (+ total n)))))))))
 
 (defn- plain [status message]
   {:status status :headers {"Content-Type" "text/plain; charset=utf-8"}
    :body (ByteArrayInputStream. (.getBytes (str message "\n") "UTF-8"))})
 
+(defn- with-upload [^Semaphore slots root request use!]
+  ;; Never wait for capacity while holding a repository or the host fence.
+  (if (.tryAcquire slots)
+    (try
+      (let [tmp (Files/createTempFile ^java.nio.file.Path root ".simmis-push-" ".pack" (make-array FileAttribute 0))]
+        (try
+          (if (receive-body! (.toFile tmp) (:body request))
+            (with-open [body (io/input-stream (.toFile tmp))] (use! body))
+            (plain 413 "This push is too large. Push it in several steps."))
+          (finally (Files/deleteIfExists tmp))))
+      (finally (.release slots)))
+    (plain 503 "Git uploads are busy. Try again shortly.")))
+
 (defn handler
   "A Ring handler for the addresses of `address`. `host` is that of
    `operations/invoke!`."
   [{:keys [organization branches] :as host}]
-  (fn [{:keys [uri origin] :as request}]
-    (let [actor (some->> (server/credentials request) :secret organization/digest
-                         (organization/token-person @organization) str)
-          name (second (re-find #"^/git/([^/]+?)(?:\.git)?/" (or uri "")))
-          [memory space] (when (and actor name) (memory-at @organization (access/id actor) name))
-          may? (fn [op] (and (some? memory)
-                             (access/memory-can? host actor (cond (= :review space) :decide (= :write op) :propose :else :read) memory)))
-          serve (fn [request options]
-                  ((server/handler (merge {:prefix prefix :realm "Simmis" :max-pack-bytes branches/max-pack
-                                           :principal (constantly actor) :may? (comp may? :op)
-                                           :open (fn [_] (branches/serve branches memory space))}
-                                          options))
-                   request))]
-      (when (may? :read) (organization/serve-git! organization (access/id memory)))
-      (cond
-        (and (may? :read) (hidden/some? ((:file-conn host) memory))
-             (or (str/ends-with? uri "/git-upload-pack") (str/includes? (or (:query-string request) "") "git-upload-pack")))
-        (plain 403 "This Memory has hidden files, which a clone would contain. Until they are erased or shown again, it can only be pushed to.")
-        (not (and (str/ends-with? uri "/git-receive-pack") (may? :write)))
-        (serve request nil)
-        :else
-        (if-let [file (received request)]
-          (try
-            ;; Nobody else may change this repository until the push is answered.
-            ;; It is served from another thread, which must not ask for it again.
-            (with-open [body (io/input-stream file)]
+  (let [slots (Semaphore. 4)]
+    (fn [{:keys [uri origin] :as request}]
+      (let [actor (some->> (server/credentials request) :secret organization/digest
+                           (organization/token-person @organization) str)
+            name (second (re-find #"^/git/([^/]+?)(?:\.git)?/" (or uri "")))
+            [memory space] (when (and actor name) (memory-at @organization (access/id actor) name))
+            may? (fn [op] (and (some? memory)
+                               (access/memory-can? host actor (cond (= :review space) :decide (= :write op) :propose :else :read) memory)))
+            serve (fn [request options]
+                    ((server/handler (merge {:prefix prefix :realm "Simmis" :max-pack-bytes exchange/max-pack
+                                             :principal (constantly actor) :may? (comp may? :op)
+                                             :open (fn [_] (branches/serve branches memory space))}
+                                            options))
+                     request))]
+        (when (may? :read) (organization/serve-git! organization (access/id memory)))
+        (cond
+          (and (may? :read) (hidden/some? ((:file-conn host) memory))
+               (or (str/ends-with? uri "/git-upload-pack") (str/includes? (or (:query-string request) "") "git-upload-pack")))
+          (plain 403 "This Memory has hidden files, which a clone would contain. Until they are erased or shown again, it can only be pushed to.")
+          (not (and (str/ends-with? uri "/git-receive-pack") (may? :write)))
+          (serve request nil)
+          :else
+          (with-upload slots (exchange/scratch-root ((:file-conn host) memory)) request
+            (fn [body]
+              ;; The response here is the short receive-pack status, never the uploaded pack.
               (branches/call (with-checker host memory) memory {:create? true :space space}
                 (fn [repository]
                   (update (serve (assoc request :body body)
@@ -220,9 +233,7 @@
                                   :may-update? #(allowed-update? host memory repository %)
                                   :on-push #(pushed! host origin memory repository actor %)})
                           :body (fn [body] (with-open [^java.io.InputStream in body]
-                                             (ByteArrayInputStream. (.readAllBytes in))))))))
-            (finally (.delete file)))
-          (plain 413 "This push is too large. Push it in several steps."))))))
+                                             (ByteArrayInputStream. (.readAllBytes in))))))))))))))
 
 (defn exchange!
   "Answer one HTTP request with `handler`. `origin` is the address that people

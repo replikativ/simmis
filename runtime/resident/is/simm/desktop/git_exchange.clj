@@ -1,7 +1,8 @@
 (ns is.simm.desktop.git-exchange
   "Exchange one branch. Fetch into an unrelated database, copy only reachable
    objects into a disposable Memory fork, and publish only at the host fence."
-  (:require [datahike.api :as d]
+  (:require [clojure.java.io :as io]
+            [datahike.api :as d]
             [geschichte.content :as content]
             [geschichte.git.budget :as budget]
             [geschichte.git.checkout :as checkout]
@@ -24,35 +25,84 @@
             [is.simm.desktop.office :as office]
             [is.simm.desktop.search-index :as search]
             [is.simm.desktop.typed :as typed])
-  (:import [java.io ByteArrayInputStream ByteArrayOutputStream]))
+  (:import [java.io ByteArrayOutputStream OutputStream]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 (defn- check
   ([ok reason] (check ok reason nil))
   ([ok reason data] (when-not ok (throw (ex-info (name reason) (assoc data :reason reason))))))
 
-(def ^:private max-pack (* 64 1024 1024))
+(defn pack-limit [setting]
+  (let [mib (if setting (parse-long setting) 512)]
+    (when-not (and (pos-int? mib) (<= mib (quot Long/MAX_VALUE (* 4 1024 1024))))
+      (throw (ex-info "SIMMIS_GIT_PACK_MIB must be a positive whole number of MiB" {:reason :invalid})))
+    (* mib 1024 1024)))
+
+(def max-pack "Network ingress per pack. Local transfers have already been admitted."
+  (pack-limit (System/getenv "SIMMIS_GIT_PACK_MIB")))
 
 (def max-changed-files "One exchange or proposal changes at most as many." 5000)
 
-(defn pack-bytes
-  "Send only objects reachable from oid and from none of `haves`."
-  [objects oid haves & [{:keys [max-pack max-objects] :or {max-pack max-pack max-objects 20000}}]]
-  (let [{:keys [oids known?]} (reachable/missing objects [oid] (vec haves))
-        out (proxy [ByteArrayOutputStream] []
-              (write
-                ([x] (check (< (.size this) max-pack) :limit)
-                     (proxy-super write x))
-                ([buf off len] (check (<= (+ (.size this) len) max-pack) :limit)
-                               (proxy-super write buf off len))))]
+(def ^:private cache-bytes (* 16 1024 1024))
+
+(defn open-objects
+  "Every Memory can keep both a shared and a private repository open.
+   Budget their pack chunks and decoded objects separately, per store."
+  [conn]
+  (store/open conn {:limits {:chunk-bytes cache-bytes :resolved-bytes cache-bytes}}))
+
+(defn write-pack!
+  "Write just the reachable difference while both stores are open. The writer
+   copies compressed ranges directly, including thin deltas against haves."
+  [{:keys [source oid haves]} max-objects out]
+  (let [{:keys [oids known?]} (reachable/missing source [oid] (vec haves))]
     (check (<= (count oids) max-objects) :limit)
-    (pack/write! objects oids out {:known known?})
+    (pack/write! source oids out {:known known?})))
+
+(defn transfer!
+  "Copy into Geschichte's chunk sink synchronously, with no intermediate pack.
+   The destination is a disposable workspace or an authorized review store.
+   Ref checks and publication still belong to receive/update-refs!."
+  [destination incoming max-objects]
+  (store/import-pack-producer! destination
+    (fn [write!]
+      (write-pack! incoming max-objects
+        (proxy [OutputStream] []
+          (write
+            ([v] (if (bytes? v)
+                   (write! v 0 (alength ^bytes v))
+                   (write! (byte-array [(unchecked-byte v)]) 0 1)))
+            ([b off len] (write! b off len)))))
+      nil)
+    {:max-pack-objects max-objects :delta-cache-bytes cache-bytes}))
+
+(defn- outbound-pack
+  "The configured remote push API requires bytes. Enforce its own smaller
+   transport budget even at preview, independently of the ingress setting."
+  [incoming maximum]
+  (let [out (proxy [ByteArrayOutputStream] []
+              (write
+                ([x] (check (<= (+ (.size this) (if (bytes? x) (alength ^bytes x) 1)) maximum) :limit)
+                     (proxy-super write x))
+                ([buf off len] (check (<= (+ (.size this) len) maximum) :limit)
+                               (proxy-super write buf off len))))]
+    (write-pack! incoming 20000 out)
     (.toByteArray out)))
 
-(defn- fetch [{:keys [send url ref last-tip]} op]
-  (let [cfg {:store {:backend :memory :id (random-uuid)}
+(defn scratch-root
+  "Keep temporary Git data beside the file store, off a possible RAM-backed /tmp."
+  [conn]
+  (if-let [path (get-in @conn [:config :store :path])]
+    (.getParent (.toAbsolutePath (.toPath (io/file path))))
+    (.toPath (io/file (System/getProperty "java.io.tmpdir")))))
+
+(defn- with-fetch [child {:keys [send url ref last-tip]} op use!]
+  (let [dir (Files/createTempDirectory (scratch-root child) ".simmis-fetch-" (make-array FileAttribute 0))
+        cfg {:store {:backend :file :path (str (.resolve dir "objects")) :id (random-uuid)}
              :schema-flexibility :write :keep-history? true :commit-graph? true}]
-    (d/create-database cfg)
     (try
+      (d/create-database cfg)
       (let [conn (d/connect cfg)]
         (try
           (repo/init! conn)
@@ -60,15 +110,16 @@
                          {:prefixes [ref] :exact-ref ref :haves [] :import-budget op})
                 oid (get-in result [:refs 0 :oid])]
             (check (push/oid? oid) :missing)
-            (with-open [objects (store/open conn)]
+            (with-open [objects (open-objects conn)]
               (reachable/require-connected! objects [oid] #{})
-              ;; Check the upstream graph itself, independent of local merge commits.
               (when last-tip
                 (check (reachable/ancestor? objects last-tip oid) :rewritten))
-              {:oid oid :bytes (pack-bytes objects oid nil)
-               :ref (if (= "HEAD" ref) (get-in result [:refs 0 :attributes :symref-target]) ref)}))
+              (use! {:oid oid :source objects
+                     :ref (if (= "HEAD" ref) (get-in result [:refs 0 :attributes :symref-target]) ref)})))
           (finally (d/release conn))))
-      (finally (d/delete-database cfg)))))
+      (finally
+        (try (d/delete-database cfg)
+             (finally (run! io/delete-file (reverse (file-seq (.toFile dir))))))))))
 
 (defn- plan
   "How to merge `theirs` into `ours`. Without a common commit, as when a Memory
@@ -100,15 +151,20 @@
 
 (defn- receive!
   "Merge the received commits. Returns the id of the last of them."
-  [child {:keys [oid bytes]} {:keys [max-pack] :or {max-pack max-pack} :as merging}]
+  [child {:keys [oid] :as incoming} {:keys [max-objects] :or {max-objects 20000} :as merging}]
   (let [empty? (= "empty" (files/head child))
         branch (str "incoming-" (random-uuid))
         ref (if empty? repo/default-branch (str "refs/heads/" branch))
         update {:ref ref :old nil :new oid}]
-    (with-open [objects (store/open child)]
+    (with-open [objects (open-objects child)]
+      ;; A push knows main through the review store. A private checkout can
+      ;; still have only its Memory form. Project main before scanning a thin
+      ;; pack, just as receive/update-refs! does before reading a network pack.
+      (when (seq (:haves incoming))
+        (refs/served-refs objects #{repo/default-branch}))
+      (transfer! objects incoming max-objects)
       (let [result (receive/update-refs! objects [update]
-                     {:authorize #(= update (select-keys % [:ref :old :new]))
-                      :max-pack-bytes max-pack :pack (ByteArrayInputStream. bytes)})]
+                     {:authorize #(= update (select-keys % [:ref :old :new]))})]
         (check (= [update] (:updates result)) :invalid)))
     (let [theirs (get (repo/refs child) ref)]
       (when-not empty?
@@ -132,6 +188,9 @@
                  (remove (fn [[_ a b]] (= a b))))
         (into (sorted-set) (concat (keys before) (keys after)))))
 
+(defn changed-paths [conn before after]
+  (mapv first (changed (:tree (at conn before)) (:tree (at conn after)))))
+
 (defn difference
   "The files changed from before to after, as bytes by path or nil for a
    removal. The two commits can belong to different snapshots."
@@ -140,6 +199,25 @@
    (let [new (at child after)]
      (into {} (map (fn [[path _ entry]] [path (raw new entry)]))
            (changed (:tree (at base before)) (:tree new))))))
+
+(def ^:private seed-bytes (* 16 1024 1024))
+
+(defn copy-difference!
+  "Apply changes to a disposable Run in batches. Drop deleted paths first so
+   a file can become a folder or vice versa. Never publish intermediate heads."
+  [conn before after write!]
+  (let [new (at conn after)
+        rows (changed (:tree (at conn before)) (:tree new))
+        deleted (into {} (keep (fn [[path _ entry]] (when-not entry [path nil]))) rows)]
+    (when (seq deleted) (write! deleted))
+    (loop [[[path _ entry :as row] & more :as remaining] rows batch {} size 0]
+      (cond
+        (nil? row) (when (seq batch) (write! batch))
+        (nil? entry) (recur more batch size)
+        (and (seq batch) (> (+ size (or (:size entry) seed-bytes)) seed-bytes))
+        (do (write! batch) (recur remaining {} 0))
+        :else (let [bytes (raw new entry)]
+                (recur more (assoc batch path bytes) (+ size (alength ^bytes bytes))))))))
 
 (def ^:private max-compared "Bytes on both sides." (* 16 1024 1024))
 
@@ -217,13 +295,13 @@
                                            (check (#{33188 33261} mode) :special)
                                            (raw new entry))
                                    text (files/decode bytes)
-                                   before (when (and was (not (files/binary? path))) (files/decode (raw old was)))]
+                                   before (when (and was (.startsWith ^String path "Entities/")) (files/decode (raw old was)))]
                                (files/check-path! path)
                                (when bytes (files/binary-bytes path bytes))
                                (typed/check-kind! path before text (some? bytes))
                                (check (or (= content (:content (get (:tree other) path))) (not (typed/whole? path)))
                                       :conflict {:paths [path]})
-                               (when-not (files/binary? path) [path {:before before :after text :content content}]))
+                               (when-not (files/binary? path) [path {:after text :content content}]))
                              (catch clojure.lang.ExceptionInfo e
                                (throw (ex-info (ex-message e) (assoc (ex-data e) :path path) e))))))
                    rows)
@@ -266,7 +344,7 @@
        :tree (hasch/uuid (repo/tree-at child))})))
 
 (defn- incoming! [child {:keys [send url ref last-tip] :as remote} author]
-  (let [op (budget/create {:timeout-ms 60000
+  (let [op (budget/create {:timeout-ms 300000
                            :limits {:objects 20000 :pack-bytes max-pack :response-bytes (* 2 max-pack)
                                     :object-bytes files/max-bytes :inflated-bytes (* 4 max-pack)
                                     :reconstructed-bytes (* 4 max-pack) :delta-depth 64}})
@@ -278,18 +356,19 @@
                        (= last-tip oid)))]
     (if unchanged?
       {:status :current :ref ref}
-      (let [{branch :ref :as incoming} (fetch remote op)]
-        (check (push/ref? branch) :missing)
-        (assoc (prepare-incoming! child incoming
-                 {:message (str "Merge " (subs branch 11) " from " url) :author author})
-               :ref branch)))))
+      (with-fetch child remote op
+        (fn [{branch :ref :as incoming}]
+          (check (push/ref? branch) :missing)
+          (assoc (prepare-incoming! child incoming
+                   {:message (str "Merge " (subs branch 11) " from " url) :author author})
+                 :ref branch))))))
 
 (defn- outgoing [child {:keys [send url ref]}]
   (let [op (budget/create (push/recommended-policy 60000))
         response (http/advertise! send url "git-receive-pack" {:import-budget op})
         old (get-in (wire/parse-advertisement response) [:refs ref] wire/zero-oid)
         exists? (not= old wire/zero-oid)]
-    (with-open [objects (store/open child)]
+    (with-open [objects (open-objects child)]
       (let [tip (get-in (refs/served-refs objects #{repo/default-branch}) [repo/default-branch :oid])]
         (check tip :missing)
         (if (= tip old)
@@ -304,7 +383,8 @@
               (check (or (not exists?) prior) :behind)
               {:status :review :tip tip :old old
                :changes (changes child prior)
-               :pack (pack-bytes objects tip (when exists? [old]))})))))))
+               :pack (outbound-pack {:source objects :oid tip :haves (when exists? [old])}
+                                    (get-in op [:limits :pack-bytes]))})))))))
 
 (def ^:private connection-schema
   [{:db/ident :simmis.git/key :db/valueType :db.type/keyword :db/cardinality :db.cardinality/one :db/unique :db.unique/identity}

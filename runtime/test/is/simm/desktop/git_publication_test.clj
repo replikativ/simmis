@@ -16,7 +16,7 @@
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.office-test :as fixture]
             [is.simm.desktop.search-index :as search])
-  (:import [java.io ByteArrayInputStream]
+  (:import [java.io ByteArrayInputStream ByteArrayOutputStream]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -27,12 +27,11 @@
   (files/save! conn "owner" {:command (str (random-uuid)) :basis (files/head conn)
                               :path path :text text}))
 
-(defn- receive! [conn ref oid bytes]
+(defn- receive! [conn ref oid source]
   (with-open [objects (store/open conn)]
+    (exchange/transfer! objects {:source source :oid oid} 20000)
     (let [update {:ref ref :old nil :new oid}
-          result (receive/update-refs! objects [update]
-                   {:authorize #(= update (select-keys % [:ref :old :new]))
-                    :max-pack-bytes 1048576 :pack (ByteArrayInputStream. bytes)})]
+          result (receive/update-refs! objects [update])]
       (is (= [update] (:updates result)) (pr-str result)))))
 
 (defn- matching [db term]
@@ -50,7 +49,9 @@
           bare (io/file root "published.git")
           clone (io/file root "checkout")]
       (git! root "init" "--bare" "--initial-branch=main" "--object-format=sha1" (str bare))
-      (git! bare "index-pack" "--stdin" :in (ByteArrayInputStream. (exchange/pack-bytes objects oid nil)))
+      (let [out (ByteArrayOutputStream.)]
+        (exchange/write-pack! {:source objects :oid oid} 20000 out)
+        (git! bare "index-pack" "--stdin" :in (ByteArrayInputStream. (.toByteArray out))))
       (git! bare "update-ref" repo/default-branch oid)
       (git! root "clone" "--no-local" (str bare) (str clone))
       (git! clone "fsck" "--full")
@@ -62,7 +63,7 @@
   (save! live "Brief.md" "oldword")
   (with-open [source (store/open live)]
     (let [base (tip source)]
-      (receive! remote repo/default-branch base (exchange/pack-bytes source base nil))
+      (receive! remote repo/default-branch base source)
       (repo/commit-files! remote {"Budget.xlsx" (fixture/workbook)
                                   "Brief.md" (.getBytes "newword [[Local]]" "UTF-8")}
                           {:message "External edit"})
@@ -71,10 +72,11 @@
           (repo/commit-files! remote {"Unrelated.md" (.getBytes "private" "UTF-8")}
                               {:message "Unreviewed"})
           (save! live "Local.md" "Local edit")
-          {:oid oid :excluded (tip objects) :bytes (exchange/pack-bytes objects oid [base])})))))
+          {:oid oid :excluded (tip objects) :haves [base] :remote remote})))))
 
 (defn- prepare! [child incoming receipt]
-  (let [review (exchange/prepare-incoming! child incoming {:message "Merge" :author "owner"})]
+  (let [review (with-open [objects (store/open (:remote incoming))]
+                 (exchange/prepare-incoming! child (assoc incoming :source objects) {:message "Merge" :author "owner"}))]
     (is (= :review (:status review)))
     (is (= 2 (count (:geschichte.commit/parents (repo/head-commit child)))))
     (exchange/record-import! child "owner" (str receipt) review)))

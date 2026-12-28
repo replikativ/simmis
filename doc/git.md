@@ -143,7 +143,24 @@ the proposal says why:
 * removing a page that a record still refers to
 * files larger than 16 MiB, or more than 5,000 changed files
 
-One push can bring up to 64 MiB. Tags are refused, and there is no SSH or Git
+The default limit is **512 MiB per incoming pack**. A Memory can grow larger.
+You can push successive commits to the same proposal. Acceptance streams the
+objects missing from main and has no aggregate pack byte limit. It still checks
+the reviewed tip, at most 200,000 missing objects, the changed files and the
+project's required checks. When an agent resumes a proposal, it copies the
+changed files into its private workspace in batches of up to 16 MiB. Text
+indexing still holds the changed text for one merge in memory. If you require a [machine check](code.md), its
+checkout still has a separate 64 MiB limit.
+
+The operator can change the incoming pack limit for Git pushes and remote
+pulls with `SIMMIS_GIT_PACK_MIB` (a positive whole number of MiB). Set it
+before startup. Uploads are staged beside the Memory stores. Allow space for
+four simultaneous uploads, their stored objects and any remote import. A fifth
+upload gets HTTP 503 and can be retried. Large files, indexing, object
+metadata and checks still need memory. A pack limit alone cannot bound those
+costs. [Configured outbound sync](memory.md#git-synchronization) has a separate limit.
+
+Tags are refused, and there is no SSH or Git
 LFS. A repository with symbolic links, records or files over the limit cannot
 become a Memory as it is.
 
@@ -159,5 +176,5 @@ when your account is suspended. Losing access to a Memory also ends access
 through Git at once, but not to copies that were cloned before.
 
 Behind a proxy, `SIMMIS_URL` decides the address that Git prints. The proxy has
-to pass on `/git/`, allow request bodies of 65 MiB and keep the `Authorization`
-header out of its logs.
+to pass on `/git/`, allow the incoming pack limit plus 1 MiB for request
+framing (513 MiB by default) and keep the `Authorization` header out of its logs.
