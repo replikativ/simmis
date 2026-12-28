@@ -150,7 +150,8 @@ the reviewed tip, at most 200,000 missing objects, the changed files and the
 project's required checks. When an agent resumes a proposal, it copies the
 changed files into its private workspace in batches of up to 16 MiB. Text
 indexing still holds the changed text for one merge in memory. If you require a [machine check](code.md), its
-checkout still has a separate 64 MiB limit.
+checkout still has a separate 64 MiB limit. See also [staging batches from
+Drive](workspace-import.md).
 
 The operator can change the incoming pack limit for Git pushes and remote
 pulls with `SIMMIS_GIT_PACK_MIB` (a positive whole number of MiB). Set it

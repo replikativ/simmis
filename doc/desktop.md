@@ -93,6 +93,9 @@ Being responsible does not yet start an assistant. Ask it in the thread.
 
 ## Room calls
 
+A room can have a [team calendar](workspace-import.md) in Timeline. A meeting
+marked for Simmis opens the room call through the same controls.
+
 If your operator has enabled Jitsi, choose the camera icon **Join room
 call** in the room header. Use the Jitsi preview to choose devices.
 **Minimize call** keeps audio and video connected while you work in

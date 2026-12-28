@@ -1228,3 +1228,8 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .issue-solved { margin-top:12px; padding:10px 14px; background:var(--mono-bg-elevated); border-radius:8px; }
 .issue-in-room { margin-top:6px; padding:10px 14px; border:1px solid var(--mono-border); border-radius:8px; } .issue-in-room .issue-solved { padding:8px 12px; margin-top:6px; }
 .review-playtest .playtest-pin { display:block; overflow-wrap:anywhere; font-size:0.78rem; user-select:all; margin-bottom:8px; }
+.room-calendar .month-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; font-size:12px; margin-block:16px; }
+.month-grid > span { color:var(--mono-text-secondary); }
+.month-grid button { min-height:42px; border:1px solid var(--mono-border); border-radius:5px; background:var(--mono-bg-base); color:inherit; cursor:pointer; }
+.month-grid button:hover, .month-grid button.selected { border-color:currentColor; }
+.month-grid small { display:block; font-weight:bold; text-decoration:underline; }

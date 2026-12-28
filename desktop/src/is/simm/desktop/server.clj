@@ -21,6 +21,7 @@
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
+            [is.simm.desktop.room-calendar :as room-calendar]
             [is.simm.desktop.sharing :as sharing]
             [is.simm.desktop.writing-down :as writing-down]
             [is.simm.desktop.screens :as screens]
@@ -699,10 +700,13 @@
                                    (reset! checked now)
                                    (screens/expire! (:screens instance) now)))
                                (when issue (attendance/expire! leases signal! attending?)))
-                    receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))]
-                (with-open [watcher (meeting/watch! inbox receive! expire!)]
+                    receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))
+                    calendar (room-calendar/service (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")
+                                                    #(run! channel/invalidate! (vals @streams)))]
+                (with-open [calendars (:service calendar)
+                            watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing
-                                 {:meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox)
+                                 {:room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox)
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams} metrics-token)})
