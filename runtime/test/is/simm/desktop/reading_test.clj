@@ -90,6 +90,10 @@
                       asked (fn [] (into {} (keep #(when (= :ask-model (:op %)) [(:trigger %) (:text %)]))
                                          (map (comp edn/read-string :v) (d/datoms @(:conn ((:lookup host) room)) :aevt :desk/event))))]
                   (is (= [text text] (map (asked) [one two])))
+                  (testing "each begins a thread of its own, with its answer in it"
+                    (let [chat (:chat (ops/invoke! host sam :workspace {:room room}))]
+                      (is (= [[one nil] [two nil]] (for [q [one two] m chat :when (= q (:id m))] [(:thread m) (:reply m)])))
+                      (is (= [[one one] [two two]] (for [q [one two] m chat :when (= q (:reply m))] [(:thread m) (:reply m)])))))
                   (do! host sam :change-message {:room room :message one :delete true})
                   (is (= [conversation/deleted text] (map (asked) [one two])))))
               (testing "turned off, it knows only its own exchanges"
@@ -98,6 +102,9 @@
                 (is (= "First" (last-task)))
                 (let [asked (:trigger (ask! sam "Second question here"))]
                   (is (str/includes? (last-task) "Earlier in this conversation"))
+                  (is (= [asked nil] (some #(when (= asked (:id %)) [(:thread %) (:reply %)])
+                                           (:chat (ops/invoke! host sam :workspace {:room room}))))
+                      "what it recalls is not where the question stands")
                   (is (not (str/includes? (last-task) "flights")))
                   (do! host sam :change-message {:room room :message asked :delete true})
                   (ask! sam "Third")

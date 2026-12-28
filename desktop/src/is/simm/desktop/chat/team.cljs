@@ -227,7 +227,7 @@
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
-            (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue may edited deleted] asked :requests evidence :guide-activity}]
+            (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue may edited deleted] asked :requests evidence :guide-activity :as message}]
                     (let [cards (by-message id)
                           editing! #(dispatch! [:editor pane (assoc (:editor state) :message %)])
                           change! #(do (editing! nil)
@@ -275,7 +275,7 @@
                         (requests/view state dispatch! asked)
                         (mapv #(reviews/card dispatch! %) cards)
                         (mapv #(tried/card dispatch! info %) (:tried model-run))
-                        (when (and discussion (not root))
+                        (when (and discussion (not root) (not (session/only-answered? chat message)))
                           (discussion-link pane dispatch! id discussion))
                         (when-let [review (by-id wiki-review)] (reviews/card dispatch! review))
                         (when-not transcript? (library/citation state info id text dispatch!))

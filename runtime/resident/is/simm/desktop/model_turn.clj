@@ -222,7 +222,7 @@
   (when models
     ((if (access/can? host actor :admin) owner-view guest-view) host actor)))
 
-(defn- request! [room {:keys [actor endpoint text trigger run message parent wiki-cursor maintenance unaddressed]}]
+(defn- request! [room {:keys [actor endpoint text trigger run message parent direct wiki-cursor maintenance unaddressed]}]
   (let [id (parse-uuid trigger)]
     (cond
       wiki-cursor
@@ -236,8 +236,9 @@
         post)
       :else
       (let [meta {:role :user :audience (if unaddressed #{} #{endpoint}) :object {:kind ::request :id (parse-uuid run)}}
-            ;; A message to nobody answers nobody, whatever the agent recalls.
-            msg (if (and parent (not unaddressed))
+            ;; What somebody says in the room begins a thread of its own. The
+            ;; exchange before it is what the agent recalls, not its place.
+            msg (if (and parent (not direct))
                   (let [prior (speaker/lookup-message room (parse-uuid parent))]
                     (check prior :stale)
                     (d/reply (keyword actor) nil text prior meta))
@@ -433,7 +434,8 @@
                                                    :run run :room (:room-id host)
                                                    ;; Only a new, unambiguous conversation can become a review
                                                    ;; thread. Existing threads retain their original routing.
-                                                   :thread (when-not (or seed (next changes) (:message turn) (:parent turn))
+                                                   :thread (when-not (or seed (next changes) (:message turn)
+                                                                         (and (:parent turn) (not (:direct turn))))
                                                              (:trigger turn))})]
                                   {:proposal (:id made) :memory memory :oid (:tip made) :version (:version made)
                                    :workspace workspace :revision revision})))

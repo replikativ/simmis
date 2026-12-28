@@ -88,7 +88,7 @@
                         (save! "Procedures/Review.md")
                         (let [run (get-in (call :ask-model pinned) [:receipt :run])]
                           (join! host)
-                          (is (= (str "Memories attached to this room:\n- memory " c/memory " (project, default, read, propose): 2 files, 2 pages, 0 Clojure sources")
+                          (is (= (str "Memories attached to this room:\n- memory " c/memory " \"Project\" (project, default, read, propose): 2 files, 2 pages, 0 Clojure sources")
                                  (re-find #"Memories attached to this room:\n[^\n]*" @seen)))
                           (is (= :completed (:status (turn/receipt host run))))
                           (is (string? (:presented (turn/receipt host run))))))

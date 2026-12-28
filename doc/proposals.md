@@ -116,7 +116,12 @@ Opening another one reuses the column. Narrow windows open it in the current
 column. Search, history and the room database have all messages. More than 50
 replies are shown as 50+.
 
-For a question that is not about a proposal, address an agent in a thread. MCP
+What you say in the room begins a thread of its own, and an answer stands below
+its question. The reply count appears when there is more in the thread than that.
+
+For a question that is not about a proposal, mention an agent in a thread. In
+**My assistants** you need no mention. In the thread of a proposal you always do,
+because a request there asks for a new version. MCP
 clients pass `thread` to `simmis_ask-model` for this, and `review` with the id of
 a proposal for a new version of it.
 

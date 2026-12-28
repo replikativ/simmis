@@ -69,7 +69,7 @@
           (when (:next files)
             (el/button {:on-click #(select! (assoc selection :after-path (:next files)))} "More files")))))))
 
-(defn- chat-mode [workspace draft replying]
+(defn- chat-mode [workspace draft replying proposal]
   (let [text (or (:text draft) "")
         token (when-not (:dismissed? draft)
                 (second (re-find #"(?:^|\s)(@[A-Za-z0-9-]*)$" text)))
@@ -78,7 +78,7 @@
     {:addressed (session/direct-assistant workspace draft
                                          (when-not (and (:thread workspace)
                                                         (= replying (:thread workspace))
-                                                        (re-find #"^\s*(?:/ask\s+)?@" text)) replying))
+                                                        (session/asks-in-thread? workspace text proposal)) replying))
      :blank? (str/blank? text)
      :paused? (and (false? (:guide-enabled workspace))
                    (boolean (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text))))
@@ -116,10 +116,11 @@
         text (or (:text draft) "")
         replying (session/reply-to pane draft)
         ;; In the thread of an agent's open proposal, a request is for its next version.
-        revising (when-let [{:keys [status space id]} (session/thread-proposal state (layout/room pane) (:thread workspace))]
+        proposal (session/thread-proposal state (layout/room pane) (:thread workspace))
+        revising (when-let [{:keys [status space id]} proposal]
                    (when (= [:open :review] [status space]) id))
         parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
-        {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (chat-mode workspace draft replying)
+        {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (chat-mode workspace draft replying proposal)
         routes (get-in workspace [:models :routes])
         {:keys [blocked? runs unfunded]} (:models workspace)
         run-busy? (boolean (or blocked? unfunded (models/running? (first runs))))
@@ -198,7 +199,7 @@
          :rows 2 :maxlength 4000
          :on-input (fn [event]
                      (let [next (changed (.. event -target -value))
-                           native? (= mode (chat-mode workspace next replying))]
+                           native? (= mode (chat-mode workspace next replying proposal))]
                        (dispatch! [(if native? :typing :draft) pane next])))
          :on-keydown (fn [e]
                        (when-not (or (.-isComposing e) (= 229 (.-keyCode e)))
@@ -228,6 +229,9 @@
               (and addressed (= "off" (:override addressed))) "Direct replies off · Room post only"
               addressed "Choose a model in Room settings"
               :else "Enter to send · Shift+Enter for a new line"))
+        (when (and (not (:thread workspace)) (session/lacks-assistant? workspace))
+          (el/button {:class "thread-action" :title "No assistant takes part in this room, so only people answer. Add one in Room settings."
+                      :on-click #(dispatch! [:layout :open (layout/settings-tab pane)])} "Add an assistant"))
         (models/stop state dispatch!)
         (when direct?
           (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))

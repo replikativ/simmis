@@ -496,6 +496,28 @@
                   (is (:receipt (decide! host review "accepted")))
                   (is (= [claim-path] (mapv :path (:incoming (call :wiki (assoc route :path source-path)))))))))))))))
 
+(deftest a-proposal-of-a-later-question-is-discussed-under-it
+  (fixture
+   (fn [open {:keys [agent] :as req}]
+     (open
+      (fn [host call]
+        (let [session (uuid)
+              ask! (fn [reply]
+                     (with-model reply
+                       (let [run (get-in (call :ask-model (assoc req :command (uuid) :direct session)) [:receipt :run])]
+                         (is run)
+                         (join! host 60000)
+                         run)))]
+          (is (:receipt (call :set-agent {:command session :agent agent :basis (:agent-version @(:state host))
+                                          :policy "contextual" :route "rehearsal"})))
+          (let [first-run (ask! (constantly "Hello"))
+                run (ask! (fn [{:keys [step]}]
+                            (if (zero? step) (tool-call "write_file" {:path "Notes/Later.md" :content "# Later"} 0) "Ready")))
+                turn (get-in @(:state host) [:turns run])
+                row (proposed host run)]
+            (is (= first-run (:continue-from turn)) "it goes on from the exchange before")
+            (is (= (:trigger turn) (:thread row))))))))))
+
 (deftest proposal-thread-revision-and-stack
   (fixture
    (fn [open req]
