@@ -16,6 +16,7 @@ simulation. It moves while somebody watches. For an example copy
 
 | Control | Effect |
 |---|---|
+| **Full screen** | Fills your screen with the scene, including in a playtest. **Controls** shows the toolbar. **Exit full screen** or Esc returns to the same view and copy. Available when the browser permits it. |
 | **Pause** | Stops the simulation for everybody who sees it. |
 | Slider and **Live** | Look back up to five minutes. The others stay where they are. |
 | **Try something from here** | Goes on in a copy, from the time you look at. The original stays as it is. |

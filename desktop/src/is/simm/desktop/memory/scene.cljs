@@ -39,6 +39,38 @@
     (when class (set! (.-className e) class))
     e))
 
+(defn- screen-controls
+  "Change only the viewer's layout. Keep the same sandbox, port and copy."
+  [^js frame ^js bar]
+  (let [view (.-parentElement frame)
+        buttons (tag "span" nil "scene-screen")
+        screen (tag "button" "Full screen")
+        controls (tag "button" "Controls")
+        full? #(= view (.-fullscreenElement js/document))
+        expand! (fn [open?]
+                  (.toggle (.-classList bar) "expanded" open?)
+                  (.setAttribute controls "aria-expanded" (str open?))
+                  (set! (.-textContent controls) (if open? "Hide controls" "Controls")))
+        refresh! (fn []
+                   (expand! false)
+                   (set! (.-textContent screen) (if (full?) "Exit full screen" "Full screen")))]
+    (set! (.-hidden buttons) (not (.-fullscreenEnabled js/document)))
+    (set! (.-type controls) "button")
+    (set! (.-type screen) "button")
+    (set! (.-onclick controls) #(expand! (not (.contains (.-classList bar) "expanded"))))
+    (set! (.-onfullscreenchange view)
+          (fn []
+            (refresh!)
+            (when (full?) (.focus frame))))
+    (set! (.-onclick screen)
+          #(-> (if (full?) (.exitFullscreen js/document) (.requestFullscreen view))
+               (.catch (fn [_]
+                         (set! (.-textContent screen) "Full screen unavailable")
+                         (js/setTimeout refresh! 2500)))))
+    (refresh!)
+    (.append buttons controls screen)
+    buttons))
+
 (defn- connect!
   "Follow a world over one ordered topic. `receive!` gets the text of each
    frame, `closed!` is called once when the connection ends. Gives `:send!`
@@ -229,7 +261,8 @@
                   "presence" (act! "presence" (.-value m))
                   "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
                   nil))))
-      (.replaceChildren bar people which run slider time live fork own numbers issue)
+      (.replaceChildren bar people which run slider time live fork
+                        (screen-controls frame bar) own numbers issue)
       (reset! beat (js/setInterval pulse! 2000))
       ;; A playtest waits for the server to return the scene from its pinned version.
       (when-not (:playtest target) (start! code))
