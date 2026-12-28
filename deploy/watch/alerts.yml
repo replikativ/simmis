@@ -1,0 +1,75 @@
+# `now` should reach somebody at once, `today` can wait for the working day.
+groups:
+  - name: simmis
+    rules:
+      # An update takes about a minute
+      - alert: Unreachable
+        expr: probe_success == 0
+        for: 3m
+        labels: {severity: now}
+        annotations: {summary: "{{ $labels.instance }} does not work"}
+      - alert: NoMeasurements
+        expr: up == 0
+        for: 10m
+        labels: {severity: today}
+        annotations: {summary: "There are no measurements of {{ $labels.instance }}"}
+      - alert: OftenRestarted
+        expr: changes(process_start_time_seconds{job!="watch"}[1h]) > 2
+        labels: {severity: now}
+        annotations: {summary: "{{ $labels.instance }} started {{ $value }} times within an hour"}
+      - alert: CertificateEnds
+        expr: probe_ssl_earliest_cert_expiry - time() < 14 * 86400
+        for: 1h
+        labels: {severity: today}
+        annotations: {summary: "The certificate of {{ $labels.instance }} ends in {{ $value | humanizeDuration }}"}
+      - alert: MemoryOfInstance
+        expr: simmis_memory_used_bytes / simmis_memory_limit_bytes > 0.9
+        for: 10m
+        labels: {severity: now}
+        annotations: {summary: "{{ $labels.instance }} uses {{ $value | humanizePercentage }} of its memory"}
+      - alert: RunsFail
+        expr: |
+          sum by (instance) (increase(simmis_runs_total{status=~"failed|interrupted"}[1h])) >= 5
+            and sum by (instance) (increase(simmis_runs_total{status=~"failed|interrupted"}[1h]))
+              > 0.5 * sum by (instance) (increase(simmis_runs_total[1h]))
+        labels: {severity: today}
+        annotations: {summary: "Most Runs of agents fail on {{ $labels.instance }}, perhaps because of the login of a model"}
+      # A count that begins at 1 did not increase as far as Prometheus can tell, so look for new ones too
+      - alert: ErrorsInLog
+        expr: |
+          sum by (instance, kind) (increase(simmis_log_total{level=~"error|fatal"}[15m])) > 0
+            or (sum by (instance, kind) (simmis_log_total{level=~"error|fatal"})
+                unless sum by (instance, kind) (simmis_log_total{level=~"error|fatal"} offset 15m))
+        labels: {severity: today}
+        annotations: {summary: "{{ $labels.instance }} logged an error of the kind {{ $labels.kind }}"}
+      - alert: ManyWarnings
+        expr: sum by (instance, kind) (increase(simmis_log_total{level="warn"}[1h])) > 20
+        labels: {severity: today}
+        annotations: {summary: "{{ $labels.instance }} logged {{ $value | humanize }} warnings of the kind {{ $labels.kind }} within an hour"}
+      - alert: StorageFails
+        expr: |
+          sum by (instance, op) (increase(konserve_operation_errors_total[15m])) > 0
+            or (sum by (instance, op) (konserve_operation_errors_total)
+                unless sum by (instance, op) (konserve_operation_errors_total offset 15m))
+        labels: {severity: now}
+        annotations: {summary: "Storage of {{ $labels.instance }} failed ({{ $labels.op }})"}
+  - name: computer
+    rules:
+      - alert: DiskFillsUp
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.15
+        for: 10m
+        labels: {severity: today}
+        annotations: {summary: "{{ $value | humanizePercentage }} of the disk are left"}
+      - alert: DiskFull
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.05
+        labels: {severity: now}
+        annotations: {summary: "{{ $value | humanizePercentage }} of the disk are left"}
+      - alert: MemoryOfComputer
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.08
+        for: 10m
+        labels: {severity: now}
+        annotations: {summary: "{{ $value | humanizePercentage }} of the memory of the computer are left"}
+      - alert: AlertsAreNotDelivered
+        expr: increase(alertmanager_notifications_failed_total[15m]) > 0
+        labels: {severity: now}
+        annotations: {summary: "Alerts cannot be delivered by {{ $labels.integration }}"}

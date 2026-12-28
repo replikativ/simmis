@@ -106,6 +106,29 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
 
 The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
 
+### With charts and alerts in Telegram
+
+[`deploy/watch`](../deploy/watch/compose.yaml) has Prometheus, Grafana and Alertmanager set up for this, with
+[rules](../deploy/watch/alerts.yml) for instances, certificates and the computer. It takes about 350 MB of memory. It asks over
+https like anybody else, so it can watch several instances and run on another computer. On the same one it
+cannot tell you that the whole computer is gone.
+
+```sh
+cd deploy/watch
+mkdir local
+cp instance.example.yml local/instance-company.yml   # for each instance: its name and its SIMMIS_METRICS_TOKEN
+cp sites.example.yml local/sites.yml                 # what has to answer
+echo "GRAFANA_PASSWORD=$(openssl rand -hex 12)" > .env
+docker compose up -d
+```
+
+For Telegram create a bot with @BotFather, add it to a group, and put its token into `local/telegram-token` and the id of
+the group into `local/telegram-chat`. The programs in these containers have users of their own and must be able to read
+`local`, so keep other people of the computer out of the directory above it, with `chmod 700 .`.
+
+Grafana listens on this computer only. From another, use `ssh -L 47600:127.0.0.1:47600 server`, open
+<http://127.0.0.1:47600> and sign in as `admin`. After changing a file, use `docker compose restart`.
+
 ## Which gVisor
 
 On x86-64 the container has [simVisor](https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md), our fork of gVisor,

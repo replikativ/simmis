@@ -165,6 +165,13 @@ jobs:
             docker compose logs simmis | grep -q 'Simmis desktop closed'
             docker compose down
       - run:
+          name: Check the settings of the monitoring
+          command: |
+            cd deploy/watch && mkdir local && cp instance.example.yml local/instance-example.yml && cp sites.example.yml local/sites.yml
+            export GRAFANA_PASSWORD=unused
+            docker compose run --rm -T --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml </dev/null
+            docker compose run --rm -T --no-deps --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml </dev/null
+      - run:
           name: Run programs of agents in gVisor, without rights on the computer
           command: |
             docker compose -f compose.yaml -f deploy/dev.yaml run --rm -T --no-deps -e DVERGR_HOME=/tmp/dvergr simmis bash -c '

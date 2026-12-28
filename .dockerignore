@@ -5,3 +5,4 @@
 **/data
 **/*.log
 **/*.local.edn
+deploy/watch/local
