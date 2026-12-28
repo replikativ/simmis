@@ -637,14 +637,13 @@
            (#{:opened :updated} event) (assoc :merge (record-checks! repository id (:geschichte.commit/id (main (:conn repository)))
                                                                 :trial (trial repository new)))))))
 
-(defn files-of
-  "What a proposal's commit `oid` has different from the Memory's `revision`:
-   bytes by path, nil where it has no file."
-  [service memory id oid revision]
+(defn copy-files!
+  "Copy the difference from revision to the proposal tip while its store is open."
+  [service memory id oid revision write!]
   (call service memory {:space (space-of service memory id)}
     (fn [{:keys [conn]}]
-      (exchange/difference conn (when-not (= "empty" revision) (parse-uuid revision))
-                           (:geschichte.commit/id (commit-of conn oid))))))
+      (exchange/copy-difference! conn (when-not (= "empty" revision) (parse-uuid revision))
+                                 (:geschichte.commit/id (commit-of conn oid)) write!))))
 
 (defn author?
   "Whether `actor` opened the last proposal from this branch, or nobody did."

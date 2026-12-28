@@ -147,7 +147,9 @@ The default limit is **512 MiB per incoming pack**. A Memory can grow larger.
 You can push successive commits to the same proposal. Acceptance streams the
 objects missing from main and has no aggregate pack byte limit. It still checks
 the reviewed tip, at most 200,000 missing objects, the changed files and the
-project's required checks. If you require a [machine check](code.md), its
+project's required checks. When an agent resumes a proposal, it copies the
+changed files into its private workspace in batches of up to 16 MiB. Text
+indexing still holds the changed text for one merge in memory. If you require a [machine check](code.md), its
 checkout still has a separate 64 MiB limit.
 
 The operator can change the incoming pack limit for Git pushes and remote

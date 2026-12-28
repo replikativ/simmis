@@ -50,6 +50,21 @@
                               :direction direction :expected expected}
                  (fn [checkpoint f] (is (= checkpoint (d/commit-id @live))) (f))))
 
+(deftest resuming-a-proposal-copies-bounded-batches
+  (stores
+    (fn [source target _]
+      (let [commit! #(repo/commit-files! %1 %2 {:author "owner" :message "seed"})
+            initial {"old" (.getBytes "one" "UTF-8")}
+            before (commit! source initial)
+            _ (commit! target initial)
+            after (commit! source {"old" nil "a" (.getBytes "two" "UTF-8") "b" (.getBytes "three" "UTF-8")})
+            batches (atom [])]
+        (with-redefs [git/seed-bytes 5]
+          (git/copy-difference! source (:geschichte.commit/id before) (:geschichte.commit/id after)
+                                (fn [batch] (swap! batches conj (set (keys batch))) (commit! target batch))))
+        (is (= [#{"old"} #{"a"} #{"b"}] @batches))
+        (is (= (repo/tree-at source) (repo/tree-at target)))))))
+
 (deftest authenticated-round-trip
   (stores
     (fn [live other endpoint]

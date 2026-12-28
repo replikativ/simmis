@@ -27,7 +27,7 @@
     (check (or (not (managed/reserved? path)) (and (= managed/path path) after)) :managed nil)))
 
 (defn changes
-  "The facts of the records and typed pages in `docs`, `{path {:before :after
+  "The facts of the records and typed pages in `docs`, `{path {:after
    :content}}`, which a merge into the Memory `db` changes. `entries` are the
    files after the merge."
   [db docs entries]

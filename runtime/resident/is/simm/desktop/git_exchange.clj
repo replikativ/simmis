@@ -193,6 +193,25 @@
   (let [new (at conn after)]
     (into {} (map (fn [[path _ entry]] [path (raw new entry)])) (changed (:tree (at conn before)) (:tree new)))))
 
+(def ^:private seed-bytes (* 16 1024 1024))
+
+(defn copy-difference!
+  "Apply changes to a disposable Run in batches. Drop deleted paths first so
+   a file can become a folder or vice versa. Never publish intermediate heads."
+  [conn before after write!]
+  (let [new (at conn after)
+        rows (changed (:tree (at conn before)) (:tree new))
+        deleted (into {} (keep (fn [[path _ entry]] (when-not entry [path nil]))) rows)]
+    (when (seq deleted) (write! deleted))
+    (loop [[[path _ entry :as row] & more :as remaining] rows batch {} size 0]
+      (cond
+        (nil? row) (when (seq batch) (write! batch))
+        (nil? entry) (recur more batch size)
+        (and (seq batch) (> (+ size (or (:size entry) seed-bytes)) seed-bytes))
+        (do (write! batch) (recur remaining {} 0))
+        :else (let [bytes (raw new entry)]
+                (recur more (assoc batch path bytes) (+ size (alength ^bytes bytes))))))))
+
 (def ^:private max-compared "Bytes on both sides." (* 16 1024 1024))
 
 (defn changes
@@ -269,13 +288,13 @@
                                            (check (#{33188 33261} mode) :special)
                                            (raw new entry))
                                    text (files/decode bytes)
-                                   before (when (and was (not (files/binary? path))) (files/decode (raw old was)))]
+                                   before (when (and was (.startsWith ^String path "Entities/")) (files/decode (raw old was)))]
                                (files/check-path! path)
                                (when bytes (files/binary-bytes path bytes))
                                (typed/check-kind! path before text (some? bytes))
                                (check (or (= content (:content (get (:tree other) path))) (not (typed/whole? path)))
                                       :conflict {:paths [path]})
-                               (when-not (files/binary? path) [path {:before before :after text :content content}]))
+                               (when-not (files/binary? path) [path {:after text :content content}]))
                              (catch clojure.lang.ExceptionInfo e
                                (throw (ex-info (ex-message e) (assoc (ex-data e) :path path) e))))))
                    rows)

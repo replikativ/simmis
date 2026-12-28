@@ -500,7 +500,7 @@
         (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (assoc plan :revision
-                            (memory-fs/seed! w (:file-conn host) memory #((:proposal-files host) memory review tip %))))
+                            (memory-fs/seed! w (:file-conn host) memory (partial (:copy-proposal! host) memory review tip))))
               prompt (context/prompt host w system (:memory-authority turn))
               _ (hiring!)
               handle (sp/with-world (:ctx control)
