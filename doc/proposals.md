@@ -57,6 +57,9 @@ proposal and is not in `main`. By default these findings are advice. A Memory ca
 The page shows the latest version against the current Memory and a history for the
 selected version. The server checks the merge again when you accept from any client.
 
+[Machine checks](code.md#python-and-nodejs-checks) run in disposable machines.
+Opening the review never runs them. A pending check will run when you accept.
+
 If the agent [ran programs](room-agents.md#let-agents-run-python-or-nodejs) on
 exactly these files, for example the tests, the page lists them with their
 result.

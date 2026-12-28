@@ -21,6 +21,7 @@
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.organization :as organization]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.speaker :as speaker])
   (:import [com.sun.net.httpserver HttpExchange]
            [java.io ByteArrayInputStream File]))
@@ -93,6 +94,11 @@
   "The open room that a Memory came with."
   [host memory]
   (some (fn [desk] (when (= memory (:native-id desk)) desk)) (vals ((:desks host)))))
+
+(defn- with-checker [host memory]
+  ;; A linked room or the author of a push must not choose the machine
+  ;; that a Memory charges for verification.
+  (assoc (:branches host) :checker (programs/checker (room-of host memory))))
 
 (defn thread
   "The thread in which people discuss a proposal."
@@ -207,7 +213,7 @@
             ;; Nobody else may change this repository until the push is answered.
             ;; It is served from another thread, which must not ask for it again.
             (with-open [body (io/input-stream file)]
-              (branches/call branches memory {:create? true :space space}
+              (branches/call (with-checker host memory) memory {:create? true :space space}
                 (fn [repository]
                   (update (serve (assoc request :body body)
                                  {:open (constantly (:objects repository))
@@ -239,9 +245,9 @@
 (defn propose!
   "Make the changes of an agent or of an edit in Simmis a proposal, see
    `branches/propose!`. The caller authorizes and lets people know."
-  [{:keys [organization branches]} actor memory given]
+  [{:keys [organization] :as host} actor memory given]
   (organization/serve-git! organization (access/id memory))
-  (some-> (branches/propose! branches memory actor given) (assoc :memory memory)))
+  (some-> (branches/propose! (with-checker host memory) memory actor given) (assoc :memory memory)))
 
 ;; Commands. They take a while, so never call them inside the fence.
 
@@ -314,7 +320,7 @@
         {:keys [room-id control]} (when row (desk-of host memory row))]
     (require! (and row (= room room-id)) :denied)
     (assoc row :thread-id (str (thread row)) :started? (boolean (speaker/lookup-message control (thread row)))
-           :check-failure (branches/check-failure (:branches host) memory (:tip row)))))
+           :check-failure (branches/check-failure (with-checker host memory) memory (:tip row)))))
 
 (defn discuss!
   "Begin the thread of a proposal unless there is one. Returns its id."
@@ -415,7 +421,7 @@
         {:document {:path path :side side :base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes bytes)}})
 
       :else
-      (let [found (branches/detail branches memory proposal request)
+      (let [found (branches/detail (with-checker host memory) memory proposal request)
             _ (require! found :missing)
             conn (file-conn memory)
             impact (when (= :open (:status found)) (wiki-impact conn (:changes found)))
@@ -450,7 +456,7 @@
                                  (access/memory-can? host actor :decide memory))) :denied)
         _ (may!)
         {:keys [event id version tip] :as made}
-        (branches/edit! branches memory space actor request
+        (branches/edit! (with-checker host memory) memory space actor request
                         (fn [publish!] (locking fence (may!) (publish!))))]
     (when-not (= event :current)
       (locking fence
@@ -473,7 +479,7 @@
         fence! (fn [publish!] (locking fence (may!) (publish!)))
         _ (may!)
         result (if (= "accepted" decision)
-                 (branches/accept! branches memory actor proposal tip
+                 (branches/accept! (with-checker host memory) memory actor proposal tip
                                    (str title "\n\nMerges the branch " branch
                                         (when author (str " by " (when agent (str agent " for ")) (person host author))) ".")
                                    fence!)

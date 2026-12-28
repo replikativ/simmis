@@ -6,6 +6,7 @@
             [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.model-turn-test :as t]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.programs :as programs]
@@ -122,3 +123,71 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
            (open (fn [host call]
                    (is (= [:completed ["count 1"]] (ask host call (shell count-up))) "what the owner ended does not come back"))))))
       (finally (stop!)))))
+
+(deftest machine-checks-on-proposals
+  (let [keeper (ableger/open! (update (edn/read-string (System/getenv "SIMMIS_MACHINES")) :store str "-checks"))]
+    (programs/keep-in! keeper)
+    (try
+      (c/with-rooms {}
+        (fn [{:keys [open owner]}]
+          (open
+           (fn [host]
+             (let [conn ((:file-conn host) c/memory)
+                   save #(files/save! conn owner {:command (c/id) :basis (files/head conn) :path %1 :text %2})
+                   enable #(c/do! host owner :set-programs {:room c/room :programs %})
+                   propose (fn [n]
+                             (git-server/propose! host owner c/memory
+                               {:from {:revision (files/head conn)} :branch "ada/checks"
+                                :files (cond-> {"value.txt" (.getBytes (str n) "UTF-8")}
+                                         (= 41 n) (assoc "simmis-checks.edn" (.getBytes "{}" "UTF-8")))
+                                :author "Ada <ada@agents.simmis.invalid>" :message "Value"
+                                :room c/room :run (c/id)}))
+                   read-back #(c/proposal host owner (:id %))
+                   results #(get-in (read-back %) [:merge :results])
+                   statuses #(mapv :status (results %))
+                   accept #(c/decide! host owner % "accepted")
+                   python "from pathlib import Path
+assert not Path('/network').exists()
+assert not Path('/tmp/earlier').exists()
+Path('/tmp/earlier').touch()
+Path('discard').touch()
+assert Path('value.txt').read_text() == Path('expected.txt').read_text(), 'wrong value'"
+                   node "if (require('fs').existsSync('discard')) process.exit(3)"
+                   policy (fn [py]
+                            (pr-str {:checks {:a {:runner :machine :required true :command ["python" "-c" py]
+                                                  :timeout-ms (if (= py python) 10000 500)}
+                                              :b {:runner :machine :required false :command ["node" "-e" node]}}}))]
+               (save "expected.txt" "42")
+               (save "simmis-checks.edn" (policy python))
+               (let [p (propose 41)]
+                 (is (= [:unavailable :unavailable] (statuses p)))
+                 (is (= :checks (:error (accept p))))
+                 (c/do! host owner :allow-programs {:enabled true})
+                 (enable ["python" "node"])
+                 (is (= [:pending :pending] (statuses p)))
+                 (is (= :checks (:error (accept p))))
+                 (is (= [:failed :passed] (statuses p)) (pr-str (results p)))
+                 (is (str/includes? (str (:report (first (results p)))) "wrong value"))
+                 (let [edit {:memory c/memory :proposal (:id p) :version (:version p) :tip (:tip p)
+                             :mode "version" :path "value.txt" :text "42" :command (c/id)}]
+                   (is (= 2 (get-in (ops/invoke! host owner :edit-proposal edit) [:receipt :version])))
+                   (is (= [:passed :passed] (statuses p)))))
+               (let [p (propose 42)]
+                 (is (= [0 0] (mapv :exit (results p))) (pr-str (results p)))
+                 (enable ["node"])
+                 (is (= :checks (:error (accept p))))
+                 (enable ["python" "node"])
+                 (save "expected.txt" "43")
+                 (is (= [:pending :pending] (statuses p)))
+                 (is (= :checks (:error (accept p))))
+                 (is (= [:failed :passed] (statuses p)))
+                 (save "simmis-checks.edn" (policy "import time; time.sleep(10)"))
+                 (is (= :checks (:error (accept p))))
+                 (is (= :timeout (:status (first (results p)))))
+                 (save "expected.txt" "42")
+                 (save "simmis-checks.edn" (policy python))
+                 (enable ["python"])
+                 (is (:receipt (accept p)) (pr-str (results p)))
+                 (is (= [:passed :unavailable] (mapv :status (:results (last (:reports (read-back p)))))))
+                 (is (nil? (files/source conn "discard" (files/head conn))))))))))
+      (finally (programs/keep-in! nil) ((:close! keeper))))))

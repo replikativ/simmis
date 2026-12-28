@@ -280,17 +280,20 @@
                 (str "Version " number)))
             versions))))
 
-(defn- check-result [{:keys [id runner required status tests assertions report ms]}]
+(defn- check-result [{:keys [id runner required status tests assertions report ms exit]}]
   (el/div {:class "review-checks" :key (name id)}
     (el/strong {} (str (name id) " · " (name runner) (if required " · required" " · advisory")))
-    (el/p {:class (if (= :passed status) "check-passed" "check-failed")}
+    (el/p {:class (case status :passed "check-passed" :pending "team-note" "check-failed")}
       (str (case status
              :passed (str "Passed" (when tests (str " · " tests " tests · " assertions " assertions")))
              :failed "Failed"
+             :pending "Pending"
+             :unavailable "Machine unavailable"
              :timeout "Time limit reached"
              :invalid "Check settings need attention"
              "Check could not finish")
-           (when ms (str " · " ms " ms"))))
+           (when (some? exit) (str " · exit " exit))
+           (when (and ms (not (#{:pending :unavailable} status))) (str " · " ms " ms"))))
     (when (seq report) (el/pre {} report))))
 
 (defn- check-history [{:keys [reports shown]}]
@@ -301,8 +304,10 @@
               (el/p {:key (str phase at)}
                 (str (time-text at) " · " (if (= phase :trial) "Submitted" "Acceptance attempt")
                      " · main " (subs basis 0 (min 8 (count basis))) " · "
-                     (str/join ", " (map (fn [{:keys [id status ms]}]
-                                           (str (name id) " " (name status) (when ms (str " (" ms " ms)")))) results)))))
+                     (str/join ", " (map (fn [{:keys [id status ms exit]}]
+                                           (str (name id) " " (name status)
+                                                (when (some? exit) (str " exit " exit))
+                                                (when ms (str " (" ms " ms)")))) results)))))
             (reverse reports)))))
 
 (defn- checks

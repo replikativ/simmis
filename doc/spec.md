@@ -191,12 +191,15 @@ file would be exported from, so every part of the tree has a place in the text:
   such as [EACL](https://github.com/theronic/eacl) can take over the first behind `can?`, once
   rules need more than members and owners.
 * **D9** Findings inform reviewers. Only configuration on `main` makes a check required.
-  Registered tests come from `main`. Required checks must pass again on the exact merge
-  before publication. Each version keeps summaries of submission and acceptance checks.
+  Registered SCI tests and native command lines come from `main`. Machine checks run
+  on disposable copies of the proposed merge, offline and under the home room's program
+  permissions and limits. Reading a review never starts a machine. Required checks
+  must pass again on the exact merge before publication. Each version keeps summaries of submission and acceptance checks.
   Only the room owner can authorize extra paid repair Runs for a request, up to the
   smaller of the request and Memory limits and at most two. A repair never accepts a proposal.
   `git_server_test/checks-of-a-pushed-branch`, `git_server_test/required-tests-of-the-merge`,
-  `proposal_checks_test/named-checks`, `model_turn_test/bounded-automatic-repair`
+  `proposal_checks_test/named-checks`, `proposal_checks_test/machine-policy`,
+  `model_turn_test/bounded-automatic-repair`
 
 ## Rooms that follow rooms
 

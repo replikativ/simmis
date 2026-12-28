@@ -6,6 +6,7 @@
             [dvergr.sandbox :as sandbox]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.kondo :as kondo]
+            [is.simm.desktop.machine-checks :as machine]
             [is.simm.desktop.meaning :as meaning])
   (:import [java.io PushbackReader StringReader]))
 
@@ -20,12 +21,17 @@
 (defn- valid-check? [[id {:keys [runner required namespaces] :as spec}]]
   (and (simple-keyword? id) (re-matches #"[a-z][a-z0-9-]{0,39}" (name id))
        (map? spec)
-       (= (set (keys spec)) (cond-> #{:runner :required} (= runner :sci) (conj :namespaces)))
+       (or (= runner :machine)
+           (= (set (keys spec)) (cond-> #{:runner :required} (= runner :sci) (conj :namespaces))))
        (case runner
          :sci (and (boolean? required) (suite? namespaces))
          :clj-kondo (or (= :errors required) (false? required))
          :lesart (boolean? required)
+         :machine (machine/valid? spec)
          false)))
+
+(defn- runner-key [{:keys [runner] :as spec}]
+  (if (= :machine runner) (machine/program spec) runner))
 
 (defn- policy [raw]
   (when-let [text (when (<= (alength ^bytes raw) 4096) (files/decode raw))]
@@ -37,9 +43,9 @@
             (if (and (map? m) (= #{:sci} (set (keys m))))
               {:checks {:tests {:runner :sci :required true :namespaces (:sci m)}}} m)]
         (when (and (map? config) (every? #{:checks :repair} (keys config))
-                   (map? checks) (<= 1 (count checks) 3)
+                   (map? checks) (<= 1 (count checks) 5)
                    (every? valid-check? checks)
-                   (apply distinct? (map :runner (vals checks)))
+                   (apply distinct? (map runner-key (vals checks)))
                    (or (not (contains? config :repair))
                        (and (map? repair) (= #{:automatic :max-attempts} (set (keys repair)))
                             (boolean? (:automatic repair)) (#{1 2} (:max-attempts repair))))
@@ -113,11 +119,12 @@
                                                     " " (name check) " " code)))}
       :else {:status :passed})))
 
-(defn- run-check [main merged views [id {:keys [runner required namespaces]}]]
+(defn- run-check [main merged views checker [id {:keys [runner required namespaces] :as spec}]]
   (let [start (System/nanoTime)
         result (try
-                 (if (= :sci runner)
-                   (run-suite main merged namespaces)
+                 (case runner
+                   :machine (machine/run checker spec views)
+                   :sci (run-suite main merged namespaces)
                    (static-result runner views))
                  (catch InterruptedException e (throw e))
                  (catch Exception _ {:status :error :report "The check could not finish."}))]
@@ -126,19 +133,20 @@
 
 (defn evaluate
   "Only main names the checks. The two readers supply test and source files.
-   Static checks open both trees lazily. An advisory result never blocks."
-  [main merged views]
-  (when-let [raw (main settings)]
-    (if-let [{:keys [checks repair]} (try (policy raw) (catch Exception _ nil) (catch StackOverflowError _ nil))]
-      (let [results (mapv (partial run-check main merged views) (sort-by key checks))
-            blocked (filter #(and (:required %) (not= :passed (:status %))) results)
-            ;; Explain why automatic retries stopped even if another check
-            ;; also reported an ordinary assertion or lint failure.
-            stopped (first (remove #(= :failed (:status %)) blocked))]
-        (cond-> {:results results}
-          (seq blocked) (assoc :failure (or stopped (first blocked)))
-          (and (:automatic repair) (seq blocked) (not stopped))
-          (assoc :attempts (:max-attempts repair))))
-      (let [bad {:id :settings :runner :settings :required true :status :invalid
-                 :report "Check simmis-checks.edn on main. Expected a test suite or a map of named checks."}]
-        {:results [bad] :failure bad}))))
+   Static and machine checks open the trees lazily. An advisory result never blocks."
+  ([main merged views] (evaluate main merged views nil))
+  ([main merged views checker]
+   (when-let [raw (main settings)]
+     (if-let [{:keys [checks repair]} (try (policy raw) (catch Exception _ nil) (catch StackOverflowError _ nil))]
+       (let [results (mapv (partial run-check main merged views checker) (sort-by key checks))
+             blocked (filter #(and (:required %) (not (#{:passed :pending} (:status %)))) results)
+             ;; Explain why automatic retries stopped even if another check
+             ;; also reported an ordinary assertion or lint failure.
+             stopped (first (remove #(= :failed (:status %)) blocked))]
+         (cond-> {:results results}
+           (seq blocked) (assoc :failure (or stopped (first blocked)))
+           (and (:automatic repair) (seq blocked) (not stopped))
+           (assoc :attempts (:max-attempts repair))))
+       (let [bad {:id :settings :runner :settings :required true :status :invalid
+                  :report "Check simmis-checks.edn on main. Expected a test suite or a map of named checks."}]
+         {:results [bad] :failure bad})))))
