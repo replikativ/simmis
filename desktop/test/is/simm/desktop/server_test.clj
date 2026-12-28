@@ -1,6 +1,7 @@
 (ns is.simm.desktop.server-test
   "Sign-in, invitations and sessions over HTTP, against a real instance."
-  (:require [clojure.edn :as edn]
+  (:require [clojure.core.async]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :as t :refer [deftest is testing]]
@@ -8,6 +9,7 @@
             [jsonista.core :as json]
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
+            [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
@@ -40,6 +42,8 @@
     (let [reply (.send ^HttpClient @client (.build builder) (HttpResponse$BodyHandlers/ofString))]
       [(.statusCode reply) (.body reply)])))
 
+(def ^:private measuring-token (apply str (repeat 32 "m")))
+
 (defn- with-server [f]
   (let [root (.toFile (java.nio.file.Files/createTempDirectory "simmis-server-" (make-array java.nio.file.attribute.FileAttribute 0)))
         config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
@@ -54,10 +58,49 @@
           (instance/with-instance root
             {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
             (fn [host]
-              (server/serve! (assoc host :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter))
+              (server/serve! (assoc host :sessions (atom {}) :streams streams :leases (atom {}) :limiter (accounts/limiter)
+                                   :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
                              0 (fn [port] (f (partial request! port) port)))))
           (finally (d/release conn) (d/delete-database config))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(defn- look!
+  "Status and text of a path, asked for by something that is no browser."
+  [port path & [token]]
+  (let [builder (HttpRequest/newBuilder (URI. (str "http://localhost:" port path)))]
+    (when token (.header builder "Authorization" (str "Bearer " token)))
+    (let [reply (.send ^HttpClient @client (.build builder) (HttpResponse$BodyHandlers/ofString))]
+      [(.statusCode reply) (.body reply)])))
+
+(deftest health-and-measurements
+  (with-server
+    (fn [_ port]
+      (testing "anybody may ask whether it works, under any name"
+        (is (= [200 "live\n"] (look! port "/health/live")))
+        (is (= [200 "ready\n"] (look! port "/health/ready"))))
+      (testing "other paths still need the right name"
+        (is (= 403 (first (look! port "/")))))
+      (testing "measurements need the token"
+        (is (= [401 ""] (look! port "/prometheus")))
+        (is (= [401 ""] (look! port "/prometheus" (str measuring-token "m")))))
+      (let [[status text] (look! port "/prometheus" measuring-token)]
+        (is (= 200 status))
+        (doseq [name ["simmis_disk_free_bytes" "simmis_sessions" "jvm_memory_used_bytes" "datahike_connections"]]
+          (is (str/includes? text (str "\n" name)) name))
+        (is (not (re-find #"(?i)ada|correct horse" text)) "no names"))))
+  (testing "without a token there are no measurements"
+    (is (= [404 ""] ((health/service "." {} nil) "/prometheus" "Bearer ")))))
+
+(deftest a-server-that-cannot-write-is-not-ready
+  (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :read}]
+    (d/create-database config)
+    (let [conn (d/connect config)]
+      (try
+        (is (health/ready? "."))
+        (clojure.core.async/close! (:transaction-queue (:writer @(:wrapped-atom conn))))
+        (is (not (health/ready? ".")))
+        (finally (d/release conn) (d/delete-database config))))
+    (is (health/ready? "."))))
 
 (deftest large-files-and-tickets
   (with-server

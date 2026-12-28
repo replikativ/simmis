@@ -64,5 +64,5 @@ COPY . .
 RUN cd desktop && clojure -P -M:server:machines
 COPY --from=client /simmis/desktop/target desktop/target
 VOLUME /data
-HEALTHCHECK --start-period=5m --interval=30s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${SIMMIS_DESKTOP_PORT:-47295}"]
+HEALTHCHECK --start-period=5m --interval=30s --timeout=5s CMD ["sh", "-c", "exec curl -sf -o /dev/null http://127.0.0.1:${SIMMIS_DESKTOP_PORT:-47295}/health/live"]
 ENTRYPOINT ["/simmis/deploy/start.sh"]
