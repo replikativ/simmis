@@ -282,6 +282,9 @@ Asking a model about the picture is a separate, funded call under M1 and M2.
 `camera_test/html-text-comes-from-the-last-frame`, `world_tools_test/a-picture-is-looked-at-only-when-asked`
 
 An agent can observe named fields of the public view of one copy at one tick.
+It can also ask for the last 1–8 ticks with recorded inputs through that tick.
+Each gives the count and the same fields immediately before and after, where
+those frames are still available. The history adds no input values or identities.
 For a published simulation, the workspace rules must match and the camera uses the
 workspace scene. For a playtest, both the room owner and the initiator must be able
 to read that proposal. The camera uses the scene of that version. Observation

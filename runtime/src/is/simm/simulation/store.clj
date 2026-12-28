@@ -150,6 +150,18 @@
                                          actor (assoc :act/actor (str actor))))
                                      acts))))
 
+(defn recent-inputs
+  "Counts for the last n ticks that took inputs, oldest first. Read only
+   the ordered numbers, never the input values or the people who sent them."
+  [conn tick n]
+  (->> (d/rseek-datoms @conn :avet :act/n (dec (* most (inc tick))))
+       (take-while #(= :act/n (:a %)))
+       (map #(quot (:v %) most))
+       (partition-by identity)
+       (take n)
+       (map (fn [ticks] {:tick (first ticks) :recorded (count ticks)}))
+       reverse vec))
+
 (defn acts
   "What was done after one tick up to another: `{:tick :value :actor :at}` in order."
   ([conn] (acts conn -1 Long/MAX_VALUE))

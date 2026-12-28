@@ -85,6 +85,15 @@ with `simmis_simulation`. This also works when nobody is playing. Reading
 a saved copy counts as opening it for the 30-day rule. The agent does not
 join, advance the clock or create a copy.
 
+To check what changed, ask for the last few ticks with recorded inputs.
+For example, “Did the shop open and close again? Compare the local choices
+around the last two changes in copy 4.” With `recent` set to 2 the agent sees
+counts for up to two ticks, oldest first, with the selected fields before and
+after each tick. It can request up to eight. Counts survive closing the copy.
+Earlier views can be missing after a pause or when everyone has left. An
+input can have no effect, and the model can change on its own. The history
+cannot establish what someone saw or tried to do.
+
 For a playtest, give the agent the proposal ID, version and tip shown above
 the scene, along with the file path and copy. The camera draws the scene
 from that version. For a published simulation it uses the agent’s workspace

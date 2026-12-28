@@ -658,25 +658,42 @@
       (let [{:keys [branch conn] :as b} (load-branch world b)]
         (try (f b) (finally (when branch (store/close! conn))))))))
 
+(defn- input-history [rules past counts]
+  ;; Past is an immutable slice from this copy. Run view outside the world lock.
+  (let [first-tick (:tick (first past))
+        show (memoize
+              (fn [tick]
+                (when-let [state (get past (- tick first-tick))]
+                  (:state (viewed rules state)))))]
+    (mapv (fn [{:keys [tick] :as row}]
+            (assoc row :before (show (dec tick)) :after (show tick)))
+          counts)))
+
 (defn observe
-  "The public view of one immutable tick. Opening a saved copy counts as use.
-   No viewer joins, no inputs are queued and no new copy is made."
-  [service key text copy]
-  (let [[rules branch]
-        (with-world service key text
-          (fn [world]
-            (with-branch world copy
-              (fn [b] [(:rules world) (select-keys b [:id :name :state :failure :running?])]))))
-        {:keys [state failure]} branch
-        result (viewed rules state)
-        tick (:tick state)
-        ;; A detached frame of this copy alone. Never include who is there,
-        ;; their positions, input acknowledgements or other copies.
-        snapshot {:branches {copy (assoc branch :past [state] :seen {})} :viewers {}}]
-    (assoc (if-let [problem (or failure (:failure result))]
-             {:failure problem}
-             {:frame (frame snapshot {copy result} [copy tick] result)})
-           :copy copy :tick tick :hz hz)))
+  "The public view of one immutable tick, optionally with the last few ticks
+   that took inputs. Opening a saved copy counts as use. No viewer joins,
+   no inputs are queued and no new copy is made."
+  ([service key text copy] (observe service key text copy nil))
+  ([service key text copy recent]
+   (when (and (some? recent) (not (and (pos-int? recent) (<= recent 8))))
+     (throw (ex-info "recent must be 1 to 8" {:type ::invalid})))
+   (let [[rules branch past counts]
+         (with-world service key text
+           (fn [world]
+             (with-branch world copy
+               (fn [{:keys [conn state past] :as b}]
+                 [(:rules world) (select-keys b [:id :name :state :failure :running?])
+                  past (when recent (store/recent-inputs conn (:tick state) recent))]))))
+         {:keys [state failure]} branch
+         result (viewed rules state)
+         tick (:tick state)
+         ;; A detached frame of this copy alone. Never include who is there,
+         ;; their positions, input acknowledgements or other copies.
+         snapshot {:branches {copy (assoc branch :past [state] :seen {})} :viewers {}}]
+     (if-let [problem (or failure (:failure result))]
+       {:copy copy :tick tick :hz hz :failure problem}
+       (cond-> {:copy copy :tick tick :hz hz :frame (frame snapshot {copy result} [copy tick] result)}
+         recent (assoc :recent (input-history rules past counts)))))))
 
 (defn- run-on
   "Go on for some ticks as fast as it goes, exactly as a simulation would.

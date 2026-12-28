@@ -186,14 +186,36 @@
             (is (re-find #"separately" (observe (assoc pin :inputs "[]")))))))
       (is (= :reads ((:effect world-tools/room-tool) {:picture true})))
       (is (= :model/call (:effect ((:effect world-tools/room-tool) {"question" "Which shop?"}))))
+      (testing "only recorded counts survive when the earlier frames have gone"
+        (is (= [] (:recent (observe {:recent 2}))))
+        (is (= [] (:recent (observe (assoc pin :recent 2)))))
+        (is (= [{:tick 1 :recorded 1 :before nil :after nil}]
+               (:recent (observe {:copy 1 :recent 2}))))
+        (is (re-find #"only with observe" (call {:path "lab.model.clj" :recent 1 :seconds 1 :title "X"}))))
       (is (= 0 (:tick (observe {}))))
       (is (= 1 (count (world-tools/tried run))))
       (is (= input (tool-schema/input-entity->args (tool-schema/tool-input->entity world-tools/room-tool input))))
       (doseq [[pattern changes] [[#"4096" {:observe "[\"large\"]"}]
+                                 [#"recent" {:recent 0}] [#"recent" {:recent 9}]
                                  [#"observe" {:observe "[]"}] [#"observe" {:observe "bad"}]
                                  [#"observe" {:inputs "[]"}] [#"observe" {:seconds 1}]
                                  [#"no copy" {:copy 5}] [#"denied" {:path "/memories/other/lab.model.clj"}]]]
         (is (re-find pattern (str (observe changes)))))
+      (testing "a live observation shows just the requested public fields around the change"
+        (let [key [(str run) "m" 1 "lab.model.clj"] ready (promise) changed (promise)]
+          (worlds/join! service key code "watcher" {:name "Reader" :actor "private-id"}
+                        (fn [_ frame]
+                          (case (get-in frame [:state :flags])
+                            [1] (deliver ready true)
+                            [2] (deliver changed (:tick frame))
+                            nil)))
+          (is (deref ready 5000 false))
+          (is (worlds/act! service key "watcher" {:op :input :n 1 :value {:private "secret"}}))
+          (let [tick (deref changed 5000 nil)]
+            (is (some? tick))
+            (is (= [{:tick tick :recorded 1 :before {"flags" [1]} :after {"flags" [2]}}]
+                   (:recent (observe {:recent 1 :observe "[\"flags\"]"})))))
+          (worlds/leave! service key "watcher")))
       (reset! published (str code "\n"))
       (is (re-find #"other rules" (observe {})))
       (finally (world-tools/forget! run) (world-tools/unbind! token) (worlds/close! service)))))
