@@ -88,7 +88,10 @@ added there.
   `live_test/a-reconnect-retires-the-previous-connection`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
   both read it. `organization_test/agent-authority-follows-both-people` What a room gets to reach, its agents
-  reach with their next Run. While one runs, the room cannot get more. `asking_test/an-agent-reaches-what-its-room-gets-later`
+  reach with their next Run. A Run keeps its original ceiling for every path, including those
+  outside the prompt. Withdrawal or replacement closes that path.
+  `run_proposals_test/an-authorized-attachment-beyond-the-prompt-can-be-proposed`
+  `discovery_test/a-runs-rights-have-a-ceiling-even-outside-the-prompt` `asking_test/an-agent-reaches-what-its-room-gets-later`
 * **R6** A room or a Memory is handed over only to somebody who can read it already. Private rooms are
   never shared. `organization_test/private-rooms-are-never-shared`
 * **R7** A link names a place and gives no access. `layout_test/shared-links-never-follow-a-new-grant`
@@ -187,7 +190,9 @@ file would be exported from, so every part of the tree has a place in the text:
 ## Decisions
 
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).
-  An assistant that somebody connects over MCP acts as that person. After acceptance, readers can
+  The full-account MCP bridge acts as that person. A limited MCP client may only list and
+  read published text in one selected Memory through one room until revoked or expired.
+  `server_test/an-assistant-reads-one-memory-until-disconnected` After acceptance, readers can
   fetch the merged history from the shared Git repository. The review branches stay private.
   `git_server_test/an-agents-branch`
 * **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the
@@ -393,7 +398,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 
 | Concern | The one | Goes |
 |---|---|---|
-| Who may | `organization/can?`, narrowed by `memory/admit` | The checks for a Run move from `operations` to a place of their own |
+| Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host opens them in `github_credentials/authorize`. | |
 | Changing a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | Approving code of an agent in its own panel |
@@ -458,6 +463,9 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 
 ## Open
 
+* How to give an external assistant access to one room and authorize work with external
+  accounts (D1, C4 and D8). See the [draft contract](connector-authority.md) and the
+  [EACL compatibility study](eacl-evaluation.md).
 * Where people and agents see that a block can have types (B7), so that it does not confuse them. This is
   settled together with how agents work on a wiki, and until then no screen or tool offers it.
 * How the properties of a block are written (B8). `key:: value` is what Logseq and the Dataview plugin of Obsidian

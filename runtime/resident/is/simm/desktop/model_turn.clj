@@ -16,6 +16,7 @@
             [dvergr.discourse.enrichment :as enrichment]
             [dvergr.tools :as tools]
             [is.simm.desktop.model-context :as context]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
@@ -408,8 +409,7 @@
                                         change))
                                      change)
                             prior (when-not seed (get-in @state [:submitted [workspace memory]]))]
-                        (check (some #(and (= memory (:id %)) (contains? (:rights %) :propose))
-                                     (get-in turn [:memory-authority :memories])) :denied)
+                        (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
                         (merge change
                                {:ran (programs/ran (parse-uuid run) memory)
                                 :files (memory-fs/written change (:revision (or seed prior) basis))}

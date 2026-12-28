@@ -183,12 +183,13 @@
         catalog (if-let [target (get-in turn [:maintenance :memory])]
                   (let [native (some #(when (= target (:id %)) %) (:memories catalog))]
                     (check (and (:native? native) (every? (:rights native) [:read :propose])) :denied)
-                    (assoc catalog :memories [native]))
+                    (-> catalog
+                        (assoc :memories [native])
+                        (update :bounds select-keys [[target :main]])))
                   catalog)
         authority (some-> catalog discovery/authority)
         _ (when-let [review (:revision-plan turn)]
-            (check (some #(and (= (:memory review) (:id %)) (every? (:rights %) [:read :propose]))
-                         (:memories authority)) :denied))
+            (check (discovery/may-propose? authority (:memory review)) :denied))
         current? #(= (:mounts authority) (get-in % [:memory-authority :mounts]))
         prior (when continue-from (prior! turns turn continue-from))
         _ (when (and prior (not (:direct turn))) (check (current? prior) :stale))

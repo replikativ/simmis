@@ -13,11 +13,13 @@
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.github-credentials :as credentials]
+            [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.mcp :as mcp]
+            [is.simm.desktop.room-client :as client]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -331,6 +333,7 @@
 
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
+        limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
         version #(vector (ops/directory-version host)
@@ -344,6 +347,7 @@
                 "/screen" (sharing/control! host token actor (partial call-membership host) data)
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
+                "/mcp-client" (client/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
                 "/mcp" (mcp/handle! mcp data)
@@ -353,9 +357,14 @@
                   ;; admission monitor during a potentially blocking socket write.
                   (let [[mime body] (encode exchange result)]
                     (case (locking fence
-                            (cond (not (active host token)) :expired
-                                  (and @cut (not= @cut (version))) :changed
-                                  :else :ok))
+                            (if limited?
+                              (if-let [{:keys [path]} (client/current host token)]
+                                (if (and @cut (not= @cut (files/state ((:file-conn host) (:memory path)))))
+                                  :changed :ok)
+                                :expired)
+                              (cond (not (active host token)) :expired
+                                    (and @cut (not= @cut (version))) :changed
+                                    :else :ok)))
                       :ok (respond! exchange 200 mime body)
                       :changed (reply! exchange 200
                                        (if (= uri "/mcp")
@@ -370,6 +379,18 @@
                                          (browser-login! host exchange data)
                                          (login! host (client-address host exchange) uri data))]
         (reply! exchange (case error nil 200 :limit 429 :busy 503 :password 400 401) result))
+      limited?
+      (respond
+        (locking fence
+          (when-let [{:keys [mcp path]} (client/current host token)]
+            ;; A relay can reconnect during a grant. Each handshake starts a
+            ;; new protocol session without changing the grant or its expiry.
+            (let [session (if (or (nil? mcp) (= "initialize" (:method data))) (mcp/limited host path) mcp)]
+              (swap! (:clients host) update token #(-> % (update :calls inc)
+                                                       (assoc :mcp session :last-use (System/currentTimeMillis))))
+              (when (and (= "tools/call" (:method data)) (= "simmis_files" (get-in data [:params :name])))
+                (vreset! cut (files/state ((:file-conn host) (:memory path)))))
+              (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
       (= uri "/logout")
       (do (locking fence
@@ -552,7 +573,7 @@
         (world! host exchange)
         (and (= method "POST")
              (= origin (.getFirst headers "Origin"))
-             (if (json? exchange) (contains? #{"/login" "/logout" "/mcp"} uri)
+             (if (json? exchange) (contains? #{"/login" "/logout" "/mcp" "/mcp-client"} uri)
                (and (not= uri "/mcp") (= "application/edn" (.getFirst headers "Content-Type")))))
         (api! host exchange uri)
         :else (reply! exchange 403 {}))
@@ -565,7 +586,7 @@
 
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (assoc host :tickets (atom {}) :git-handler (git-server/handler host))
+    (let [host (assoc host :clients (atom {}) :tickets (atom {}) :git-handler (git-server/handler host))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)

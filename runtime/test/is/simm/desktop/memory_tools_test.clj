@@ -13,7 +13,8 @@
             [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.company :as c]
-            [is.simm.desktop.memory-tools :as memory-tools]))
+            [is.simm.desktop.memory-tools :as memory-tools]
+            [is.simm.desktop.run-authority :as authority]))
 
 (defn- uuid [] (str (random-uuid)))
 
@@ -33,7 +34,7 @@
            (exercise {:host host :call call :actor actor :agent agent
                       :endpoint (get-in @(:state host) [:roster agent :actor])})))))))
 
-(defn- start-run!
+(defn- start-control-run!
   "A live Run of endpoint whose trigger was sent by from."
   [{:keys [host]} endpoint from]
   (let [control (:control host)
@@ -41,6 +42,15 @@
         msg (d/message (keyword from) nil "Read the intake procedure." nil {:role :user})]
     (d/post! control msg)
     (run/start! control endpoint msg nil {:id id})
+    id))
+
+(defn- start-run!
+  "Record the same ceiling as a Simmis turn, alongside the live Dvergr Run."
+  [{:keys [host agent actor] :as f} endpoint from]
+  (let [pinned (discovery/authority (authority/agent-catalog host actor c/room agent))
+        id (start-control-run! f endpoint from)]
+    (swap! (:state host) assoc-in [:turns (str id)]
+           {:status :running :endpoint endpoint :memory-authority pinned})
     id))
 
 (defn- read! [{:keys [host]} endpoint run-id tool input]
@@ -86,6 +96,10 @@
          (is (re-find #"denied" (read! f endpoint id "simmis_wiki" {:memory c/other-memory})))
          (is (re-find #"denied" (read! f :someone-else id files {:memory c/memory :folder "/"})))
          (is (re-find #"denied" (read! f endpoint (random-uuid) files {:memory c/memory :folder "/"})))
+         (let [unadmitted (start-control-run! f endpoint actor)]
+           (is (re-find #"denied" (read! f endpoint unadmitted files {:memory c/memory :folder "/"}))
+               "a live Dvergr Run without a Simmis turn has no Memory access")
+           (run/finish! unadmitted :completed))
          (let [stranger (start-run! f endpoint (uuid))]
            (is (re-find #"denied" (read! f endpoint stranger files {:memory c/memory :folder "/"}))
                "a Run started by someone without access to the room")
@@ -96,7 +110,12 @@
          (is (re-find #"denied" (read! f endpoint id files {:memory c/memory :folder "/"})))
          (is (:receipt (call :set-agent {:command (uuid) :agent agent :policy "manual"
                                          :basis (:agent-version (call :workspace {}))})))
-         (is (= "Procedures" (get-in (read! f endpoint id files {:memory c/memory :folder "/"}) [:files 0 :path]))))
+         (is (re-find #"denied" (read! f endpoint id files {:memory c/memory :folder "/"}))
+             "resuming the assignment cannot restore the old Run's admission")
+         (let [fresh (start-run! f endpoint actor)]
+           (is (= "Procedures" (get-in (read! f endpoint fresh files {:memory c/memory :folder "/"}) [:files 0 :path])))
+           (run/finish! fresh :completed)
+           (is (re-find #"denied" (read! f endpoint fresh files {:memory c/memory :folder "/"})))))
        (testing "an ended Run reads nothing"
          (run/finish! id :completed)
          (is (re-find #"denied" (read! f endpoint id files {:memory c/memory :folder "/"}))))))))
