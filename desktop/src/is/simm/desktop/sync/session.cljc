@@ -60,6 +60,19 @@
   [{:keys [text saved]}]
   (not= text saved))
 
+(defn follow-block
+  "The block that was selected, as it is in the displayed revision. A block with an
+   identity stays the same block when its page is saved. Anything else was a place
+   in the text of that revision, and has to be selected again."
+  [{:keys [id basis item items] :as block} revision sections]
+  (let [now (when (and id revision (not= basis revision))
+              (some #(when (some #{id} (:groups %)) %) sections))
+        part (when item (:id (some #(when (= item (:from %)) %) items)))
+        item-now (when part (:from (some #(when (= part (:id %)) %) (:items now))))]
+    (if (and now (or (nil? item) item-now))
+      (cond-> (merge block now {:id id :basis revision}) item-now (assoc :item item-now))
+      block)))
+
 (defn- undoable
   "What the last change to whole files did, with the command to take it back."
   [{:keys [kind files path] :as cmd} {:keys [revision copies]}]

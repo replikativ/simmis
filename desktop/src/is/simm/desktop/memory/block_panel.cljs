@@ -6,7 +6,8 @@
             [org.replikativ.spindel.dom.elements :as el]))
 
 (defn view [{:keys [pane files editor waiting directory actions]} dispatch!]
-  (when-let [{:keys [from groups items item basis destination before] :as block} (:block editor)]
+  (when-let [{:keys [from groups items item basis destination before] :as block}
+             (some-> (:block editor) (session/follow-block (:revision files) (get-in files [:document :sections])))]
     (let [{:keys [path sections]} (:document files)
           ;; Of a list one can choose an item, otherwise it is the whole list.
           chosen (some #(when (= item (:from %)) %) items)

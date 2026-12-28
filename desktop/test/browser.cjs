@@ -946,6 +946,9 @@ async function blocks(p,ref) {
   const source=read(path).document.text;
   assert.ok(source.startsWith(prefix));assert.ok(source.includes(id));assert.ok(source.includes('carefully. Yes.'));
   await hit('Block details');
+  // The open panel keeps to its block when the page gets a new version
+  write('save-file',{path,text:source+'\n\nAdded meanwhile.'});
+  await note.getByText('Added meanwhile.',{exact:true}).waitFor();
   await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
   await hit('Copy block reference');
   await p.waitForFunction(async id=>(await navigator.clipboard.readText())==='[[Blocks/Method.md#^'+id+'|block]]',id);
