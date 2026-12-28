@@ -28,3 +28,14 @@
                                (reader (assoc suite checks/settings "{:sci [price-test empty-test]}"
                                               "test/empty_test.clj" "(ns empty-test)"))
                                (reader {"src/price.clj" "(ns price) (defn round [_] 3)"}))))))))
+
+(deftest a-caught-resource-error-cannot-pass
+  (let [main (reader {checks/settings "{:sci [limit-test]}"
+                      "test/limit_test.clj"
+                      "(ns limit-test (:require [clojure.test :refer [deftest is]]))
+                       (defn step [i] (inc i))
+                       (deftest catches
+                         (is (thrown? clojure.lang.ExceptionInfo (dotimes [i 20000] (step i)))))"})
+        result (with-redefs-fn {#'checks/allocation-mib 1} #(checks/check main (reader {})))]
+    (is (= :error (:status result)))
+    (is (re-find #"cumulative allocations" (:report result)))))

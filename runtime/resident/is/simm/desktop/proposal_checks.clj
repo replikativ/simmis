@@ -35,9 +35,21 @@
                     [".clj" ".cljc"]))
             roots))))
 
+(def ^:private allocation-mib 192)
+
 (defn- run-suite [main merged tests]
-  (let [ctx (sandbox/create-base-ctx :load-fn (loader main merged (set tests))
-                                     :resource-limits (sandbox/make-resource-limits :max-bytes (* 64 1024 1024)))
+  (let [limit (sandbox/make-resource-limits :max-bytes (* allocation-mib 1024 1024))
+        exhausted (volatile! nil)
+        ;; An assertion can catch a resource exception. Keep the decision
+        ;; outside SCI and stop again at the next interpreter checkpoint.
+        check! (fn []
+                 (when-let [e @exhausted] (throw e))
+                 (try (limit)
+                      (catch clojure.lang.ExceptionInfo e
+                        (when (:limit-bytes (ex-data e)) (vreset! exhausted e))
+                        (throw e))))
+        ctx (sandbox/create-base-ctx :load-fn (loader main merged (set tests))
+                                     :resource-limits check!)
         ;; Capture the runner before loading project code. Check each namespace
         ;; separately so an empty one cannot be covered up by another one.
         code (pr-str (list 'let ['runner 'clojure.test/run-tests]
@@ -45,6 +57,10 @@
                                  (list 'quote tests))))
         {:keys [success value error stdout]} (sandbox/eval-code ctx code :timeout-ms 3000 :output-limit 4096)]
     (cond
+      @exhausted
+      {:status :error :report (str "SCI tests exceeded " allocation-mib
+                                   " MiB of cumulative allocations. Reduce fixture sizes or repeated work.")}
+
       (not success)
       (let [message (str (:message error))]
         {:status (if (= :timeout (get-in error [:data :cause])) :timeout :error)

@@ -70,7 +70,9 @@ in the Memory if they prevent every proposal from passing.
 Each run uses a fresh SCI sandbox with Clojure and `clojure.test`. It has no
 room tools, Office functions, network or mounted files. It needs no simVisor.
 Keep the suite small. There are at most 32 namespaces, 4 KiB of settings, three
-seconds and 64 MiB of cumulative allocations for evaluation. Missing namespaces,
+seconds and 192 MiB of cumulative allocations for evaluation. This includes
+loading source and allocations that have already been reclaimed. SCI samples
+allocations periodically. Use small fixtures that exercise one rule at a time. Missing namespaces,
 errors, an empty suite or a namespace without passing assertions block acceptance.
 The report shows up to 4096 characters. Avoid printing sensitive data.
 These checks help catch mistakes. The tests and the code they exercise share
