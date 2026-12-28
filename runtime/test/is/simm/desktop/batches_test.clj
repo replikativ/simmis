@@ -82,6 +82,7 @@
                    (let [stopped (request stop)]
                      (is (= :cancelled (:status stopped)))
                      (is (= 8 (:done stopped)))
+                     (is (empty? (select-keys stopped [:means :sample-sd :mean-se])))
                      (reset! saved [pin lookup stop]))
                    (finally (deliver gate true))))))))
         (visit
@@ -100,6 +101,16 @@
              (is (= :stale (:error (request stop))))
              (is (= [:completed true 25] ((juxt :status :settled? :done) result)))
              (is (= {"visits" expected} (:means result)))
+             (let [xs (for [i (range 25)]
+                        (get (worlds/sample rules (+ 913000 i) 1 [{:at 0 :value {}}]) "visits"))
+                   sd (Math/sqrt (/ (reduce + (map #(let [d (- % expected)] (* d d)) xs)) 24))]
+               (is (< (abs (- sd (get-in result [:sample-sd "visits"]))) 1e-12))
+               (is (< (abs (- (/ sd 5) (get-in result [:mean-se "visits"]))) 1e-12)))
+             (let [single (request (assoc start :repetitions 1))
+                   one (await-result #(request {:batch "status" :batch_id (:batch_id single)}))]
+               (is (= :completed (:status one)))
+               (is (:means one))
+               (is (empty? (select-keys one [:sample-sd :mean-se]))))
              (is (= result (request start)))
              (let [session (mcp/session h owner)
                    rpc (fn [method params]

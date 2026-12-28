@@ -5,7 +5,8 @@
 (def groups
   {"memory"      '[is.simm.memory-test]
    "schemas"     '[is.simm.schema.crm-test is.simm.schema.managed-test]
-   "simulation"  '[is.simm.simulation.coupled-test
+   "simulation"  '[is.simm.freight-test
+                   is.simm.simulation.coupled-test
                    is.simm.simulation.dynamics-test
                    is.simm.simulation.evolution-test
                    is.simm.simulation.history-test
