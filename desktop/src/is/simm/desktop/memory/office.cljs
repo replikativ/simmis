@@ -69,11 +69,16 @@
       :save! (fn [basis edits] (write! {:op :save-file :path path :basis basis :edits edits}))})))
 
 (defn preview [{:keys [office path revision]} target pane dispatch! write! locked? busy? editor select!]
-  (let [{:keys [rows total format runs]} office
+  (let [{:keys [rows total format runs macros]} office
         correct (when (and write! (seq runs))
                   (corrections runs path revision write! locked? editor select!))]
     (case format
-      :xlsx (workbook path revision target pane dispatch! write! busy? editor select!)
+      :xlsx (el/div {:class "workbook-file"}
+              (when (seq macros)
+                (el/details {:class "office-macros"}
+                  (el/summary {} "Macros · Simmis never runs them")
+                  (mapv (fn [{:keys [name text]}] (el/div {:key name} (el/strong {} name) (el/pre {} text))) macros)))
+              (workbook path revision target pane dispatch! write! busy? editor select!))
       :docx
       (el/div {:class "file-editor word-document"}
         (el/div {:class "word-actions"}
