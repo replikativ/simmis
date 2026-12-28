@@ -130,7 +130,8 @@ file would be exported from, so every part of the tree has a place in the text:
 * **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
   exactly as it was. `files_test/structural-edits`
 * **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
-  block is known only by its place in one version of the page. `files_test/items-and-sections-are-blocks`
+  block is known only by its place in one version of the page. After a save, block selection waits
+  for the page with the saved text and its positions. `files_test/items-and-sections-are-blocks`
 * **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
   earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
 * **B6** An identity is there once in a Memory. Text that repeats it is refused.
@@ -159,7 +160,9 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C6 Planned** A draft works the same for people and agents. In a draft that a person began, only a
   person proposes.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
-  nobody's work is replaced silently. `files_test/exact-source-history-and-acknowledgement-recovery`
+  nobody's work is replaced silently. An agent that caught up with a Memory proposes only
+  its own changes since that revision, even when the workspace has a different history.
+  `files_test/exact-source-history-and-acknowledgement-recovery`, `memory_fs_test/propose-after-catching-up`
 * **C8** A commit, its records, links and search appear together or not at all.
   `acceptance_test/a-commit-its-records-links-and-search-appear-together`,
   `git_publication_test/git-merge-publication`
