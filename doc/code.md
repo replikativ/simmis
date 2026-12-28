@@ -91,6 +91,35 @@ The report shows up to 4096 characters. Avoid printing sensitive data.
 These checks help catch mistakes. The tests and the code they exercise share
 an interpreter, so a pass cannot establish that unfamiliar code is trustworthy.
 
+## Combining checks and requesting repairs
+
+For more control, replace the short form in `simmis-checks.edn` with named checks.
+Use each runner at most once. This example requires the tests and zero new
+clj-kondo errors. Lesart findings are advisory.
+
+```clojure
+{:checks {:invoice {:runner :sci :namespaces [shop-test] :required true}
+          :lint {:runner :clj-kondo :required :errors}
+          :flow {:runner :lesart :required false}}
+ :repair {:automatic true :max-attempts 1}}
+```
+
+Use `:required false` for advice alone. With `:required true`, any new Lesart
+finding blocks acceptance. If a required check cannot finish, acceptance waits.
+clj-kondo honors inline ignores and has no hard deadline. Keep it advisory
+for large projects. The latest 12 submission and acceptance summaries per
+version show when the checks ran and which main revision they used.
+
+**Request changes** gives the agent the first blocking result for the current
+version, including time or allocation exhaustion. Output is untrusted.
+No additional Run starts by default. With automatic repair enabled on main,
+the room owner can opt in when requesting changes or supply `repair` of 1 or 2
+on a plain text `ask-model` request. Each retry spends room credit under the
+usual rules. The lower limit wins. Only a single submitted proposal with
+ordinary required failures qualifies. A timeout, runner error, invalid settings,
+a changed tip or unavailable credit stops retries. Use manual review after
+a restart. Acceptance remains a separate decision.
+
 ## Ask an agent
 
 Ask it what breaks if you change something. In `clojure_eval` it has

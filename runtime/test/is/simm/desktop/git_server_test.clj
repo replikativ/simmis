@@ -619,7 +619,7 @@
                             :files (update-vals changes #(.getBytes ^String % "UTF-8"))
                             :message "Total" :author "scout <scout@agents.simmis.invalid>"
                             :agent "scout" :room c/room :run (c/id)}))
-               result #(get-in (proposal! host owner %) [:merge :sci])
+               result #(get-in (proposal! host owner %) [:merge :results 0])
                test-path "test/shop/total_test.clj"
                rules "(ns shop.total-test (:require [shop.total :as t] [clojure.test :refer [is deftest]]))
                       (deftest invoice (is (= 42 (t/total 40))))"]
@@ -634,7 +634,11 @@
                (is (str/includes? (:report (result p)) "expected:"))
                (is (= (result p) (:check-failure (git-server/in-room host owner c/room (:id p)))))
                (is (= :checks (:error (decide host owner p "accepted"))))
-               (is (= before (files/head conn)))))
+               (is (= before (files/head conn)))
+               (let [reports (:reports (proposal! host owner p))]
+                 (is (= [:trial :accept] (mapv :phase reports)))
+                 (is (= [before before] (mapv :basis reports)))
+                 (is (not-any? :report (mapcat :results reports))))))
            (testing "a pinned edit is checked against the Memory's required tests"
              (let [path "src/shop/total.clj"
                    p (propose {path "(ns shop.total) (defn total [n] (+ n 2))"})
@@ -645,11 +649,14 @@
                    saved (:receipt (ops/invoke! host owner :edit-proposal edit))
                    edited (assoc saved :id (:proposal saved))]
                (is (= 2 (:version saved)))
+               (is (= [[:trial :failed]]
+                      (mapv (juxt :phase #(get-in % [:results 0 :status]))
+                            (:reports (proposal! host owner edited)))))
                (is (= :failed (:status (result edited))))
                (is (= :checks (:error (decide host owner edited "accepted"))))))
            (testing "a change to main after review invalidates a pass"
              (let [p (propose {"src/shop/total.clj" "(ns shop.total (:require [shop.tax :as tax])) (defn total [n] (+ n tax/amount))"})]
-               (is (= {:status :passed :tests 1 :assertions 1} (result p)))
+               (is (= {:status :passed :tests 1 :assertions 1} (select-keys (result p) [:status :tests :assertions])))
                (save "src/shop/tax.cljc" "(ns shop.tax) (def amount 3)")
                (is (= :checks (:error (decide host owner p "accepted"))))
                (is (= :failed (:status (result p))))

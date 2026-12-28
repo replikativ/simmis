@@ -280,18 +280,30 @@
                 (str "Version " number)))
             versions))))
 
-(defn- required-tests [{:keys [status tests assertions report]}]
-  (when status
-    (el/div {:class "review-checks"}
-      (el/strong {} "Required SCI tests · latest version merged with main")
-      (el/p {:class (if (= :passed status) "check-passed" "check-failed")}
-        (case status
-          :passed (str "Passed · " tests " tests · " assertions " assertions")
-          :failed "Failed or missing assertions"
-          :timeout "Time limit reached"
-          :invalid "Check settings need attention"
-          "Tests could not finish"))
-      (when (seq report) (el/pre {} report)))))
+(defn- check-result [{:keys [id runner required status tests assertions report ms]}]
+  (el/div {:class "review-checks" :key (name id)}
+    (el/strong {} (str (name id) " · " (name runner) (if required " · required" " · advisory")))
+    (el/p {:class (if (= :passed status) "check-passed" "check-failed")}
+      (str (case status
+             :passed (str "Passed" (when tests (str " · " tests " tests · " assertions " assertions")))
+             :failed "Failed"
+             :timeout "Time limit reached"
+             :invalid "Check settings need attention"
+             "Check could not finish")
+           (when ms (str " · " ms " ms"))))
+    (when (seq report) (el/pre {} report))))
+
+(defn- check-history [{:keys [reports shown]}]
+  (when (seq reports)
+    (el/details {:class "review-source"}
+      (el/summary {} (str "Check history for version " (:number shown)))
+      (mapv (fn [{:keys [phase at basis results]}]
+              (el/p {:key (str phase at)}
+                (str (time-text at) " · " (if (= phase :trial) "Submitted" "Acceptance attempt")
+                     " · main " (subs basis 0 (min 8 (count basis))) " · "
+                     (str/join ", " (map (fn [{:keys [id status ms]}]
+                                           (str (name id) " " (name status) (when ms (str " (" ms " ms)")))) results)))))
+            (reverse reports)))))
 
 (defn- checks
   "What the agent ran on exactly these files."
@@ -373,7 +385,7 @@
             (mapv (fn [{:keys [id author text]}]
                     (el/p {:key id} (el/strong {} author) " " text)) discussion)))
         (when (= :open (:status proposal))
-          (el/form {:class "review-feedback" :key (str id (:feedback-sent editor))
+          (el/form {:class "review-feedback" :key (str id (:tip proposal) (get-in proposal [:merge :attempts]) (:feedback-sent editor))
                     :on-submit
                     (fn [e]
                       (.preventDefault e)
@@ -385,8 +397,14 @@
                           (if (= action "comment")
                             (dispatch! [:act (assoc base :op :post :text text) pane])
                             (when (and can-run? agent (#{"revise" "stack"} action))
-                              (dispatch! [:act (assoc base :op :ask-model :agent (:id agent) :route (:route agent)
-                                                      :text text :stack (= action "stack")) pane]))))))}
+                              (dispatch! [:act (cond-> (assoc base :op :ask-model :agent (:id agent) :route (:route agent)
+                                                             :text text :stack (= action "stack"))
+                                                 (and (= action "revise") (.has data "repair")) (assoc :repair (get-in proposal [:merge :attempts]))) pane]))))))}
+            (when-let [limit (and can-run? (get-in proposal [:merge :attempts]))]
+              (el/element :label {}
+                (el/element :input {:name "repair" :type "checkbox"})
+                (str " Allow up to " limit " additional paid " (if (= 1 limit) "Run" "Runs")
+                     " from the room budget if required checks still fail after Request changes.")))
             (el/element :textarea {:name "feedback" :rows 2 :required true :maxLength 4000
                                    :disabled (boolean waiting) :aria-label "Proposal feedback"
                                    :placeholder "Feedback visible in the room thread…"})
@@ -555,7 +573,9 @@
                   (el/button {:on-click #(open-thread! dispatch! (layout/pane :room room) thread pane)} "Open room thread")))
               (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
               (merge-state (:merge p) builds-on)
-              (required-tests (get-in p [:merge :sci]))
+              (when-let [results (seq (get-in p [:merge :results]))]
+                (el/div {} (el/strong {} "Latest version merged with main") (mapv check-result results)))
+              (check-history p)
               (versions p state dispatch!)
               (ui/jump dispatch! (layout/proposal-files pane (get-in p [:shown :number]) nil) "Browse proposed files")
               (playtests state p mount dispatch!)

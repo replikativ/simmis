@@ -1313,6 +1313,10 @@
                         (assoc :discover #(agent-catalog host actor room %))
                         (= :ask-model op)
                         (assoc :wiki-cursor (::cursor host)
+                               :repair-from (::repair-from host)
+                               :repair! (fn [from request]
+                                          (invoke! (assoc host ::repair-from from) actor :ask-model
+                                                   (assoc request :room room)))
                                :approved-summary (fn [memory item]
                                                    (let [s @(:state target)]
                                                      (when (= memory (get-in s [:turns (:last-run item) :maintenance :memory]))
