@@ -32,6 +32,15 @@ module.exports = async function fullscreen(page) {
     // The browser can also exit independently of our button.
     await button('Full screen').click();
     await button('Exit full screen').waitFor();
+    const viewport = page.viewportSize();
+    await page.setViewportSize({width:390, height:844});
+    try {
+      const tools = await bar.boundingBox();
+      const scene = await frame.boundingBox();
+      assert.ok(tools.y + tools.height <= scene.y, 'controls must leave the scene readable on a phone');
+    } finally {
+      await page.setViewportSize(viewport);
+    }
     await page.evaluate(() => document.exitFullscreen());
     await button('Full screen').waitFor();
     assert.ok(await frame.evaluate(el => el.isConnected));
