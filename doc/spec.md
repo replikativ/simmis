@@ -135,6 +135,9 @@ added there.
   access. Capabilities grant no rights. A private conversation Memory has no file
   operations, room attachment or default. Provider credentials and message bytes
   stay out of the organization database and file Memories.
+  A Gmail offer pins the Google account key. Export checks the same account
+  and primary address before reading the cache and again before publishing.
+  A replacement account at the same address needs a new connection.
   Refresh checks the selection again before reusing a body. A newer copy time
   alone leaves an open thread readable. A changed copy requires reopening it.
   An incomplete IMAP sync cannot replace a published copy.
@@ -151,6 +154,7 @@ added there.
   `organization_test/selected-conversation-reference`,
   `server_test/a-mail-account-copy-is-a-distinct-source`,
   `mail_import_test/gmail-account-is-an-explicit-separate-copy`,
+  `mail_import_test/gmail-account-continuity`,
   `mail_import_test/gmail-rechecks-the-selected-window-before-reusing-bodies`,
   `mail_import_test/incomplete-mirror-and-missing-or-changed-content-cannot-publish`,
   `server_test/refresh-discards-an-invalid-or-idle-copy`,
@@ -257,6 +261,10 @@ file would be exported from, so every part of the tree has a place in the text:
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
+  The Gmail verifier checks the selected IDs directly. A failed or late
+  verification, changed selection or disconnect ends that authorization.
+  A later successful check needs a new authorization and room decision.
+  `mail_import_test/gmail-verifies-the-exact-selection`, `server_test/gmail-withdrawal-is-final`,
   `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
   **Planned** A room can attach a live conversation
   Memory to read selected messages for an approved audience. Review the exact

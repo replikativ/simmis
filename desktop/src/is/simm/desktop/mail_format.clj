@@ -12,9 +12,13 @@
 
 (defn text? [s n] (and (string? s) (<= (count s) n)))
 
-(defn selection! [{:keys [address folder provider account] :as source}]
+(defn selection! [{:keys [address folder provider account google-account] :as source}]
   ;; A missing label must never turn a folder request into a mailbox request.
   (check (and (text? address 254) (seq address)
+              (if (= "gmail" provider)
+                (and (string? google-account) (seq google-account)
+                     (= google-account (str (parse-uuid google-account))))
+                (not (contains? source :google-account)))
               (if (contains? source :account)
                 (and (true? account) (= "gmail" provider) (not (contains? source :folder)))
                 (and (#{"gmail" "briefkasten"} provider) (text? folder 255) (seq folder))))))
@@ -43,7 +47,7 @@
 
 (defn validate [selection {:keys [messages observed] :as snapshot}]
   (selection! selection)
-  (let [fields [:address :folder :provider :account]]
+  (let [fields [:address :folder :provider :account :google-account]]
     (check (and (= (select-keys selection fields) (select-keys snapshot fields))
                 (pos-int? observed) (vector? messages) (<= (count messages) max-messages)
                 (= (count messages) (count (set (map :id messages))))))

@@ -1,13 +1,77 @@
 (ns is.simm.desktop.controlled-mail
   "Read an approved, fixed selection through one room. Only a host with an
    independent source authority may install this reader. Personal JSON copies
-   cannot supply that authority. All calls run under the desktop fence."
+   cannot supply that authority. Reads run under the desktop fence."
   (:require [hasch.core :as hasch]
             [is.simm.desktop.conversation-selection :as selection]
             [is.simm.desktop.mail-format :as fmt :refer [check]]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.trusted-review :as review])
   (:import [java.util.concurrent ScheduledExecutorService TimeUnit]))
+
+(defn gmail-authority
+  "One fixed set of candidate messages on a connected Gmail offer. The
+   operator's verifier runs outside the desktop fence. A lost verification
+   closes this authority permanently, including any refresh in flight."
+  [{:keys [organization fence mail]} owner folder ids
+   {:keys [now max-age-ms expires-at purge-by] :as limits}]
+  (let [offer (some #(when (= folder (:id %)) %) (get-in mail [:sources (str owner)]))
+        {:keys [connected? revision generation] :as connection} (org/mail-connection @organization owner folder)
+        _ (check (and connected? (= "gmail" (:provider offer))
+                      (vector? ids) (seq ids) (<= (count ids) fmt/max-messages)
+                      (= (count ids) (count (set ids)))
+                      (pos-int? max-age-ms) (pos-int? expires-at) (pos-int? purge-by)
+                      (< (now) expires-at) (<= expires-at purge-by)))
+        grant (merge (select-keys limits [:max-age-ms :expires-at :purge-by])
+                       {:subject (parse-uuid (:google-account offer)) :authorization (random-uuid)
+                        :connection revision :generation generation
+                        :scope (if (:account offer) :account :folder)})
+        approvals (atom {})
+        state (atom :pending)
+        writer (Object.)]
+    (letfn [(close! []
+              (reset! state :closed)
+              (let [[before _] (reset-vals! approvals {})]
+                (doseq [reader (set (mapcat #(get-in % [:audience :readers]) (vals before)))]
+                  ((:wake! mail) (str reader)))))
+            (valid? [t start]
+              (and (not= :closed @state) (<= start t) (< (- t start) max-age-ms)
+                   (< t expires-at) (= connection (org/mail-connection @organization owner folder))))
+            (active? [t]
+              (if (valid? t (:verified-at @state t)) true (do (close!) false)))
+            (expire! [start]
+              ;; A previous timer must never remove a newer verification.
+              (locking fence
+                (when (= start (:verified-at @state)) (close!))))
+            (publish! [start rows]
+              (locking fence
+                (let [t (now)]
+                  (if (and (active? t) (valid? t start)
+                           (= ids (mapv :id rows))
+                           (or (= :pending @state) (= rows (:messages @state))))
+                    (do
+                      (.schedule ^ScheduledExecutorService (:worker mail)
+                                 ^Runnable #(expire! start)
+                                 (min (- expires-at t) (- max-age-ms (- t start))) TimeUnit/MILLISECONDS)
+                      (reset! state (assoc grant :verified-at start :messages rows))
+                      true)
+                    (do (close!) false)))))
+            (refresh! [verify]
+              ;; Waiting on a slow provider must never block a disconnect.
+              (check (not (Thread/holdsLock fence)))
+              (locking writer
+                (when-let [start (locking fence (let [t (now)] (when (active? t) t)))]
+                  (try
+                    (let [rows (verify (select-keys offer [:provider :address :folder :account :google-account]) ids)]
+                      (check (and (vector? rows) (= (count ids) (count rows))))
+                      (publish! start (mapv #(select-keys % [:id :thread :from :to :date :subject :text :partial]) rows)))
+                    (catch Exception _ (locking fence (close!)) false)))))]
+      {:now now :approvals approvals :refresh! refresh!
+       :candidate-ids ids :label (select-keys offer [:provider :address :folder :account])
+       :withdraw! (fn [actor id] (when (and (= owner actor) (= folder id)) (locking fence (close!))))
+       :current (fn [actor id]
+                  (when (and (= owner actor) (= folder id))
+                    (locking fence (when (and (active? (now)) (map? @state)) @state))))})))
 
 (defn- authorized-copy
   "current is a nonblocking lookup of an immutable, verified snapshot. The
@@ -37,9 +101,13 @@
         rows (if thread (filterv #(= thread (:thread %)) messages) messages)]
     (check (or (nil? thread) (and (fmt/text? thread 160) (seq thread))))
     (let [result (selection/review (assoc source :thread thread) (mapv fmt/text-message rows) choice)]
+      ;; Each Gmail verifier follows precisely one selection. Changes to
+      ;; unrelated mail cannot affect its validity or visible head.
+      (when-let [ids (:candidate-ids controlled-mail)]
+        (check (= ids (get-in result [:selection :ids]))))
       {:audience audience
        :manifest (selection/manifest result)
-       :display {:action "mail-share" :room (org/title db room) :room-id (str room)
+       :display {:action "mail-share" :source (:label controlled-mail) :room (org/title db room) :room-id (str room)
                  :readers (mapv #(select-keys % [:name :handle :owner?]) (org/room-people db room))
                  :audience :fixed :messages (:messages result)
                  :scope (cond (:message choice) :message (:whole-thread? choice) :thread

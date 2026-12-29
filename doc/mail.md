@@ -70,13 +70,25 @@ install -d -m 700 /srv/simmis-mail/ada
 
 ### Google Workspace or Gmail
 
-Supply a short-lived access token for the mailbox in a private file. The
-[Google read-only scope](https://developers.google.com/workspace/gmail/api/auth/scopes)
-covers the mailbox even though the exporter selects only a label. Keep the token
-outside the desktop and the output directory. Use the Google label ID, such as
-`INBOX` or `Label_42`. The exporter checks the primary address, lists messages
-with that label and checks the label again on each fetched message. It never
-expands a conversation beyond the selected messages.
+Supply a short-lived Google access token in a private file outside the desktop
+and the output directory. Request `openid profile email` for
+[Google UserInfo](https://developers.google.com/identity/openid-connect/openid-connect)
+and `https://www.googleapis.com/auth/gmail.readonly` for
+[reading Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes).
+The Gmail permission covers the mailbox even if the exporter selects one label.
+
+Use the primary mailbox address and a Google label ID such as `INBOX` or
+`Label_42`. Before loading any old messages and again before publishing, the
+exporter checks that Google's verified email and the [Gmail profile](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile)
+both match that address. It derives a stable account key from Google's issuer
+and subject. A different Google account with the same address cannot reuse the
+previous copy. Each fetched message must still carry the requested label.
+
+**Existing Gmail copies need a fresh export.** Stop the old export job and
+disconnect the old offer. Obtain a token with the above scopes, export to
+a new file and configure the account key below. Restart the desktop and
+connect the new offer. Apply the agreed retention policy to the old file.
+Briefkasten setup is unchanged.
 
 Each run lists the current first page again. For a message in the previous
 copy the exporter requests [minimal metadata](https://developers.google.com/workspace/gmail/api/guides/sync)
@@ -129,14 +141,30 @@ copies, even for one folder. Each entry specifies the provider, mailbox address,
 scope and absolute path. Supply either `:folder` or, for a Gmail account
 copy, `:account true`. Offer each provider, address and scope combination
 once. Use separate output files for different scopes.
-For a Briefkasten copy use `"briefkasten"` as the provider. Set this on the desktop
-server and restart it. An unset variable disables the mail connector.
+For each Gmail offer, inspect the first export from the intended account.
+Copy its `google-account` value into the configuration. For example, this
+prints just the key.
+
+```sh
+jq -er '."google-account"' /srv/simmis-mail/ada/inbox.json
+```
+
+Keep this value fixed across refreshes. Label and account copies from the
+same Google account have the same key but separate connections. If a key
+changes, check which account supplied the token before replacing an offer.
+The key identifies the source and grants no access by itself.
+
+For a Briefkasten copy use `"briefkasten"` as the provider and omit the key.
+Set the following on the desktop server and restart it. Replace the example
+IDs and paths. An unset variable disables the mail connector.
 
 ```sh
 export SIMMIS_MAIL_SOURCES='{"1a27c604-4b33-42aa-b4cc-3730e9a0d5fb"
   [{:provider "gmail" :address "ada@example.org" :folder "INBOX"
+    :google-account "e1d38e11-85ca-4c85-bc50-b96c1666a4f8"
     :file "/srv/simmis-mail/ada/inbox.json"}
    {:provider "gmail" :address "ada@example.org" :account true
+    :google-account "e1d38e11-85ca-4c85-bc50-b96c1666a4f8"
     :file "/srv/simmis-mail/ada/account.json"}
    {:provider "briefkasten" :address "sales@example.org" :folder "Orders"
     :file "/srv/simmis-mail/ada/orders.json"}]}'
@@ -145,7 +173,8 @@ export SIMMIS_MAIL_SOURCES='{"1a27c604-4b33-42aa-b4cc-3730e9a0d5fb"
 Re-run the export to refresh, manually or from an operator-managed timer.
 A second export to the same path fails while the first holds the adjacent
 `.lock` file. Leave this file in place. The exporter replaces the JSON atomically.
-A failed export leaves the previous copy in place. Check **Last copied** for
+A failed export leaves the previous private copy in place. Revoking the
+Google token stops future refreshes. It does not erase a local copy. Check **Last copied** for
 its age. The desktop checks recently opened copies every 30 seconds.
 It drops each idle copy from memory after two minutes at the next check.
 A missing, invalid or mismatched copy makes that folder unavailable on refresh.

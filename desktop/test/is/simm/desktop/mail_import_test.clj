@@ -14,17 +14,96 @@
            [java.util Base64]))
 
 (def address "ada@example.invalid")
+(def userinfo {:sub "provider-identity-1" :email address :email_verified true})
+(defn- identity-reply [path]
+  (case path
+    "/v1/userinfo" userinfo
+    "/gmail/v1/users/me/profile" {:emailAddress address}))
+
+(def account-key (google/gmail-account (fn [path _ _] (json/write-value-as-bytes (identity-reply path))) address))
+
 (def raw (.getBytes (str "From: Bob <bob@example.invalid>\r\nSubject: Check\r\nMessage-ID: <one@test>\r\n"
                          "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=test\r\n\r\n"
                          "--test\r\nContent-Type: text/html\r\n\r\n<b>Hello</b><img src='https://example.invalid/'>\r\n"
                          "--test\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=note.txt\r\n\r\nHi\r\n"
                          "--test--\r\n") "UTF-8"))
 
+(deftest gmail-account-continuity
+  (let [root (.toFile (Files/createTempDirectory "gmail-owner" (make-array java.nio.file.attribute.FileAttribute 0)))
+        file (io/file root "copy.json")
+        info (atom userinfo)
+        listed (atom 0)
+        after-list (atom nil)
+        fetch (fn [path _ _]
+                (json/write-value-as-bytes
+                 (case path
+                   "/v1/userinfo" @info
+                   "/gmail/v1/users/me/profile" {:emailAddress address}
+                   "/gmail/v1/users/me/messages" (do (swap! listed inc)
+                                                     (when @after-list (reset! info @after-list))
+                                                     {:messages []}))))
+        refresh #(mi/refresh! "gmail" address "INBOX" "unused" file)]
+    (try
+      (with-redefs [google/gmail-reader (constantly fetch)]
+        (refresh)
+        (let [before (slurp file)
+              replacement (assoc userinfo :sub "different-account")]
+          (is (= account-key (:google-account (json/read-value before json/keyword-keys-object-mapper))))
+          (is (not (str/includes? before (:sub userinfo))))
+          (doseq [invalid [replacement (dissoc userinfo :sub) (assoc userinfo :sub "")
+                           (assoc userinfo :email_verified false) (assoc userinfo :email "other@example.invalid")
+                           (assoc userinfo :iss "https://other.invalid")]]
+            (reset! info invalid)
+            (is (thrown? clojure.lang.ExceptionInfo (refresh))))
+          (is (= 1 @listed) "Check identity before listing or looking up cached bodies")
+          (reset! info userinfo)
+          (reset! after-list replacement)
+          (is (thrown? clojure.lang.ExceptionInfo (refresh)))
+          (is (= 2 @listed))
+          (is (= before (slurp file)))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest gmail-verifies-the-exact-selection
+  (let [source {:provider "gmail" :address address :folder "INBOX" :google-account account-key}
+        calls (atom [])
+        change (atom nil)
+        fetch (fn [path params _]
+                (json/write-value-as-bytes
+                 (if (#{"/v1/userinfo" "/gmail/v1/users/me/profile"} path)
+                   (identity-reply path)
+                   (let [id (last (str/split path #"/"))
+                         calls (swap! calls conj [id (:format params)])]
+                     (merge {:id id :threadId "pair" :labelIds ["INBOX"]}
+                            (when (= "raw" (:format params))
+                              {:internalDate "123" :raw (.encodeToString (Base64/getUrlEncoder) raw)})
+                            (get @change (count calls)))))))
+        verify #(mi/verify-gmail fetch source ["a" "b"])]
+    (let [rows (verify)]
+      (is (= ["a" "b"] (mapv :id rows)))
+      (is (= ["Hello" "Hello"] (mapv :text rows)))
+      (is (not-any? :attachments rows))
+      (is (= [["a" "minimal"] ["a" "raw"] ["b" "minimal"] ["b" "raw"]
+              ["a" "minimal"] ["b" "minimal"]] @calls)))
+    (doseq [bad [{1 {:labelIds []}} {2 {:threadId "moved"}} {3 {:id "wrong"}}
+                 {4 {:labelIds ["SENT"]}} {5 {:labelIds []}} {6 {:threadId "regrouped"}}]]
+      (reset! calls [])
+      (reset! change bad)
+      (is (thrown? clojure.lang.ExceptionInfo (verify))))
+    (reset! change {1 {:labelIds ["DRAFT"]}})
+    (reset! calls [])
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (mi/verify-gmail fetch (-> source (dissoc :folder) (assoc :account true)) ["a"])))
+    (is (= [["a" "minimal"]] @calls))
+    (reset! calls [])
+    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch source ["a" "a"])))
+    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch (assoc source :google-account (str (random-uuid))) ["a"])))
+    (is (empty? @calls))))
+
 (deftest gmail-reads-only-the-selected-label
   (let [fetch (fn [path params _]
                 (json/write-value-as-bytes
                  (case path
-                   "/gmail/v1/users/me/profile" {:emailAddress address}
+                   ("/v1/userinfo" "/gmail/v1/users/me/profile") (identity-reply path)
                    "/gmail/v1/users/me/messages"
                    (do (is (= {:labelIds "INBOX" :maxResults 50} params))
                        {:messages [{:id "a"} {:id "b"}]})
@@ -53,7 +132,7 @@
         fetch (fn [path params _]
                 (json/write-value-as-bytes
                  (case path
-                   "/gmail/v1/users/me/profile" {:emailAddress address}
+                   ("/v1/userinfo" "/gmail/v1/users/me/profile") (identity-reply path)
                    "/gmail/v1/users/me/messages"
                    (do (is (= {:includeSpamTrash false :q "-in:drafts" :maxResults 50} params))
                        {:messages (mapv #(hash-map :id %) (sort (keys @labels))) :nextPageToken "more"})
@@ -61,7 +140,7 @@
                      (cond-> {:id id :threadId "pair" :labelIds (get @labels id)}
                        (= "raw" (:format params))
                        (assoc :internalDate "123" :raw (.encodeToString (Base64/getUrlEncoder) raw)))))))
-        account {:address address :provider "gmail" :account true :file (str file)}
+        account {:address address :provider "gmail" :google-account account-key :account true :file (str file)}
         refresh #(mi/refresh! "gmail-account" address "--all-mail" "unused" file)]
     (try
       (with-redefs [google/gmail-reader (constantly fetch)]
@@ -74,7 +153,7 @@
         (swap! labels assoc "a" ["TRASH"])
         (is (= {:count 1 :partial true} (refresh)))
         (is (= ["b"] (mapv :id (:messages (fmt/read-copy account)))))
-        (mi/publish! {:address address :provider "gmail" :folder "INBOX" :observed 1 :messages []} file)
+        (mi/publish! {:address address :provider "gmail" :google-account account-key :folder "INBOX" :observed 1 :messages []} file)
         (is (thrown? Exception (refresh))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
@@ -113,7 +192,7 @@
         fetch (fn [path params _]
                 (json/write-value-as-bytes
                  (case path
-                   "/gmail/v1/users/me/profile" {:emailAddress address}
+                   ("/v1/userinfo" "/gmail/v1/users/me/profile") (identity-reply path)
                    "/gmail/v1/users/me/messages"
                    (do (is (= "INBOX" (:labelIds params)))
                        {:messages (mapv #(hash-map :id %) @listed)})

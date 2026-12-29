@@ -2,6 +2,7 @@
   "GET only, fixed Google API origin. The operator supplies a short-lived
    access token outside the desktop. No browser or room chooses a URL."
   (:require [clojure.string :as str]
+            [hasch.core :as hasch]
             [jsonista.core :as json])
   (:import [java.net URI URLEncoder HttpURLConnection]
            [java.nio.charset StandardCharsets]))
@@ -39,15 +40,37 @@
   (fixed-reader "https://www.googleapis.com" #"/(?:drive|calendar)/v3/[a-zA-Z0-9._%/~-]+"
                 #(slurp token-file)))
 
+(def ^:private userinfo-path "/v1/userinfo")
+
 (defn gmail-reader [token-file]
-  ;; Keep the same identity from the profile check through the last message.
-  (fixed-reader "https://gmail.googleapis.com" #"/gmail/v1/users/me/(?:profile|messages(?:/[A-Za-z0-9_-]+)?)"
-                (constantly (slurp (java.io.File. ^String token-file)))))
+  ;; One credential for the entire reconciliation, even if the file rotates.
+  (let [token! (constantly (slurp (java.io.File. ^String token-file)))
+        userinfo (fixed-reader "https://openidconnect.googleapis.com" #"/v1/userinfo" token!)
+        gmail (fixed-reader "https://gmail.googleapis.com"
+                            #"/gmail/v1/users/me/(?:profile|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
+    (fn [path params limit]
+      (if (= path userinfo-path)
+        (do (check (empty? params) :invalid)
+            (userinfo path {} (min 16384 limit)))
+        (gmail path params limit)))))
 
 (defn request [fetch path params]
   (let [result (json/read-value (fetch path params 2097152) json/keyword-keys-object-mapper)]
     (check (map? result) :invalid)
     result))
+
+(defn gmail-account
+  "Bind the mailbox to the account returned by Google's fixed UserInfo
+   endpoint. Only the opaque account key may enter the local copy."
+  [fetch address]
+  (let [issuer "https://accounts.google.com"
+        {:keys [sub email email_verified] :as info} (request fetch userinfo-path {})]
+    (check (and (= issuer (:iss info issuer))
+                (string? sub) (re-matches #"[!-~]{1,255}" sub)
+                (true? email_verified) (string? email) (not (str/blank? email))
+                (= email address (:emailAddress (request fetch "/gmail/v1/users/me/profile" {}))))
+           :identity)
+    (str (hasch/uuid [issuer sub]))))
 
 (defn pages [fetch path params field max-pages]
   (loop [items [] token nil seen #{}]
