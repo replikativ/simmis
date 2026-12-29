@@ -21,6 +21,19 @@ the person has to reconnect each one. Previously downloaded files
 remain on the device. The operator must stop any external export and remove
 the copy separately to end retention on the host.
 
+## Preview a message or thread for a room
+
+Open a conversation and choose **Preview this message for a room** under
+one message. For several messages, **Preview thread for a room** shows
+everything in that conversation in the current copy, even when only one
+message matched your search. Check the quoted text for earlier correspondence.
+Attachments and later replies are excluded.
+
+Choose a room you own to see who could read the selection today. You can
+change rooms or go back to the thread. This preview is private. Nobody
+receives a message or access to the folder. Publishing to a room is still
+in development.
+
 ## Prepare one copy
 
 The operator and mailbox owner should agree on the account, selection,

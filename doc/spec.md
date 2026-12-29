@@ -87,6 +87,10 @@ added there.
   the simulation on that connection cannot follow the viewer into the new one.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
   `live_test/a-reconnect-retires-the-previous-connection`
+  A review of a room's audience expires when membership, a member's account
+  status or room ownership changes, even if the change is reversed. This
+  check grants no access to a Memory.
+  `organization_test/an-audience-review-ends-even-when-the-same-people-return`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
   both read it. `organization_test/agent-authority-follows-both-people` On their next Run, agents
   reach the file Memories their room can reach. See E8 for conversations. A Run keeps its
@@ -129,6 +133,12 @@ added there.
   Refresh checks the selection again before reusing a body. A newer copy time
   alone leaves an open thread readable. A changed copy requires reopening it.
   An incomplete IMAP sync cannot replace a published copy.
+  The owner may privately preview one message or the current messages in a
+  thread and see the active readers of a nonpersonal room they own. Show
+  sender, visible To recipients, subject, date, text including quotations and
+  any incomplete-copy warning. Omit attachments. The preview saves nothing
+  in the room and grants no access. Sharing remains planned (E8).
+  `organization_test/selected-conversation-reference`,
   `mail_import_test/gmail-rechecks-the-selected-window-before-reusing-bodies`,
   `mail_import_test/incomplete-mirror-and-missing-or-changed-content-cannot-publish`,
   `server_test/refresh-discards-an-invalid-or-idle-copy`,

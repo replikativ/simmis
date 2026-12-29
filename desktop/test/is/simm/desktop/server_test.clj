@@ -476,6 +476,57 @@
             (is (empty? @(:cache service))))))
       (finally (io/delete-file file)))))
 
+(defn- check-private-preview [post owner other member-id detail]
+  (testing "private review names the current audience without giving it access"
+    (let [response [:browsers "tab" :data]
+          observe #(post "/observe" %1 {:browsers {"tab" %2}})
+          read-mail #(get-in (observe owner %) response)
+          room (str (random-uuid))
+          create {:op :create-room :title "Sales" :command room}
+          member {:room room :person member-id}
+          change! #(post "/command" owner (assoc member :op % :command (str (random-uuid))))
+          single (assoc detail :preview {:message "a"})
+          for-room (assoc-in single [:preview :room] room)
+          whole (assoc detail :preview {:whole-thread? true :room room})
+          with-head #(get-in (post "/observe" owner {:browsers {"tab" for-room}
+                                                    :heads {"tab" %}}) response)
+          visible (select-keys (first (:messages (read-mail detail)))
+                               [:subject :from :to :date :text :partial?])]
+      (is (= [visible] (:messages (read-mail single))))
+      (is (nil? (:readers (read-mail single))))
+      (is (= :denied (:error (read-mail for-room))))
+      (is (= room (get-in (post "/command" owner create) [:receipt :id])))
+      (let [alone (read-mail for-room)]
+        (is (= ["Ada"] (mapv :name (:readers alone))))
+        (is (= {:unchanged? true} (with-head (:head alone))))
+        (is (:receipt (change! :add-member)))
+        (let [together (with-head (:head alone))]
+          (is (= ["Ada" "Kim"] (mapv :name (:readers together))))
+          (is (every? #(= #{:name :handle :owner?} (set (keys %))) (:readers together)))
+          (is (= [visible] (:messages together)))
+          (is (= ["Private agenda" "Later"] (mapv :text (:messages (read-mail whole)))))
+          (is (= :denied (get-in (observe other whole) (conj response :error))))
+          (is (not (str/includes? (pr-str (post "/observe" other {})) "Private agenda")))
+          (is (= :changed (:error (read-mail (assoc whole :revision "old")))))
+          (doseq [bad [nil {} {:message "c"} {:message "a" :whole-thread? true}
+                       {:whole-thread? false} {:message "a" :room 42}
+                       {:message "a" :readers []} {:message "a" :publish true}]]
+            (is (= :denied (:error (read-mail (assoc detail :preview bad))))))
+          (is (= :denied (:error (read-mail (dissoc whole :thread)))))
+          (testing "an audience change during encoding discards even a cached preview"
+            (let [encode @#'server/encode
+                  reply (with-redefs [server/encode
+                                      (fn [exchange value]
+                                        (let [out (encode exchange value)]
+                                          (when (get-in value (conj response :unchanged?))
+                                            (change! :remove-member))
+                                          out))]
+                          (post "/observe" owner {:browsers {"tab" for-room}
+                                                  :heads {"tab" (:head together)}}))]
+              (is (= :changed (:error reply)))
+              (is (nil? (:browsers reply)))
+              (is (= ["Ada"] (mapv :name (:readers (with-head (:head together)))))))))))))
+
 (deftest private-mail-selection
   (let [file (java.io.File/createTempFile "private-mail" ".json")
         work (java.io.File/createTempFile "work-mail" ".json")]
@@ -547,6 +598,7 @@
                 (is (= ["a" "b"] (mapv :id messages)))
                 (is (= "SGk=" (get-in messages [0 :attachments 0 :data])))
                 (is (not (str/includes? (pr-str messages) "unprojected"))))
+              (check-private-preview post owner other (get-in invite [:receipt :id]) detail)
               (testing "a disconnect during response encoding discards the private reply"
                 (let [encode @#'server/encode
                       response (with-redefs [server/encode
