@@ -38,6 +38,7 @@
             [is.simm.desktop.sharing :as sharing]
             [is.simm.desktop.writing-down :as writing-down]
             [is.simm.desktop.screens :as screens]
+            [is.simm.desktop.slack :as slack]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.scene-assets :as assets]
@@ -523,7 +524,8 @@
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
       (and (= uri "/conversation-source") (#{:connect :pair :cancel :resume :disconnect} (:action data)))
-      (respond (telegram/change! host signed-in data #(= signed-in (:actor (active host token)))))
+      (respond ((if (= "Slack" (get-in host [:external :provider])) slack/change! telegram/change!)
+                host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (#{:send :review :edit :discard :suggest :resolve} (:action data)))
       (respond (delivery/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (= :attach (:action data)))
@@ -796,7 +798,7 @@
                                       (inc (.getPort (.getAddress server))))
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
-          host (telegram/start! host executor)
+          host ((if (= "Slack" (get-in host [:external :provider])) slack/start! telegram/start!) host executor)
           host (mail-sync/start! host executor)
           host (cond-> (assoc host :live live)
                  (:google host) (assoc :gmail-connector (google/service host (:google host))))]
@@ -942,7 +944,11 @@
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
-                                  :external (or (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))
+                                  :external (or (when-let [config (setting "SIMMIS_SLACK" map? "one public channel")]
+                                                  (when (or (System/getenv "SIMMIS_TELEGRAM") (.exists (io/file path "telegram.sealed")))
+                                                    (throw (ex-info "Disconnect Telegram before enabling Slack" {})))
+                                                  (slack/configuration reviewers config))
+                                                (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))
                                                 (telegram-store/store path (or credential-key
                                                                           (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id))
                                   :telegram-audio media/audio
