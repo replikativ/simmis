@@ -36,6 +36,7 @@
 (defn- details [external state]
   (merge (select-keys external [:provider :title :handle :expires :live? :managed?])
          (select-keys state [:title :expires :handle :hours :voice? :assistant? :terminal?])
+         (when (:fresh-until state) {:expires (min (:fresh-until state) (:expires state))})
          (when (:until state) {:expires (:until state)})
          (when (and (:managed? external) (= :bound (:phase state)))
            (let [deadlines (keep identity [(get-in state [:draft :until])
@@ -72,7 +73,7 @@
           bound (merge (dissoc matched :until)
                        {:phase :bound :path path :mode mode :version (str (random-uuid))
                         :rows [] :seen #{} :commands {}}
-                       (when (:live? external) {:share-code (subs (str (random-uuid)) 0 8)}))]
+                       (when (and (:live? external) (= "Telegram" (:provider external))) {:share-code (subs (str (random-uuid)) 0 8)}))]
       (try
         (publish! external (if (:managed? external)
                              (-> bound (dissoc :active? :expires)
@@ -101,6 +102,10 @@
                                             :room (org/title db room) :room-id (str room) :mode mode :expires expires
                                             :readers (org/room-people db room)}
                                            (cond
+                                             (= "Slack" provider)
+                                             {:action "slack-read-v1" :bot-id (:bot @state)
+                                              :workspace (:workspace external) :channel (:channel external)
+                                              :expires (:expires @state) :audience "fixed" :storage "memory-only"}
                                              managed? (merge {:action "telegram-mirror-v1" :audience "fixed"
                                                               :storage "encrypted" :bot-id (:bot @state)
                                                               :chat-id (:chat @state) :admin-id (:admin @state)}
@@ -125,6 +130,7 @@
                    (and (:online? binding)
                         (org/can? @organization (get-in binding [:audience :owner]) :manage-people :organization))
                      (< ((:now external)) (or (:expires binding) (:expires external))))
+                 (or (nil? (:fresh-until binding)) (< ((:now external)) (:fresh-until binding)))
                  (or (nil? (:active? binding)) ((:active? binding)))
                  (try
                    (= (:generation path)

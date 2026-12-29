@@ -4,12 +4,11 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [dvergr.channels.telegram :as tg]
+            [is.simm.desktop.bot-token :as bot-token]
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.telegram :as telegram])
-  (:import [java.nio.file Files LinkOption OpenOption]
-           [java.nio.file.attribute PosixFilePermissions]
-           [java.util.concurrent ExecutorService]))
+  (:import [java.util.concurrent ExecutorService]))
 
 (defn- ready [reason]
   {:phase :ready :reason reason :version (str (random-uuid))})
@@ -26,16 +25,9 @@
      :now #(System/currentTimeMillis)}))
 
 (defn- credential [{:keys [token-file bot]}]
-  (let [path (.toPath (io/file token-file))
-        links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
-    (when (and (Files/isRegularFile path links)
-               (= (Files/getOwner (.toPath (io/file "/proc/self")) (make-array LinkOption 0))
-                  (Files/getOwner path links))
-               (#{"rw-------" "r--------"} (PosixFilePermissions/toString (Files/getPosixFilePermissions path links))))
-      (with-open [in (Files/newInputStream path (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))]
-        (let [token (str/trim (String. (.readNBytes in 256) "US-ASCII"))]
-          (when (and (str/starts-with? token (str bot ":")) (re-matches #"[0-9]+:[A-Za-z0-9_-]{12,128}" token))
-            token))))))
+  (when-let [token (bot-token/read-token token-file)]
+    (when (and (str/starts-with? token (str bot ":")) (re-matches #"[0-9]+:[A-Za-z0-9_-]{12,128}" token))
+      token)))
 
 (defn- manager? [db person]
   (org/can? db person :manage-people :organization))
