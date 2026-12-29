@@ -357,8 +357,9 @@
                 (assoc :save-in-draft
                        (fn [draft]
                          (reviews/save-in-draft (filter #(and (:mine? %) (= :draft (:status %))) proposals) waiting
-                                                #(write! (cond-> (assoc (select-keys draft [:path :basis :text]) :op :save-draft)
-                                                           % (assoc :proposal %)))))))
+                                                #(dispatch! [:act (cond-> (merge (dissoc (session/file-request directory pane) :proposal)
+                                                                                  (select-keys draft [:path :basis :text]) {:op :save-draft})
+                                                                    % (assoc :proposal %)) pane])))))
         ;; Other text files need no editing mode. Only unsaved text is a draft.
         code (when (and addressed? path (not (or md? readonly?)))
                (if document
@@ -503,7 +504,7 @@
         (when revision
           (el/details {:class "proposal-menu"}
             (el/summary {:title revision} (cond selected "Historical revision"
-                                                in-draft (str (if (= :open (:status shown-in)) "Proposal" "Draft") (when-let [title (:title shown-in)] (str " · " title)))
+                                                in-draft (if (contains? #{nil :draft} (:status shown-in)) "Draft" "Proposal")
                                                 :else "Branch · main"))
             (el/div {:class "proposal-popover"}
               (el/strong {} "Branches & proposals")

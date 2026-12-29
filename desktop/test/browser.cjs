@@ -2277,10 +2277,16 @@ async function team(context, page, button, restored) {
     await peer.getByRole('button',{name:'Save in a draft',exact:true}).click();
     // The page goes on in the draft, where a new file is saved too.
     await inDraft.waitFor();
-    await peer.locator('.source-editor').getByText(checklist).first().waitFor();
+    await peer.locator('.notebook-page').getByText(checklist).first().waitFor();
     await peer.getByRole('button',{name:'All files',exact:true}).click();
-    peer.once('dialog',dialog=>dialog.accept('First day'));
     await peer.getByRole('button',{name:'New file',exact:true}).click();
+    await peer.getByRole('menuitem',{name:'Note, text or code',exact:true}).click();
+    await peer.getByLabel('File path').fill('First day.md');
+    await peer.locator('.cm-content[aria-label="Markdown source"]').fill('# First day');
+    await peer.getByRole('button',{name:'Save file',exact:true}).click();
+    await inDraft.waitFor();
+    await peer.locator('.document-title').getByText('First day',{exact:true}).waitFor();
+    assert.equal(mcp([['files',{room:TEAM,memory:TEAM_FILES,generation:GENERATION,path:'First day.md'}]])[0].error,'missing');
     await nav(page, 'Proposals');
     await page.locator('.proposal-link:not(.pending-review)').filter({hasText:'AGENTS.md'}).getByText('Draft',{exact:true}).waitFor();
     await proposeDraft('Checklist for new colleagues');

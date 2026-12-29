@@ -15,9 +15,9 @@
 
 (defn- memory [state dispatch!]
   (el/div {:class "team-stack"}
-    (when-not (layout/resource (:pane state))
+    (when (= (:pane state) (layout/listing (:pane state)))
       (el/div {:class "settings-heading"}
-        (el/h2 {} (navigation/label (:names state) (:pane state)))
+        (el/h2 {} (navigation/label (:names state) (layout/base (:pane state))))
         (icons/tool :settings "Memory settings" #(dispatch! [:layout :open (layout/settings-tab (:pane state))]))))
     (library/view state dispatch!)))
 

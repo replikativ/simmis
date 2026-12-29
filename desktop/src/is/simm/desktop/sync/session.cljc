@@ -79,18 +79,18 @@
   [{:keys [kind files path] :as cmd} {:keys [revision copies proposal]}]
   (let [[{from :path :keys [destination]} & more] files]
     (cond->
-     {:label (case kind
-              "delete" (if more (str "Deleted " (count files) " files or folders") (str "Deleted " from))
-              "move" (if more (str "Moved " (count files) " files or folders") (str "Moved " from " to " destination))
-              "restore" (str "Restored " path)
-              "hide" (str "Hidden. Nobody can open any version."
-                          (when (seq copies) (str " The same content is still in " (str/join ", " (take 3 copies))
-                                                  (when (next (drop 2 copies)) " and others") ".")))
-              "keep" "Kept what the draft says"
-              "show" "Its versions can be opened again, from the revision history.")}
-     ;; Hiding is taken back in the list of hidden files. What a draft kept is
-     ;; compared and changed on its pages.
-     (not (#{"hide" "show" "keep"} kind))
+     {:label (cond->
+               (case kind
+                 "delete" (if more (str "Deleted " (count files) " files or folders") (str "Deleted " from))
+                 "move" (if more (str "Moved " (count files) " files or folders") (str "Moved " from " to " destination))
+                 "restore" (str "Restored " path)
+                 "hide" (str "Hidden. Nobody can open any version."
+                             (when (seq copies) (str " The same content is still in " (str/join ", " (take 3 copies))
+                                                     (when (next (drop 2 copies)) " and others") ".")))
+                 "show" "Its versions can be opened again, from the revision history.")
+               proposal (str " in the draft"))}
+     ;; Hiding is taken back in the list of hidden files.
+     (not (#{"hide" "show"} kind))
      (assoc :command (cond-> (assoc (select-keys cmd [:op :room :memory :generation])
                                     :kind "undo" :revision revision :basis revision)
                        proposal (assoc :proposal proposal))))))
@@ -123,7 +123,7 @@
            (= (get-in q [:submitted-editor :draft :id]) (get-in q [:editors origin :draft :id])))
       (update-in [:editors origin :draft] assoc :basis (:revision receipt) :saved (:text cmd))
       (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
-      (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
+      (and (nil? error) (= :arrange-files (:op cmd)) (not (#{"undo" "keep"} (:kind cmd))) (:revision receipt))
       (assoc :undo (undoable cmd receipt))
       (and (nil? error) origin (= :save-draft (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))

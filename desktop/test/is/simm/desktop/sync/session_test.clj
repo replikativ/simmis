@@ -618,7 +618,8 @@
             cmd (assoc named :op :arrange-files :command "1" :proposal id :files [{:path "A.md" :destination "B.md"}])]
         (is (= (assoc named :op :arrange-files :kind "undo" :revision "r" :basis "r" :proposal id)
                (:command (undo (assoc cmd :kind "move")))))
-        (is (= {:label "Kept what the draft says"} (undo (assoc (dissoc cmd :files) :kind "keep"))))))))
+        (is (= "Moved A.md to B.md in the draft" (:label (undo (assoc cmd :kind "move")))))
+        (is (nil? (undo (assoc (dissoc cmd :files) :kind "keep"))))))))
 
 (deftest saving-in-a-draft-keeps-what-was-typed-since
   (let [pane (layout/pane :room "studio")

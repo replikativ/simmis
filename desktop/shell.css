@@ -823,6 +823,7 @@
 .proposal-path a { overflow-wrap:anywhere; }
 .draft-band { display:grid; gap:6px; padding:8px 12px; border-inline-start:3px solid var(--accent); border-radius:var(--radius-sm); background:var(--accent-muted); font-size:13px; }
 .draft-band .file-toolbar { flex-wrap:wrap; }
+.draft-band strong { display:block; }
 .draft-band .file-toolbar > span { flex:1 1 24ch; overflow-wrap:anywhere; }
 .review-file:focus { outline:1px solid var(--accent); outline-offset:4px; }
 .patch-controls, .patch-blocks > p, .patch-warning, .file-effects { font-size:12px; color:var(--mono-text-secondary); }

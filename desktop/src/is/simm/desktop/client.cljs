@@ -226,7 +226,12 @@
                                  (swap! state update-in [:enquiries :editors]
                                         #(cond-> (dissoc % attached) (get % attached) (assoc tab (get % attached))))
                                  (when (and (= attached (layout/focused (:layout @state))) (not= :arrange-files (:op cmd)))
-                                   (dispatch! [:layout :open tab])))
+                                   (dispatch! [:layout :open tab]))
+                                 ;; Its first tabs would begin another one.
+                                 (when (= "new" (layout/draft attached))
+                                   (doseq [begun [attached (layout/listing attached)]
+                                           :when (nil? (get-in @state [:enquiries :editors begun :draft]))]
+                                     (dispatch! [:layout :close begun]))))
                                (when (and attached (not error) (session/file-writes (:op cmd))
                                          (not= (:path cmd) (:path (layout/resource attached))))
                                 (if (and (:base64 cmd) (= :room (layout/kind attached)))
