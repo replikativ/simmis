@@ -25,7 +25,6 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.room-client :as client]
             [is.simm.desktop.trusted-review :as review]
-            [is.simm.desktop.telegram-connection :as telegram]
             [is.simm.desktop.telegram-media :as media]
             [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.live :as live]
@@ -963,14 +962,11 @@
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
-                                                                    "a public channel or vector of public channels")
-                                                  bot (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))]
-                                              (cond-> (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg))
-                                                bot (conj bot)))
+                                                                    "a public channel or vector of public channels")]
+                                              (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg)))
                                   :telegram-stores (telegram-store/stores path (or credential-key
                                                                     (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id)
                                   :telegram-audio media/audio
-                                  :telegram-agent (media/assistant (System/getenv "SIMMIS_TELEGRAM_REPLY_AGENT"))
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login

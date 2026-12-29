@@ -132,7 +132,7 @@ and configures the paired reviewer. Keep the same host key across restarts.
 For an existing Telegram installation, point this variable at the existing
 32-byte Telegram key. A different key takes precedence and locks the old
 mirror. See the key setup in the
-[Telegram guide](conversation-memories.md#connect-a-telegram-group-in-settings).
+[Telegram guide](conversation-memories.md#connect-a-telegram-group).
 Add one of these fields to an offer in `SIMMIS_MAIL_SOURCES`, then restart
 and reconnect. Use one dedicated output per selection.
 

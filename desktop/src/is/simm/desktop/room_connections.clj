@@ -4,9 +4,9 @@
   (:require [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.slack :as slack]
-            [is.simm.desktop.telegram-ask :as ask]
+            [is.simm.desktop.telegram-bridge :as bridge]
             [is.simm.desktop.telegram-connection :as telegram]
-            [is.simm.desktop.telegram-delivery :as delivery])
+            [replikativ.logging :as log])
   (:import [java.util.concurrent ExecutorService]))
 
 (defn- start-reader [host executor external]
@@ -23,13 +23,22 @@
     (or (:bot external) (:bot (:resume external))
         (some-> external :polling deref) (:bot @(:state external)))))
 
+(defn- audience-note
+  "What an assistant should know about who reads the room."
+  [connections room]
+  (let [{:keys [managed? state]} (get @connections room)
+        {:keys [phase title]} (when managed? @state)]
+    (when (= :bound phase)
+      (str "The main conversation of this room is also shown in the Telegram group “" title "”. Everybody in that group reads your answer, "
+           "also people who are not in this room. Leave out what only the room should see, and say so."))))
+
 (defn start! [{:keys [telegram-stores channels] :as host} ^ExecutorService executor]
   (let [saved (:saved telegram-stores)
         locked (into #{} (comp (filter :locked?) (map room-id)) saved)
         sources (concat channels (remove :locked? saved))
         registry (atom {})
         host (-> host (dissoc :channels :telegram-stores)
-                 (assoc :connections registry :locked-rooms locked :connections-stopped (atom false)
+                 (assoc :connections registry :audience-note (partial audience-note registry) :locked-rooms locked :connections-stopped (atom false)
                         :new-store (:create telegram-stores) :executor executor))]
     (doseq [ids [(map room-id sources) (keep telegram-bot sources)
                  (map (juxt :workspace :channel) (filter :channel sources))]]
@@ -61,10 +70,10 @@
                      (Thread/sleep 2000)
                      (doseq [external (vals @registry)
                              :when (and (:managed? external) (not @(:connections-stopped host)))]
-                       (try (ask/drive! (assoc host :external external))
+                       (try (bridge/drive! (assoc host :external external))
                             (catch InterruptedException e (throw e))
-                            (catch Exception _
-                              (binding [*out* *err*] (println "Telegram questions of a room failed. Check the profile storage.")))))
+                            (catch Exception e
+                              (log/warn ::stuck "Passing messages between a room and Telegram failed" {:error (class e) :data (:reason (ex-data e))}))))
                      (recur))
                    (catch InterruptedException _ nil)))))
     host))
@@ -95,19 +104,17 @@
                 (swap! connections assoc room external)
                 external)))))))
 
-(defn change! [{:keys [fence] :as host} actor {:keys [action room path] :as data} signed-in?]
+(defn change! [host actor {:keys [action room path] :as data} signed-in?]
   (let [active? #(and (not @(:connections-stopped host)) (signed-in?))]
     (if-let [external (if (= action :connect)
                         (ensure-room! host actor room active?)
                         (selected host (:room path)))]
       (let [host (assoc host :external external)]
         (case action
-          (:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over :answers :checked :link :unlink)
+          (:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over :checked :link :unlink)
           ((if (= "Slack" (:provider external)) slack/change! telegram/change!) host actor data active?)
-          (:send :review :edit :discard :suggest :resolve) (delivery/change! host actor data active?)
           :attach (source/attach! host actor data active?)
-          (locking fence
-            (if (active?) (source/change! host actor data) {:error :denied}))))
+          {:error :invalid}))
       {:error (if (= :connect action) :invalid :denied)})))
 
 (defn settings [{:keys [new-store locked-rooms organization] :as host} actor directory]

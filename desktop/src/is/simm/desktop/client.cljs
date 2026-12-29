@@ -360,16 +360,13 @@
                          (dispatch! [:layout :open (layout/pane :room (:room reply))]))))))
                 :conversation-source
                 (let [session (:token @link)
-                      editor [:enquiries :editors x]
-                      location (conj editor :source-status)
-                      pending (assoc (select-keys (get-in @state location) [:simulated]) :pending (random-uuid))]
+                      location [:enquiries :editors x :source-status]
+                      pending {:pending (random-uuid)}]
                   (swap! state assoc-in location pending)
                   ((:source! transport) session y
                    (fn [result]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                       (swap! state update-in editor
-                              #(cond-> (assoc % :source-status (merge (dissoc pending :pending) result))
-                                 (or (:simulated result) (:sent result) (:changed result)) (dissoc :source-reply)))))))
+                       (swap! state assoc-in location (select-keys result [:error]))))))
                 :rehearse-reply
                 (let [session (:token @link)
                       location [:enquiries :editors x :reply-status]
