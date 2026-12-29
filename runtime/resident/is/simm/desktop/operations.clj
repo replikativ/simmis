@@ -1330,34 +1330,36 @@
     :else (invoke-room! host actor op args)))
 
 (defn may-upload?
-  "`{}` if `actor` can save a file of this size with `cmd` now, the `:receipt` if they
-   already did, or else the `:error`. Says it before all of the file is sent."
+  "`{}` if `actor` can save a file of this size with `cmd` now, or else the `:error`. Says
+   it before all of the file is sent. One that they already saved is sent again, as
+   only that shows whether it is the same."
   [{:keys [fence file-conn] :as host} actor {:keys [memory basis path create-only] :as cmd} size]
   (try
     (let [{:keys [error recorded]} (locking fence (invoke! host actor :file-receipt (select-keys cmd [:room :memory :generation :command])))
           conn (when-not error (file-conn memory))]
       (cond
         error {:error error}
-        recorded {:receipt (files/uploaded conn (:command cmd) path size)}
         ;; A new file replaces nothing that somebody else saved.
-        (not (or create-only (= basis (files/head conn)))) {:error :stale}
-        :else (do (files/binary-path! path) (large/room! conn size) {})))
+        (not (or recorded create-only (= basis (files/head conn)))) {:error :stale}
+        :else (do (files/large-path! path) (large/room! conn size) {})))
     (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))
 
 (defn upload!
   "Save a large file with the command `:save-file` without its contents, which are the
    `size` bytes of `in`. They arrive outside the fence, so everything is checked again
-   once they are there. Then a new file goes onto what others saved in the meantime. What
+   once they are there, and that they are `still?` signed in. Then a new file goes onto what others saved in the meantime. What
    is refused stays in the store until it is erased."
-  [{:keys [fence file-conn] :as host} actor {:keys [memory create-only] :as cmd} in size]
+  [{:keys [fence file-conn] :as host} actor {:keys [memory create-only] :as cmd} in size still?]
   (let [{:keys [error]} (may-upload? host actor cmd size)]
     (if error
       {:error error}
       (try
         (let [conn (file-conn memory) file (large/put! conn in size)]
           (locking fence
-            (invoke! host actor :save-file
-                     (cond-> (vary-meta cmd assoc ::files/large file) create-only (assoc :basis (files/head conn))))))
+            (if (still?)
+              (invoke! host actor :save-file
+                       (cond-> (vary-meta cmd assoc ::files/large file) create-only (assoc :basis (files/head conn))))
+              {:error :denied})))
         (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))))
 
 (defn fetch

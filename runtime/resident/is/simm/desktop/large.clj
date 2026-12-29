@@ -98,22 +98,23 @@
 
 (def attributes-path ".gitattributes")
 
+(defn- line [path]
+  (str/trim-newline (lfs/attributes (str "/" (str/replace path #"[*?\[\\]" "\\\\$0")))))
+
 (defn attributes
   "`text` of `.gitattributes`, with a line for each of `paths` that Git clients need to
-   get the file for the pointer. Lines of files that are gone do no harm."
-  [text paths]
-  (let [known (set (str/split-lines (or text "")))
-        lines (for [path (sort paths)
-                    :let [line (str/trim-newline (lfs/attributes (str "/" (str/replace path #"[*?\[\\]" "\\\\$0"))))]
-                    :when (not (known line))]
-                line)]
-    (if (seq lines)
-      (str text (when (and (seq text) (not (str/ends-with? text "\n"))) "\n") (str/join "\n" lines) "\n")
-      text)))
+   get the file for the pointer, and none for those that are `ordinary` now. Lines of
+   files that are gone do no harm."
+  [text paths ordinary]
+  (let [old (some-> text str/split-lines)
+        kept (remove (set (map line ordinary)) old)
+        added (remove (set kept) (map line (sort paths)))]
+    (if (and (= (count kept) (count old)) (empty? added))
+      text
+      (str/join (map #(str % "\n") (concat kept added))))))
 
-(defn only-lines-added?
-  "`after` has nothing but what `attributes` adds to `before`."
-  [before after]
-  (let [before (set (some-> before str/split-lines)) after (set (some-> after str/split-lines))]
-    (and (every? after before)
-         (every? #(re-matches #"/\S+ filter=lfs diff=lfs merge=lfs -text" %) (remove before after)))))
+(defn only-lines-differ?
+  "Nothing but what `attributes` writes is different."
+  [a b]
+  (let [[a b] (map #(set (some-> % str/split-lines)) [a b])]
+    (every? #(re-matches #"/\S+ filter=lfs diff=lfs merge=lfs -text" %) (concat (remove a b) (remove b a)))))

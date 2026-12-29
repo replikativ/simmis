@@ -338,9 +338,9 @@
                     (map? upload) {:upload (dissoc upload :op) :size size})]
     (if-not (and (string? ticket) (parse-uuid ticket) given)
       {:error :invalid}
-      (let [{:keys [error receipt] :as reply} (when upload (ops/may-upload? host (:actor (active host token)) (:upload given) size))]
-        (if (or error receipt)
-          reply
+      (let [{:keys [error]} (when upload (ops/may-upload? host (:actor (active host token)) (:upload given) size))]
+        (if error
+          {:error error}
           (do (swap! tickets (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
                                             ticket (assoc given :token token :until (+ now ticket-ms)))))
               {}))))))
@@ -378,7 +378,8 @@
       (nil? actor) (reply! exchange 404 {})
       (not= (str size) (.getFirst (.getRequestHeaders exchange) "Content-Length")) (reply! exchange 400 {:error :invalid})
       (not (.tryAcquire ^java.util.concurrent.Semaphore uploads)) (reply! exchange 200 {:error :busy})
-      :else (try (reply! exchange 200 (ops/upload! host actor upload (.getRequestBody exchange) size))
+      :else (try (reply! exchange 200 (ops/upload! host actor upload (.getRequestBody exchange) size
+                                                         #(= actor (:actor (active host token)))))
                  (finally (.release ^java.util.concurrent.Semaphore uploads))))))
 
 (defn- take-file! [host ^HttpExchange exchange ticket]

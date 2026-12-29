@@ -12,6 +12,7 @@
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
+            [is.simm.desktop.large :as large]
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
             is.simm.desktop.room-calendar-test
@@ -203,9 +204,17 @@
                   _ (is (:receipt (save! token "Meanwhile.pdf" (byte-array 9))))
                   [status reply] (send! t video)]
               (is (= [200 "Calls/Team.webm"] [status (get-in reply [:receipt :path])]) (str "onto what was saved meanwhile " (:error reply)))
-              (is (= (get-in reply [:receipt :revision]) (get-in (second (ask token command size)) [:receipt :revision])) "asked again, it is there")
-              (is (= :conflict (:error (second (ask token (assoc command :path "Other.webm") size)))) "for this file only")
-              (is (= :conflict (:error (second (ask token command (inc size))))))
+              (let [again (fn [command raw] (second (send! (first (ask token command (alength ^bytes raw))) raw)))
+                    other (doto (aclone video) (aset 7 (byte (if (= 1 (aget video 7)) 2 1))))]
+                (is (= (:receipt reply) (:receipt (again command video))) "sent again, it is the first result")
+                (is (= :conflict (:error (again (assoc command :path "Other.webm") video))) "for this file only")
+                (is (= :conflict (:error (again command other))) "also of the same size"))
+            (is (= :limit (:error (second (ask token (cmd "Huge.xlsx") size)))) "Office files are read")
+            (testing "who signs out meanwhile saves nothing"
+              (let [other (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                    [t] (ask other (cmd "Late.webm") size) stored large/put!]
+                (with-redefs [large/put! (fn [& args] (post "/logout" other {}) (apply stored args))]
+                  (is (= :denied (:error (second (send! t video))))))))
               (is (= 404 (first (send! t (byte-array 5))))))
             (is (= [{:path "Calls/Team.webm" :size size}] (:files (post "/command" token (merge scope {:op :files :folder "Calls"})))))
             (is (= {:binary true :size size} (select-keys (:document (post "/command" token (assoc watch :op :files))) [:binary :size :state])))

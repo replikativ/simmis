@@ -59,14 +59,16 @@
                                        old entry)]))))))
 
 (defn- send-file!
-  "Send a file as it is on the disk, without reading it into the page."
-  [address ^js file progress! reply!]
+  "Send a file as it is on the disk, without reading it into the page. `register!`
+   gets the request, whose answer `reply!` is for."
+  [address ^js file register! progress! reply!]
   (let [request (js/XMLHttpRequest.) unknown! #(reply! {:error :unavailable})]
     (.open request "POST" address)
     (.setRequestHeader request "Content-Type" "application/octet-stream")
     (set! (.-onprogress (.-upload request)) #(when (.-lengthComputable %) (progress! (/ (.-loaded %) (.-total %)))))
     (set! (.-onerror request) unknown!)
     (set! (.-onload request) #(if (= 200 (.-status request)) (reply! (edn/read-string (.-responseText request))) (unknown!)))
+    (register! request)
     (.send request file)))
 
 (defn open! [on-expired!]
@@ -129,9 +131,13 @@
        :upload! (fn [token command ^js file progress! reply!]
                   (let [ticket (str (random-uuid))]
                     (request! token "/ticket" {:ticket ticket :upload command :size (.-size file)}
-                              (fn [{:keys [error receipt] :as reply}]
-                                (if (or error receipt)
+                              (fn [{:keys [error] :as reply}]
+                                (if error
                                   (reply! reply)
-                                  (send-file! (str "/upload/" ticket) file progress! reply!))))))
+                                  ;; Like any other request it ends with the session, and says nothing then.
+                                  (let [current? #(contains? @requests ticket)]
+                                    (send-file! (str "/upload/" ticket) file #(swap! requests assoc ticket %)
+                                                #(when (current?) (progress! %))
+                                                #(when (current?) (swap! requests dissoc ticket) (reply! %)))))))))
        :write-down! (fn [token file reply!] (request! token "/transcribe" file reply!))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

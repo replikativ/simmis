@@ -152,11 +152,11 @@
         parent (or (some-> (first parents) :geschichte.commit/id str) "empty")
         [before after now] (map #(entries snapshot %) [parent revision basis])
         differ (fn [a b] (into #{} (filter #(not= (:content (a %)) (:content (b %)))) (concat (keys a) (keys b))))
-        ;; Every large file adds a line to this one. A line too many does no harm.
+        ;; The lines for large files follow from the files.
         attributes #(files/source snapshot large/attributes-path %)
         paths (let [all (differ before after)]
                 (cond-> all (and (next all) (all large/attributes-path) (after large/attributes-path)
-                                 (large/only-lines-added? (attributes parent) (attributes revision)))
+                                 (large/only-lines-differ? (attributes parent) (attributes revision)))
                   (disj large/attributes-path)))]
     (check (not-any? (differ after now) paths) :changed-since)
     (set-to snapshot parent paths)))

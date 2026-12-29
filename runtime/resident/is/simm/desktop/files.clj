@@ -504,25 +504,29 @@
   (boolean (and actor (uuid-text? command)
                 (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
 
-(defn uploaded
-  "The receipt of a command that `receipt` found, if it saved a large file of this path
-   and size. Its bytes are only compared once they are sent again."
-  [conn command path size]
-  (let [revision (some-> (d/entity @conn [:file-save/id (parse-uuid command)]) :file-save/revision)]
-    (check (= size (some-> revision (as-> r (repo/read-at conn r path)) large/pointer :size)) :conflict)
-    {:command command :path path :revision (str revision)}))
+(defn large-path!
+  "Refuse a path that no large file can have."
+  [path]
+  (binary-path! path)
+  (check (not (managed/reserved? path)) :invalid)
+  ;; The contents of these are read, for which they would be too large.
+  (check (not (office/office? path)) :limit))
 
 (defn- with-attributes
   "The files to write, with what tells Git clients which of them stand for large ones."
   [snapshot revision sources]
-  (let [paths (for [[path value] sources :when (and (bytes? value) (large/pointer value))] path)
-        path large/attributes-path
-        text (when (seq paths) (if (contains? sources path) (get sources path) (source snapshot path revision)))
-        ;; Never write over one that cannot be read as text.
-        _ (check (or (empty? paths) text (contains? sources path) (= revision "empty")
-                     (nil? (get (repo/tree-at snapshot (parse-uuid revision)) path))) :attributes)
-        next-text (when (seq paths) (large/attributes text paths))]
-    (cond-> sources (not= text next-text) (assoc large/attributes-path next-text))))
+  (let [path large/attributes-path
+        large? #(and (bytes? %) (some? (large/pointer %)))
+        {pointers true ordinary false} (group-by (comp large? val) (remove (comp nil? val) sources))
+        now (if (contains? sources path) (get sources path)
+                (when-not (= revision "empty") (repo/read-at snapshot (parse-uuid revision) path)))
+        text (if (bytes? now) (decode now) now)]
+    ;; Never write over one that cannot be read as text.
+    (check (or (empty? pointers) text (nil? now)) :attributes)
+    (if (or (seq pointers) text)
+      (let [next-text (large/attributes text (map key pointers) (map key ordinary))]
+        (cond-> sources (not= text next-text) (assoc path next-text)))
+      sources)))
 
 (defn- publish [db plan row facts]
   (into (conj (repo/prepared-commit-tx db plan) row) facts))
@@ -627,8 +631,7 @@
   (check (not (managed/reserved? path)) :invalid)
   (if-let [file (::large (meta cmd))]
     (do (check (not-any? #(contains? cmd %) [:text :base64 :inline :correction :edits]) :invalid)
-        ;; Their contents are read, for which they would be too large.
-        (check (not (office/office? path)) :limit)
+        (large-path! path)
         (check (nil? (:state (large/about conn file))) :missing)
         (publish-batch! conn actor cmd (fn [_] [{path (large/pointer-bytes file)}])))
   (if-let [edits (:edits cmd)]

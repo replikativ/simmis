@@ -63,6 +63,15 @@
                   (is (map? (arrange! conn "delete" {:files [{:path ".gitattributes"} {:path "Data.csv"}]})))
                   (is (map? (arrange! conn "undo" {:revision (files/head conn)})))
                   (is (= text (:text (shown ".gitattributes"))))))
+              (testing "a path that has an ordinary file again has no rule"
+                (let [rule? #(str/includes? (:text (shown ".gitattributes")) "/Data.csv ") large (files/head conn)]
+                  (is (rule?))
+                  (files/save! conn "owner" {:command (id) :basis large :path "Data.csv" :text "a,b\n"})
+                  (is (not (rule?)))
+                  (is (map? (arrange! conn "undo" {:revision (files/head conn)})))
+                  (is (= [true 8] [(rule?) (:size (shown "Data.csv"))]))))
+              (testing "nor can the attributes themselves be large"
+                (is (= :attributes (why #(put! conn ".gitattributes" video)))))
               (testing "moved, with the links to it"
                 (is (map? (arrange! conn "move" {:files [{:path "Calls" :destination "Meetings"}]})))
                 (is (= oid (get-in (shown "Meetings/Team a.webm") [:large :oid])))
