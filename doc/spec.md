@@ -267,7 +267,9 @@ file would be exported from, so every part of the tree has a place in the text:
   A draft or an open proposal has the same pages, tables, forms and files as the Memory. They show the
   Memory as it is now with the proposal in it. While preparing a new view, the host returns a loading
   state and withholds the old pages. What one saves there is its next version, and whoever may
-  not change it gets a draft of their own that builds on it.
+  not change it gets a draft of their own that builds on it. The host may keep the pages of that save,
+  but they are the same as those it makes again from the proposal, such as after a restart.
+  `draft_pages_test/a-draft-is-the-same-after-a-restart`,
   `draft_pages_test/a-draft-has-the-pages-and-forms-of-the-memory`,
   `draft_pages_test/who-may-not-change-a-proposal-builds-on-it`, `session_test/pages-in-a-draft-read-and-write-in-it`.
   Where the Memory changed the same lines, they show those of the proposal and name the file. It can be
@@ -331,7 +333,7 @@ file would be exported from, so every part of the tree has a place in the text:
   In the pilot, the latest Conversations page lists up to 30 authorized
   mail selections separately from native threads. Check access before
   showing even a subject or count. Opening a selection shows only approved
-  text, with no composer, attachments or outside actions. The owner can
+  text. The original has no composer or attachments. E9 keeps suggestions separate. The owner can
   remove the selection from the room. Discard the view when leaving it,
   on loss of access or when its freshness window ends.
   The paired owner may enable temporary Google checks on one connected
@@ -415,9 +417,21 @@ file would be exported from, so every part of the tree has a place in the text:
   acceptance does not confirm delivery.
   `server_test/private-delivery-through-the-desktop`,
   `server_test/reviewed-private-mail-delivery`, `mail_import_test/reply-target-and-envelope`
-  **Planned** Live room discussion and shared replies. An attachment never forwards posts.
-  Sending outside requires a separate decision for the reviewed sender, audience and
-  content (C4, C5, D8).
+  A reader who may contribute can suggest plain text for one message in
+  a shared selection. The same readers can see, edit and discard the suggestion
+  in that selection. Keep only the latest version and editor in memory, under
+  the same authority and expiry as the source. Preserve the version after
+  discard to reject stale writes. A suggestion grants no access to the mailbox
+  and never enters room history, file proposals, agent context or external chats.
+  Only the mailbox owner on an offer with delivery enabled may enter a
+  recipient in private. Use the same terminal review, original check, claim
+  and recovery as private delivery. Bind the room, target and suggestion
+  version through the claim. Editing, even back to identical text, or losing
+  source access before the claim cancels approval. A claim consumes the
+  suggestion. Readers see neither the recipient nor the delivery outcome.
+  This pilot checks the chosen original. Later mail can be missing. Use test
+  mail only. An attachment never forwards posts (C4, C5, D8).
+  `server_test/google-check-through-a-private-preview`, `desktop/test/shared-reply.cjs`
 * **E10** A call is written down and, with a recorder, its video recorded unless somebody in it turns that off, or the room is set otherwise. Everyone is told
   before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
   still said is then refused. Both end as files in the Memory of the room, a recording as one that can be erased (C12).
@@ -682,7 +696,8 @@ the others follow. An organization is such a room together with the rooms that f
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
-  another image ends what runs. `room_memory_test/the-owner-chooses-an-image`,
+  another image ends what runs. The selected image can name extra commands to tell agents about
+  when programs are enabled. These names give no additional rights. `room_memory_test/the-owner-chooses-an-image`,
   `room_memory_test/the-owner-chooses-what-programs-reach`, and with gVisor `machines_test`
 
 ## Money
@@ -848,7 +863,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `mail_delivery/change!` controls private email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

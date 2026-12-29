@@ -2,6 +2,7 @@
   "One explicit recipient and one independently reviewed attempt. A claim
    survives losing the provider acknowledgement or the entire process."
   (:require [hasch.core :as hasch]
+            [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.mail :as mail]
             [is.simm.desktop.mail-format :refer [check]]
             [is.simm.desktop.private-store :as private]
@@ -39,20 +40,26 @@
       ((:wake! (:mail host)) actor)
       (throw e))))
 
-(defn- plan [host actor active? {:keys [request message basis] :as data}
+(defn- private-plan [host actor {:keys [request message] :as data}]
+  (when (and (= #{:request :message :action :basis} (set (keys data)))
+             (= #{:memory :generation :thread :revision :conversations?} (set (keys request))))
+    (let [{:keys [messages replies observed]} (mail/observe host actor request nil)]
+      {:target (some #(when (= message (:id %)) %) messages)
+       :reply (get replies message) :origin {:observed observed}})))
+
+(defn- plan [host actor active? {:keys [action basis] :as data}
              {:keys [state busy via offer]}]
   (when (and busy (not @busy) (active?) (not (#{:unknown :locked} (:outcome @state)))
-             (not= basis (:attempt @state))
-             (= #{:request :message :action :basis} (set (keys data)))
-             (= #{:memory :generation :thread :revision :conversations?} (set (keys request))))
-    (let [{:keys [messages replies reply-from observed]} (mail/observe host actor request nil)
-          target (some #(when (= message (:id %)) %) messages)
-          reply (get replies message)]
+             (not= basis (:attempt @state)))
+    (let [{:keys [target reply origin]} (if (= action :send-shared)
+                                          (controlled/sender-plan host actor data)
+                                          (private-plan host actor data))]
       (when (and target (= :review (:state reply)) (= basis (:version reply)))
         {:version basis :target target :prior @state
-         :display (merge (select-keys reply [:to :text])
-                         {:action "mail-send-v1" :via via :from reply-from :subject (:subject target)
-                          :target (select-keys target [:from :date :text]) :observed observed
+         :display (merge origin (select-keys reply [:to :text])
+                         {:action (if (= action :send-shared) "mail-send-shared-v1" "mail-send-v1")
+                          :via via :from (:address offer) :subject (:subject target)
+                          :target (select-keys target [:from :date :text])
                           :destination (if (= :gmail via) "Gmail" (select-keys (:delivery offer) [:host :port]))})}))))
 
 (defn- send! [{:keys [fence] :as host} actor active? data {:keys [offer busy] :as account}]
@@ -69,7 +76,9 @@
         (locking fence
           (check (and (fn? dispatch!) (allowed?)))
           (save! host actor account claim)
-          (check (:changed (mail/rehearse-reply! host actor (assoc data :action :discard))))
+          (check (:changed (if (= :send-shared (:action data))
+                             (controlled/suggest! host actor (assoc (dissoc data :to) :action :discard-suggestion))
+                             (mail/rehearse-reply! host actor (assoc data :action :discard)))))
           (reset! busy true))
         (let [accepted? (try (true? (dispatch!)) (catch Exception _ false))]
           (locking fence
@@ -82,9 +91,13 @@
 (defn change! [{:keys [delivery] :as host} actor active? {:keys [request action attempt] :as data}]
   (try
     (if-let [{:keys [state busy offer] :as account}
-             (get delivery [actor (if (= :resolve action) (:selection data) (:memory request))])]
+             (get delivery [actor (case action
+                                    :resolve (:selection data)
+                                    :send-shared (locking (:fence host)
+                                                   (when (active?) (:memory (controlled/sender-plan host actor data))))
+                                    (:memory request))])]
       (case action
-        :send (send! host actor active? data account)
+        (:send :send-shared) (send! host actor active? data account)
         :resolve
         (review/decide! host actor
           #(when (and (active?) busy (not @busy) (= :unknown (:outcome @state))

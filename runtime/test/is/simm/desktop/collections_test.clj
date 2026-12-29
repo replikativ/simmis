@@ -1,6 +1,6 @@
 (ns is.simm.desktop.collections-test
   (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.company :as c]
             [clojure.string :as str]
             [is.simm.desktop.arrange :as arrange]
@@ -64,7 +64,14 @@
               (is (:receipt (install! {:as-type "person" :property "mentor" :kind "ref" :target "person"})))
               (let [cols (get-in (read! {:path schema :as-type "subscriber"}) [:table :columns])]
                 (is (= #{"Name" "Email" "Status" "Mentor"} (set (map :label cols))))))
-            (is (empty? (get-in (read! {:path schema :revision (get-in ack [:receipt :revision])}) [:table :rows]))))))
+            (is (empty? (get-in (read! {:path schema :revision (get-in ack [:receipt :revision])}) [:table :rows])))
+            (testing "A historical listing keeps the name at that revision"
+              (let [revision (files/head conn)
+                    listed (fn [r] (get-in (coll/name-records conn (files/browse conn {:folder "Entities" :revision r}))
+                                            [:files 0 :title]))]
+                (write! (merge create (command) {:text (str/replace (:text create) "Alice" "Alicia")}))
+                (is (= "Alicia" (listed nil)))
+                (is (= "Alice" (listed revision))))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
 (deftest every-kind-of-property

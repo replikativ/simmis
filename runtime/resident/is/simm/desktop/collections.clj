@@ -228,6 +228,20 @@
         record? (m/visible snapshot rev (ensure! (kg/at @snapshot rev) :unavailable) false)
         :else (m/visible snapshot rev (:db (m/reconstruct snapshot rev)) true)))
 
+(defn name-records
+  "Label only generated paths in this admitted listing, using the same rows as
+   a table at its revision. Never read a blob for each file in the tree."
+  [snapshot {:keys [revision files] :as result}]
+  (if (some #(m/record-id (:path %)) files)
+    (let [plan (m/compile-definition (m/read-definition snapshot revision))
+          db (graph-db snapshot revision true)]
+      (assoc result :files
+             (mapv (fn [{:keys [path] :as file}]
+                     (if-let [e (when-let [id (m/record-id path)] (d/entity db [:simmis.row/id id]))]
+                       (assoc file :title (title e plan path))
+                       file)) files)))
+    result))
+
 (defn incoming [db pages definition plan id]
   (let [e (ensure! (d/entity db [:simmis.row/id id]) :missing)]
     (for [{k :name} (get-in definition [:schema :homs])

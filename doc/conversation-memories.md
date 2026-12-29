@@ -51,7 +51,7 @@ independent operations.
 | Attach for reference | The selected Memory when opened directly | Nothing |
 | Show in Conversations | One row per visible discussion or source conversation | Nothing |
 | Also show in Chat | Source activity among local posts, labelled by origin | Nothing |
-| Later, prepare a reply | No draft or delivery envelope. The sender opens a private review. | One separately confirmed delivery |
+| Suggest a reply | Fixed readers see the wording and last editor in the selection. The sender opens a private review. | One separately confirmed delivery |
 
 Default to **Conversations** for Mail explicitly shared with a room. Leave Chat
 unchanged until the room owner opts in. A display preference never restricts who
@@ -553,7 +553,23 @@ workflow takes no room or shared selection as input.
 uses the private review and a separate terminal decision to submit one
 Gmail or SMTP reply. It grants no room or agent rights.
 
-**Planned room action.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
+**Suggested replies (E9).** Keep one editable suggestion per attachment
+with its in-memory approval. Resolve the selected message by position in
+the approved order. A contributor can change the wording after reading the
+current version. A new version replaces the old one on every change, including
+discard and consumption. Show the text and last editor only on the authorized
+detail page. A discussion, list or link never carries the suggested reply.
+
+Only the mailbox owner can enter one recipient. The delivery writer resolves
+the sender from the attachment, then checks its exact path and suggestion
+through terminal confirmation and preflight. Both kinds of reply use the
+same sender lock and durable claim. Removal before the claim prevents sending.
+After the claim, the room loses the suggestion even if submission is uncertain.
+The sender checks the outcome privately. Only the original message is checked
+at the provider. A later reply can escape notice, even before confirmation.
+Keep this pilot on synthetic mail.
+
+**Planned extensions.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
 for the whole lifecycle. A human edits a local versioned draft. The sender reviews the sending identity, all recipients,
 content, reply target, attachment versions and destination. Only the sender may
 see Bcc and the full delivery envelope.
@@ -772,8 +788,8 @@ is required.
 When implementing each step, use E7 for native ordering, E8 for controlled reads
 and E9 for discussion and delivery. E9 covers local discussion of a verified
 selection, simulated private replies and the optional private delivery pilot.
-The Gmail pilot covers fixed selections from a test mailbox. Production
-sharing and sending from shared drafts remain planned.
+The Gmail pilot covers fixed selections and suggested replies from a test
+mailbox. Production sharing and durable shared drafts remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a

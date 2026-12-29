@@ -153,17 +153,17 @@
                     (let [leaf (some #(when (empty? (next (:parts %))) (:path %)) xs)
                           children (keep #(when (next (:parts %)) (update % :parts next)) xs)]
                       (if leaf
-                        (let [ref (assoc scope :path leaf)]
+                        (let [ref (assoc scope :path leaf) title (:title (first xs))]
                           (el/div {:key leaf :class "file-row"}
                             (el/button {:draggable "true" :on-dragstart (transfer/drag-start (dragged leaf) #(dispatch! [:ticket %1 %2]))
-                                        :on-dragend transfer/end! :data-file leaf :title label :class (cond (contains? marked leaf) "marked" (= selected leaf) "selected" :else "")
+                                        :on-dragend transfer/end! :data-file leaf :title (if title leaf label) :class (cond (contains? marked leaf) "marked" (= selected leaf) "selected" :else "")
                                         :aria-pressed (when (seq marked) (contains? marked leaf))
                                           :disabled disabled?
                                         :on-click #(cond (or (.-ctrlKey %) (.-metaKey %)) (toggle! leaf)
                                                          (and (.-shiftKey %) anchor)
                                                          (mark! (into (or marked #{}) (between (.-currentTarget %) anchor)) anchor)
                                                          :else (open! leaf))}
-                              (icons/file leaf) (el/span {} label))
+                              (icons/file leaf) (el/span {} (or title label)))
                             (el/span {:class "file-tools"}
                               (arrange-tools leaf changes)
                               (icons/tool :download (str "Download " leaf) #(dispatch! [:download ref])))))

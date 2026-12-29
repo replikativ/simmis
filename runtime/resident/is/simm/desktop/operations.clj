@@ -615,7 +615,8 @@
                        {:generation directory/owned-generation})]
          (require! (and (= generation (:generation basis))
                         (or room (access/memory-can? host actor :manage id))) :denied)
-         (files/search ((:file-conn host) id) terms nil))))))
+         (let [snapshot (atom @((:file-conn host) id))]
+           (collections/name-records snapshot (files/search snapshot terms nil))))))))
 
 (defn- document [host actor {:keys [room memory generation]}]
   (let [{:keys [catalog scope]} (directory-view host actor)
@@ -756,7 +757,8 @@
                                     {:document (files/compact-document snapshot request)})
                    :else
                    (let [managed? (collections/managed? path)
-                         found (if managed? (collections/browse snapshot request) (block-editor/browse snapshot request))
+                         found (if managed? (collections/browse snapshot request)
+                                   (collections/name-records snapshot (block-editor/browse snapshot request)))
                          people (access/people host)]
                      (cond->> (cond-> found
                                 (seq paths) (assoc :conflicts paths)

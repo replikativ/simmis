@@ -943,6 +943,9 @@
 .mail-reply label { display:grid; gap:4px; margin-top:12px; }
 .mail-reply input, .mail-reply textarea { box-sizing:border-box; width:100%; padding:8px; font:inherit; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:5px; }
 .mail-reply textarea { resize:vertical; }
+.mail-dialog { margin:auto; width:min(32rem,85vw); max-height:85vh; overflow:auto; padding:20px; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:8px; overflow-wrap:anywhere; }
+.mail-dialog::backdrop { background:rgba(0,0,0,.45); }
+.mail-reply .activity-links { margin-top:10px; flex-wrap:wrap; }
 .mail-body { white-space:pre-wrap; line-height:1.55; margin:16px 0; }
 .mail-excerpt { color:var(--mono-text-secondary); font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .room-calendar input { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:5px; padding:5px; }
