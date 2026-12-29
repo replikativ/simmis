@@ -11,10 +11,10 @@
 
 (defn- choice [{:keys [id route]}] (str id "/" route))
 
-(defn- setup [{:keys [pane source-id editor]} {:keys [room id agents rehearsal-agents tree funded?]} dispatch!]
+(defn- setup [{:keys [pane source-id editor]} {:keys [room id agents rehearsal-agents changes funded?]} dispatch!]
   (let [path (get-in editor [:program :path])
         routes (concat rehearsal-agents agents)
-        outputs (filter #(str/ends-with? % ".model.clj") tree)
+        outputs (filter #(str/ends-with? % ".model.clj") (map :path (remove #(= :removed (:change %)) changes)))
         submit! (fn [e]
                   (.preventDefault e)
                   (let [data (js/FormData. (.-currentTarget e))
@@ -88,14 +88,15 @@
           (el/span {:class "team-note"} "Review any resulting drafts before accepting."))))))
 
 (defn panel [{:keys [pane editor waiting] :as state} proposal path dispatch!]
-  (let [{:keys [request reply error]} (:program editor)]
+  (let [{:keys [request reply]} (:program editor)]
     (el/div {:class "workflow-review"}
       (el/div {:class "file-toolbar"}
         (el/strong {} (if request "Review workflow" "Set up workflow"))
-        (when (or request error)
-          (el/button {:disabled (boolean waiting) :on-click #(dispatch! [:editor pane {:program {:path path}}])} "Start over"))
-        (el/button {:disabled (boolean waiting) :on-click #(dispatch! [:editor pane {}])} "Cancel"))
-      (cond error (el/p {:role "alert"} "The Run was refused. Review the current draft and permissions again.")
-            reply (approval state proposal path dispatch!)
+        (when request
+          (el/button {:disabled (boolean waiting) :on-click #(dispatch! [:editor pane (update editor :program select-keys [:path :tip])])} "Start over"))
+        (el/button {:disabled (boolean waiting) :on-click #(dispatch! [:editor pane (dissoc editor :program)])} "Cancel"))
+      (el/p {} (str "Runs the saved source below from draft version " (get-in proposal [:shown :number])
+                    ". The editable page may include newer Memory changes."))
+      (cond reply (approval state proposal path dispatch!)
             request (el/p {:role "status"} "Checking the current draft and access…")
             :else (setup state proposal dispatch!)))))

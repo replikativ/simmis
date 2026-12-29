@@ -406,6 +406,10 @@
            (assoc (placed host actor (named host (assoc row :memory memory)))
                   :memory-title title :decide? decide? :mine? (= actor (:author row)))))))
 
+(defn- source-id [^bytes bytes]
+  (when (<= 1 (alength bytes) sci-program/max-source-bytes)
+    (str (hasch/uuid bytes))))
+
 (defn- compared
   "The changes of a proposal for people. `main` has what the Memory has now,
    while that matters."
@@ -416,7 +420,11 @@
     (mapv (fn [{:keys [path before after] :as change}]
             (if-not (contains? change :before)
               change
-              (let [now (when pending? (files/source main path head))
+              ;; The comparison contains either the complete decoded UTF-8 file
+              ;; or no text. Never derive a program identity from a merged page.
+              (let [source (when (and (= :draft (:status proposal)) after (str/ends-with? path ".clj"))
+                             (source-id (.getBytes ^String after "UTF-8")))
+                    now (when pending? (files/source main path head))
                     state (cond (not pending?) {:state :base}
                                 (= now before) {:state :base}
                                 (= now after) {:state :submitted}
@@ -424,6 +432,7 @@
                                 :else {:state :changed :text now})]
                 (cond-> (assoc change :comparison (comparison/review-file (partial files/source main)
                                                                           {:files {path state} :revision head} change))
+                  source (assoc :source-id source)
                   pending? (assoc :main state)))))
           changes)))
 
@@ -492,8 +501,7 @@
       (let [bytes (branches/file branches memory proposal request)]
         (locking fence (may!))
         {:document (merge {:path path :side side}
-                          (when (and (= side "after") (<= 1 (alength ^bytes bytes) sci-program/max-source-bytes))
-                            {:source-id (str (hasch/uuid bytes))})
+                          (when-let [id (and (= side "after") (source-id bytes))] {:source-id id})
                           (files/contents (file-conn memory) bytes))})
 
       :else
@@ -532,25 +540,6 @@
                                               (:space row))))
                  (merge (when enter? (people-and-agents desk actor thread row))))}))))))
 
-(defn edit!
-  [{:keys [fence branches notify!] :as host} actor {:keys [memory proposal mode command] :as request}]
-  (let [{:keys [space author] :as row} (branches/row branches memory proposal)
-        may! #(require! (and row (may-read? host actor memory row)
-                             (access/memory-can? host actor :propose memory)
-                             (or (= mode "child") (= actor author)
-                                 (access/memory-can? host actor :decide memory))) :denied)
-        _ (may!)
-        {:keys [event id version tip] :as made}
-        (branches/edit! (with-checker host memory) memory space actor request
-                        (fn [publish!] (locking fence (may!) (publish!))))]
-    (when-not (= event :current)
-      (locking fence
-        (tell-room! host memory made [event version nil]
-                    (str (person host actor) (if (= event :opened) " opened this proposal."
-                                               (str " saved version " version ".")))))
-      (notify!))
-    {:receipt {:command command :memory memory :proposal id :version version :tip tip}}))
-
 (defn save-draft!
   "Save an edited page in a draft, a new one unless `proposal` names it. The room
    hears nothing. `authorize!` checks the room that the page is open in."
@@ -572,6 +561,64 @@
                               (fn [publish!] (locking fence (may!) (publish!))))]
     (notify!)
     {:receipt {:command command :memory memory :proposal id :title title :version version :tip tip}}))
+
+;; The Memory with a proposal in it
+
+(defn- readable-row! [{:keys [branches] :as host} actor memory proposal]
+  (let [row (branches/row branches memory proposal)]
+    (require! (and row (access/memory-can? host actor :read memory) (may-read? host actor memory row)) :denied)
+    row))
+
+(defn viewed
+  "The Memory with a proposal in it, as a connection for reading and with the
+   `:paths` that conflict, see `branches/view!`. Never waits."
+  [{:keys [branches] :as host} actor memory proposal]
+  (readable-row! host actor memory proposal)
+  (let [{:keys [db paths error] :as found} (branches/view branches memory proposal)]
+    (when-not found (throw (ex-info "Not there yet" {:reason :preparing})))
+    (when error (throw (ex-info "This proposal does not fit the Memory" {:reason (:reason error) :problem (:path error)})))
+    {:conn (atom db) :paths paths}))
+
+(def ^:private longest-look-ms 5000)
+
+(defn prepare-view!
+  "Bring `viewed` up to date. That can take long, or somebody else is changing the
+   proposals of this Memory. Then those who watch are told once it is there."
+  [{:keys [branches fence notify!] :as host} actor memory proposal]
+  (locking fence (readable-row! host actor memory proposal))
+  (when-not (branches/view-current? branches memory proposal)
+    (let [there (promise)]
+      (.start (Thread/ofVirtual)
+              #(try (branches/view! branches memory proposal)
+                    ;; The second to deliver, if nobody waits any more.
+                    (finally (when-not (deliver there true) (notify!)))))
+      (when (= :late (deref there longest-look-ms :late))
+        (deliver there :late)))))
+
+(defn change!
+  "Do what `write!` does to the Memory in a proposal, or in a new draft without
+   `proposal`. Who may propose but not change this one gets a draft that builds on
+   it. `authorize!` checks the room that the page is open in."
+  [{:keys [fence branches organization notify!] :as host} actor {:keys [command memory proposal basis room]} authorize! write!]
+  (let [may! (fn []
+               (authorize!)
+               (require! (and (access/memory-can? host actor :read memory) (access/memory-can? host actor :propose memory)) :denied)
+               (when proposal (readable-row! host actor memory proposal)))
+        row (locking fence (may!))
+        own? (boolean (and row (or (= actor (:author row)) (access/memory-can? host actor :decide memory))))
+        _ (organization/serve-git! organization (access/id memory))
+        reply (volatile! nil)
+        {:keys [id title version tip revision status]}
+        (branches/change! (with-checker host memory) memory actor
+                          {:command command :proposal proposal :own? own? :basis basis :room room}
+                          (fn [child] (let [made (write! child)] (vreset! reply (:reply made)) made))
+                          (fn [publish!] (locking fence (may!) (publish!))))]
+    (when (and own? (= :open status))
+      (locking fence
+        (tell-room! host memory (branches/row branches memory id) [:updated version nil]
+                    (str (person host actor) " saved version " version "."))))
+    (notify!)
+    (update @reply :receipt merge {:command command :memory memory :proposal id :title title :version version :tip tip :revision revision})))
 
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen, or

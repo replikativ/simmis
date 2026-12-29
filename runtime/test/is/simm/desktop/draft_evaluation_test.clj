@@ -210,6 +210,7 @@
               digest (get-in (client! :model-context reviewed) [:context :digest])
               request (assoc reviewed :command (uuid) :context-digest digest)]
           (is (some #(= (:agent req) (:id %)) (:rehearsal-agents proposal)))
+          (is (= [source (:source-id doc)] ((juxt :after :source-id) (first (:changes proposal)))))
           (is (= (:tip proposal) (get-in preview [:context :review-basis :tip])))
           (is (some #(and (:propose? %) (= c/memory (:memory %))) (:access preview)))
           (is (= output (:path check)))
@@ -247,3 +248,33 @@
            (is (= :denied (:error (guest :model-context request))))
            (is (= :denied (:error (guest :ask-model (assoc request :command (uuid) :context-digest (uuid))))))
            (is (empty? (:turns @(:state host))))))))))
+
+(deftest saving-the-workflow-page-invalidates-an-earlier-preview
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [path "Team.clj"
+              scope {:memory c/memory :generation 1}
+              change! (fn [scope text]
+                        (call :save-file (assoc scope :basis (:revision (call :files scope))
+                                              :command (uuid) :path path :text text)))
+              original "(ns workflow)\n;; initial\n\n(defn run [_] \"First\")"
+              program "(ns workflow)\n;; proposed\n\n(defn run [_] \"First\")"
+              _ (is (:receipt (change! scope original)))
+              draft (get-in (change! (assoc scope :proposal "new") program) [:receipt :proposal])
+              target {:memory c/memory :proposal draft}
+              _ (is (:receipt (change! scope "(ns workflow)\n;; initial\n\n(defn run [_] \"Updated\")")))
+              read! #(first (get-in (call :read-proposal target) [:proposal :changes]))
+              source-id (:source-id (read!))
+              ask (assoc req :review draft :max-microdollars 1000000
+                         :workflow {:path path :source-id source-id :timeout-ms 5000})
+              digest (get-in (call :model-context (dissoc ask :command)) [:context :digest])]
+          (is (= "(ns workflow)\n;; proposed\n\n(defn run [_] \"Updated\")"
+                 (get-in (call :files (assoc scope :proposal draft :path path)) [:document :text])))
+          (is (= program (:after (read!))) "the inspected source is the saved version")
+          (is (and source-id digest))
+          (is (:receipt (change! (assoc scope :proposal draft) "(ns workflow) (defn run [_] \"Second\")")))
+          (is (not= source-id (:source-id (read!))))
+          (is (= :stale (:error (call :ask-model (assoc ask :context-digest digest)))))
+          (is (empty? (:turns @(:state host))))))))))

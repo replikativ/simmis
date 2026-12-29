@@ -228,7 +228,17 @@ file would be exported from, so every part of the tree has a place in the text:
   What an agent changes for a person who does not decide about the Memory is a draft of this person.
   For a person who decides, and in recurring work, it is a proposal.
   `asking_test/the-owner-reviews-what-an-agent-wrote-for-somebody-else`
-  **Planned:** forms, tables, new and moved files, and actions in a draft.
+  A draft or an open proposal has the same pages, tables, forms and files as the Memory. They show the
+  Memory as it is now with the proposal in it. What one saves there is its next version, and whoever may
+  not change it gets a draft of their own that builds on it.
+  `draft_pages_test/a-draft-has-the-pages-and-forms-of-the-memory`,
+  `draft_pages_test/who-may-not-change-a-proposal-builds-on-it`, `session_test/pages-in-a-draft-read-and-write-in-it`.
+  Where the Memory changed the same lines, they show those of the proposal and name the file. It can be
+  accepted only after somebody has settled that. Types that both added are combined, and so are the
+  lines that tell Git of large files.
+  `draft_pages_test/a-draft-shows-the-memory-as-it-is-now`, `draft_pages_test/what-others-did-to-the-same-files`,
+  `draft_pages_test/a-large-file-in-a-draft`
+  **Planned:** actions, saved tables and cells in a draft.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
   its own changes since that revision, even when the workspace has a different history.
@@ -375,12 +385,9 @@ file would be exported from, so every part of the tree has a place in the text:
   GitHub imports and pulls cannot push. They use no credentials unless the
   owner explicitly chose a personal connection at preview (R10).
   `git_exchange_test/public-github-import`, `git_exchange_test/connected-github-pulls`
-  A link to a proposed file keeps its path and version across pushes. Opening the
-  link reads that version with current permissions. `layout_test/proposed-files-keep-the-path-and-version`,
-  `session_test/proposal-file-tabs-stay-on-the-selected-version`
-  The author or reviewer may revise the current tip. A contributor can build on a
-  visible version in the same repository. The original must be accepted first.
-  `git_server_test/a-person-can-edit-and-build-on-a-pinned-file`
+  A link to a file in a proposal keeps the proposal and the path, and is read with current
+  permissions. It shows the last version. Older ones are compared on the page of the proposal.
+  `layout_test/a-tab-of-a-memory-stays-in-its-draft`
 * **D4** One function answers "Is this decided, and if not, what is missing?". Accepting a proposal, its
   page and the answer to an action all ask it. So far a yes of one person from D2 is enough.
   `decision_test/what-is-missing`, `git_server_test/two-people-with-git-alone`
@@ -482,15 +489,18 @@ the others follow. An organization is such a room together with the rooms that f
   limit. Dvergr executes it in a disposable workspace. Only a new draft version
   can proceed to measurement. Reopening a review never repeats the program.
   `review_host_test/a-reviewed-program-can-run-its-own-team`
-  The owner can inspect the full proposed file and preview the same request in
-  the desktop or through MCP. Only explicit confirmation can start it. A named
+  The owner can inspect the saved draft source and preview the same request in
+  the desktop or through MCP. The editable page (C6) can include newer Memory
+  changes. Approval covers the saved version shown in the comparison. Saving
+  another version invalidates it. Only explicit confirmation starts a Run. A named
   output selects the file for an optional independent check, even if the file
   was absent from the original diff. It grants no rights and places no limit on
-  other edits. A chat link to a file changed by a Run opens the current version
-  of its pending proposal.
+  other edits. A chat link to a file changed by a Run opens the Memory page
+  with its pending proposal.
   `draft_evaluation_test/a-workflow-preview-binds-the-output-and-check-through-mcp`,
   `session_test/a-workflow-can-launch-only-from-its-reviewed-file`,
   `draft_evaluation_test/sharing-an-agent-does-not-share-workflow-approval`,
+  `draft_evaluation_test/saving-the-workflow-page-invalidates-an-earlier-preview`,
   `layout_test/chat-links-name-files-as-agents-do`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
   A program with fixed inputs can be stopped. It takes no mid-Run instructions.

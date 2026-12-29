@@ -139,6 +139,36 @@
     {:columns (installation-tx @snapshot (:native next-plan) owned (nil? old))
      :tx [:db.fn/call installation-tx (:native next-plan) owned (nil? old)]}))
 
+(defn merged
+  "The definition with what `ours` and `theirs` both did to `base`, which can be
+   nil. Nil if they changed the same type or property in different ways, except
+   that both can add choices."
+  [base ours theirs]
+  (let [pick (fn [b o t] (cond (= o t) o (= b o) t (= b t) o :else (reduced nil)))
+        each (fn [f b o t]
+               (reduce (fn [found k]
+                         (let [v (f (get b k) (get o k) (get t k))]
+                           (cond (reduced? v) v (nil? v) found :else (assoc found k v))))
+                       {} (distinct (concat (keys o) (keys t)))))
+        field (fn [b o t]
+                (let [choices (when (every? :choices [o t]) (vec (distinct (mapcat :choices [o t]))))
+                      same #(cond-> % (and choices %) (assoc :choices choices))]
+                  (pick (same b) (same o) (same t))))
+        [sb so st] (map :schema [base ours theirs])
+        ;; In the order of ours, and then what they added.
+        among (fn [f k by]
+                (let [sides (map #(into {} (map (juxt by identity)) (k %)) [sb so st])
+                      found (apply each f sides)]
+                  (when found (into [] (keep found) (distinct (map by (mapcat k [so st])))))))
+        made {:ids (each pick (:ids base) (:ids ours) (:ids theirs))
+              :schema {:name (:name so) :equations []
+                       :objects (among pick :objects identity)
+                       :requires (each pick (:requires sb) (:requires so) (:requires st))
+                       :attr-types (vec (distinct (mapcat :attr-types [so st])))
+                       :attrs (among field :attrs :name)
+                       :homs (among field :homs :name)}}]
+    (when (and (:ids made) (every? some? (vals (:schema made)))) made)))
+
 (defn source-text [definition]
   ;; Receipts bind the bytes. Retrying a decoded plan must not depend on
   ;; how the transport iterated its keyword maps or requirement sets.

@@ -5,6 +5,7 @@
   (:require [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.hidden :as hidden]
+            [clojure.set :as set]
             [clojure.string :as str]
             [replikativ.logging :as log]
             [is.simm.desktop.agents :as agents]
@@ -58,6 +59,7 @@
             [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.issues :as issues]
             [is.simm.desktop.large :as large]
+            [is.simm.schema.managed :as managed]
             [is.simm.desktop.screens :as screens]
             [is.simm.memory :as memory]
             [is.simm.rooms.journal :as journal]))
@@ -551,9 +553,19 @@
                             {:lock (:fence host) :authorize! authorize!
                              :lookup (:file-conn host) :notify! (:notify! host)})))))
 
-(defn- file-operation! [host actor {:keys [op room memory generation revision path command] :as cmd}]
+(defn- write-file!
+  "Change files of a Memory at `conn`, or of a private fork of it."
+  [conn actor {:keys [op] :as cmd}]
+  (case op
+    :edit-block (block-editor/write! conn actor cmd)
+    :arrange-files (arrange/write! conn actor cmd)
+    :run-action (actions/run! conn actor cmd)
+    :save-file (files/save! conn actor (dissoc cmd :op))
+    (collections/write! conn actor cmd)))
+
+(defn- file-operation! [host actor {:keys [op room memory generation revision path command proposal] :as cmd}]
   (let [{:keys [catalog scope]} (directory-view host actor)
-        action (if (#{:file-history :files :wiki :knowledge :code :book-report :create-book} op) :read :decide)
+        action (if (#{:file-history :files :file-receipt :wiki :knowledge :code :book-report :create-book} op) :read :decide)
         basis (if room
                 (memory/admit catalog scope room [memory :main] action)
                 (do (require! (access/memory-can? host actor :manage memory) :denied)
@@ -563,7 +575,11 @@
     (when (= op :create-book) (require! (access/memory-can? host actor :manage memory) :denied))
     (when (and (= op :arrange-files) (#{"hide" "show"} (:kind cmd)))
       (require! (access/memory-can? host actor :hide memory) :denied))
-    (let [conn ((:file-conn host) memory)]
+    ;; Everything else that says so goes through `draft-operation!`.
+    (require! (or (nil? proposal) (= :files op)) :invalid)
+    (let [{:keys [conn paths]} (if (and proposal (= :files op) (not= "new" proposal))
+                                 (git-server/viewed host actor memory proposal)
+                                 {:conn ((:file-conn host) memory)})]
       (case op
         :evaluate
         (let [target (room-host host room)
@@ -611,22 +627,19 @@
                          found (if managed? (collections/browse snapshot request) (block-editor/browse snapshot request))
                          people (access/people host)]
                      (cond->> (cond-> found
-                                (and (not managed?) (not (:unchanged? found)) (access/memory-can? host actor :hide memory))
+                                (seq paths) (assoc :conflicts paths)
+                                (and (not managed?) (nil? proposal) (not (:unchanged? found)) (access/memory-can? host actor :hide memory))
                                 (assoc :hidden (mapv #(update % :by people) (hidden/listing conn))))
-                       (nil? revision) (actions/offer snapshot)))))
-        :file-receipt {:recorded (or (files/receipt conn actor command) (books/recorded? conn actor command))}
+                       (and (nil? revision) (nil? proposal)) (actions/offer snapshot)))))
+        :file-receipt {:recorded (boolean (or (files/receipt conn actor command) (books/recorded? conn actor command)
+                                               (branches/made? (:branches host) memory actor command)))}
         :book-report (books/read-report conn (access/people host) cmd)
         (:create-book :post-entry :reverse-entry)
         (let [reply (books/command! conn actor cmd)]
           ((:notify! host))
           reply)
         (:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection)
-        (let [result (case op
-                       :edit-block (block-editor/write! conn actor cmd)
-                       :arrange-files (arrange/write! conn actor cmd)
-                       :run-action (actions/run! conn actor cmd)
-                       :save-file (files/save! conn actor (dissoc cmd :op))
-                       (collections/write! conn actor cmd))]
+        (let [result (write-file! conn actor cmd)]
           ((:notify! host))
           result)))))
 
@@ -1322,8 +1335,57 @@
   "Whether a command reads or merges whole trees, or commits to a branch. Call it
    outside the fence, which it enters by itself to check what the person may do
    and to publish."
-  [op]
-  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
+  [op args]
+  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)
+      (and (some? (:proposal args)) (contains? contract/file-ops op) (not= :file-receipt op))))
+
+(defn prepare-views!
+  "Bring what `requests` read of proposals up to date. Call it outside the fence,
+   before `invoke!` reads them inside."
+  [host actor requests]
+  (doseq [[memory proposal] (distinct (map (juxt :memory :proposal) requests))
+          :when (and (string? memory) (string? proposal) (parse-uuid proposal))]
+    (try (git-server/prepare-view! host actor memory proposal)
+         ;; Reading it says why.
+         (catch clojure.lang.ExceptionInfo _ nil))))
+
+(def ^:private draft-writes #{:edit-block :arrange-files :save-file :save-entity :install-crm :extend-crm})
+
+(defn- begun-title
+  "What to call a draft after its first page."
+  [conn path]
+  (let [snapshot (atom @conn) revision (files/head snapshot)]
+    (or (when (managed/record-id path)
+          (get-in (collections/browse snapshot {:path path :compact true}) [:document :domain :record :title]))
+        (draft/title path (files/source snapshot path revision)))))
+
+(defn- draft-room
+  "Those who decide cannot enter somebody's private room."
+  [host actor room]
+  (when-not (get-in (:catalog (directory-view host actor)) [:rooms room :personal?]) room))
+
+(defn- may-draft! [host actor {:keys [room memory generation]}]
+  (when room
+    (let [{:keys [catalog scope]} (directory-view host actor)
+          grant (memory/admit catalog scope room [memory :main] :propose)]
+      (require! (= generation (:generation grant)) :stale))))
+
+(defn- draft-operation!
+  "Read or change files in a proposal or a new draft like those of the Memory."
+  [host actor op {:keys [memory proposal path room] :as args}]
+  (if (= :files op)
+    (do (prepare-views! host actor [args])
+        (invoke-room! host actor op args))
+    (let [cmd (assoc (dissoc args :proposal) :op op)]
+      (require! (and (draft-writes op) (not (#{"hide" "show"} (:kind args)))) :managed)
+      (git-server/change! host actor
+                          (cond-> (assoc args :room (draft-room host actor room)) (= "new" proposal) (dissoc :proposal))
+                          #(may-draft! host actor args)
+                          (fn [child]
+                            (let [keep? (and (= :arrange-files op) (= "keep" (:kind args)))
+                                  reply (when-not keep? (write-file! child actor cmd))
+                                  path (or path (:destination (first (:files args))) (:path (first (:files args))))]
+                              {:reply reply :keep? keep? :title (if path (begun-title child path) "Changes")}))))))
 
 (defn- suggest!
   "Make a person's edit a proposal. The room checks it, then it is committed to a
@@ -1349,21 +1411,13 @@
               offers (when (and manage-agents? room (= (:number shown) version))
                        (assessment/choices (:draft-checks host) room proposal))]
           (cond-> reply (seq offers) (assoc-in [:proposal :evaluations] offers)))
-        :edit-proposal (git-server/edit! host actor args)
         :save-draft
-        (let [room (:room args)
-              {:keys [catalog]} (directory-view host actor)]
-          (git-server/save-draft! host actor
-                                  ;; Those who decide can not enter somebody's private room.
-                                  (cond-> args (get-in catalog [:rooms room :personal?]) (dissoc :room))
-                                  #(when room
-                                     (let [{:keys [catalog scope]} (directory-view host actor)
-                                           grant (memory/admit catalog scope room [(:memory args) :main] :propose)]
-                                       (require! (= (:generation args) (:generation grant)) :stale)))))
+        (git-server/save-draft! host actor (assoc args :room (draft-room host actor (:room args))) #(may-draft! host actor args))
         :decide-proposal (git-server/decide! host actor args)
-        (:wiki-note :propose-file) (suggest! host actor op args)))
+        (:wiki-note :propose-file) (suggest! host actor op args)
+        (draft-operation! host actor op args)))
     (catch Exception e
-      (or (some->> (:reason (ex-data e)) (hash-map :error))
+      (or (some->> (not-empty (select-keys (ex-data e) [:reason :problem])) (#(set/rename-keys % {:reason :error})))
           (do (log/error ::proposal-failed "A proposal command failed" {:op op :error (ex-message e)})
               {:error :unavailable})))))
 
@@ -1371,25 +1425,33 @@
   (cond
     (not (and (map? args) (get (catalog) op) (can? host actor :signed-in))) {:error :denied}
     (contract/organization-ops op) (organize! host actor op args)
-    (slow? op) (proposal-operation! host actor op args)
+    (slow? op args) (proposal-operation! host actor op args)
     (and (#{:receipt :recover} op) (nil? (:room args)))
     (if (contract/valid? (contract/object {:command contract/id-field} [:command]) args)
       (recover! host actor op args)
       {:error :invalid})
     :else (invoke-room! host actor op args)))
 
+(defn- draft-revision
+  "The revision that `actor` sees of the draft or proposal that `cmd` names, or the `:error`."
+  [host actor cmd]
+  (invoke! host actor :files (assoc (select-keys cmd [:room :memory :generation :proposal]) :folder "/")))
+
 (defn may-upload?
   "`{}` if `actor` can save a file of this size with `cmd` now, or else the `:error`. Says
    it before all of the file is sent. One that they already saved is sent again, as
    only that shows whether it is the same."
-  [{:keys [fence file-conn] :as host} actor {:keys [memory basis path create-only] :as cmd} size]
+  [{:keys [fence file-conn] :as host} actor {:keys [memory basis path create-only proposal] :as cmd} size]
   (try
     (let [{:keys [error recorded]} (locking fence (invoke! host actor :file-receipt (select-keys cmd [:room :memory :generation :command])))
+          error (or error (when proposal
+                            (locking fence (may-draft! host actor cmd))
+                            (:error (draft-revision host actor cmd))))
           conn (when-not error (file-conn memory))]
       (cond
         error {:error error}
-        ;; A new file replaces nothing that somebody else saved.
-        (not (or recorded create-only (= basis (files/head conn)))) {:error :stale}
+        ;; A new file replaces nothing that somebody else saved. A draft is looked at when it changes.
+        (not (or recorded create-only proposal (= basis (files/head conn)))) {:error :stale}
         :else (do (files/large-path! path) (large/room! conn size) {})))
     (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))
 
@@ -1398,27 +1460,31 @@
    `size` bytes of `in`. They arrive outside the fence, so everything is checked again
    once they are there, and that they are `still?` signed in. Then a new file goes onto what others saved in the meantime. What
    is refused stays in the store until it is erased."
-  [{:keys [fence file-conn] :as host} actor {:keys [memory create-only] :as cmd} in size still?]
+  [{:keys [fence file-conn] :as host} actor {:keys [memory create-only proposal] :as cmd} in size still?]
   (let [{:keys [error]} (may-upload? host actor cmd size)]
     (if error
       {:error error}
       (try
-        (let [conn (file-conn memory) file (large/put! conn in size)]
-          (locking fence
-            (if (still?)
-              (invoke! host actor :save-file
-                       (cond-> (vary-meta cmd assoc ::files/large file) create-only (assoc :basis (files/head conn))))
-              {:error :denied})))
+        (let [conn (file-conn memory) file (large/put! conn in size)
+              save! (fn [head]
+                      (if (still?)
+                        (invoke! host actor :save-file (cond-> (vary-meta cmd assoc ::files/large file) create-only (assoc :basis head)))
+                        {:error :denied}))]
+          (if proposal
+            ;; A draft enters the fence by itself.
+            (save! (:revision (draft-revision host actor cmd)))
+            (locking fence (save! (files/head conn)))))
         (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))))
 
 (defn fetch
   "A file as a browser gets it by itself: its `:path` with its `:base64` or, of a large
    one, its `:oid` and the `:store` that has it. `target` is that of `:files` or, with a
-   `:proposal`, of `:read-proposal`. Nil if `actor` may not read it or it is not here."
-  [{:keys [fence file-conn] :as host} actor {:keys [proposal memory] :as target}]
-  (let [{:keys [document]} (if proposal
-                             (invoke! host actor :read-proposal target)
-                             (locking fence (invoke! host actor :files (assoc target :download true))))
+   `:side`, of `:read-proposal`. Nil if `actor` may not read it or it is not here."
+  [{:keys [fence file-conn] :as host} actor {:keys [proposal side memory] :as target}]
+  (let [{:keys [document]} (cond
+                             side (invoke! host actor :read-proposal target)
+                             proposal (invoke! host actor :files (assoc target :download true))
+                             :else (locking fence (invoke! host actor :files (assoc target :download true))))
         {:keys [oid state]} (:large document)]
     (cond (nil? document) nil
           (nil? oid) document

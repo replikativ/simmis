@@ -642,10 +642,7 @@
           (is (= [draft :draft 2] ((juxt :id :status :version) (ask! "# Plan\n\nSecond" {} (constantly nil)))))
           (testing "what it adds beside the draft is a draft too"
             (is (= [:draft draft] ((juxt :status :parent) (ask! "# Plan\n\nOn top" {:stack true} (constantly nil)))))
-            (let [edit! (fn [text]
-                          (let [{:keys [tip version]} (read! draft)]
-                            (is (:receipt (call :edit-proposal {:command (uuid) :memory c/memory :proposal draft :version version :tip tip
-                                                                :mode "version" :path path :text text})))))
+            (let [edit! #(is (c/save-in! host (:owner host) c/memory draft path %))
                   beside (ask! "# Plan\n\nToo late" {} #(edit! "# Plan\n\nMine"))]
               (is (not= draft (:id beside)))
               (is (= [:draft :draft] (map :status [beside (read! draft)])))

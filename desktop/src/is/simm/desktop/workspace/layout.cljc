@@ -23,9 +23,20 @@
 (defn thread [tab] (:thread (resource tab)))
 (defn document [tab]
   (when (and (vector? tab) (= 5 (count (base tab)))) [(room tab) (nth tab 3) (nth tab 4)]))
-(defn address [tab resource] (conj (assoc (base tab) 2 0) resource))
-(defn proposal-files [tab version path]
-  (address tab (cond-> {:version version} path (assoc :path path))))
+(defn draft
+  "The proposal that a tab of a Memory shows the files with: its ID, or \"new\" for
+   a draft that begins with the first save."
+  [tab]
+  (when (= :memory (kind tab)) (:proposal (resource tab))))
+(defn address
+  "The tab for something in the same room or Memory. In a draft it stays there,
+   unless the resource says otherwise."
+  [tab resource]
+  (let [in (when-not (or (contains? resource :proposal) (:settings resource)) (draft tab))
+        resource (cond-> resource in (assoc :proposal in) (nil? (:proposal resource in)) (dissoc :proposal))]
+    (cond-> (assoc (base tab) 2 0) (seq resource) (conj resource))))
+(defn listing "The tab with all files, in the same draft." [tab]
+  (if (draft tab) (address tab {}) (base tab)))
 (defn settings-tab [tab] (address tab {:settings true}))
 (defn memory-settings? [tab] (and (= :memory (kind tab)) (:settings (resource tab))))
 (defn attachment [room {:keys [id generation native?]}]
@@ -43,23 +54,24 @@
         path (cond-> path (not (or (str/blank? path) (re-find #"\.[A-Za-z][A-Za-z0-9]{0,7}$" path))) (str ".md"))]
     (when (and mount (not (str/blank? path)) (not (str/starts-with? path "/")))
       (if-let [review (some #(when (and (#{:draft :open} (:status %)) (= (:id mount) (:memory %)) (some #{path} (:paths %)))
-                               (proposal-files (proposal-tab (:memory %) (:id %)) (:version %) path)) reviews)]
+                               (address (attachment id mount) {:proposal (:id %) :path path})) reviews)]
         {:room id :review review}
         {:room id :memory (:id mount) :generation (:generation mount) :path path}))))
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))
 (defn- uuid-text? [x] (and (string? x) (re-matches #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}" x)))
+(defn- draft? [x] (or (= "new" x) (uuid-text? x)))
 (defn- valid-target? [tab]
-  (let [{:keys [thread anchor execution path revision block fragment version] :as t} (resource tab)]
+  (let [{:keys [thread anchor execution path revision block fragment proposal] :as t} (resource tab)]
     (or (nil? t) (and (not= :proposal (kind tab)) (= t {:settings true}))
-        (and (= :proposal (kind tab)) (pos-int? version) (<= version 999999999)
-             (or (= t {:version version})
-                 (and (= t {:version version :path path}) (string? path) (<= 1 (count path) 512))))
         (and (= :memory (kind tab)) (= t {:revision revision}) (uuid-text? revision))
+        (and (= :memory (kind tab)) (= t {:proposal proposal}) (draft? proposal))
         (case (kind tab)
           :room (and (= 1 (count t)) (every? #{:thread :anchor :execution} (keys t))
                      (uuid-text? (or thread anchor execution)))
-          :memory (and (every? #{:path :revision :block :fragment} (keys t))
+          :memory (and (every? #{:path :revision :block :fragment :proposal} (keys t))
                        (string? path) (<= 1 (count path) 512)
+                       ;; A proposal has versions, which its own page compares.
+                       (or (nil? proposal) (and (draft? proposal) (nil? revision)))
                        (or (nil? revision) (uuid-text? revision))
                        (or (nil? block) (uuid-text? block))
                        (or (nil? fragment)
@@ -254,20 +266,19 @@
 
 (defn route [tab]
   (cond
-    (= :proposal (kind tab)) (str "proposal." (nth tab 1) "." (nth tab 3)
-                                 (when-let [{:keys [version path]} (resource tab)]
-                                   (str "!" version (when path (str "!" path)))))
+    (= :proposal (kind tab)) (str "proposal." (nth tab 1) "." (nth tab 3))
     (room tab)
     (str (name (kind tab)) "." (room tab)
          (when-let [[_ id generation] (document tab)] (str "." id "." generation))
          (when (pos? (nth tab 2)) (str "~" (nth tab 2)))
-         (when-let [{:keys [thread anchor execution path revision block fragment]} (resource tab)]
+         (when-let [{:keys [thread anchor execution path revision block fragment proposal]} (resource tab)]
            (cond (:settings (resource tab)) "!settings"
                  thread (str "!" thread)
                  anchor (str "!message:" anchor)
                  execution (str "!execution:" execution)
                  (and revision (nil? path)) (str "!revision:" revision)
-                 :else (str "!" revision (cond block (str "^" block) fragment (str "@" fragment)) "!" path))))
+                 (nil? path) (str "!in:" proposal)
+                 :else (str "!" (when proposal (str "in:" proposal "/")) revision (cond block (str "^" block) fragment (str "@" fragment)) "!" path))))
     :else (name tab)))
 (defn link [tab]
   (str "?workspace=" #?(:cljs (js/encodeURIComponent (route tab))
@@ -275,12 +286,12 @@
 (defn href [layout] (link (focused layout)))
 (defn from-url [layout workspace]
   (if-let [k (or (some #(when (= (name %) workspace) %) fixed-tabs)
-                 (when-let [[_ memory id version path]
-                            (and (string? workspace)
-                                 (re-matches #"proposal\.([a-f0-9-]{36})\.([a-f0-9-]{36})(?:!([1-9][0-9]{0,8})(?:!(.+))?)?" workspace))]
-                   (cond-> (proposal-tab memory id) version (proposal-files (parse-long version) path))))]
+                 (when-let [[_ memory id] (and (string? workspace) (re-matches #"proposal\.([a-f0-9-]{36})\.([a-f0-9-]{36})" workspace))]
+                   (proposal-tab memory id)))]
     (step layout [:open k])
-    (let [[root item path] (when (string? workspace) (str/split workspace #"!" 3))]
+    (let [[root item path] (when (string? workspace) (str/split workspace #"!" 3))
+          [_ proposal place] (when item (re-matches #"(?s)in:([a-z0-9-]+)(?:/(.*))?" item))
+          item (if proposal (or place "") item)]
       (if-let [[_ dest id source gen copy]
                (and root (re-matches #"(room|memory)\.([a-z0-9-]{1,64})(?:\.([a-z0-9-]{1,64})\.([1-9][0-9]{0,8}))?(?:~([1-9][0-9]{0,3}))?" root))]
         (step layout [:open (cond-> [(keyword dest) id (if copy (parse-long copy) 0)]
@@ -289,9 +300,11 @@
                                            path (let [[cut fragment] (str/split item #"@" 2)
                                                       [revision block] (str/split cut #"\^" 2)]
                                                   (cond-> {:path path}
+                                                    proposal (assoc :proposal proposal)
                                                     (seq revision) (assoc :revision revision)
                                                     fragment (assoc :fragment fragment)
                                                     block (assoc :block block)))
+                                           proposal {:proposal proposal}
                                            (str/starts-with? item "revision:") {:revision (subs item 9)}
                                            (= item "settings") {:settings true}
                                            (str/starts-with? item "message:") {:anchor (subs item 8)}

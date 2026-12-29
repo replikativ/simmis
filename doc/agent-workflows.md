@@ -500,9 +500,11 @@ stop the Run. A change of instructions needs a fresh preview.
 
 ### Running a proposed workflow in a room
 
-As the room owner, open the latest draft in **Proposals**. Open the changed
-Clojure file that defines `(ns workflow)` and read the complete source. Choose
-**Review and run**. Select the coordinator, route, task, expected output,
+As the room owner, open the latest draft in **Proposals**. Beside the changed
+Clojure file that defines `(ns workflow)`, choose **Review and run**. Read the
+complete source shown for this version. **Open proposed file** opens an
+editable Memory page which can include newer changes from the Memory.
+Select the coordinator, route, task, expected output,
 spending limit and timeout. The task appears in the proposal thread.
 Rehearsal works for deterministic programs. The room needs available credit
 even when execution ultimately costs nothing.

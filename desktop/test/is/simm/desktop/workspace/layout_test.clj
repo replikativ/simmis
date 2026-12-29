@@ -190,8 +190,9 @@
     (is (= (file memory 1 "Documents/Refusal letter.pdf") (to "Documents/Refusal letter.pdf")))
     (is (= (file memory 1 "Case/J. Lindqvist.md") (to "Case/J. Lindqvist")))
     (is (= (file "shared" 4 "Team/Rates.md") (to "/memories/shared/Team/Rates#2026")))
-    (let [tab (layout/proposal-files (layout/proposal-tab memory proposal) 2 "Case/Overview.md")]
+    (let [tab (layout/address (layout/pane :memory "case") {:proposal proposal :path "Case/Overview.md"})]
       (is (= {:room "case" :review tab} (to "Case/Overview") (to (str "/memories/" memory "/Case/Overview.md"))))
+      (is (= tab (layout/focused (layout/from-url (layout/initial) (layout/route tab)))))
       (is (= tab (layout/focused (run [:open (:review (to "Case/Overview"))])))))
     (is (= (file memory 1 "Case/Overview.md")
            (layout/file-link info (map #(assoc % :status :accepted) reviews) "Case/Overview")))
@@ -213,16 +214,33 @@
     (is (= [:issues a] (layout/showing (run [:open :issues] [:discuss a :issues]))))
     (is (= [room a] (layout/showing (run [:open a] [:open room] [:discuss a room]))))))
 
-(deftest proposed-files-keep-the-path-and-version
-  (let [[memory id] (repeatedly #(str (random-uuid)))
-        review (layout/proposal-tab memory id)
+(deftest a-tab-of-a-memory-stays-in-its-draft
+  (let [id (str (random-uuid))
+        notes [:memory "alpha" 0 "notes" 2]
         path "Light/Québec ! #1.scene.js"
-        file (layout/proposal-files review 2 path)]
-    (doseq [tab [file (layout/proposal-files file 1 nil)]]
-      (let [l (layout/from-url (layout/initial) (layout/route tab))]
-        (is (= tab (layout/focused (layout/reconcile (layout/restore l) directory []))))
-        (is (= review (layout/base tab)))
-        (is (= {:rooms []} (layout/interests l)))))
-    (is (= [review file] (layout/showing (run [:open review] [:alongside file]))))
-    (doseq [suffix ["!0!x" "!1!" "!main!x" "!01!x" (str "!1!" (apply str (repeat 513 "x")))]]
-      (is (= (layout/initial) (layout/from-url (layout/initial) (str (layout/route review) suffix)))))))
+        file (layout/address notes {:path path :proposal id})
+        all (layout/address notes {:proposal id})
+        directory [{:id "alpha" :title "Alpha" :memories [{:id "notes" :generation 2 :title "Notes"}]}]]
+    (doseq [tab [file all (layout/address notes {:proposal "new"}) (layout/address notes {:path path :proposal "new"})
+                 (layout/address notes {:path "A.md" :proposal id :block (str (random-uuid))})]
+            :let [l (layout/from-url (layout/initial) (layout/route tab))]]
+      (is (= tab (layout/focused (layout/restore l))))
+      (is (= tab (layout/focused (layout/reconcile (layout/restore l) directory []))))
+      (is (= notes (layout/base tab))))
+    (testing "what opens from it opens in the draft"
+      (is (= id (layout/draft file)))
+      (is (= (layout/address notes {:path "B.md" :proposal id}) (layout/address file {:path "B.md"})))
+      (is (= all (layout/listing file)))
+      (is (= notes (layout/listing (layout/address notes {:path "B.md"})))))
+    (testing "until one leaves it"
+      (is (= (layout/address notes {:path path}) (layout/address file {:path path :proposal nil})))
+      (is (= notes (layout/address file {:proposal nil})))
+      (is (nil? (layout/draft (layout/settings-tab file)))))
+    (testing "a draft has no other revisions, and a proposal no files of its own"
+      (doseq [suffix [(str "in:" id "/" (random-uuid) "!A.md") "in:x!A.md" "in:" (str "in:" id "/")
+                      (str "in:" id "/!" (apply str (repeat 513 "x")))]
+              :let [tab (layout/focused (layout/from-url (layout/initial) (str (layout/route notes) "!" suffix)))]]
+        (is (not= {:path "A.md" :proposal id} (layout/resource tab)) suffix)
+        (is (contains? #{nil {:proposal id}} (layout/resource tab)) suffix))
+      (is (= (layout/initial)
+             (layout/from-url (layout/initial) (str (layout/route (layout/proposal-tab (str (random-uuid)) id)) "!1!x")))))))
