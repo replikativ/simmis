@@ -26,6 +26,9 @@
             [is.simm.desktop.room-client :as client]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.telegram-connection :as telegram]
+            [is.simm.desktop.telegram-delivery :as delivery]
+            [is.simm.desktop.telegram-media :as media]
+            [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -276,6 +279,7 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
+        connection (telegram/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
                                  {:keys [id generation native?]} memories
@@ -323,6 +327,7 @@
       external (assoc :external (cond-> (dissoc external :expires)
                                   (:expires external)
                                   (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))))
+      connection (assoc-in [:settings :personal :telegram] connection)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -514,8 +519,10 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
-      (and (= uri "/conversation-source") (#{:pair :cancel} (:action data)))
+      (and (= uri "/conversation-source") (#{:connect :pair :cancel :resume :disconnect} (:action data)))
       (respond (telegram/change! host signed-in data #(= signed-in (:actor (active host token)))))
+      (and (= uri "/conversation-source") (#{:send :review :edit :discard :suggest :resolve} (:action data)))
+      (respond (delivery/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (= :attach (:action data)))
       (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/google/verify")
@@ -759,6 +766,7 @@
       (try
         (ready! (.getPort (.getAddress server)))
         (finally
+          (when-let [stopping (get-in host [:external :stopping])] (reset! stopping true))
           (reset! (:sessions host) {})
           (run! channel/invalidate! (vals @(:streams host)))
           (when (realized? live) (live/close! @live))
@@ -891,7 +899,11 @@
                                                     (partial ops/receive-recording! instance (partial meeting/conference-id id)))]
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
-                                  :external (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))
+                                  :external (or (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))
+                                                (telegram-store/store path (or credential-key
+                                                                          (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id))
+                                  :telegram-audio media/audio
+                                  :telegram-agent (media/assistant (System/getenv "SIMMIS_TELEGRAM_REPLY_AGENT"))
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login

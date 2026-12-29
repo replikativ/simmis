@@ -67,7 +67,7 @@
                (string? text) (not (str/blank? text)) (<= (count text) 4096) (<= 1 (count author) 256)
                (or (nil? message_thread_id) (pos-int? message_thread_id))
                (if edit?
-                 (and prior (= (:sender prior) (:id from)) (> update-id (:update prior))
+                 (and prior (= (:sender prior) (:id from)) (or (:managed? group) (> update-id (:update prior)))
                       (= message_thread_id (:thread prior)))
                  (and (nil? prior) (< (count rows) source/capacity))))
       (let [topic (when message_thread_id
@@ -77,6 +77,7 @@
                   (assoc prior :text text :edited? true :update update-id)
                   {:id (str (random-uuid)) :remote message_id :sender (:id from) :update update-id
                    :author author :text text :thread message_thread_id :topic topic
+                   :forum-topic? (and (some? message_thread_id) (true? (:is_topic_message msg)))
                    :parent parent :time (* 1000 date)})]
         (-> binding (update :seen conj update-id)
             (assoc :rows (assoc rows (or index (count rows)) row)))))))
@@ -99,27 +100,102 @@
           (assoc binding :rows rows)))
       :else nil)))
 
+(defn- direct-human? [msg]
+  (and (pos-int? (get-in msg [:from :id]))
+       (false? (get-in msg [:from :is_bot]))
+       (not-any? msg [:sender_chat :forward_origin :via_bot :business_connection_id :is_automatic_forward])
+       (#{"group" "supergroup"} (get-in msg [:chat :type]))))
+
+(defn- mirrored [{:keys [share-code rows members voice? assistant?] :as s} group id msg edit?]
+  (when (direct-human? msg)
+    (let [sender (get-in msg [:from :id])
+          text (:text msg)
+          command #(str "/" % (:handle group) " " share-code)
+          draft (str (command "draft") " ")
+          suggest? (and assistant? (string? text) (str/starts-with? text draft))
+          now ((:now group))]
+      (cond
+        (= text (str "/forget" (:handle group)))
+        (-> s (update :members disj sender) (update :speakers disj sender)
+            (assoc :rows (filterv #(not= (:sender %) sender) rows))
+            (dissoc :draft))
+
+        (and (not edit?) (= text (command "join")) (< (count members) 200))
+        (update s :members conj sender)
+
+        (not (contains? members sender)) nil
+
+        (and (not edit?) voice? (= text (command "voice")))
+        (update s :speakers (fnil conj #{}) sender)
+
+        (and (string? text) (str/starts-with? text "/") (not suggest?))
+        (when edit?
+          (-> s (update :rows #(filterv (fn [row] (not= (:remote row) (:message_id msg))) %))
+              (dissoc :draft)))
+
+        :else
+        (let [candidate (cond-> msg suggest? (assoc :text (subs text (count draft))))
+              window (if (and (not edit?) (>= (count rows) source/capacity))
+                       (assoc s :rows (vec (rest rows))) s)]
+          (when-let [accepted (accept (assoc window :seen #{} :floor 0) group id candidate edit?)]
+            (-> accepted
+                (update :rows (fn [items]
+                                (mapv #(if (= (:remote %) (:message_id msg))
+                                         (assoc % :suggest? (boolean suggest?) :voice? (boolean (:voice msg))
+                                                  :received (or (:received %) now)) %) items)))
+                (cond-> (and edit? (some #(and (= (:id %) (get-in s [:draft :reply]))
+                                                (= (:remote %) (:message_id msg))) rows)) (dissoc :draft)))))))))
+
+(defn- voice-text [host token message]
+  (let [{:keys [file_size duration file_id]} (:voice message)]
+    (when (and (pos-int? file_size) (<= file_size 4194304)
+               (pos-int? duration) (<= duration 120) (string? file_id))
+      (try
+        (when-let [audio ((:telegram-audio host) token file_id)]
+          (let [{:keys [chunks]} ((:transcribe-file host) audio)
+                text (str/join " " (map :text chunks))]
+            (when (and (not (str/blank? text)) (<= (count text) 4096)) text)))
+        (catch Exception _ nil)))))
+
+(defn- newer? [id {:keys [floor last-update]} now]
+  (or (and floor (> id floor))
+      (and last-update (> (- (now) last-update) 604800000))))
+
+(defn- with-transcript [{:keys [external fence] :as host} bot {:keys [message update_id] :as u}]
+  ;; One receiver, in order. Never do I/O under the admission lock.
+  (if-let [token
+           (when (and (:managed? external) (:voice message) (pos-int? update_id) (direct-human? message))
+             (locking fence
+               (let [{:keys [chat voice? speakers token] :as binding} (source/admitted host (:owner external))]
+                 (when (and voice? (= bot (:bot external)) (= chat (get-in message [:chat :id]))
+                            (contains? speakers (get-in message [:from :id])) (newer? update_id binding (:now external)))
+                   token))))]
+    (if-let [text (voice-text host token message)] (assoc-in u [:message :text] text) u)
+    u))
+
 (defn receive!
-  "Handle one update on the authenticated stream. The live receiver owns the
-   stream for less than a week and accepts only increasing update IDs."
-  [{:keys [external fence notify!] :as host} bot {:keys [update_id message edited_message my_chat_member]}]
-  (locking fence
-    (let [{:keys [state live?]} external
-          {:keys [audience floor]} @state
-          chat (or (:chat @state) (:chat external))
-          msg (or message edited_message)]
-      (when (and (= bot (:bot external)) chat (pos-int? update_id)
-                 (or (not live?) (and floor (> update_id floor))))
-        (cond
-          (or (= chat (get-in my_chat_member [:chat :id]))
-              (and (= chat (get-in msg [:chat :id])) (:migrate_to_chat_id msg)))
-          (source/withdraw! host)
-          (and (= chat (get-in msg [:chat :id])) (not (and message edited_message)))
-          (when-let [binding (source/admitted host (:owner audience))]
-            (let [apply-message (if live? directed accept)]
-              (when-let [next-state (apply-message binding (assoc external :chat chat) update_id msg (some? edited_message))]
-                (if (and live? (>= (count (:seen next-state)) 500))
-                  (source/withdraw! host)
-                  (reset! state (cond-> next-state live? (assoc :floor update_id))))
-                (notify!)
-                true))))))))
+  "A single authenticated stream. After a quiet week Telegram can reset the
+   sequence. Retained rows have already aged out before accepting a lower ID."
+  [{:keys [external fence notify!] :as host} bot update]
+  (let [{:keys [update_id message edited_message my_chat_member]} (with-transcript host bot update)]
+    (locking fence
+      (let [{:keys [state live? managed? now]} external
+            {:keys [audience]} @state
+            chat (or (:chat @state) (:chat external))
+            msg (or message edited_message)]
+        (when (and (= bot (:bot external)) chat (pos-int? update_id)
+                   (or (not live?) (newer? update_id @state now)))
+          (cond
+            (or (= chat (get-in my_chat_member [:chat :id]))
+                (and (= chat (get-in msg [:chat :id])) (:migrate_to_chat_id msg)))
+            (source/withdraw! host)
+            (and (= chat (get-in msg [:chat :id])) (not (and message edited_message)))
+            (when-let [binding (source/admitted host (:owner audience))]
+              (let [apply-message (cond managed? mirrored live? directed :else accept)]
+                (when-let [next-state (apply-message binding (assoc external :chat chat) update_id msg (some? edited_message))]
+                  (if (and live? (not managed?) (>= (count (:seen next-state)) 500))
+                    (source/withdraw! host)
+                    (source/publish! external (cond-> next-state live? (assoc :floor update_id)
+                                                                   managed? (assoc :last-update (now)))))
+                  (notify!)
+                  true)))))))))

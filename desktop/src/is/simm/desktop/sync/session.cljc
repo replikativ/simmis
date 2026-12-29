@@ -496,7 +496,7 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
+      :settings (assoc (select-keys q [:password-reply :mail-reply :telegram-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
                            :credit (get-in q [:settings :organization :credit])
                            :programs (get-in q [:settings :programs])

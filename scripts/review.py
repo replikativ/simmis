@@ -27,6 +27,20 @@ def show(tty, review):
         field("Exact path", review["path"])
         field("Duration in minutes", review["minutes"])
         return "Enter the reference from your own room-mcp.py grant terminal", review["reference"]
+    if review["action"] == "telegram-send-v1":
+        print("Send this message to the whole Telegram group.", file=tty)
+        for name in ("bot", "group", "chat-id", "reply", "text"):
+            field(name, review[name])
+        return "Type SEND to send once", "SEND"
+    if review["action"] == "telegram-mirror-v1":
+        if (review["audience"] != "fixed" or review["storage"] != "encrypted"
+                or review["mode"] not in ("separate", "interleaved", "mirror")):
+            raise ValueError()
+        print("Keep this group connected after logout and restart. Members opt in individually.", file=tty)
+        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id",
+                     "mode", "readers", "hours", "voice?", "assistant?"):
+            field(name, review[name])
+        return "Type CONNECT to attach this group", "CONNECT"
     if review["action"] == "telegram-read-v1":
         if (review["audience"] != "fixed" or review["storage"] != "memory-only"
                 or review["provider"] != "Telegram" or review["mode"] not in ("separate", "interleaved", "mirror")):
