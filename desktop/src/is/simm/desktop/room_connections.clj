@@ -61,7 +61,10 @@
                      (Thread/sleep 2000)
                      (doseq [external (vals @registry)
                              :when (and (:managed? external) (not @(:connections-stopped host)))]
-                       (ask/drive! (assoc host :external external)))
+                       (try (ask/drive! (assoc host :external external))
+                            (catch InterruptedException e (throw e))
+                            (catch Exception _
+                              (binding [*out* *err*] (println "Telegram questions of a room failed. Check the profile storage.")))))
                      (recur))
                    (catch InterruptedException _ nil)))))
     host))

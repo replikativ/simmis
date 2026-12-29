@@ -202,7 +202,7 @@
   (-> s (assoc :chat chat)
       (update :rows (partial mapv #(-> % (dissoc :remote :parent :thread) (assoc :moved? true))))
       (update :pages (partial mapv (constantly {})))
-      (update :asks (partial mapv #(dissoc % :message)))
+      (update :asks (partial mapv #(dissoc % :message :thread)))
       (dissoc :draft :answer-ids)))
 
 (defn- voice-text [host token message]

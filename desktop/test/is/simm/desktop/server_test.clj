@@ -2717,8 +2717,8 @@
                       (is (str/ends-with? (:text (first rows)) "what is due?"))
                       (is (not-any? #(str/includes? (:text %) "Just talking") rows))))
                   (testing "and a reply to it asks again"
-                    (say! (message "Ada" "And next week?" {:reply_to_message {:message_id 1001 :from {:id 3377}}}))
-                    (answered 2)
+                    (say! (message "Ada" "And next week?" {:message_thread_id 7 :is_topic_message true :reply_to_message {:message_id 1001 :from {:id 3377}}}))
+                    (is (= 7 (:message_thread_id (answered 2))))
                     (is (= 4 (count (chat ada))))))
                 (testing "the owner decides who else may ask, as in the room"
                   (link! kim "Kim")
@@ -2738,14 +2738,16 @@
                   (say! (message "Ada" "@FoundersBot And now?"))
                   (is (str/includes? (:text (answered 6)) "Local rehearsal"))
                   (is (= 1 (count (:unanswered (look ada)))) "a later answer does not hide it")
-                  (is (= :denied (:error (act kim {:action :checked})))))
+                  (is (= :denied (:error (act kim {:action :checked :seen []}))))
+                  (is (:changed (act ada {:action :checked :seen ["not seen"]})))
+                  (is (= 1 (count (:unanswered (look ada))))))
                 (testing "a reply to an answer that has moved into a page still asks"
                   (swap! (:state @external) assoc :rows [])
                   (say! (message "Ada" "Once more?" {:reply_to_message {:message_id 1001 :from {:id 3377}}}))
                   (is (str/includes? (:text (answered 7)) "Local rehearsal")))
                 (testing "open questions end with the attachment, the agent and the time they may wait"
                   (let [s (state) n (count @sent) rows (count (chat ada)) now (System/currentTimeMillis)
-                        ask {:id (str (random-uuid)) :sender 47 :person (get-in s [:links 47]) :message 3 :text "Late" :at now}
+                        ask {:id (str (random-uuid)) :sender 47 :link (get-in s [:links 47]) :person (get-in s [:links 47 :person]) :message 3 :text "Late" :at now}
                         host (fn [state & [more]]
                                (merge {:external (assoc @external :state (atom state) :write! identity :now (constantly now))
                                        :fence (Object.) :organization @organization :notify! (fn [])} more))
@@ -2755,6 +2757,10 @@
                     (let [closed (run! (assoc s :asks [ask]) {:reviewers {(str (get-in s [:audience :owner])) true}})]
                       (is (nil? (:answers closed)))
                       (is (empty? (:asks closed))))
+                    (testing "a person who left and came back asks and links again"
+                      (is (= [[] {}] ((juxt :asks :links) (run! (let [before #(assoc % :membership -1)]
+                                                                  (assoc s :asks [(update ask :link before)]
+                                                                         :links {47 (before (get-in s [:links 47]))})))))))
                     (is (= [n rows] [(count @sent) (count (chat ada))]))
                     (let [h (host (assoc s :asks [ask]))]
                       (telegram-ask/change! h (str (:person ask)) {:action :answers :agent (str (random-uuid))} true false)

@@ -15,6 +15,14 @@
 (defn- person? [db {:keys [audience]} person]
   (org/can? db person :contribute [:room (:room audience)]))
 
+(defn- linked
+  "What a link stands for: this person during this stay in the room."
+  [db {:keys [audience]} person]
+  {:person person :membership (org/membership-epoch db (:room audience) person)})
+
+(defn- valid? [db s {:keys [person] :as link}]
+  (and person (person? db s person) (= link (linked db s person))))
+
 ;; What the group says. Pure, and under the fence of the receiver.
 
 (defn- question [{:keys [answer-ids]} {:keys [handle bot]} {:keys [text reply_to_message]}]
@@ -27,25 +35,27 @@
 
 (defn heard
   "The state after a message of a human, or nil if it is not about asking. An edit can only withdraw."
-  [{:keys [codes links answers asks] :as s} {:keys [handle now] :as group} {:keys [text message_id] :as msg} edit?]
+  [{:keys [codes links answers asks] :as s} {:keys [handle now] :as group} {:keys [text message_id message_thread_id is_topic_message] :as msg} edit?]
   (let [sender (get-in msg [:from :id])
         code (when (and (not edit?) (string? text)) (second (re-matches (re-pattern (str "/link" (java.util.regex.Pattern/quote handle) " ([a-z0-9]{10})")) text)))
         linking (when code (some (fn [[person {:keys [until] c :code}]] (when (and (= c code) (< (now) until)) person)) codes))
+        link (get-in codes [linking :link])
         said (when (and answers (not edit?) (contains? links sender)) (question s group msg))]
     (cond
       linking (-> s (update :codes dissoc linking)
-                  (assoc :links (assoc (into {} (remove #(= linking (val %))) links) sender linking)))
+                  (assoc :links (assoc (into {} (remove #(= linking (:person (val %)))) links) sender link)))
       (= text (str "/forget" handle)) (when (contains? links sender)
                                         (-> s (update :links dissoc sender)
                                             (assoc :asks (filterv #(not= sender (:sender %)) asks))))
       (and said (< (count asks) at-once))
-      (assoc s :asks (conj (vec asks) {:id (str (random-uuid)) :sender sender :person (links sender)
-                                       :message message_id :text said :at (now)})))))
+      (assoc s :asks (conj (vec asks) {:id (str (random-uuid)) :sender sender :link (links sender) :person (:person (links sender))
+                                       :message message_id :text said :at (now)
+                                       :thread (when (true? is_topic_message) message_thread_id)})))))
 
 (defn- uncertain
   "Note answers of which nobody knows whether they arrived. They stay until the owner has looked."
-  [s times]
-  (update s :unanswered #(vec (take-last 20 (concat % times)))))
+  [s asks]
+  (update s :unanswered #(into (vec %) (map (fn [ask] (select-keys ask [:id :at]))) asks)))
 
 (defn- off [s] (dissoc s :answers :codes :asks))
 
@@ -53,7 +63,7 @@
 
 (defn change!
   "Under the fence. Only the owner chooses the agent, and everybody links only themselves."
-  [{:keys [external organization notify!]} actor {:keys [action agent]} owner? terminal?]
+  [{:keys [external organization notify!]} actor {:keys [action agent seen]} owner? terminal?]
   (let [s @(:state external)
         person (parse-uuid actor)
         write! (fn [next] (source/publish! external next) (notify!) {:changed true})]
@@ -65,13 +75,17 @@
                  (or terminal? (:terminal? s)) {:error :terminal}
                  (and (string? agent) (parse-uuid agent)) (write! (cond-> s (not= agent (:answers s)) (-> (dissoc :asks) (assoc :answers agent))))
                  :else {:error :invalid})
-      :checked (if owner? (write! (dissoc s :unanswered)) {:error :denied})
+      ;; Only what the owner saw. Another one can have been added since.
+      :checked (if (and owner? (sequential? seen))
+                 (write! (update s :unanswered #(filterv (fn [{:keys [id]}] (not-any? #{id} seen)) %)))
+                 {:error :denied})
       :link (if (and (:answers s) (person? @organization s person))
-              (write! (assoc-in s [:codes person] {:code (str/replace (subs (str (random-uuid)) 0 10) "-" "x")
+              (write! (assoc-in s [:codes person] {:link (linked @organization s person)
+                                                   :code (str/replace (subs (str (random-uuid)) 0 10) "-" "x")
                                                    :until (+ ((:now external)) code-lasts)}))
               {:error :denied})
       :unlink (write! (-> s (update :codes dissoc person)
-                          (update :links #(into {} (remove (fn [[_ p]] (= person p))) %))
+                          (update :links #(into {} (remove (fn [[_ link]] (= person (:person link)))) %))
                           (update :asks #(filterv (fn [ask] (not= person (:person ask))) %)))))))
 
 (defn view
@@ -80,7 +94,7 @@
   (when (or answers (seq unanswered))
     (let [{:keys [code until]} (get codes person)]
       {:answers answers :asking (count asks) :unanswered (not-empty unanswered)
-       :link (cond (some #{person} (vals links)) {:linked? true}
+       :link (cond (some #(= person (:person %)) (vals links)) {:linked? true}
                    (and code (< now until)) {:command (str "/link" handle " " code) :until until})})))
 
 ;; The way through the room and back. One worker, without the fence.
@@ -92,8 +106,8 @@
         ;; The same check as for reading the group, so a detached or changed attachment answers nobody.
         s (when ask (source/admitted host (:person ask)))]
     (when (and s (:online? s) (source/receiving? host) (:answers s)
-               (= (:person ask) (get (:links s) (:sender ask)))
-               (person? @organization s (:person ask)))
+               (= (:link ask) (get (:links s) (:sender ask)))
+               (valid? @organization s (:link ask)))
       ask)))
 
 (defn- update-ask! [{:keys [external notify!]} id f]
@@ -107,16 +121,17 @@
     (if (<= (count text) 3900) text (str (subs text 0 3900) "…\n\nThe whole answer is in Simmis."))))
 
 (defn- answer! [{:keys [fence external] :as host} {:keys [id] :as ask} text]
-  (when-let [{:keys [token chat message path at]}
+  (when-let [{:keys [token chat message path thread]}
              (locking fence
-               (when-let [{:keys [message sending?]} (current host ask)]
+               (when-let [{:keys [message thread sending?]} (current host ask)]
                  (when-not sending?
                    ;; Recorded first. After a crash nobody knows whether it was sent, so it is not sent again.
                    (update-ask! host id #(assoc % :sending? true))
-                   (assoc (select-keys @(:state external) [:token :chat :path]) :message message :at (:at ask)))))]
+                   (assoc (select-keys @(:state external) [:token :chat :path]) :message message :thread thread))))]
     (let [text (plain text)
           result (try (bot/api-call token "sendMessage"
                                     (cond-> {:chat_id chat :text text :link_preview_options {:is_disabled true}}
+                                      thread (assoc :message_thread_id thread)
                                       message (assoc :reply_parameters {:message_id message :allow_sending_without_reply true})))
                       (catch Exception _ nil))]
       (locking fence
@@ -129,9 +144,9 @@
                   (source/retain external
                     (update (update s :answer-ids #(vec (take-last 2000 (conj (vec %) (:message_id result)))))
                             :rows conj {:id (str (random-uuid)) :remote (:message_id result) :author (:handle s) :text text
-                                          :sent? true :answer? true :time now :received now
+                                          :sent? true :answer? true :time now :received now :thread thread
                                           :reply (some #(when (and message (= message (:remote %))) (:id %)) (:rows s))}))
-                  (uncertain s [at]))))
+                  (uncertain s [ask]))))
             ((:notify! host))))))))
 
 (def ^:private refusals
@@ -147,14 +162,14 @@
                    (when (and (:online? @(:state external)) (some #(= (:id ask) (:id %)) (:asks @(:state external))))
                      (update-ask! host (:id ask) (constantly nil))
                      nil)))]
-    (let [{:keys [audience answers title token chat]} @(:state external)
+    (let [{:keys [audience title token chat]} @(:state external)
           room (str (:room audience))]
       (cond
         ;; The outcome could not be written. It may have arrived.
         sending? (locking fence
                    (when (current host ask)
                      (update-ask! host (:id ask) (constantly nil))
-                     (source/publish! external (uncertain @(:state external) [at]))))
+                     (source/publish! external (uncertain @(:state external) [ask]))))
         run
         (let [{:keys [status published? answer]} (ops/answer-of host (str person) room run)]
           (cond
@@ -171,19 +186,32 @@
              (nil? (:run (ops/invoke! host (str person) :receipt {:room room :command (:id ask)}))))
         (answer! host ask "This question waited too long. Please ask again.")
         :else
-        (let [{:keys [receipt error]}
-              (ops/invoke! host (str person) :ask-model
-                           {:room room :agent answers :command (:id ask)
-                            :text (str "Asked in the Telegram group “" title "”. Everybody in that group reads the answer.\n\n" text)})]
+        (let [{:keys [receipt error withdrawn?]}
+              ;; One decision under the fence. Nobody can withdraw or choose another agent in between.
+              (locking fence
+                (if (current host ask)
+                  (let [{:keys [receipt] :as reply}
+                        (ops/invoke! host (str person) :ask-model
+                                     {:room room :agent (:answers @(:state external)) :command (:id ask)
+                                      :text (str "Asked in the Telegram group “" title "”. Everybody in that group reads the answer.\n\n" text)})]
+                    (when-let [run (:run receipt)] (update-ask! host (:id ask) #(assoc % :run run)))
+                    reply)
+                  {:withdrawn? true}))]
           (cond
-            (:run receipt) (locking fence (when (current host ask) (update-ask! host (:id ask) #(assoc % :run (:run receipt)))))
+            (or withdrawn? (:run receipt)) nil
             (= :busy error) nil
             :else (answer! host ask (refusals error "That did not work. Please ask in Simmis."))))))))
 
 (defn drive!
   "One round over what was asked. A room runs one agent at a time, so the first waits for nobody."
-  [{:keys [fence external reviewers notify!] :as host}]
+  [{:keys [fence external organization reviewers notify!] :as host}]
   (locking fence
+    (let [{:keys [links path] :as s} @(:state external)
+          those (into {} (filter #(valid? @organization s (val %))) links)]
+      ;; A link ends with the stay in the room.
+      (when (and path (not= those links) (seq links))
+        (source/publish! external (assoc s :links those))
+        (notify!)))
     (let [{:keys [answers audience path] :as s} @(:state external)]
       ;; A terminal that was set up since has to confirm everything that is sent.
       (when (and answers path (contains? (or reviewers {}) (str (:owner audience))))
@@ -199,4 +227,4 @@
   "What a restart leaves of the asks. One that was being sent may have arrived."
   [{:keys [asks] :as s}]
   (cond-> (assoc s :asks (vec (remove :sending? asks)))
-    (some :sending? asks) (uncertain (map :at (filter :sending? asks)))))
+    (some :sending? asks) (uncertain (filter :sending? asks))))
