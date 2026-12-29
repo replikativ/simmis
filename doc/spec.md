@@ -273,13 +273,15 @@ file would be exported from, so every part of the tree has a place in the text:
   history between checks, starting before the first read. Leaving the approved
   scope even briefly ends the authorization. Unrelated mail does not change
   the room view. A gap in history, failed or late verification, changed
-  selection or disconnect also ends that authorization. An idle selection
-  expires even if a private file read is blocked. Closing the mailbox
-  discards verified text and approvals, even during a refresh. A later
-  successful check, including after restart, needs a new authorization and
-  room decision.
+  selection or disconnect also ends that authorization. Start the deadline
+  before the first request. Expiry, withdrawal and mailbox shutdown interrupt
+  the ongoing verification and discard verified text and approvals. Late
+  results cannot restore access. An idle selection expires even if a private
+  file read is blocked. A later successful check, including after restart,
+  needs a new authorization and room decision.
   `mail_import_test/gmail-verifies-the-exact-selection`, `mail_import_test/gmail-history-follows-the-selection`,
   `server_test/gmail-reads-need-a-separate-decision`,
+  `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
   `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
   **Planned** A room can attach a live conversation
