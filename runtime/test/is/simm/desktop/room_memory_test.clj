@@ -1,6 +1,7 @@
 (ns is.simm.desktop.room-memory-test
   "How much of the server's memory the code of agents may keep in a room."
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
             [dvergr.room.capacity :as capacity]
             [dvergr.sandbox :as sandbox]
             [dvergr.sandbox.interpreters :as interpreters]
@@ -124,6 +125,61 @@
                  (do! host admin :allow-programs {:enabled false})
                  (is (= {} (reach)))))))))
       (finally (programs/keep-in! nil) (capacity/provide! :programs nil)))))
+
+(deftest the-owner-chooses-an-image
+  (let [directory (str (java.nio.file.Files/createTempDirectory "images" (make-array java.nio.file.attribute.FileAttribute 0)))
+        image! (fn [name about & programs]
+                 (doseq [f (conj (map #(str "root/usr/bin/" %) programs) "image.json") :let [f (io/file directory name f)]]
+                   (io/make-parents f) (spit f about)))
+        ended (atom 0) asked (atom [])]
+    (image! "development" "{\"Id\":\"sha256:1\",\"Config\":{\"Env\":[\"PATH=/opt/java/bin:/usr/bin\",\"OPTIONS=a=b\"],\"Labels\":{\"org.opencontainers.image.title\":\"Development\"}}}"
+            "python3" "clojure" "clj-nrepl-eval")
+    (image! "plain" "{\"Id\":\"sha256:2\",\"Config\":{\"Env\":null,\"Labels\":null}}" "python3" "clojure")
+    (with-redefs [programs/installed (delay ["node" "python"])]
+      (try
+        (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
+        (programs/keep-in! {:end! (fn [_] (swap! ended inc)) :forget! identity :memory 1048576 :images directory
+                            :settings (fn [_ options] (swap! asked conj (:base options)) {:once :once})})
+        (c/with-company {:prepare c/team}
+          (fn [{:keys [admin sam kim room open]}]
+            (open
+             (fn [host]
+               (let [desk ((:lookup host) room)
+                     choose! #(is (:receipt (do! host sam :set-programs (merge {:room room} %))))
+                     no #(refused host %1 :set-programs (merge {:room room} %2))]
+                 (do! host admin :allow-programs {:enabled true})
+                 (testing "people see what the server has"
+                   (is (= [["" "Standard" ["node" "python"]] ["development" "Development" ["clojure" "python"]] ["plain" "plain" ["python"]]]
+                          (mapv (juxt :id :title :programs) (get-in (ops/invoke! host sam :rooms {}) [:settings :programs :images]))))
+                   (is (= "" (:image (c/entry host sam room))))
+                   (is (nil? (:image (c/entry host kim room)))))
+                 (testing "each image has programs of its own"
+                   (is (= :invalid (no sam {:programs ["clojure"]})))
+                   (is (= :invalid (no sam {:programs ["node"] :image "development"})))
+                   (is (= :invalid (no sam {:programs [] :image "../development"})))
+                   (doseq [who [kim admin]] (is (= :denied (no who {:programs ["python"] :image "development"})))))
+                 (choose! {:programs ["python"]})
+                 ((:once (programs/checker desk)) "python")
+                 (is (= [nil] @asked) "those of the server")
+                 (testing "another image ends what runs"
+                   (reset! ended 0)
+                   (choose! {:programs ["clojure" "python"] :image "development"})
+                   (is (= 1 @ended))
+                   (is (= "development" (:image (c/entry host sam room))))
+                   (is (re-find #"clj-nrepl-eval -p 7888" (programs/note desk)))
+                   (choose! {:programs ["clojure"]})
+                   (is (= 1 @ended) "and the same one does not"))
+                 (testing "programs run with its files"
+                   (is (nil? ((:once (programs/checker desk)) "python")))
+                   (is (= :once ((:once (programs/checker desk)) "clojure")))
+                   (is (= {:rootfs (str directory "/development/root") :env {"PATH" "/opt/java/bin:/usr/bin" "OPTIONS" "a=b"}} (last @asked))))
+                 (testing "without it the room runs nothing, until its owner chooses again"
+                   (programs/keep-in! {:end! (fn [_]) :forget! identity :memory 1048576})
+                   (is (empty? (programs/available desk)))
+                   (choose! {:programs []})
+                   (choose! {:programs ["python"] :image ""})
+                   (is (= ["python"] (programs/available desk)))))))))
+        (finally (programs/keep-in! nil) (capacity/provide! :programs nil))))))
 
 (deftest people-see-that-a-room-is-full
   (let [woken (atom #{})]

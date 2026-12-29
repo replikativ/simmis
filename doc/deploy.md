@@ -1,8 +1,8 @@
 # Run Simmis in a container
 
 [`compose.yaml`](../compose.yaml) starts Simmis with everything that it needs,
-[gVisor](https://gvisor.dev) included. Agents can then run Python and Node.js in
-[sandboxes](room-agents.md#let-agents-run-python-or-nodejs), which Simmis allows only with gVisor. The
+[gVisor](https://gvisor.dev) included. Agents can then run Python, Node.js and [more](#more-programs-for-rooms) in
+[sandboxes](room-agents.md#let-agents-run-programs), which Simmis allows only with gVisor. The
 same setup serves your own computer, a server, and development.
 
 You need Linux on x86-64 or ARM64 with control groups version 2 (every current distribution), Docker with
@@ -64,6 +64,31 @@ ChatGPT. Then name what you signed in to in `.env`, such as `SIMMIS_MODELS=claud
   use an API key.
 
 To work the other way round, with your own Claude Code or Codex in the rooms of Simmis, see [MCP](mcp.md).
+
+## More programs for rooms
+
+Agents have the Python and Node.js of the server. Give rooms more with an image, whose files their programs then
+run with:
+
+```sh
+deploy/add-image.sh development              # Python, Node.js, Clojure, Java and a C compiler, 1.1 GB
+deploy/add-image.sh science my/image:latest  # any image of Docker that has Python 3
+docker compose restart simmis
+```
+
+The owner of each room then [chooses one](room-agents.md#choose-an-image). The first command builds
+[`deploy/images/development`](../deploy/images/development/Dockerfile). For your own, make another directory there.
+
+- **What counts of an image** is its files, its variables (`ENV`), and the labels `org.opencontainers.image.title` and
+  `description`, which people see. Its user, its command and its ports do not. Programs always run as `nobody`.
+- **Rooms share its files** and cannot change them. What programs write is kept for their room, and counts for its limits.
+- **Update** an image with the same command. After the restart, programs that ran with the old files have to be started again.
+- **Take one away** with `docker compose run --rm simmis rm /data/images/science` and a restart.
+- **Only you** can add one, not an admin in the browser. Its programs run in sandboxes like all others, and see what the room
+  lets them see. So take images that you trust with that.
+
+A room may use 1 GB of memory for its programs unless an admin gives it more. Projects in Java often need 2 to 4 GB, so raise
+`SIMMIS_MEMORY` too.
 
 ## Develop with a REPL
 

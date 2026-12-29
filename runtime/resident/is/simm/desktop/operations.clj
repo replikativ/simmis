@@ -499,7 +499,7 @@
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :usage (mapv (partial spent-in db id) (usage/statement db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
-             :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
+             :programs {:images (mapv #(select-keys % [:id :title :description :programs]) (programs/images)) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
              :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
                                     (map #(select-keys % [:id :name :handle]))) people)}
       (:credential-key git-sync) (assoc-in [:personal :github] (organization/github-connections db id))
@@ -537,6 +537,7 @@
                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))
+                               :image (when owner? (organization/image @(:organization desk) (access/id id)))
                                :network (when owner? (organization/network @(:organization desk) (access/id id))))))]
     (cond-> (-> (directory/describe view)
                 (update :directory #(mapv (fn [room] (update (permissions room) :memories (comp addressed with-books))) %))
@@ -1138,7 +1139,7 @@
     (when-let [room (authority/room-of host room-id)]
       (locking (:fence host)
         (if-let [{:keys [run]} (authority/run-principals host room-id run-id)]
-          (let [desk (room-host host room)] {:run run :names (programs/available desk) :network #(programs/network desk)})
+          (let [desk (room-host host room)] {:run run :names (programs/available desk) :image (programs/image desk) :network #(programs/network desk)})
           {:names []})))))
 
 (defn- visible-screens
@@ -1308,16 +1309,17 @@
   [{:keys [organization fence notify!] :as host} actor op args]
   (try
     (let [[_ action props required] (get (catalog) op)
-          {:keys [id token]}
+          {:keys [id token had]}
           (locking fence
             (require! (can? host actor action) :denied)
             (require! (contract/valid? (contract/object props required) args) :invalid)
             (require! (or (not= op :set-default-model) (some #{(:route args)} (cons "off" (:routes host)))) :invalid)
-            (require! (or (not= op :set-programs) (every? (set (programs/offered)) (:programs args))) :invalid)
+            (require! (or (not= op :set-programs) (programs/offered? @organization args)) :invalid)
             ;; whether owners may choose any site is for the organization to say
             (require! (or (not= op :set-network) (= "any" (:reach args)) (some #{(:reach args)} (programs/networks @organization))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
             (let [known? (organization/receipt? @organization (access/id (:command args)))
+                  had (when (= op :set-programs) (organization/image @organization (access/id (:room args))))
                   cmd (cond-> (assoc args :op op)
                         (= op :ask-erasure) (merge (large-file host actor args known?)))
                   token (when (and (#{:add-person :invite :create-token} op) (not known?)) (organization/secret))]
@@ -1334,7 +1336,7 @@
                   (run! turn/stop-unentitled! (vals ((:desks host)))))
                 (when (and (= :transfer op) (:room args))
                   (some-> ((:lookup host) (:room args)) turn/change-hands!))
-                {:id id :token token})))]
+                {:id id :token token :had had})))]
       (try
         (case op
           :create-room (open-room! host id)
@@ -1345,7 +1347,9 @@
                                                  (vals ((:desks host)))))
           (:set-programs :allow-programs)
           (doseq [desk (if-let [room (:room args)] (keep (:lookup host) [room]) (vals ((:desks host))))]
-            (when-not (programs/runs? desk) (programs/end! desk))
+            ;; what runs has the files of the image that it started with
+            (when-not (and (programs/runs? desk) (or (nil? had) (= had (:id (programs/image desk)))))
+              (programs/end! desk))
             (limit-memory! desk))
           nil)
         (finally (notify!)))

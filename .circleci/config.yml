@@ -192,7 +192,7 @@ jobs:
             test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: other.example' http://127.0.0.1:47295/)" = 403
             . ./.env; curl -sf -H "Authorization: Bearer $SIMMIS_METRICS_TOKEN" http://127.0.0.1:47295/prometheus | grep -x 'simmis_memory_limit_bytes 5368709120'
             docker compose restart simmis && answers
-            docker compose logs simmis | grep -q 'Simmis desktop closed'
+            docker compose logs simmis | grep 'Simmis desktop closed'
             docker compose down
       - run:
           name: Check the settings of the monitoring
@@ -217,6 +217,7 @@ jobs:
       - run:
           name: Run programs of agents in gVisor, without rights on the computer
           command: |
+            deploy/add-image.sh python python:3.13-slim
             docker compose -f compose.yaml -f deploy/dev.yaml run --rm -T --no-deps -e DVERGR_HOME=/tmp/dvergr simmis bash -c '
               set -e; ! cat /etc/shadow; umask 077; mkdir /tmp/dvergr; cd runtime
               clojure -J-Xmx3g -M:test:machines:machines-test -e "(require (quote is.simm.desktop.machines-test)) (let [r (clojure.test/run-tests (quote is.simm.desktop.machines-test))] (shutdown-agents) (System/exit (if (clojure.test/successful? r) 0 1)))"'

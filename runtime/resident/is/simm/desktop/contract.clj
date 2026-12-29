@@ -119,10 +119,11 @@
    :set-room-limit ["Limit what agents may spend in a room you own per calendar month (UTC), in microdollars. Without an amount there is no limit." :signed-in
                     {:command id-field :room id-field :microdollars {:type "integer" :minimum 0 :maximum 1000000000000}}
                     [:command :room]]
-   :set-programs ["Choose which programs agents may run in a room you own: python, node, both or none. They run on the server, on the files of a Memory as the Run has it. An admin has to allow programs first." :signed-in
-                  {:command id-field :room id-field :programs {:type "array" :maxItems 8 :items {:type "string" :enum ["python" "node"]}}}
+   :set-programs ["Choose which programs agents may run in a room you own: python, node and clojure, or none. With image they are from this image of the server from now on, by its name, or from the server itself if that is empty. Another image ends what runs. They run on the server, on the files of a Memory as the Run has it. An admin has to allow programs first." :signed-in
+                  {:command id-field :room id-field :programs {:type "array" :maxItems 8 :items {:type "string" :enum ["python" "node" "clojure"]}}
+                   :image {:type "string" :minLength 0 :maxLength 40}}
                   [:command :room :programs]]
-   :set-network ["Choose what the programs of a room you own reach outside, from now on, also those that run already: off for nothing, packages for those of PyPI and npm, sites to connect by https to the names in sites too, such as api.example.com or *.example.com, any for every public site, if an admin allowed that. Programs can send what the room has to a site that they reach. Without sites the names stay as they are." :signed-in
+   :set-network ["Choose what the programs of a room you own reach outside, from now on, also those that run already: off for nothing, packages for those of PyPI, npm, Maven Central and Clojars, sites to connect by https to the names in sites too, such as api.example.com or *.example.com, any for every public site, if an admin allowed that. Programs can send what the room has to a site that they reach. Without sites the names stay as they are." :signed-in
                  {:command id-field :room id-field :reach {:type "string" :enum ["off" "packages" "sites" "any"]}
                   :sites {:type "array" :maxItems 50 :items {:type "string" :minLength 3 :maxLength 253}}}
                  [:command :room :reach]]

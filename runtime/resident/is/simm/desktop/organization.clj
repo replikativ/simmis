@@ -36,6 +36,8 @@
          ;; room chose, as names with spaces between.
          [:simmis.organization/programs? :db.type/boolean]
          [:simmis.room/programs :db.type/string]
+         ;; The image that these are from, by name, or empty for those of the server.
+         [:simmis.room/image :db.type/string]
          ;; What these reach outside: one of `networks`, and the sites that the owner named.
          ;; Whether owners may choose any site is the admins' decision.
          [:simmis.room/network :db.type/string]
@@ -484,6 +486,11 @@
     (into #{} (remove str/blank?) (str/split (:simmis.room/programs (room db id) "") #" "))
     #{}))
 
+(defn image
+  "The name of the image that a room has its programs from, empty for those of the server."
+  [db id]
+  (:simmis.room/image (room db id) ""))
+
 (defn any-site?
   "Whether owners may let the programs of their rooms reach any site."
   [db]
@@ -497,8 +504,8 @@
           (some? any-site?) (assoc :simmis.organization/any-site? any-site?))]})
 
 (def networks
-  "What programs may reach outside, each with what the ones before it have: nothing, packages of PyPI
-   and npm, sites that the owner names, or any site."
+  "What programs may reach outside, each with what the ones before it have: nothing, packages of PyPI,
+   npm, Maven Central and Clojars, sites that the owner names, or any site."
   ["off" "packages" "sites" "any"])
 
 (defn network
@@ -520,11 +527,13 @@
   {:result id :tx [(cond-> {:room/id id :simmis.room/network reach}
                      sites (assoc :simmis.room/sites (str/join " " (distinct sites))))]})
 
-(defmethod change :set-programs [db actor {:keys [programs] id :room}]
+(defmethod change :set-programs [db actor {:keys [programs image] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
   (check (and (<= (count programs) 8) (every? #(re-matches #"[a-z]{1,20}" %) programs)) :invalid)
+  (check (or (nil? image) (re-matches #"([a-z0-9][a-z0-9-]{0,39})?" image)) :invalid)
   (check (or (empty? programs) (programs? db)) :denied)
-  {:result id :tx [{:room/id id :simmis.room/programs (str/join " " (sort (distinct programs)))}]})
+  {:result id :tx [(cond-> {:room/id id :simmis.room/programs (str/join " " (sort (distinct programs)))}
+                     image (assoc :simmis.room/image image))]})
 
 (defmethod change :set-room-limit [db actor {:keys [microdollars] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
