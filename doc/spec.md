@@ -262,7 +262,9 @@ file would be exported from, so every part of the tree has a place in the text:
   A draft or an open proposal has the same pages, tables, forms and files as the Memory. They show the
   Memory as it is now with the proposal in it. While preparing a new view, the host returns a loading
   state and withholds the old pages. What one saves there is its next version, and whoever may
-  not change it gets a draft of their own that builds on it.
+  not change it gets a draft of their own that builds on it. The host may keep the pages of that save,
+  but they are the same as those it makes again from the proposal, such as after a restart.
+  `draft_pages_test/a-draft-is-the-same-after-a-restart`,
   `draft_pages_test/a-draft-has-the-pages-and-forms-of-the-memory`,
   `draft_pages_test/who-may-not-change-a-proposal-builds-on-it`, `session_test/pages-in-a-draft-read-and-write-in-it`.
   Where the Memory changed the same lines, they show those of the proposal and name the file. It can be
