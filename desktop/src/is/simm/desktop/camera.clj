@@ -81,8 +81,8 @@ frame.onload = async () => {
 frame.src = '/scene.html';
 </script>")
 
-(defn- job-page ^bytes [{:keys [code frames from at assets]}]
-  (let [job (json/write-value-as-string {:code code :frames "FRAMES" :look {:from from :at at} :assets (:items assets)})
+(defn- job-page ^bytes [{:keys [code frames from at views assets]}]
+  (let [job (json/write-value-as-string {:code code :frames "FRAMES" :look {:from from :at at :views views} :assets (:items assets)})
         ;; The frames are JSON already.
         job (str/replace-first job "\"FRAMES\"" (str "[" (str/join "," frames) "]"))]
     (.getBytes (str/replace-first stage "JOB" (str/replace job "<" "\\u003c")) "UTF-8")))

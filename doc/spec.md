@@ -750,6 +750,11 @@ is called a simulation in Simmis becomes a use of these.
   `camera_test/a-scene-gets-only-its-declared-assets-before-the-first-frame`
   `camera_test/a-camera-can-draw-a-region-of-one-sheet`
   `world_tools_test/observing-a-copy-reads-only-its-public-view`
+  A Run can draw a bounded texture sheet from data. Only its existing workspace
+  permissions let it save the bytes. A draft using `stage` can show two to six
+  angles in one picture, with one model call only when a question is asked.
+  `art_test/a-sheet-in-the-runs-interpreter`, `camera_test/several-angles-of-one-frame`,
+  `world_tools_test/several-angles-use-one-question`
 * **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
   is the same for the same seed, step and name.

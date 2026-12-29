@@ -2,6 +2,7 @@
   "Room and published Memory databases as native Datahike query inputs. The interpreter
    retains identifiers only. Resolve the live Run on every source use."
   (:require [is.simm.desktop.office-api :as office-api]
+            [is.simm.desktop.art :as art]
             [is.simm.desktop.kondo :as kondo]
             [datahike.api :as d]
             [dvergr.sandbox.ns.datahike :as sdh]
@@ -100,6 +101,7 @@
                                                     'impact (ask "impact")
                                                     'history (ask "history")}
                                     'simmis.office (update-vals office-api/functions deref)
+                                    'simmis.art (update-vals art/functions deref)
                                     'is.simm.memory-query {'rules memory-query/rules}
                                     'is.simm.room-query {'rules room-query/rules
                                                          'db room-db}}}))
