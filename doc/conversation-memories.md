@@ -340,7 +340,14 @@ covers both account checks and all Gmail requests within a refresh. Only
 the derived key goes into the copy and the host configuration. This assumes
 a trusted operator and local file. The file cannot prove current access.
 
-For the controlled test the owner makes two decisions through
+The [desktop pilot](mail.md#check-a-selection-with-google) supplies a
+short-lived online grant for one existing Gmail Memory. It offers just the
+first decision below, for **one** comparison. The terminal distinguishes
+this check from both rehearsal and repeated verification. The desktop
+discards the verifier immediately after the result. It cannot install a
+room attachment. Checking the provider does not update the private file.
+
+For the controlled host test the owner makes two decisions through
 [trusted review](../desktop/src/is/simm/desktop/trusted_review.clj).
 The private rehearsal still answers neither one.
 
@@ -364,7 +371,7 @@ during refresh and disclosure. The verifier receives the approved revision
 and must resolve only that authorization at the transport.
 
 The worker uses `mail-import/verify-gmail` with a fresh
-`google-read/gmail-reader` on each refresh. It rechecks authority before
+`google-read/gmail-token-reader` bound to the authorized revision. It rechecks authority before
 each request and before consuming its reply. Withdrawal stops subsequent
 requests and discards late replies. It checks label membership before
 fetching each raw message, on the raw response and again after the batch. Only selected IDs receive body requests.

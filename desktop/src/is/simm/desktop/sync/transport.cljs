@@ -10,6 +10,7 @@
                              ;; a large file gets a second more for every 100 KB.
                              (+ (cond (= path "/transcribe") 3600000
                                    (= path "/mail-review") 135000
+                                   (= path "/google/verify") 195000
                                    (#{:read-proposal :save-draft :edit-proposal :decide-proposal} (:op data)) 300000
                                    :else 30000)
                                 (quot (count body) 100)))]
@@ -81,7 +82,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/mail-review" "/ticket"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/mail-review" "/google/verify" "/ticket"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -121,6 +122,8 @@
                      (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
        :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
+       :google! (fn [token data reply!] (request! token "/google/connect" data reply!))
+       :verify-gmail! (fn [token data reply!] (request! token "/google/verify" data reply!))
        :review-mail! (fn [token data reply!] (request! token "/mail-review" data reply!))
        :mail! (fn [token data reply!] (request! token "/mail-connection" data reply!))
        :github! (fn [token data reply!] (request! token "/github-connection" data reply!))

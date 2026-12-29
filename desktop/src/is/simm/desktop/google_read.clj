@@ -1,6 +1,5 @@
 (ns is.simm.desktop.google-read
-  "GET only, fixed Google API origin. The operator supplies a short-lived
-   access token outside the desktop. No browser or room chooses a URL."
+  "GET only, fixed Google API origin. One short-lived credential per read. No browser or room chooses a URL."
   (:require [clojure.string :as str]
             [hasch.core :as hasch]
             [jsonista.core :as json])
@@ -42,9 +41,8 @@
 
 (def ^:private userinfo-path "/v1/userinfo")
 
-(defn gmail-reader [token-file]
-  ;; One credential for the entire reconciliation, even if the file rotates.
-  (let [token! (constantly (slurp (java.io.File. ^String token-file)))
+(defn gmail-token-reader [token]
+  (let [token! (constantly token)
         userinfo (fixed-reader "https://openidconnect.googleapis.com" #"/v1/userinfo" token!)
         gmail (fixed-reader "https://gmail.googleapis.com"
                             #"/gmail/v1/users/me/(?:profile|history|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
@@ -53,6 +51,10 @@
         (do (check (empty? params) :invalid)
             (userinfo path {} (min 16384 limit)))
         (gmail path params limit)))))
+
+(defn gmail-reader [token-file]
+  ;; One credential for the entire reconciliation, even if the file rotates.
+  (gmail-token-reader (slurp (java.io.File. ^String token-file))))
 
 (defn request [fetch path params]
   (let [result (json/read-value (fetch path params 2097152) json/keyword-keys-object-mapper)]
