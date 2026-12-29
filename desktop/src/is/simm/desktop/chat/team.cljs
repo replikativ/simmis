@@ -249,7 +249,8 @@
                                               (filter #(some #{(:run model-run)} (:runs %)) proposals))]
                                (assoc found id (remove (comp placed :id) rows))))
                            {} chat)
-        rows (external/interleaved state chat)
+        rows (external/interleaved state chat (:older workspace))
+        from-group? (set (get-in state [:external :from-group]))
         unanswered (when-not root (session/unanswered (assoc workspace :chat raw-chat)))
         target (some #(when (:default? %) %) (:memories info))]
     [(el/div {:class "conversation-heading"}
@@ -304,7 +305,7 @@
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
             (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue may edited deleted] asked :requests evidence :guide-activity :as message}]
                     (if-let [row (:external-row message)]
-                      (external/inline (:external state) row)
+                      (external/inline state row dispatch!)
                       (let [cards (by-message id)
                           editing! #(dispatch! [:editor pane (assoc (:editor state) :message %)])
                           change! #(do (editing! nil)
@@ -316,6 +317,7 @@
                       (el/div {}
                         (el/strong {} author)
                         (when assignment (el/element :small {:title assignment} (str " · Agent " handle)))
+                        (when (from-group? id) (external/origin (:external state)))
                         (timestamp time)
                         (when edited (el/element :small {:title (.toLocaleString (js/Date. edited))} " · edited"))
                         (when (seq audience)
@@ -430,8 +432,8 @@
 
 (defn view [{:keys [workspace pane composer] :as state} dispatch!]
   (el/component
-    (if (external/showing? state)
-      (external/view state dispatch!)
+    (if (external/searching? state)
+      (external/history state dispatch!)
       (el/div {:class "conversation"}
         (room-content state dispatch!)
         (when (= :full (get-in workspace [:memory-use :heap :level])) (memory-notice workspace))

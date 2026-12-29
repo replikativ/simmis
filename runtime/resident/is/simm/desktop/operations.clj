@@ -312,14 +312,32 @@
   (when-let [desk (and (string? id) ((:lookup host) id))]
     (access/describe desk)))
 
-(defn answer-of
-  "For the host: how a Run that this person asked for stands, and its answer. The same rights
-   as for reading the room."
+(defn run-of
+  "For the host: how a Run that this person asked for stands. The same rights as for reading the room."
   [host actor room run]
   (when-let [desk (room-host host room)]
     (let [turn (get-in @(:state desk) [:turns run])]
       (when (and (= actor (:actor turn)) (can? desk actor :read))
-        (select-keys turn [:status :published? :silent? :answer])))))
+        (select-keys turn [:status :published? :silent? :trigger])))))
+
+(defn said
+  "For the host, to pass on what this person can read: see `conversation/said`."
+  [host actor room after]
+  (when-let [desk (room-host host room)]
+    (when (can? desk actor :read) (conversation/said desk after))))
+
+(defn words [host actor room ids]
+  (when-let [desk (room-host host room)]
+    (when (can? desk actor :read) (conversation/words desk ids))))
+
+(defn assistants
+  "The assistants of a room that can answer, as {:id :handle}."
+  [host actor room]
+  (when-let [desk (room-host host room)]
+    (when (can? desk actor :read)
+      (for [{:keys [id handle active route removed]} (sort-by :handle (vals (:roster @(:state desk))))
+            :when (and active route (not removed))]
+        {:id id :handle handle}))))
 
 (defn discuss-conversation!
   "Desktop only. The host supplies the current source check, never a
@@ -1419,7 +1437,8 @@
                                              #(assoc (draft/suggestion ((:file-conn host) memory) actor cmd) :memory memory))))
                         (#{:workspace :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model} op)
-                        (assoc :read-source #(cited-file host actor room %)
+                        (assoc :audience-note (when-let [note (:audience-note host)] (note room))
+                               :read-source #(cited-file host actor room %)
                                :batch-basis! #(batch-basis (batch-authority host actor room %))
                                :draft-choices #(assessment/choices (:draft-checks host) room %)
                                :draft-check #(dissoc (assessment/resolve! (:draft-checks host) room %1 %2) :check))

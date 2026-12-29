@@ -765,8 +765,8 @@
                    (update-in [:enquiries :directory] conj {:id "other"})
                    (assoc-in [:enquiries :external "other"] slack))]
       (let [state (-> both
-                      (assoc-in [:enquiries :external "founders" :keep?] true)
-                      (assoc-in [:enquiries :external "other" :keep?] true)
+                      (assoc-in [:enquiries :external "founders" :managed?] true)
+                      (assoc-in [:enquiries :external "other" :managed?] true)
                       (assoc-in [:enquiries :editors room :source-history] {:page 3})
                       (assoc-in [:enquiries :editors other :source-history] {:query "meeting"}))]
         (is (= {"founders" {:page 3} "other" {:query "meeting"}} (:conversations (session/interests state)))))

@@ -1,25 +1,22 @@
 # Mail and room conversations
 
-[E7–E9 and E11–E14 in the specification](spec.md#conversation) cover room threads,
-controlled mail access, the [Telegram rehearsal](#try-a-simulated-group),
-[temporary reading](#read-a-live-telegram-group) and [standing Telegram groups](#connect-a-telegram-group-in-room-settings). [Open questions](spec.md#open) remain
+[E7–E9 and E11–E16 in the specification](spec.md#conversation) cover room threads,
+controlled mail access and [Telegram groups](#connect-a-telegram-group). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
 
 ## What belongs to a room
 
 A connection lets the host reach a provider. A conversation Memory names
 the selected information. An attachment gives a room a read path to one
-selection. The display controls where people see it.
+selection.
 
-* **Telegram** creates a dedicated selection when the group is attached.
-  Separate, Interleaved and Mirror reuse its identity and readers. The
-  room keeps its own file Memory and internal chat. Sending through a bot
-  requires its own authority.
+* **Telegram** makes the main chat of a room and one group a [single conversation](#connect-a-telegram-group).
+  What came from the group stays apart from the posts and file Memories of the room.
 * **Mail** starts with a private Memory per connected label, account copy
   or folder. Refresh changes that copy. Only a separately reviewed selection
   can enter the controlled room test. The private mailbox stays private.
-* **Slack** uses the same displays for [one temporary public channel](#read-a-public-slack-channel).
-  Its selection is read-only in every display.
+* **Slack** shows [one temporary public channel](#read-a-public-slack-channel) among the posts of a room.
+  It can only be read.
 
 ## One conversation, two audiences
 
@@ -587,182 +584,84 @@ uses *portal* for a room dedicated to one remote room and *plumbed* for an
 existing room connected to remote rooms. That describes which rooms are linked.
 Simmis also needs to say what is visible and what leaves the room.
 
-The group is an external conversation Memory. The owner chooses the display
-when attaching it and can change it for the whole room later. Each choice uses
-the same reviewed selection, readers and attachment. In the Telegram rehearsal
-(E11), Sam and the group are simulated.
-
-| Display | What happens when Sam writes in Telegram | What happens when I post in Founders |
-|---|---|---|
-| Separate (default) | Open **Telegram · Founders group** to read the group on its own. | The room composer posts locally. |
-| Interleaved | The same labeled text also appears among the latest posts in Chat. | The room composer still posts locally. |
-| Mirror | Founders opens on the group. Choose **Internal chat** to return to local work. | The group has its own simulated composer. Internal chat stays in Founders. |
-
-Interleaved is the closest fit to a plumbed room here. It describes presentation
-only. Even in Mirror, forwarding a local post would require a different policy.
-Never relay one attached source to another. The rehearsal shows external text
-as plain text and keeps native posts, threads, drafts and agent routing separate.
+Only the main chat of a room is connected with a Telegram group, and there is
+nothing to choose. For what the group should not read, use a thread or another
+room. Never relay one attached source to another. A Slack channel is only shown.
 Mail keeps its own Conversations view and local discussion actions (E8–E9).
 
-### Try a simulated group
+### Connect a Telegram group
 
-From the repository root with the [desktop prerequisites](desktop.md), run
+The main chat of the room and the group become one conversation. Everything
+that people and assistants say in the main chat appears in the group as
+"Ada: …", since a bot cannot write as a person. What anybody writes in the group
+appears in the room, marked with a small icon. Nobody has to join. Threads,
+files, calls, issues and proposals stay in Simmis.
 
-```sh
-cd desktop
-clojure -M:build -m shadow.cljs.devtools.cli compile app
-DVERGR_HOME="$(mktemp -d)" clojure -M:server:test -e \
-  "(require '[is.simm.desktop.server-test :as tour]) (tour/try-telegram!) (shutdown-agents)"
-```
+An admin of Simmis who owns an ordinary room sets it up:
 
-1. Open the printed loopback address. Sign in as `ada@example.invalid` with
-   `correct horse`. Open **Founders**. The fixture plays the group admin and
-   the independent reviewer. No Telegram credentials are used.
-2. Check the readers, choose **Interleaved** and click **Attach group**.
-   Sam asks about Tuesday. Post a local note, then type a line as Sam in the
-   terminal. Both appear in Chat with their own authors and origins.
-3. Choose **Mirror**, then **Reply in Telegram** on Sam's message. Check the
-   group and bot above **Simulate send**. Only the simulated group gets the
-   reply. **Internal chat** still shows the local note.
-4. Choose **Separate**, open the group from the room, then **Detach**. A
-   blank line in the terminal closes the instance.
+1. In [BotFather](https://t.me/BotFather) create a bot for this room with
+   `/newbot`. Write `/setprivacy` and choose **Disable**, so that it hears the
+   group ([Group Privacy](https://core.telegram.org/bots/features#privacy-mode)).
+2. In the room open **Room settings → Telegram**, paste the token and choose
+   **Connect Telegram**.
+3. Choose **Choose the group in Telegram** and add the bot. You have to be an
+   administrator of the group and have ten minutes. If the bot was in the group before,
+   remove it first. Without the link, add the bot by hand and post the
+   command shown under **Without the link**. Simmis says what is wrong.
+4. Check the group and the readers, then choose **Connect**. If you paired a
+   [terminal reviewer](mcp.md#pair-a-local-reviewer), start it before and type
+   `CONNECT` there.
 
-Each demo runs one in-memory group with a 30-minute access limit. It accepts up to
-100 messages including simulated sends and 500 incoming updates including
-edits. It has partial history, no recovery after restart and no durable
-external drafts. Changing views can discard unsent group text. Live access is disabled by default.
+The bot then tells the group that it is connected and how to be left out.
+Nothing that was said before goes there.
 
-### Connect a Telegram group in Room settings
+#### Write from Telegram as yourself
 
-For a small group, use **Mirror** to open the group first. **Internal chat**
-switches back to the Simmis room. Posting there never forwards a message.
-**Interleaved** also shows labeled group messages among local posts.
-**Separate** puts them in their own view. Only Mirror offers sending.
+Open **Telegram · your group** at the top of the room and choose **Link my
+Telegram**. Press Start in the chat with the bot that opens. From then on what you write in
+the group appears in the room under your name, like a post you wrote there. The
+assistants of the room read it, and you can ask them from the group: write `@var` or
+the name of the bot, which means the first assistant, or answer one of its messages. Who
+may ask and who pays is the same as [in the room](room-agents.md). Everybody
+in the group reads the answer.
 
-This is an evaluation feature for one dedicated bot and one group per room.
-Start with a test group and fictional data. The person setting it up must
-administer Simmis and own an ordinary room. No room ID or terminal is needed
-on the default local launcher. Use a different bot for each room. An operator
-can reserve a room for a temporary Telegram reader or a public Slack channel.
-You can still connect groups in the other rooms.
+Messages of people without a link are only shown. No assistant is given them.
 
-If you already connected a group with the single-connection desktop,
-disconnect it there before upgrading. The new desktop reads only per-room
-snapshots. Pair the bot again in its room after upgrading.
+#### Leave or erase
 
-#### Pair the group
-
-1. In [BotFather](https://t.me/BotFather) create a dedicated bot. Disable
-   [Group Privacy](https://core.telegram.org/bots/features#privacy-mode)
-   for this bot. Add it as an ordinary member of the test group. If it was
-   already a member, remove it and add it again. Leave webhooks off. The
-   bot receives group traffic, including messages Simmis ignores. Keep it
-   out of other chats. Stop any other consumer of its updates.
-2. Tell everyone what the bot can see, who will read the mirror, how to
-   withdraw, the retention period and the purpose of any optional processing.
-   Review [Telegram's bot terms](https://telegram.org/tos/bot-developers)
-   and [content licensing terms](https://telegram.org/tos/content-licensing)
-   before use. Obtain all necessary permissions. Do not use this to collect
-   training data or submit other people's material.
-3. In the room open **Room settings → Telegram** and choose what stays: the
-   last 100 messages for a while, or [the whole history](#keep-the-history).
-   Paste the token in **Telegram bot token** and choose **Connect Telegram**.
-   The host checks the identity, privacy setting and webhook before polling.
-4. In the room, copy the displayed command. A Telegram group administrator
-   posts it as themselves within two minutes. Check the matched group ID,
-   administrator, bot and readers. Within three minutes, leave **Mirror**
-   selected and press **Attach group**. If you paired a [terminal reviewer](mcp.md#pair-a-local-reviewer),
-   start it before attaching and type `CONNECT` there.
-5. Expand **Invite participants**. Share the notice yourself, including the
-   current code, with everyone in the group. Each person who wants their
-   future text mirrored posts the displayed `/join@YourBot CODE` once.
-   After that, ordinary messages and eligible edits appear. There is no
-   backfill. Forwarded messages, anonymous senders and bots are excluded.
-   Only replies to visible messages show their parent.
-
-#### Send and withdraw
-
-The owner can choose **Reply in Telegram** or write a new message in the
-Telegram composer. Check the destination and text at **Review Telegram
-message**. **Edit draft** retires the previous decision. **Send to Telegram**
-posts once as the bot, visible to the entire Telegram group, including
-people who never joined the mirror. A paired reviewer must also confirm
-`SEND`. Drafts expire after five minutes or a restart. Check Telegram if
-delivery is uncertain. Confirm that check in Simmis before composing again.
-The server never retries a send automatically.
-
-Send `/forget@YourBot` to withdraw your local rows and opt out of future
-mirroring and transcription. Deleting on Telegram may leave a message in
-Simmis. Copies people already made and messages sent to the group cannot
-be withdrawn this way. **Detach** or **Disconnect Telegram** erases the
-host's current snapshot. A changed room audience or ownership ends access.
-Log out without disconnecting to leave the connection active. A failed
-receiver hides the group. Check the bot and choose **Reconnect** in Room settings.
-Room members see who connected the group in **Room settings**. People
-outside the room do not see the connection, even if they are admins.
-
-#### Keep the history
-
-For the own group of a team choose **Keep the history** when you connect. It
-cannot be switched on later, because people agree to it when they join:
-
-- Everybody in the room reads it, also those who join the room later. Who
-  leaves the room no longer does. The connection goes on.
-- Messages stay until they are erased, also after the bot is disconnected.
-  There is no backfill. It starts with each person's `/join`.
-- **Earlier messages** turns the pages and **Search this group** finds text
-  and names in all of them. The search of Simmis does not include it.
-- `/forget@YourBot` erases everything from its sender. For somebody who can no
-  longer ask the bot, search one of their messages and choose **Erase all from**.
-- **Room settings → Telegram → Disconnect Telegram** removes the token and
-  keeps the history. To go on enter the token of the same bot. **Erase
-  history** removes all of it for everybody.
-- If another person becomes the owner of the room, nobody sees the history
+- Send `/forget@YourBot` in the group to remove your messages from Simmis and to be left
+  out from then on. `/join@YourBot` ends that. It also deletes what you
+  wrote from Telegram as a linked person, as far as the last thousand messages reach.
+  Older ones you can delete in the room.
+- Editing a message in Telegram changes it in Simmis. Telegram does not tell a bot about deleted
+  messages, so delete it in Simmis as well. Correcting or deleting a message in Simmis changes what the bot
+  sent, as long as Telegram allows it.
+- The owner can choose **Erase all from** beside a message for somebody who can no longer ask the bot.
+- **Room settings → Telegram → Disconnect Telegram** removes the token and keeps
+  what was said. To go on, enter the token of the same bot. **Disconnect and
+  erase** also removes the messages of people without a link, for everybody.
+- If another person becomes the owner of the room, nobody sees messages from the group
   until that person, who has to be an admin, chooses **Take over**.
 
-GDPR and similar laws name no maximum. They ask for a purpose, a stated period
-and erasure on request. Telegram's terms for bots ask that people expressly
-agree to what stays after a bot stops. Use a time limit for groups with others.
+Who joins the room later reads what came from the group before. Who leaves no longer does. **Search messages from
+Telegram** and **Older messages from Telegram** reach back to the beginning. The search of
+Simmis does not include them.
+
+GDPR and similar laws ask for a purpose, a stated period and erasure on
+request. [Telegram's bot terms](https://telegram.org/tos/bot-developers) and
+[content licensing terms](https://telegram.org/tos/content-licensing) ask that
+people know what is kept and agree to any use for AI. Do not connect a group to collect training data.
 Erasing does not reach backups of the profile. Give those an end as well.
 
-#### Optional processing
+#### What can go wrong
 
-Both options start off. Offer them only where the particular processing
-is authorized. Joining alone permits neither.
+If Telegram does not say whether a message arrived, it is not sent again. The label at the top
+says **Check** until the owner has looked. If the connection is lost,
+what is said in the room meanwhile stays in the room. Choose **Reconnect** in Room settings.
 
-- With the desktop's local file transcriber available, enable voice when
-  connecting. After joining, a sender can opt in with `/voice@YourBot CODE`.
-  Subsequent voice notes up to two minutes and 4 MiB can appear as labeled
-  text. Simmis keeps no audio in the mirror. Missing or failed transcriptions
-  leave a gap.
-- An operator may configure a trusted local reply helper. Enable it when
-  connecting. A sender can submit one text with `/draft@YourBot CODE TEXT`.
-  Only when the owner confirms **Suggest reply** does the helper receive
-  that one text. Its answer still needs the owner's send decision. Editing
-  or withdrawing the source retires the suggestion. There is no general
-  room agent, MCP or provider access to the mirror.
-
-#### Ask an agent from the group
-
-1. The owner opens **Ask an agent from Telegram** at the top of the group and
-   chooses the agent. It then answers without a review of each answer.
-2. Each person who wants to ask chooses **Link my Telegram account** there and
-   posts the shown `/link@YourBot CODE` in the group within ten minutes. By
-   that they agree that what they ask goes to an AI model.
-3. Write `@YourBot` and the question, or reply to an answer.
-
-The question appears in the room under the name of who asked, with the answer
-below it, and stays there like any message of the room. The agent has the rights
-of who asks, and the owner of the room pays. Others than the owner can ask only
-if the settings of the agent allow it. The agent gets that one message, not the
-conversation in the group. Everybody in the group reads the answer, also people
-without access to the room, so do not ask there about what they should not see.
-
-Ten questions can be open at once, and each waits up to ten minutes while the room is
-busy. If Telegram does not confirm an answer, it is not sent again. The group in
-Simmis lists it until the owner chooses **I checked Telegram**. Choosing another
-agent ends open questions. Choosing **Nobody** also unlinks everybody. `/forget@YourBot` or **Unlink** ends asking. Neither removes earlier
-questions from the room, where their authors can delete them.
+On a host with a file transcriber you can allow voice messages of up to two minutes and
+4 MiB when connecting. They are written down on the server, and the notice to the group says so. Of pictures
+and files only the kind and the caption is shown.
 
 #### Host and recovery
 
@@ -770,127 +669,17 @@ The launcher keeps a 32-byte key at
 `${XDG_CONFIG_HOME:-$HOME/.config}/simmis/telegram.key` unless a credential
 key is configured. Set `SIMMIS_TELEGRAM_KEY_FILE` to use a dedicated
 external key. The general `SIMMIS_CREDENTIAL_KEY_FILE` takes precedence.
-Protect the key separately from the desktop profile and exclude the snapshot
-from backups that outlive the agreed retention. In a container the default
+Protect the key separately from the desktop profile. In a container the default
 configuration directory is under the server's home. Mount a separate key
 for independent storage. Losing the key makes the snapshot unreadable.
 
-Each connected room has its own encrypted snapshot in the desktop
-profile. Disconnecting one group leaves the others running. The connection,
-consent, most recent 100 messages and pending attempt status survive restart.
-A kept history adds a sealed page for each further hundred messages in
-`telegram-history-<room UUID>`. With a time limit, text ages out after one hour, one day or
-seven days from receipt. While stopped there is no cleanup. Old messages
-are filtered before display and pruned on recovery. The participant list
-is limited to 200. Telegram may omit updates during outages. Reconnecting
-checks bot identity and membership again. It never proves complete history.
-
-`SIMMIS_TELEGRAM_REPLY_AGENT` is the absolute path of an operator-trusted
-executable. It receives UTF-8 plain text on standard input, returns one
-plain text draft on standard output and has 30 seconds. It runs with an
-empty environment and the host's OS identity. This interface provides no
-process isolation. Use a trusted wrapper to enforce isolation, offline use
-and deletion. Do not give untrusted programs access to this account.
-Account sessions can act as the owner. Keep credentials separate from
-automation and pair a reviewer for independent confirmation.
-
-### Read a live Telegram group
-
-This optional Linux desktop pilot gives one owner a **temporary read-only
-view** in one existing room. The operator provisions a dedicated bot. The
-owner starts it from that room. No bot starts on its own. The application
-does not send messages, register commands, transcribe voice, give the group
-to an agent or add Telegram senders to the room.
-
-#### Configure the host
-
-1. Set up the owner's [independent terminal reviewer](mcp.md#pair-a-local-reviewer)
-   with `SIMMIS_REVIEW_SOCKET`. The configured person must manage the room.
-   Keep the host identity, token file and reviewer separate from agents.
-2. Use a dedicated bot from [BotFather](https://t.me/BotFather) with
-   [Group Privacy](https://core.telegram.org/bots/features#privacy-mode)
-   enabled. Add it as an ordinary member. Leave webhooks off. Stop any
-   daemon using this bot. Polling consumes updates across **all** chats of
-   that bot, including ignored messages. Never share it with another service.
-3. Give the host the token in an absolute, host-owned regular file with mode
-   0600 or 0400 in a private directory outside Memories, the web root and
-   the repository. Keep the token out of environment settings and chat.
-   The numeric prefix before the colon identifies the bot.
-4. In Founders, **Copy link** on a room message. The first UUID after
-   `simmis:message/` identifies the room. Replace all four example values
-   below and restart the desktop. Unset this variable to disable the feature.
-
-```sh
-export SIMMIS_TELEGRAM='{:room "5253e211-a4b4-4788-a428-52d078c0a4a5" :bot 123456789 :handle "@FoundersBot" :token-file "/run/simmis/founders.token"}'
-```
-
-#### Pair and share
-
-1. In Founders choose **Pair Telegram**. Confirm that Simmis may consume
-   the bot's updates for up to 30 minutes. The host verifies the bot identity,
-   privacy setting and absence of a webhook.
-2. A group administrator posts the displayed `/pair@FoundersBot …` command
-   in the intended group within two minutes, as themselves. Simmis checks
-   the bot's membership and the sender's numeric ID against Telegram's
-   [administrator list](https://core.telegram.org/bots/api#getchatadministrators).
-3. Within three minutes of the match, run the reviewer in a separate terminal
-   on the host. Choose **Separate**, **Interleaved** or **Mirror** and press
-   **Attach group**. Check the group and bot IDs, room, readers and expiry
-   on the terminal before typing `READ`. Cancel if anything looks wrong.
-
-```sh
-python3 scripts/review.py "$XDG_RUNTIME_DIR/simmis-review/review.sock"
-```
-
-4. Open **How to share**. Before sharing the prefix, tell participants the
-   purpose, exact readers, expiry and withdrawal command. For example, if
-   the reviewed readers are Ada and Kim, the owner could post this notice
-   themselves, replacing the example prefix and time.
-
-   > To show your own text and edits to Ada and Kim in Simmis Founders for
-   > meeting planning until 15:30, start the message with
-   > `/share@FoundersBot 3b70ae25 `. Ordinary chat stays out. To remove all
-   > your messages from this Simmis view, send `/forget@FoundersBot`. Deleting
-   > a Telegram message alone may leave it visible here. Readers can copy text.
-
-5. Sam sends `/share@FoundersBot 3b70ae25 Wednesday works` with the current
-   prefix. Only **Wednesday works** and attribution appear in the room.
-   Replies refer only to other visible messages. An edit that removes the
-   prefix withdraws the message if Telegram delivers the edit. The forget
-   command affects only its author. It does not delete anything on Telegram.
-
-#### Limits and withdrawal
-
-The access window starts at pairing initiation. This is a live view in
-memory. Acknowledging an update consumes it, with no durable import, restart
-recovery or backfill. Only explicit shares using this attachment's new code
-are eligible. Ordinary chat, forwarded posts and media are ignored. The view
-holds at most 100 messages at once. At 500 accepted messages and edits the
-session closes. [Telegram can drop pending updates after 24 hours](https://core.telegram.org/bots/api#getting-updates)
-and does not report every deletion. Always treat history as partial.
-
-**Detach** ends sharing. A change in the reviewed room audience or ownership,
-signing out of the initiating session, expiry, a reported bot membership change,
-group migration or a stopped receiver ends the view. The host discards the
-messages. An opaque organizational reference can survive a crash but cannot
-reopen a group. Pair again for a fresh review. If the host reports Telegram
-unavailable, check the token file, group privacy, webhook and other pollers.
-
-Before enabling a group, review [Telegram's bot terms](https://telegram.org/tos/bot-developers)
-and [content licensing terms](https://telegram.org/tos/content-licensing).
-Group administration alone does not establish consent for reuse. Keep
-ordinary discussion, third-party material and AI processing out of this pilot.
-
-### Further integration
-
-The [Dvergr receiver](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/channels/telegram.clj)
-delivers updates in order. The host consumes a selected event after applying
-it to the temporary view. The standing mirror commits a replacement snapshot before acknowledgement.
-The
-[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/adapters/core.clj#L145)
-relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
-the routed agent. Keep both out of attached sources. The host checks the sender, destination and current readers at dispatch.
-E13 requires a separate decision for each external message.
+Each connected room has its own encrypted snapshot in the desktop profile, and a
+sealed page for each further hundred messages in
+`telegram-history-<room UUID>`. After a restart the exchange goes on where it was. Telegram keeps
+updates for [24 hours](https://core.telegram.org/bots/api#getting-updates), so messages can be missing after a longer outage.
+Only one program may receive the messages of a bot. A copy of the profile must not run beside it.
+`telegram_bridge.clj` carries messages both ways and `telegram.clj` receives them with the
+[Dvergr receiver](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/channels/telegram.clj).
 
 ### Read a public Slack channel
 
@@ -919,7 +708,7 @@ a Telegram group. Other rooms can use their own channels or groups.
 
 3. In **Room settings** choose **Connect Slack**. The host checks [identity](https://docs.slack.dev/reference/methods/auth.test/)
    and [channel membership](https://docs.slack.dev/reference/methods/conversations.info/).
-   Choose Separate, Interleaved or Mirror, then **Attach channel**. Review
+   Open the room and choose **Attach channel**. Review
    the channel and every reader in the paired terminal. Type `READ` within
    two minutes. This authorizes up to 30 minutes from the initial check.
 
@@ -935,7 +724,7 @@ are outside this pilot. No writes to Slack. Local chat stays in Simmis.
 Choose **Detach** to end the view early. A failed refresh, 90 seconds
 without fresh data, a room audience change, logout or a restart also ends
 access. Reconnecting requires a new review. Unset `SIMMIS_SLACK` and restart
-to restore the Telegram controls.
+to connect a Telegram group instead.
 
 ## Build and verify in order
 
@@ -953,17 +742,13 @@ is required.
 | 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
-| 5a. Group rehearsal | Attach one simulated Telegram group (E11). | Switch all three displays on one attachment. Revoke during a read. Confirm no room post, agent request or provider write from incoming text. |
-| 5b. Read a live group | Offer a dedicated bot to one owner and room (E12). | Simulate Bot API calls. Verify group and administrator checks, directed text, edits, withdrawal and logout. |
-| 5c. Standing group | Connect a group in Room settings, collect individual opt-ins and review each outbound Telegram message (E13). | Exercise the browser, restart, failed revalidation, withdrawal, opt-in transcription and one-message suggestions, draft edits and uncertain delivery. |
-| 5d. Read a public channel | Reuse all three displays with Slack (E14). | Check public membership, reader review, edits, withdrawal, read-only Mirror and logout. |
+| 5a. Telegram group | One conversation with the main chat of a room (E11, E13, E15, E16). | Exercise both directions, the browser, restart, lost and delayed deliveries, linking, withdrawal and erasure. |
+| 5b. Read a public channel | Show it among the posts of a room with Slack (E14). | Check public membership, reader review, edits, withdrawal and logout. |
 | 6. Deliver mail | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
 and E9 for discussion and delivery. E9 covers local discussion in the controlled
 test, simulated private replies and the optional private delivery pilot.
-E11 exercises Chat interleaving with a simulated group. E12 adds a temporary
-read-only group. E13 adds a standing group and reviewed Telegram replies.
 Publishing live mail to rooms and sending from shared drafts remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms

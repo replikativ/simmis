@@ -129,6 +129,7 @@
        (when (seq (:memories authority))
          "Use cd /memories/<id> && git status, git diff or git log to inspect a Memory. Leave commits and publication to the host.\n")
        (when (seq (:memories authority)) (programs/note host))
+       (when-let [note (:audience-note host)] (str note "\n"))
        (when state (screens/note (screens/kept @state nil)))
        (memory-fs/status-line (if w
                                 (memory-fs/status w file-conn (set (map :id (:memories authority))))
