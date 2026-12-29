@@ -654,7 +654,7 @@
   [{:keys [proposal]} {:keys [review stack]}]
   (let [{:keys [id memory status tip paths space thread-id started? check-failure]} (proposal review)]
     (check (and (#{:draft :open} status) (= :review space)) :stale)
-    {:review id :stack (boolean stack) :memory memory :tip tip :paths paths
+    {:review id :stack (boolean stack) :memory memory :tip tip :status status :paths paths
      :thread thread-id :started? started? :check-failure check-failure}))
 
 (defn- plain-request?
@@ -739,8 +739,10 @@
                     :endpoint (:actor a) :text (or text (:content post))})))))
 
 (defn preview [host actor cmd]
-  (select-keys (request-context host (assoc cmd :actor actor))
-               [:agent :handle :assignment-version :model :context :history :trimmed? :source]))
+  (let [plan (request-context host (assoc cmd :actor actor))
+        basis (context/review-basis plan)]
+    (cond-> (select-keys plan [:agent :handle :assignment-version :model :context :history :trimmed? :source])
+      basis (assoc-in [:context :review-basis] basis))))
 
 (defn command! [{:keys [state models control notify!] :as host} actor
                 {:keys [op command run message] :as cmd}]

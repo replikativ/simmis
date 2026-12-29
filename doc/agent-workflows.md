@@ -107,7 +107,8 @@ supervisor a scoped MCP session and keep the host REPL local.
 | Operation | MCP name | What to check |
 |---|---|---|
 | Preview the request | `simmis_model-context` | Pin the context digest and choose an offered model. |
-| Assign the work | `simmis_ask-model` | Save the command ID and returned Run ID. Retry a lost receipt with the same command. |
+| Assign the work | `simmis_ask-model` | Save the command ID before sending. Record the Run ID when it arrives. |
+| Recover the Run ID | `simmis_receipt` | Use the original room and command ID. A recorded assignment returns `run` to the asker. |
 | Inspect | `simmis_model-run` | An owner can request `family` to see the Run tree. Check the limit flag, status, guidance and settlement. |
 | Correct | `simmis_steer-model` | Only the original asker can steer. Keep the command ID and verify the step, then check the actual answer. |
 | Stop | `simmis_stop-model` | The owner or asker requests a stop. Confirm terminal status and settlement. |
@@ -207,8 +208,8 @@ the coordinator. A general two-argument merge remains available.
 For work that takes days, finish a coherent proposal before commissioning
 expensive checks. If a revision runs out of credit, its own edits disappear.
 The previous proposal is still there after restart (A9). A retained helper
-fork is temporary (Dvergr F6a and F11). A durable draft that a person and
-an agent can both edit is still planned (C6).
+fork is temporary (Dvergr F6a and F11). Drafts let a person and
+an agent edit the same page across Runs (C6). Only a person proposes the draft.
 
 For continuous work, let the approved room program below track which
 milestone needs review. Bind the assignment to the proposal ID and tip, input
@@ -217,6 +218,36 @@ any of those change. Admit a fresh bounded Run for the next authorized
 request. Never replay an uncertain paid call (A2). Propose simulation source
 and reproducible evidence. Alternative simulated histories stay separate
 (S3–S4).
+
+### Continue a draft after interruption
+
+Keep the request command ID, the assignment and its inputs outside the
+agent's temporary workspace. After reconnecting, call `:receipt` with the
+room and command ID as the original asker. For a recorded `:ask-model`,
+use the returned `:run` with `:model-run`. A receipt proves admission only.
+Check execution, settlement and the actual draft separately. A missing
+receipt alone cannot rule out a request still in transit. Never create
+another command to retry an uncertain dispatch.
+
+To commission the next piece of work, first read the saved draft. Decide
+whether to continue from that version. Preview a fresh request with
+`:review` set to the draft ID and compare the preview with that decision.
+
+```clojure
+(def revision {:agent agent :route route :review (:id draft)
+               :text "Check the saved model and add the missing comparisons."})
+(def context (:context (call :model-context revision)))
+(when-not (= {:status :draft :tip (:tip draft)} (:review-basis context))
+  (throw (ex-info "Review the current draft before continuing" {})))
+(def next-request (assoc revision :command (str (random-uuid))
+                         :context-digest (:digest context)))
+;; Save next-request before sending it.
+(call :ask-model next-request)
+```
+
+If the file changes or the draft becomes a proposal between preview and
+admission, the pinned request is stale. Return to review. The preview
+does not lock the file or grant permission to work on it.
 
 ## Continuous review in the REPL
 

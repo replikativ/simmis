@@ -573,6 +573,48 @@
                  (is (:receipt (decide! host c "accepted")))
                  (is (= "# Dependent" (path-main))))))))))
 
+(deftest a-pinned-revision-request-survives-only-the-same-draft
+  (fixture
+   (fn [open req]
+     (let [saved (atom nil)]
+       (open
+        (fn [host call]
+          (let [conn ((:file-conn host) c/memory)
+                path "Plan.md"
+                _ (files/save! conn (:owner host) {:command (uuid) :basis (files/head conn)
+                                                   :path path :text "One\nTwo\nThree\n"})
+                save #(get (call :save-draft (merge {:command (uuid) :memory c/memory
+                                                     :basis (files/head conn) :path path} %)) :receipt)
+                {id :proposal tip :tip} (save {:text "First\nTwo\nThree\n"})
+                args (assoc (dissoc req :command) :review id)
+                preview #(get (call :model-context args) :context)
+                first-view (preview)
+                revised (save {:proposal id :text "One\nTwo\nLast\n"})
+                second-view (preview)]
+            (is (= 2 (:version revised)))
+            (is (not= tip (:tip revised)))
+            (is (= tip (get-in first-view [:review-basis :tip])))
+            (is (= (:tip revised) (get-in second-view [:review-basis :tip])))
+            (is (not= (:digest first-view) (:digest second-view)))
+            (reset! saved {:args args :original first-view :revised second-view}))))
+       (open
+        (fn [host call]
+          (let [{:keys [args original revised]} @saved
+                ask #(call :ask-model (assoc args :command (uuid) :context-digest (:digest %)))
+                preview #(get (call :model-context args) :context)
+                current (c/proposal host (:owner host) (:review args))]
+            (is (= (:digest revised) (:digest (preview))))
+            (is (= :stale (:error (ask original))))
+            (join! host)
+            (is (:receipt (decide! host current "proposed")))
+            (is (= (:tip current) (get-in (preview) [:review-basis :tip])))
+            (is (= :open (get-in (preview) [:review-basis :status])))
+            (is (= :stale (:error (ask revised))))
+            (join! host)
+            (is (zero? (count (:turns @(:state host)))))
+            (is (:receipt (ask (preview))))
+            (join! host))))))))
+
 (deftest an-agent-continues-a-draft-without-proposing-it
   (fixture
    (fn [open req]

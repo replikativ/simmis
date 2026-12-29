@@ -359,6 +359,8 @@ the others follow. An organization is such a room together with the rooms that f
 * **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
   It is recorded before it starts. `runs_test/crash-cuts`
 * **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
+  The asker can recover the Run ID from the original command even after a restart, without
+  dispatching work. `runs_test/recover-the-run-id-from-its-command`,
   `runs_test/completed-execution-without-a-journaled-answer-is-never-redispatched`
 * **A3** A room runs one agent at a time. That agent can hire helpers, which get only the
   Memories that it hands them. `runs_test/stop-before-physical-join`,
@@ -386,6 +388,9 @@ the others follow. An organization is such a room together with the rooms that f
   from a helper needs its own evidence. `runs_test/supervise-at-the-next-model-step`
 * **A9** A failed revision leaves the preceding proposal and its thread available after restart.
   The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
+  A request pinned to a preview names the exact draft or proposal tip and status. A later edit
+  or promotion to a proposal requires a new preview before starting that revision.
+  `run_proposals_test/a-pinned-revision-request-survives-only-the-same-draft`,
   `run_proposals_test/a-failed-revision-keeps-the-last-proposal`
 * **A10** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.

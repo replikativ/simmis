@@ -168,6 +168,9 @@
        "\n\n" (when thread (str "The request is in the thread that starts with message " thread ".\n"))
        "Current request" (when-let [by (get (:people host) actor)] (str " from " by)) ":\n"))
 
+(defn review-basis [turn]
+  (some-> (:revision-plan turn) (select-keys [:tip :status])))
+
 (defn- project [{:keys [state read-source discover] :as host}
                 {:keys [prompt handle text citation continue-from model] :as turn}]
   (let [s @state
@@ -182,6 +185,7 @@
                         (update :bounds select-keys [[target :main]])))
                   catalog)
         authority (some-> catalog discovery/authority)
+        revision (review-basis turn)
         _ (when-let [review (:revision-plan turn)]
             (check (discovery/may-propose? authority (:memory review)) :denied))
         current? #(= (:mounts authority) (get-in % [:memory-authority :mounts]))
@@ -278,7 +282,8 @@
                                                            ;; Without who is in the room and what is open there.
                                                            ;; A change of those must not refuse a waiting request.
                                                            (conj (into [(assoc system :content base)] pairs) (request nil))
-                                                           authority posts (:compact turn)
+                                                           (if revision [authority revision] authority)
+                                                           posts (:compact turn)
                                                            history (:proof file)
                                                            refs (:tools budget)])))}
                      authority (assoc :memory-authority authority)
