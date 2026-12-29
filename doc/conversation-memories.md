@@ -116,8 +116,9 @@ The [controlled reader](../desktop/src/is/simm/desktop/controlled_mail.clj)
 runs with a synthetic authority and reviewer in the [HTTP test](../desktop/test/is/simm/desktop/server_test.clj).
 The test makes an actual organization attachment for the selection and
 observes it as a second signed-in person. The [browser test](../desktop/test/room-mail.cjs)
-uses two independent sessions. Kim opens the selection in Sales, Ada removes
-it, and Kim loses the open text and list entry. The normal desktop offers
+uses two independent sessions. Kim and Ada discuss the same selection in Sales.
+When Ada removes it, Kim loses the open text, list entry and link back to the
+source. Their room thread remains. The normal desktop offers
 no share action. A rehearsal or private Google check cannot attach mail.
 
 **Controlled display.** The latest Conversations page shows **Shared mail**
@@ -126,8 +127,9 @@ The latest approved message supplies the sender, subject and date. The
 count covers only approved messages. The pilot shows the 30 most recently
 attached selections, ordered by attachment generation. Native pagination
 does not include them. Open a row to read the approved text. The room
-composer is hidden until you return to the list. Local discussion next to
-the source is still planned.
+composer is hidden in this view. Choose **Discuss in Sales** to open the
+room thread. Comments are visible to the room and can outlive access to the
+selection. The room never forwards them to the email participants.
 
 Both list and detail use the same authorized reader. The desktop requests
 them only for a visible room window. The host rechecks both after encoding.
@@ -258,38 +260,38 @@ account automation enlarge the audience.
 
 ### Local discussion
 
-The [room writer](../runtime/resident/is/simm/rooms/journal.clj) must serialize
-creation by binding, including two concurrent first comments. Use C9 command
-identity. Persist the first claimant, root ID and opaque binding before ensuring
-the root and completing the receipt. Recover an interrupted claim against the
-same ID with current rights. Check the stored object kind and binding explicitly.
-[speaker/ensure-post!](../runtime/resident/is/simm/desktop/speaker.clj) compares
-sender, content and parent. Each subsequent comment has its own command identity.
-Two first comments must both survive under the one root. Do not assume the room
-journal, Dvergr messages and source store commit together. The reference must
-survive a restart without reprovisioning a missing attachment. Source events alone
-never call the ordinary `post!` path, which runs attention routing.
+The controlled desktop rechecks room contribution rights and source access on
+each **Discuss** command. The [room writer](../runtime/resident/is/simm/desktop/operations.clj)
+serializes creation using the room, selection Memory and attachment generation.
+A new attachment starts a separate discussion. The [journal](../runtime/resident/is/simm/rooms/journal.clj)
+records the first claimant, opaque binding and root ID before the room posts the
+card. The command receipt follows the post (C9). A retry with current rights
+can finish either interrupted step. The room verifies the card's object kind
+and binding before [speaker/ensure-post!](../runtime/resident/is/simm/desktop/speaker.clj)
+checks the sender, text and parent. Each subsequent comment has its own command ID.
 
-Give the root a dedicated generated object kind. Classify it alongside proposal
-and maintenance cards in `conversation/room-batch`. Verify that the
-[wiki worker](../runtime/resident/is/simm/desktop/maintenance.clj) advances
-past the card without scheduling synthesis or spending credit. Normal local
-comments still follow the room's own rules.
+The card says **Discussion of shared mail**. It carries no subject, sender,
+recipient, message text or mailbox path. Creating it bypasses attention routing.
+The [wiki worker](../runtime/resident/is/simm/desktop/maintenance.clj) advances
+past generated cards without starting a Run. People's comments follow the
+room's usual rules. Anything someone copies into a comment stays in room history
+under those rules, even after source withdrawal.
 
-Use [open-thread!](../desktop/src/is/simm/desktop/review/reviews.cljs) for the
-local side. Extend [layout/step](../desktop/src/is/simm/desktop/workspace/layout.cljc)
-to recognize an authorized source pane as a discussion origin. Desktop keeps
-the source beside the room thread. Narrow screens switch tabs and preserve search,
-scroll and draft. The normal composer says **Post in Sales**. A future separate
-**Reply by email** review shows the exact external audience. No implicit forwarding
-from a reply, mention, keyboard shortcut or mobile voice transcript.
+[open-thread!](../desktop/src/is/simm/desktop/review/reviews.cljs) opens the
+thread beside the selection on desktop and switches tabs on narrow screens.
+The composer says **Post in Sales**. Only a reader who still has access sees
+**View shared mail** on the thread. The desktop resolves that link separately
+from the room data. Other room members see **Source unavailable**. A future
+**Reply by email** review will show the exact external audience.
 
 ## Storage, authority and recovery
 
-**Host boundary.** Extend [the operation catalog](../runtime/resident/is/simm/desktop/contract.clj)
-and [operations](../runtime/resident/is/simm/desktop/operations.clj). Start with
-`list-conversations` and `read-conversation`. Add `discuss-conversation` when
-sharing lands. Defer `read-message-attachment` until downloads are approved.
+**Host boundary.** The [desktop](../desktop/src/is/simm/desktop/server.clj)
+handles controlled reads and the explicit `discuss-conversation` command
+outside [the operation catalog](../runtime/resident/is/simm/desktop/contract.clj).
+The desktop supplies the current access check to the room writer. Before adding
+`list-conversations` or `read-conversation` to the catalog, restrict their callers.
+Defer `read-message-attachment` until downloads are approved.
 Search is a parameter of the list operation. Register
 the allowed callers explicitly. Use the same read contract in [desktop observation](../desktop/src/is/simm/desktop/server.clj).
 The first version exposes no external conversations as MCP tools. Filter both
@@ -608,8 +610,8 @@ is required.
 | 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
-and E9 for discussion and delivery. Keep E9 Planned until its external decision
-is tested. The first two steps need no Dvergr change or live provider access.
+and E9 for discussion and delivery. E9 covers local discussion in the controlled
+test. Live sharing, Chat interleaving and external decisions remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a

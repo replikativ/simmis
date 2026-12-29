@@ -294,6 +294,13 @@
             (is (:receipt (monitor "follow" {:coverage "room" :agent agent :route route})))
             (d/post! (:control desk) (d/message :private :other "Internal traffic"))
             (is (= :waiting (drive)))
+            (let [before (:turns @(:state desk))]
+              (is (:receipt (ops/discuss-conversation! root (:owner desk)
+                              {:command (uuid) :room c/room :memory (uuid) :generation 1}
+                              (constantly true))))
+              (is (= :caught-up (drive)))
+              (is (= :waiting (drive)))
+              (is (= before (:turns @(:state desk)))))
             (let [msg (get-in (call :import-transcript (meeting)) [:receipt :message])
                   colleague (d/message :colleague :team "Other participant")
                   other (str (:id colleague))
