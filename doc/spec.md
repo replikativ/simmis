@@ -45,7 +45,7 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
-| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E13). |
+| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E14). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
@@ -449,6 +449,17 @@ file would be exported from, so every part of the tree has a place in the text:
   dispatch. An uncertain delivery requires a separate acknowledgement and
   never retries itself. The room composer always stays internal.
   `server_test/a-standing-telegram-mirror`
+
+* **E14** A paired room owner can attach one operator-designated public
+  Slack channel for up to 30 minutes. Confirm the workspace, bot, channel,
+  room, fixed readers, display and expiry before reading history. Verify
+  the bot's identity and membership and exclude private, archived and
+  shared channels. Replace a memory-only view of up to 15 recent top-level
+  texts on each refresh. Use `conversation_source/admitted` in all three E11 displays.
+  Clear access on lost session, changed readers, detach, restart, expiry,
+  failed revalidation or stale data. Never send, fetch a thread, feed an
+  agent or copy these posts into the room record.
+  `server_test/a-reviewed-slack-channel`
 
 ## Decisions
 
