@@ -229,11 +229,12 @@
             [memory space] (when (and actor name) (memory-at @organization (access/id actor) name))
             lfs? (str/includes? (or uri "") "/info/lfs/")
             may? (fn [op] (and (some? memory)
+                               (not (and lfs? (= :review space) (= :write op)))
                                (access/memory-can? host actor (cond (= :review space) :decide (= :write op) :propose :else :read) memory)))
             serve (fn [request options]
                     ((server/handler (merge {:prefix prefix :realm "Simmis" :max-pack-bytes exchange/max-pack
                                              :principal (constantly actor) :may? (comp may? :op)
-                                             :lfs (when (and lfs? (= :shared space)) (lfs host memory))
+                                             :lfs (when lfs? (lfs host memory))
                                              :origin origin :max-file-bytes contract/max-large-bytes
                                              :open (fn [_] (branches/serve branches memory space))}
                                             options))

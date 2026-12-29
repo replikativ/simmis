@@ -145,9 +145,11 @@ git push -u origin demo
 **Use this only for files you want to share with every reader of the
 Memory.** Anyone who can propose may upload. A reader who knows a file's
 object ID can download it as soon as it is uploaded, even if the push
-fails or the proposal is rejected. The private `-review.git` address
-does not serve Git LFS. A Memory with hidden files refuses Git LFS
-transfers until they are shown again or erased.
+fails or the proposal is rejected. Reviewers can download these same
+files through `-review.git`. That address refuses LFS uploads. A private
+branch keeps the proposed changes private. It gives no extra privacy to
+the shared files they reference. A Memory with hidden files refuses Git
+LFS transfers until they are shown again or erased.
 
 Git stores a small pointer in the commit. The usual 16 MiB limit applies
 to the pointer. Each separate Git LFS upload may be up to 2 GiB, independent
@@ -164,6 +166,25 @@ The server does not fetch these files from other remotes during Git import
 or synchronization, or check their availability on acceptance. Keep a
 copy of the files and use the Git LFS client to transfer them. File
 locking is unavailable.
+
+### Reading a sample in an agent Run
+
+In `clojure_eval`, use the Memory ID, published revision and relative
+path to read just the bytes you need. For example, with `id` bound to
+the Memory ID, copy the first 4 KiB into scratch.
+
+```clojure
+(require '[simmis.memory :as mem] '[babashka.fs :as fs])
+(let [rev (:revision (mem/open id))
+      data (mem/large-bytes id rev "data/arrivals.bin" 0 4096)]
+  (fs/write-bytes "/scratch/sample.bin" data)
+  (count data))
+```
+
+The offset starts at zero and the range must fit inside the file. Omit
+both numbers to read the whole file. Each read is limited to 128 MiB
+and the usual workspace limits apply to saved copies. The pointer in
+the Memory stays unchanged.
 
 ## What a Memory takes
 

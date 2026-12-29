@@ -94,6 +94,7 @@
             path (str (git-server/address {:id memory}) "/info/lfs/objects/")
             oid "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
             object (str path oid)
+            review (str/replace path ".git/" "-review.git/")
             upload (str "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"" oid "\",\"size\":3}]}")
             attach (fn [host permission]
                      (c/do! host owner :link-memory {:destination c/room :memory memory
@@ -130,12 +131,21 @@
               (is (= [200 nil] (take 2 (request token object :head nil {}))))
               (is (= 404 (first (request reviewer (str (git-server/address {:id c/memory}) "/info/lfs/objects/" oid)
                                          :get nil {}))) "another Memory has its own store")
-              (is (= 404 (first (request reviewer (str/replace object ".git/" "-review.git/") :put "abc"
-                                         {"content-length" "3"}))) "never upload a private change to the shared store")
+              (testing "reviewers may fetch shared bytes but never upload through the review address"
+                (let [batch (str review "batch") file (str review oid)
+                      download (str/replace upload "upload" "download")
+                      [status result] (request reviewer batch :post download {})]
+                  (is (= 200 status))
+                  (is (str/includes? result (str "https://simmis.example" file)))
+                  (is (= [206 "bc"] (take 2 (request reviewer file :get nil {"range" "bytes=1-"}))))
+                  (is (= 404 (first (request token file :get nil {}))))
+                  (is (= 403 (first (request reviewer batch :post upload {}))))
+                  (is (= 403 (first (request reviewer file :put "abc" {"content-length" "3"}))))))
               (save! host owner memory "Note.md" "Private")
               (is (:receipt (arrange/write! conn owner {:op :arrange-files :kind "hide" :command (c/id)
                                                         :basis (files/head conn) :files [{:path "Note.md"}]})))
               (is (= 403 (get-file)))
+              (is (= 403 (first (request reviewer (str review oid) :get nil {}))))
               (is (= 403 (first (request token (str path "batch") :post upload {})))))))))))
 
 (deftest two-people-with-git-alone

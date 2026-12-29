@@ -3,6 +3,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [dvergr.io.binary :as binary]
             [geschichte.lfs.store :as store]
             [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.branches :as branches]
@@ -35,6 +36,16 @@
                   uploaded (files/head conn)
                   shown #(files/document conn {:path %})]
               (is (= [3000000 3000000] [size (read-all conn oid)]))
+              (testing "an exact range or a bounded whole file"
+                (let [read! #(files/large-bytes conn {:path "Calls/Team a.webm" :revision uploaded :offset %1 :length %2})]
+                  (is (java.util.Arrays/equals ^bytes video ^bytes (read! 0 nil)))
+                  (is (= [9 9] (vec (read! (- size 2) 2))))
+                  (is (= :invalid (why #(read! -1 1))))
+                  (is (= :invalid (why #(read! 1 Long/MAX_VALUE))))
+                  (with-redefs [binary/max-bytes 2]
+                    (is (= :limit (why #(read! 0 nil))))
+                    (is (= [9 9] (vec (read! 1 2))))))
+                (is (= :missing (why #(files/large-bytes conn {:path "Notes.md" :revision uploaded :offset 0})))))
               (testing "readers see its size, and get no bytes with the text"
                 (is (= {:path "Calls/Team a.webm" :revision uploaded :binary true :size 3000000 :large {:oid oid :size 3000000}}
                        (shown "Calls/Team a.webm")))
@@ -100,8 +111,15 @@
                                                        :files {"Copy.webm" (large/pointer-bytes {:oid oid :size size})} :from {:revision (files/head conn)}})]
                       (is (= {:large {:oid oid :size size}}
                              (files/contents conn (branches/file service memory (:id proposal) {:path "Copy.webm" :side "after"}))))))))
+              (testing "hiding a pointer also hides its earlier revisions"
+                (put! conn "Hidden.webm" (byte-array [1 2]))
+                (let [sample {:path "Hidden.webm" :revision (files/head conn) :offset 1 :length 1}]
+                  (is (= [2] (vec (files/large-bytes conn sample))))
+                  (is (map? (arrange! conn "hide" {:files [{:path "Hidden.webm"}]})))
+                  (is (= :missing (why #(files/large-bytes conn sample))))))
               (testing "erased, and not taken again"
                 (store/erase! (large/store conn false) oid)
+                (is (= :missing (why #(files/large-bytes conn {:path "Calls/Team a.webm" :revision uploaded :offset 0}))))
                 (is (= :erased (get-in (shown "Meetings/Team a.webm") [:large :state])))
                 (is (= :erased (why #(put! conn "Again.webm" video)))))))))
       (files/with-stores root {}

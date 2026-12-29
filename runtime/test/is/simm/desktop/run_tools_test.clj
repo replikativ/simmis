@@ -14,6 +14,7 @@
             [is.simm.desktop.bootstrap :as bootstrap]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.programs :as programs]
@@ -133,6 +134,46 @@
                 (let [[read _ listed] (read-string (get-in @(:state host) [:turns run :answer]))]
                   (is (re-find #"Check the contract twice" read))
                   (is (re-find #"kept" listed))))))))))))
+
+(deftest an-agent-reads-selected-large-file-bytes
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [conn ((:file-conn host) c/memory)
+              file (large/put! conn (java.io.ByteArrayInputStream. (byte-array [0 1 -1 3])) 4)
+              save #(files/save! conn "owner" (with-meta {:command (uuid) :basis (files/head conn)
+                                                          :path "draws.bin"} {::files/large %}))
+              _ (save file)
+              revision (files/head conn)
+              code (str "(do (require '[simmis.memory :as mem] '[babashka.fs :as fs])
+                             (let [id " (pr-str c/memory) " rev " (pr-str revision) "
+                                   read-part (fn [id] (mem/large-bytes id rev \"draws.bin\" 1 2))]
+                               (fs/write-bytes \"/scratch/part.bin\" (read-part id))
+                               [(vec (fs/read-all-bytes \"/scratch/part.bin\"))
+                                (try (read-part \"unattached\") :unexpected (catch Exception _ :refused))
+                                (try (mem/large-bytes id rev \"draws.bin\") :unexpected (catch Exception _ :withdrawn))]))")
+              read! files/large-bytes
+              admit memory/admit
+              withdrawn (atom false)]
+          (save (large/put! conn (java.io.ByteArrayInputStream. (byte-array [4 5 6 7])) 4))
+          ;; Withdraw admission while the final read is in flight.
+          (with-redefs [files/large-bytes (fn [conn input]
+                                            (let [bytes (read! conn input)]
+                                              (when-not (:length input) (reset! withdrawn true))
+                                              bytes))
+                        memory/admit (fn [catalog scope room target action]
+                                       (when (and (= :read action) @withdrawn)
+                                         (throw (ex-info "Withdrawn" {:reason :denied})))
+                                       (admit catalog scope room target action))]
+            (with-model
+              (fn [{:keys [step results]}]
+                (if (zero? step) (tool-call "clojure_eval" {:code code} 0) (last results)))
+              (let [run (get-in (call :ask-model req) [:receipt :run])]
+                (join! host)
+                (is @withdrawn)
+                (is (= "=> [[1 -1] :refused :withdrawn]" (get-in @(:state host) [:turns run :answer])))
+                (is (empty? (c/proposals host (:owner host))) "scratch never replaces the pointer"))))))))))
 
 (deftest a-withdrawn-right-stops-the-next-file-operation
   ;; An assignment cannot change while its Run is active, so the withdrawal

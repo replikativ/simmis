@@ -69,6 +69,20 @@
     (when-not (and (string? memory) (string? name)) (throw (ex-info "Expected a Memory ID and a name" {:reason :invalid})))
     (resolve! (current-run) :code {:memory memory :name name :question question})))
 
+(defn- large-bytes
+  ([memory revision path] (large-bytes memory revision path 0 nil))
+  ([memory revision path offset length]
+   (when-not (and (every? string? [memory revision path]) (int? offset) (or (nil? length) (int? length)))
+     (throw (ex-info "Expected Memory ID, revision, path and optional byte offset and length" {:reason :invalid})))
+   (try
+     (tools/read-run (or (current-run) (throw (ex-info "No Run" {:reason :denied})))
+                     :large-bytes {:memory memory :revision revision :path path :offset offset :length length})
+     (catch Exception e
+       (throw (case (:reason (ex-data e))
+                :limit (ex-info "Read at most 128 MiB at once. Supply offset and length." {:reason :limit})
+                :invalid (ex-info "Invalid file path or byte range" {:reason :invalid})
+                (ex-info "Large file unavailable to this Run" {:reason :denied})))))))
+
 (defn- room-db []
   ;; Keep only the Run identity and commit in the forkable interpreter.
   ;; The host selects the control room again on every use.
@@ -79,6 +93,7 @@
 
 (defn inject! [ctx _]
   (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source
+                                                    'large-bytes large-bytes
                                                     'lint kondo/lint
                                                     'definitions (ask "definitions")
                                                     'uses (ask "uses")
@@ -95,6 +110,7 @@
          " Prefer d/q for structured reads. Define functions, never retain handles in vars, closures or signals."
          " On each authorized event or Run open each Memory once and reuse its fixed snapshot for related queries."
          " Example: (defn pages [id] (let [db (:db (mem/open id))] (d/q {:query '[:find ?path :where [_ :kg/page ?path]] :limit 10 :args [db]}))) (pages " (pr-str memory) ")."
+         " For a Git LFS pointer use (mem/large-bytes id (:revision (mem/open id)) path offset length) with a Memory-relative path. Omit both numbers for the whole file up to 128 MiB. Use babashka.fs/write-bytes under /scratch/ and return a summary."
          " mem/open is not a subscription. In Spindel react to supplied events, don't poll. Carry IDs and derived data between events."
          " Use d/schema and d/commit-id on :db. :revision identifies published files, :fields maps logical fields to attributes, :types maps roles to UUIDs."
          " Join independent snapshots via :in $a $b with [$a ...] and [$b ...]. Use stable IDs or IRIs, never cross-DB entity numbers."

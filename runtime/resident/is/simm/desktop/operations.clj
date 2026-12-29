@@ -866,6 +866,17 @@
                            (memory/admit catalog scope room [memory :main] (if (and (= op :action) (:text input)) :propose :read)))
                          basis]))]
                 (case op
+                  :large-bytes
+                  (let [_ (require! run :denied)
+                        conn ((:file-conn host) memory)
+                        visibility (hidden/version conn)
+                        raw (files/large-bytes conn input)]
+                    ;; Read outside the fence. Rights or hidden files may have changed meanwhile.
+                    (locking (:fence host)
+                      (let [{:keys [catalog scope]} (authority/run-scope host control-id run-id)]
+                        (memory/recheck! catalog scope grant)
+                        (require! (= visibility (hidden/version conn)) :stale)))
+                    raw)
                   :action
                   (let [found (memory-read ((:file-conn host) memory) op input)]
                     (cond-> found
