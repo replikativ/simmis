@@ -162,8 +162,9 @@ files it had earlier.
 Hiding does not erase. The server, its backups, existing Git clones and text
 that people or assistants quoted still have the content, so it does not answer
 a request to erase personal data. A Git clone contains every version, so clones,
-fetches, the exchange with a Git remote and assistants' Git commands are refused
-while a Memory has hidden files. Pushing a proposal still works. An assistant
+fetches, Git LFS transfers, the exchange with a Git remote and assistants' Git
+commands are refused while a Memory has hidden files. Pushing a proposal
+without a Git LFS transfer still works. An assistant
 that is already at work keeps the files it began with until it ends.
 
 Select several files or folders with Ctrl or Cmd, or a range of files with

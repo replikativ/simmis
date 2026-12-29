@@ -128,6 +128,40 @@ git push https://simmis.example/git/tools-1f0c2a9e.git main:import
 The first import takes a moment: about half a minute for a project with 1,700
 files and 440 commits. Later pushes to it take a second or two.
 
+## Large files with Git LFS
+
+Use the shared Git address of a Memory. With Git LFS installed, start on a
+branch in your clone. For example, to propose a video, run
+
+```bash
+git lfs install --local
+git switch -c demo
+git lfs track '*.mp4'
+git add .gitattributes demo.mp4
+git commit -m "Add the demo"
+git push -u origin demo
+```
+
+**Use this only for files you want to share with every reader of the
+Memory.** Anyone who can propose may upload. A reader who knows a file's
+object ID can download it as soon as it is uploaded, even if the push
+fails or the proposal is rejected. The private `-review.git` address
+does not serve Git LFS. A Memory with hidden files refuses Git LFS
+transfers until they are shown again or erased.
+
+Git stores a small pointer in the commit. The usual 16 MiB limit applies
+to the pointer. Each separate upload may be up to 512 MiB. Git LFS files
+stay beside the Memory, including files whose pointers were removed. To
+get history first and then only the files you need, use
+`GIT_LFS_SKIP_SMUDGE=1 git clone <address>` and, in the clone,
+`git lfs pull --include='demo.mp4'`.
+
+Simmis shows the pointer. Agents and required checks see it too. The
+server does not fetch these files from other remotes during Git import
+or synchronization, or check their availability on acceptance. Keep a
+copy of the files and use the Git LFS client to transfer them. File
+locking is unavailable.
+
 ## What a Memory takes
 
 A Memory holds any kind of file, code included. These cannot be accepted, and

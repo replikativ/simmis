@@ -105,7 +105,9 @@ added there.
   never shared. `organization_test/private-rooms-are-never-shared`
 * **R7** A link names a place and gives no access. `layout_test/shared-links-never-follow-a-new-grant`
 * **R8** A hidden file is hidden in every version, for everybody, and leaves on no way.
-  `hidden_test/hidden-everywhere-until-shown`
+  Git LFS stops serving a Memory while it has hidden files.
+  `hidden_test/hidden-everywhere-until-shown`,
+  `git_server_test/large-files-belong-to-one-shared-repository`
 * **R9** What agents keep and what a room records of them can quote every Memory that they used. The
   records are open to who may read all of those, and to the owner for the time that the room was theirs. When
   a room changes hands, its agents start with a fresh workspace.
@@ -305,6 +307,10 @@ file would be exported from, so every part of the tree has a place in the text:
   After acceptance, readers can
   fetch the merged history from the shared Git repository. The review branches stay private.
   `git_server_test/an-agents-branch`
+  Git LFS files belong to one shared repository. Readers may download them and
+  people who may propose may upload them. Uploading a file creates no proposal.
+  The private review repository never writes to that store.
+  `git_server_test/large-files-belong-to-one-shared-repository`
 * **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the
   room that it came with, and everybody in a room that has it attached to write. They may
   also accept what they proposed themselves. `organization_test/sharing-a-memory-through-a-room`
