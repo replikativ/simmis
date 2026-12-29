@@ -53,8 +53,8 @@
         path (if memory inner path)
         path (cond-> path (not (or (str/blank? path) (re-find #"\.[A-Za-z][A-Za-z0-9]{0,7}$" path))) (str ".md"))]
     (when (and mount (not (str/blank? path)) (not (str/starts-with? path "/")))
-      (if-let [review (some #(when (and (not (:decision %)) (= (:id mount) (:memory %)) (some #{path} (:paths %)))
-                               (or (:review %) (:run %))) reviews)]
+      (if-let [review (some #(when (and (#{:draft :open} (:status %)) (= (:id mount) (:memory %)) (some #{path} (:paths %)))
+                               (address (attachment id mount) {:proposal (:id %) :path path})) reviews)]
         {:room id :review review}
         {:room id :memory (:id mount) :generation (:generation mount) :path path}))))
 (defn- id? [id] (and (string? id) (re-matches #"[a-z0-9-]{1,64}" id)))

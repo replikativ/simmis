@@ -6,6 +6,7 @@
             [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.review.comparison :as comparison]
+            [is.simm.desktop.review.workflow :as workflow]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.ui.controls :as ui]
@@ -389,15 +390,22 @@
                     "Compare"))))
             (range) changes))))
 
-(defn- file-view [{:keys [pane editor files effects]} {:keys [id memory room base revision shown builds-on] :as proposal} mount {:keys [path change size] :as note} dispatch!]
+(defn- file-view [{:keys [pane editor files effects waiting] :as state} {:keys [id memory room base revision shown builds-on] :as proposal} mount {:keys [path change size] :as note} dispatch!]
   (let [loaded (get files path)
         note (if (map? loaded) loaded note)
+        program (:program editor)
+        runnable? (and (:source-id note) (workflow/available? proposal path (:after note)))
+        inspecting? (and runnable? (= path (:path program)) (= (:tip proposal) (:tip program)))
         open! (fn [revision] #(dispatch! [:layout :open (layout/address (:pane mount) {:path path :revision revision})]))]
     (el/div {:key path :class "review-file" :tabindex -1}
       (el/div {:class "file-toolbar"}
         (el/h2 {} path)
         (when-let [tab (when (not= :removed change) (files-tab mount proposal path))]
           (ui/jump dispatch! tab "Open proposed file"))
+        (when (and runnable? (not inspecting?))
+          (el/button {:disabled (boolean waiting)
+                      :on-click #(dispatch! [:editor pane (assoc editor :program {:path path :tip (:tip proposal)})])}
+            "Review and run"))
         (when (not= :removed change)
           (icons/tool :download "Download proposed file"
             #(dispatch! [:download {:memory memory :proposal id :version (:number shown) :path path :side "after"}])))
@@ -411,6 +419,10 @@
             #(dispatch! [:cite (layout/pane :room room) (str "simmis:proposal/" id "/" (js/encodeURIComponent path))]))))
       (file-effects (get-in effects [:files path]))
       (cond
+        inspecting?
+        (el/div {}
+          (workflow/panel (assoc state :source-id (:source-id note)) proposal path dispatch!)
+          (el/pre {:class "workflow-source"} (:after note)))
         (:office note)
         (el/div {}
           (office/review-layout {:memory memory :proposal id :version (:number shown)} note (get-in editor [:pages path])
@@ -557,7 +569,9 @@
         (when (contains? paths playing)
           (el/div {}
             (el/p {} (str "Version " (:number shown) " · Shared in this room. Starts separately from the published simulation."))
-            (el/element :code {:class "playtest-pin"} (pr-str (:playtest target)))
+            (el/details {}
+              (el/summary {} "Playtest reference")
+              (el/element :code {:class "playtest-pin"} (pr-str (:playtest target))))
             (scene/view {:path playing} target dispatch!)))))))
 
 (defn page [{:keys [pane directory owned proposal waiting] :as state} dispatch!]
@@ -595,6 +609,13 @@
               (el/div {} (el/strong {} "Latest version merged with main") (mapv check-result results)))
             (check-history p)
             (versions p state dispatch!)
+            (when-let [{:keys [run tip error]} (get-in state [:editor :program])]
+              (cond
+                run (el/div {:class "workflow-review" :role "status"}
+                      (el/p {} (str "Run " (short-id run) " started. Follow helpers and checks in the room under Participants → Activity → Runs."))
+                      (when room (ui/jump dispatch! (layout/pane :room room) "Open room")))
+                error (el/p {:role "alert"} "The Run was refused. Review the current draft and permissions again.")
+                (not= tip (:tip p)) (el/p {:role "alert"} "The draft changed. Review the latest version before running it.")))
             (when-let [tab (files-tab mount p)] (ui/jump dispatch! tab "Open its files"))
             (playtests state p mount dispatch!)
             (checks p)

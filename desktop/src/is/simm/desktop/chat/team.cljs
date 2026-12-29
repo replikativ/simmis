@@ -201,7 +201,7 @@
         chat-links {:rooms (set (map :id (:directory state)))
                     :open! (fn [{:keys [room resource review memory generation path]}]
                              (cond
-                               review (dispatch! [:layout :open (layout/address (layout/pane :room room) {:review review})])
+                               review (dispatch! [:layout :open review])
                                path (dispatch! [:follow (layout/attachment room (some #(when (= [memory generation] [(:id %) (:generation %)]) %)
                                                                                       (:memories info)))
                                                 {:path path}])
@@ -213,7 +213,7 @@
                                     (media/picture {:room id :memory memory :generation generation :path path} label k dispatch!
                                                    #((:open! chat-links) (assoc found :room id)))))
                        :locate
-                       (partial layout/file-link info (when run (filter #(= run (:run %)) proposals)))))
+                       (partial layout/file-link info (when run (filter #(some #{run} (:runs %)) proposals)))))
         raw-chat chat
         by-id (into {} (map (juxt :id identity)) proposals)
         by-run (into {} (for [row (rseq proposals) run (:runs row)] [run row]))
@@ -387,6 +387,9 @@
           (el/div {:class "thread-root" :tabindex -1}
             (el/strong {} (str (:author root) (when (:assignment root) (str " " (:handle root)))))
             (el/p {} (library/message-body info (:text root)))
+            (when-let [entry (some #(when (= (:id root) (:trigger %)) %) (get-in workspace [:models :runs]))]
+              (models/helpers state entry (:id root)))
+            (models/stream state (:id root))
             (when (:source-discussion? root)
               (el/div {}
                 (if-let [selection (get-in state [:room-mail :selection])]

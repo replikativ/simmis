@@ -1331,6 +1331,7 @@
                         (#{:workspace :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model} op)
                         (assoc :read-source #(cited-file host actor room %)
+                               :draft-choices #(assessment/choices (:draft-checks host) room %)
                                :draft-check #(dissoc (assessment/resolve! (:draft-checks host) room %1 %2) :check))
                         (#{:agent-memories :model-context :ask-model} op)
                         (assoc :discover #(authority/agent-catalog host actor room %))

@@ -104,7 +104,8 @@
                     (cond read? "Added while it worked"
                           working? "Added · not read yet"
                           :else "Finished before reading this"))
-                  (when (and latest? mine? (not read?) (not working?) (:route recipient))
+                  (when (and latest? mine? (not read?) (not working?) (:route recipient)
+                             (not (:request-thread latest)) (not (get-in latest [:context :workflow])))
                     (el/button {:class "thread-action" :disabled (boolean waiting)
                                 :on-click #(dispatch! [:act (cond-> {:op :ask-model :room (layout/room pane) :agent agent
                                                                      :route (:route recipient) :text text}
@@ -143,10 +144,16 @@
   [{:keys [workspace]} {:keys [run trigger]} message]
   (when-let [entry (some #(when (= run (:run %)) %) (get-in workspace [:models :runs]))]
     (when (= message (or (:message entry) trigger))
-      (when-let [label (session/helper-summary (:family entry))]
-        (el/details {:key (str "helpers-" run) :class "run-helpers"}
-          (el/summary {} label)
-          (family-tree (:family entry)))))))
+      (let [label (session/helper-summary (:family entry))
+            check (session/measurement-summary (:measurement entry))]
+        (when (or label check)
+          (el/div {:key (str "helpers-" run)}
+            (when label
+              (el/details {:class "run-helpers"}
+                (el/summary {} label)
+                (family-tree (:family entry))))
+            (when check
+              (el/element :small {} (str (get-in entry [:measurement :label]) " · " check)))))))))
 
 (defn- inspect-family [{:keys [pane source-file]} dispatch! run]
   (let [{:keys [root]} (:family source-file)
@@ -174,8 +181,9 @@
                          (str " · " label))))
                 (when-let [tree (:family entry)] (family-tree tree))
                 (el/p {} (summary entry))
-                (when-let [{:keys [source-id timeout-ms]} (get-in entry [:context :workflow])]
-                  (el/p {} (str "Source " source-id " · " (/ timeout-ms 1000) " s limit · "
+                (when-let [{:keys [source-id timeout-ms output]} (get-in entry [:context :workflow])]
+                  (el/p {} (str (when output (str "Expected output " output " · "))
+                                "Source " source-id " · " (/ timeout-ms 1000) " s limit · "
                                 (usd (:budget-at-start entry)) " available at start")))
                 (when-let [{:keys [label path]} (:measurement entry)]
                   (el/p {} (str label " · " path " · " (session/measurement-summary (:measurement entry)))))

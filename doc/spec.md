@@ -496,6 +496,19 @@ the others follow. An organization is such a room together with the rooms that f
   limit. Dvergr executes it in a disposable workspace. Only a new draft version
   can proceed to measurement. Reopening a review never repeats the program.
   `review_host_test/a-reviewed-program-can-run-its-own-team`
+  The owner can inspect the saved draft source and preview the same request in
+  the desktop or through MCP. The editable page (C6) can include newer Memory
+  changes. Approval covers the saved version shown in the comparison. Saving
+  another version invalidates it. Only explicit confirmation starts a Run. A named
+  output selects the file for an optional independent check, even if the file
+  was absent from the original diff. It grants no rights and places no limit on
+  other edits. A chat link to a file changed by a Run opens the Memory page
+  with its pending proposal.
+  `draft_evaluation_test/a-workflow-preview-binds-the-output-and-check-through-mcp`,
+  `session_test/a-workflow-can-launch-only-from-its-reviewed-file`,
+  `draft_evaluation_test/sharing-an-agent-does-not-share-workflow-approval`,
+  `draft_evaluation_test/saving-the-workflow-page-invalidates-an-earlier-preview`,
+  `layout_test/chat-links-name-files-as-agents-do`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
   A program with fixed inputs can be stopped. It takes no mid-Run instructions.
   `session_test/steer-only-the-assignment-in-this-thread`

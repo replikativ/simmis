@@ -5,6 +5,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [datahike.api :as d]
+            [dvergr.agent.sci-program :as sci-program]
             [dvergr.discourse :as discourse]
             [geschichte.repo :as repo]
             [geschichte.server :as server]
@@ -405,6 +406,10 @@
            (assoc (placed host actor (named host (assoc row :memory memory)))
                   :memory-title title :decide? decide? :mine? (= actor (:author row)))))))
 
+(defn- source-id [^bytes bytes]
+  (when (<= 1 (alength bytes) sci-program/max-source-bytes)
+    (str (hasch/uuid bytes))))
+
 (defn- compared
   "The changes of a proposal for people. `main` has what the Memory has now,
    while that matters."
@@ -415,7 +420,11 @@
     (mapv (fn [{:keys [path before after] :as change}]
             (if-not (contains? change :before)
               change
-              (let [now (when pending? (files/source main path head))
+              ;; The comparison contains either the complete decoded UTF-8 file
+              ;; or no text. Never derive a program identity from a merged page.
+              (let [source (when (and (= :draft (:status proposal)) after (str/ends-with? path ".clj"))
+                             (source-id (.getBytes ^String after "UTF-8")))
+                    now (when pending? (files/source main path head))
                     state (cond (not pending?) {:state :base}
                                 (= now before) {:state :base}
                                 (= now after) {:state :submitted}
@@ -423,6 +432,7 @@
                                 :else {:state :changed :text now})]
                 (cond-> (assoc change :comparison (comparison/review-file (partial files/source main)
                                                                           {:files {path state} :revision head} change))
+                  source (assoc :source-id source)
                   pending? (assoc :main state)))))
           changes)))
 
@@ -452,15 +462,20 @@
            :discussion (mapv #(select-keys % [:id :author :text :time])
                              (:chat (conversation/window desk {:thread thread :actor actor :limit 6}))))
     (and models (= :review space) (pending? row) (or (access/can? desk actor :admin) (= actor (:author row))))
-    (assoc :agents (let [s @state routes (remove #{"rehearsal"} (:routes models))
-                         owner? (access/can? desk actor :admin)]
-                     ;; Others ask for the next version of what is theirs, as the owner set up the agent.
-                     (vec (for [{:keys [id handle active] :as a} (agents/visible s) :when (and active (access/asks? desk actor id))
-                                :let [route (:route (agents/effective s a))]
-                                model (cond (some #{route} routes) [route] owner? (sort routes))]
-                            {:id id :handle handle :route model :usual? (= model route)})))
-           :manage-agents? (access/can? desk actor :admin)
-           :funded? (nil? (:unfunded (allowance/funds desk))))))
+    (merge (let [s @state routes (remove #{"rehearsal"} (:routes models))
+                 owner? (access/can? desk actor :admin)
+                 available (for [{:keys [id handle active] :as a} (agents/visible s)
+                                 :when (and active (access/asks? desk actor id))]
+                             {:id id :handle handle :route (:route (agents/effective s a))})]
+             (cond-> {:manage-agents? owner?
+                      :funded? (nil? (:unfunded (allowance/funds desk)))
+                      ;; Others can ask only as the owner configured the agent.
+                      :agents (vec (for [{:keys [route] :as a} available
+                                         model (cond (some #{route} routes) [route] owner? (sort routes))]
+                                     (assoc a :route model :usual? (= model route))))}
+               ;; A deterministic program can run without a paid model.
+               (and owner? (= :draft (:status row)) (some #{"rehearsal"} (:routes models)))
+               (assoc :rehearsal-agents (mapv #(assoc % :route "rehearsal") available)))))))
 
 (defn read!
   "One proposal in full, or with `:side` one of its files `before` or `after`, or
@@ -485,7 +500,9 @@
       side
       (let [bytes (branches/file branches memory proposal request)]
         (locking fence (may!))
-        {:document (merge {:path path :side side} (files/contents (file-conn memory) bytes))})
+        {:document (merge {:path path :side side}
+                          (when-let [id (and (= side "after") (source-id bytes))] {:source-id id})
+                          (files/contents (file-conn memory) bytes))})
 
       :else
       (let [found (branches/detail (with-checker host memory) memory proposal request)

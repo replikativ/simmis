@@ -130,6 +130,8 @@
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) origin (:review cmd) (#{:post :ask-model} (:op cmd)))
       (assoc-in [:editors origin :feedback-sent] (:command cmd))
+      (and origin (:workflow cmd) (not unknown?) (= (:command cmd) (get-in q [:editors origin :program :command])))
+      (assoc-in [:editors origin :program] (if error {:error error} {:run (:run receipt)}))
 
       ;; Only an acknowledgement of this editing session advances its basis.
       (and (nil? error) origin (= :save-file (:op cmd)) (:revision receipt)
@@ -444,6 +446,19 @@
 
 (defn room-proposals [{:keys [proposals]} room]
   (filterv #(= room (:room %)) proposals))
+
+(defn workflow-command
+  "Only the inspected file on the current draft can use this preview.
+   Keep one command id through double clicks and command recovery."
+  [{:keys [id room status tip shown manage-agents?]} path source-id
+   {:keys [request command reply]}]
+  (let [{:keys [digest review-basis workflow]} (:context reply)]
+    (when (and manage-agents? (= :draft status (:status review-basis))
+               tip (= tip (:oid shown) (:tip review-basis))
+               (= [id room] ((juxt :review :room) request))
+               source-id (= [path source-id] ((juxt :path :source-id) workflow))
+               (= workflow (:workflow request)) command digest)
+      (assoc request :op :ask-model :command command :context-digest digest))))
 
 (defn checkable?
   "Whether there is code in a pending proposal that the checks of the server can read."

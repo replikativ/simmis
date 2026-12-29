@@ -181,17 +181,21 @@
     (is (= (layout/initial) (layout/restore {:columns [{:tabs [tab]}]})))))
 
 (deftest chat-links-name-files-as-agents-do
-  (let [info {:id "case" :memories [{:id "own" :generation 1 :native? true} {:id "shared" :generation 4}]}
+  (let [memory (str (random-uuid))
+        info {:id "case" :memories [{:id memory :generation 1 :native? true} {:id "shared" :generation 4}]}
         file (fn [memory generation path] {:room "case" :memory memory :generation generation :path path})
-        reviews [{:run "r" :review "p" :memory "own" :paths ["Case/Overview.md"]}]
+        proposal (str (random-uuid))
+        reviews [{:runs ["r"] :id proposal :version 2 :status :draft :memory memory :paths ["Case/Overview.md"]}]
         to (partial layout/file-link info reviews)]
-    (is (= (file "own" 1 "Documents/Refusal letter.pdf") (to "Documents/Refusal letter.pdf")))
-    (is (= (file "own" 1 "Case/J. Lindqvist.md") (to "Case/J. Lindqvist")))
+    (is (= (file memory 1 "Documents/Refusal letter.pdf") (to "Documents/Refusal letter.pdf")))
+    (is (= (file memory 1 "Case/J. Lindqvist.md") (to "Case/J. Lindqvist")))
     (is (= (file "shared" 4 "Team/Rates.md") (to "/memories/shared/Team/Rates#2026")))
-    (is (= {:room "case" :review "p"} (to "Case/Overview") (to "/memories/own/Case/Overview.md"))
-        "a proposed file opens in its proposal")
-    (is (= (file "own" 1 "Case/Overview.md")
-           (layout/file-link info (map #(assoc % :decision :approved) reviews) "Case/Overview")))
+    (let [tab (layout/address (layout/pane :memory "case") {:proposal proposal :path "Case/Overview.md"})]
+      (is (= {:room "case" :review tab} (to "Case/Overview") (to (str "/memories/" memory "/Case/Overview.md"))))
+      (is (= tab (layout/focused (layout/from-url (layout/initial) (layout/route tab)))))
+      (is (= tab (layout/focused (run [:open (:review (to "Case/Overview"))])))))
+    (is (= (file memory 1 "Case/Overview.md")
+           (layout/file-link info (map #(assoc % :status :accepted) reviews) "Case/Overview")))
     (is (every? nil? (map to ["/memories/other/Secret.md" "/etc/passwd" "" "#Heading"])))))
 
 (deftest discussions-reuse-a-side-stack

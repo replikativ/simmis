@@ -366,12 +366,22 @@
                            #(swap! state assoc-in [:enquiries :password-reply] %))
                 :discard-invitation (swap! state update :enquiries dissoc :invitation)
                 :discard-token (swap! state update :enquiries dissoc :access-token)
+                :preview-workflow
+                (let [location [:enquiries :editors x :program]
+                      pending (assoc (select-keys (get-in @state location) [:tip :path])
+                                     :command (str (random-uuid)) :request y)]
+                  (swap! state assoc-in location pending)
+                  ((:send! transport) (:token @link) (assoc y :op :model-context)
+                   (fn [reply]
+                     (when (= pending (get-in @state location))
+                       (swap! state assoc-in location (assoc pending :reply reply))))))
                 :proposal-file
-                (let [request (get-in @state [:enquiries :opened x :request])
+                (let [{:keys [request data]} (get-in @state [:enquiries :opened x])
+                      version (get-in data [:proposal :shown :number])
                       put! (fn [file] (swap! state update-in [:enquiries :opened x]
                                              #(cond-> % (= request (:request %)) (assoc-in [:files y] file))))]
                   (put! :loading)
-                  ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :path y)
+                  ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal :path y :version version)
                    (fn [result] (put! (first (get-in result [:proposal :changes]))))))
                 :logout (do (save! js/sessionStorage signed-out-key true)
                             (share/discard! state)
