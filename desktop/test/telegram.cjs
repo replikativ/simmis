@@ -26,6 +26,7 @@ async function run() {
     const field = page.getByLabel('Telegram message', {exact:true});
     const local = page.getByLabel('Team message', {exact:true});
     if (process.argv[3] === 'slack') {
+      await button('Room settings').first().click();
       await button('Connect Slack').click();
       await button('Attach channel').waitFor();
       assert.equal(await modes.inputValue(), 'separate');

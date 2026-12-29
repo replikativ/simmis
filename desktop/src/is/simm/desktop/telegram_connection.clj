@@ -32,24 +32,19 @@
 (defn- manager? [db person]
   (org/can? db person :manage-people :organization))
 
-(defn settings
-  "What a person sees of the one connection of this server. Its owner manages it. The readers of
-   its room see it once it is attached. Other admins see that it is taken, but not by which room."
-  [{:keys [organization external transcribe-file telegram-agent]} actor directory]
-  (when (:managed? external)
-    (let [db @organization
-          person (parse-uuid actor)
-          {:keys [phase audience handle version reason]} @(:state external)
-          room (some-> (:room audience) str)
-          manager (manager? db person)
-          by {:phase phase :by (org/person-name organization (str (:owner audience)))}]
-      (cond
-        (= phase :locked) (when manager {:phase :locked})
-        (nil? audience) (when (and manager (= phase :empty) (nil? @(:worker external)))
-                          {:phase phase :reason reason :voice? (boolean transcribe-file) :assistant? (boolean telegram-agent)})
-        (= person (:owner audience)) (assoc by :owner? true :room room :handle handle :version version)
-        (and (#{:bound :paused} phase) (some #(= room (:id %)) directory)) (assoc by :room room :handle handle)
-        manager by))))
+(defn available [host]
+  {:phase :empty :voice? (boolean (:transcribe-file host)) :assistant? (boolean (:telegram-agent host))})
+
+(defn settings [{:keys [organization external] :as host} actor directory]
+  (let [person (parse-uuid actor)
+        {:keys [phase audience handle version reason]} @(:state external)
+        room (some-> (:room audience) str)
+        by {:phase phase :by (org/person-name organization (str (:owner audience)))}]
+    (cond
+      (nil? audience) (when (and (manager? @organization person) (= phase :empty) (nil? @(:worker external)))
+                        (assoc (available host) :reason reason))
+      (= person (:owner audience)) (assoc by :owner? true :room room :handle handle :version version)
+      (and (#{:bound :paused} phase) (some #(= room (:id %)) directory)) (assoc by :room room :handle handle))))
 
 (defn- valid-path? [db {:keys [path audience]}]
   (try
@@ -140,6 +135,7 @@
                               (assoc :phase :paused :version (str (random-uuid)))))
             (source/withdraw! host result)))
         (finally
+          (reset! (:polling external) nil)
           (reset! worker nil)
           (when-not (or @stopping (= :paused (:phase @state)))
             (let [reason (or (:reason @state) result)]
@@ -151,6 +147,7 @@
         selection (merge external (select-keys s [:bot :handle]) (select-keys (:audience s) [:owner :room]))
         thread (.unstarted (Thread/ofVirtual) ^Runnable #(run-bot! (assoc host :external selection) lease))]
     (reset! (:state external) (assoc s :lease lease :version (str (random-uuid)) :phase :starting))
+    (reset! (:polling external) (:bot selection))
     (reset! (:worker external) thread)
     (.start thread)
     (notify!)
@@ -180,7 +177,11 @@
             (not= "" (:url (tg/api-call token "getWebhookInfo" {}))) {:error :webhook}
             :else
             (locking fence
-              (if (and (available?) (= audience (org/room-audience @organization owner (:room audience))))
+              (if (and (available?)
+                       (not-any? #(and (= "Telegram" (:provider %))
+                                       (= id (or (:bot %) (some-> % :polling deref) (:bot @(:state %)))))
+                                 (vals @(:connections host)))
+                       (= audience (org/room-audience @organization owner (:room audience))))
                 (launch! host {:bot id :handle (str "@" username) :token token :hours hours
                                :voice? voice? :assistant? assistant? :terminal? (contains? reviewers actor)
                                :active? active? :audience audience :challenge (str (random-uuid))
@@ -236,19 +237,13 @@
               (do ((:write! external) clean) (reset! state clean)))
             (notify!)))))))
 
-(defn start! [{:keys [fence] :as host} ^ExecutorService executor]
+(defn start! [{:keys [fence] :as host} ^ExecutorService executor saved]
   (if-not (get-in host [:external :live?])
     host
     (let [worker (atom nil) stopping (atom false)
-          host (update host :external assoc :worker worker :stopping stopping)
-          {:keys [read! write!]} (:external host)]
-      (when-let [s (when read!
-                     (try (read!)
-                          (catch Exception _
-                            ;; A missing original key must not take other rooms
-                            ;; offline or allow overwriting their locked snapshot.
-                            (reset! (get-in host [:external :state]) {:phase :locked})
-                            nil)))]
+          host (update host :external assoc :worker worker :stopping stopping :polling (atom nil))
+          {:keys [write!]} (:external host)]
+      (when-let [s saved]
         (locking fence
           (if (and (valid-path? @(:organization host) s)
                    (manager? @(:organization host) (get-in s [:audience :owner])))

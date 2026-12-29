@@ -86,7 +86,7 @@
                                data (js/FormData. node)]
                            (when (js/confirm "Start polling this dedicated bot? This consumes updates in ALL its chats, including ignored ones. No group is attached until you approve it.")
                              (.reset node)
-                             (dispatch! [:telegram {:action :connect :room room
+                             (dispatch! [:room-connection {:action :connect :room room
                                                     :hours (js/Number (.get data "hours"))
                                                     :token (str/trim (.get data "token"))
                                                     :voice? (.has data "voice") :assistant? (.has data "assistant")}]))))}
@@ -101,17 +101,30 @@
     (el/input {:type "password" :name "token" :placeholder "BotFather token" :aria-label "Telegram bot token"
                :autocomplete "off" :maxlength 145 :required true})
     (el/button {:type "submit" :disabled (boolean pending)} (if pending "Checking bot…" "Connect Telegram"))
-    (el/p {:class "team-note"} "One group for this server. The connection and encrypted history survive logout and restart until detached.")))
+    (el/p {:class "team-note"} "One group for this room. The connection and encrypted history survive logout and restart until detached.")))
 
 (defn settings
-  "The Telegram group of this room, for everybody in it. Only its owner changes it."
-  [{:keys [telegram telegram-reply]} {:keys [id manage-room? personal?]} dispatch!]
-  (let [{:keys [phase by room owner? handle version reason]} telegram
-        {:keys [pending error]} telegram-reply
+  "Provider settings for this room. Only its owner changes them."
+  [{:keys [connection connection-reply]} {:keys [id manage-room? personal?]} dispatch!]
+  (let [{:keys [phase by room owner? handle version reason]} connection
+        {:keys [pending error]} connection-reply
         here? (and (some? room) (= room id))
         may? (and manage-room? (not personal?))
-        request! #(dispatch! [:telegram {:action % :path {:room room :version version}}])]
-    (when (and telegram (or here? may?))
+        request! #(dispatch! [:room-connection {:action % :path {:room room :version version}}])]
+    (cond
+      (= "Slack" (:provider connection))
+      (el/section {:class "telegram-settings"}
+        (el/h3 {} "Slack")
+        (el/p {} (str handle " · Read only"))
+        (case phase
+          :ready (el/button {:class "desk-action" :disabled (boolean pending)
+                             :on-click #(request! :pair)} "Connect Slack")
+          :matched (el/p {} "Review the channel in Chat or cancel pairing.")
+          :bound (el/p {} "Connected. Choose Detach in Chat to end access.")
+          nil)
+        (when (or error (= reason :failed)) (el/p {:role "alert"} "Check the Slack bot and channel membership.")))
+
+      (and connection (or here? may?))
       (el/section {:class "telegram-settings"}
         (el/h3 {} "Telegram")
         (cond
@@ -129,14 +142,14 @@
                                                                (request! :disconnect))} "Disconnect Telegram"))))
           (= phase :locked)
           (el/p {:role "alert"} "The saved Telegram connection could not be opened. Restore its original host key and restart Simmis.")
-          by (el/p {} (str "This server can have one Telegram group. " by " connected it in another room."))
-          :else (connect-form telegram id pending dispatch!))
+          :else (connect-form connection id pending dispatch!))
         (when (and may? (or error (= reason :failed)))
           (el/p {:role "alert"}
             (case error
               :privacy "Disable Group Privacy with BotFather and re-add the bot to the group."
               :webhook "Use a dedicated bot without a webhook."
               :invalid "Check the bot token and retention."
+              :changed "Use a dedicated bot for this room and check that the room membership is current."
               "Telegram is unavailable. Check the token, bot configuration and other pollers.")))))))
 
 (defn controls [{:keys [external editor pane] :as state} dispatch!]
@@ -146,12 +159,7 @@
         slack? (= "Slack" provider)]
     (cond
       (and slack? (= :ready phase))
-      (el/div {:class "external-controls"}
-        (el/button {:class "thread-action" :disabled (boolean pending)
-                    :on-click #(request! state dispatch! {:action :pair})} "Connect Slack")
-        (when (or error (= reason :failed))
-          (el/span {:role "alert"} "Slack unavailable. Check the bot and public channel membership."))
-        (when (= reason :ended) (el/span {:role "status"} "Slack access ended.")))
+      (when reason (el/span {:role "status"} "Slack access ended. Reconnect in Room settings."))
 
       (and live? (= :ready phase))
       (el/div {:class "external-controls"}

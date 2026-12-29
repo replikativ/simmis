@@ -753,10 +753,19 @@
   (let [room (layout/pane :room "founders")
         group {:room "founders" :messages [{:text "Group text"}]}
         state {:status :online :layout (layout/step (layout/initial) [:open room])
-               :enquiries {:directory [{:id "founders"}] :external group}}
+               :enquiries {:directory [{:id "founders"}] :external {"founders" group}}}
         visible #(get-in (session/render-items nil %) [0 :data :external])]
     (is (= group (visible state)))
-    (is (nil? (visible (assoc-in state [:enquiries :external :room] "other"))))
+    (let [other (layout/pane :room "other")
+          slack {:room "other" :messages [{:text "Channel text"}]}
+          both (-> state
+                   (session/change-layout layout/step [:alongside other])
+                   (update-in [:enquiries :directory] conj {:id "other"})
+                   (assoc-in [:enquiries :external "other"] slack))]
+      (is (= #{group slack} (set (keep #(get-in % [:data :external]) (session/render-items nil both)))))
+      (is (= {"founders" group}
+             (get-in (session/change-layout both layout/step [:close other]) [:enquiries :external]))))
+    (is (nil? (visible (assoc-in state [:enquiries :external "founders" :room] "other"))))
     (is (not (str/includes? (pr-str (session/interests state)) "Group text")))
     (is (nil? (visible (session/forget-sources state))))
     (is (nil? (get-in (session/change-layout state layout/step [:open (layout/pane :room "other")])

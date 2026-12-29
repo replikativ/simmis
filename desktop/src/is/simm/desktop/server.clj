@@ -4,7 +4,7 @@
    request, and every answer is cut and checked under the host's fence."
   (:require [is.simm.desktop.camera :as camera]
             [is.simm.desktop.controlled-mail :as controlled-mail]
-            [is.simm.desktop.conversation-source :as source]
+            [is.simm.desktop.room-connections :as connections]
             [is.simm.desktop.world-tools :as world-tools]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -26,7 +26,6 @@
             [is.simm.desktop.room-client :as client]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.telegram-connection :as telegram]
-            [is.simm.desktop.telegram-delivery :as delivery]
             [is.simm.desktop.telegram-media :as media]
             [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.live :as live]
@@ -283,7 +282,7 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
-        connection (telegram/settings host actor (:directory roster))
+        connection (connections/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
                                  {:keys [id generation native?]} memories
@@ -328,10 +327,8 @@
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
       shared (assoc :room-mail shared)
-      external (assoc :external (cond-> (dissoc external :expires)
-                                  (:expires external)
-                                  (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))))
-      connection (assoc-in [:settings :telegram] connection)
+      external (assoc :external (connections/response host external))
+      connection (assoc-in [:settings :connections] connection)
       (:build host) (assoc :build (:build host))
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
@@ -461,7 +458,7 @@
                    (= uri "/observe")
                    (assoc :controlled (controlled-mail/observations host signed-in data)
                           :room-pages (controlled-mail/room-pages host signed-in data)
-                          :external (source/projection host signed-in data)
+                          :external (connections/projections host signed-in data)
                           :private (when (:mail host)
                                      (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))))
         cut (volatile! nil)
@@ -477,7 +474,6 @@
                 "/google/connect" (google-change! host exchange token actor data)
                 "/mail-connection" (mail/change! host actor data)
                 "/mail-reply" (mail/rehearse-reply! host actor data)
-                "/conversation-source" (source/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (if (= :discuss-conversation (:op data))
                              (controlled-mail/discuss! host actor (dissoc data :op))
@@ -524,13 +520,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
-      (and (= uri "/conversation-source") (#{:connect :pair :cancel :resume :disconnect} (:action data)))
-      (respond ((if (= "Slack" (get-in host [:external :provider])) slack/change! telegram/change!)
-                host signed-in data #(= signed-in (:actor (active host token)))))
-      (and (= uri "/conversation-source") (#{:send :review :edit :discard :suggest :resolve} (:action data)))
-      (respond (delivery/change! host signed-in data #(= signed-in (:actor (active host token)))))
-      (and (= uri "/conversation-source") (= :attach (:action data)))
-      (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
+      (= uri "/conversation-source")
+      (respond (connections/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/mail-send")
       (respond (mail-delivery/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/mail-sync")
@@ -801,7 +792,7 @@
                                       (inc (.getPort (.getAddress server))))
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
-          host ((if (= "Slack" (get-in host [:external :provider])) slack/start! telegram/start!) host executor)
+          host (connections/start! host executor)
           host (mail-sync/start! host executor)
           host (assoc host :delivery (mail-delivery/service host))
           host (cond-> (assoc host :live live)
@@ -814,7 +805,7 @@
         (ready! (.getPort (.getAddress server)))
         (finally
           (when-let [stop! (get-in host [:mail-sync :stop!])] (stop!))
-          (when-let [stopping (get-in host [:external :stopping])] (reset! stopping true))
+          (connections/stop! host)
           (reset! (:sessions host) {})
           (run! channel/invalidate! (vals @(:streams host)))
           (when (realized? live) (live/close! @live))
@@ -948,13 +939,13 @@
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
-                                  :external (or (when-let [config (setting "SIMMIS_SLACK" map? "one public channel")]
-                                                  (when (or (System/getenv "SIMMIS_TELEGRAM") (.exists (io/file path "telegram.sealed")))
-                                                    (throw (ex-info "Disconnect Telegram before enabling Slack" {})))
-                                                  (slack/configuration reviewers config))
-                                                (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))
-                                                (telegram-store/store path (or credential-key
-                                                                          (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id))
+                                  :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
+                                                                    "a public channel or vector of public channels")
+                                                  bot (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))]
+                                              (cond-> (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg))
+                                                bot (conj bot)))
+                                  :telegram-stores (telegram-store/stores path (or credential-key
+                                                                    (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id)
                                   :telegram-audio media/audio
                                   :telegram-agent (media/assistant (System/getenv "SIMMIS_TELEGRAM_REPLY_AGENT"))
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
