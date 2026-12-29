@@ -408,6 +408,16 @@ the others follow. An organization is such a room together with the rooms that f
   `review_host_test/the-room-scores-one-revision-after-reopening`,
   `review_host_test/a-missing-receipt-cannot-trigger-a-second-ask`,
   `review_host_test/a-correction-during-the-check-discards-the-measurement`
+  The room owner can select a check when asking for the next draft. The choice
+  binds the room, Memory, draft version and tip, path and checker basis. A
+  change before admission invalidates the choice. The Run records the outcome
+  for the asker while they can still see the proposal and file. Reopening
+  after interruption cannot commission more work. The default model check
+  measures repeatability (S7). The coordinator can also program its own
+  experiments within the Run. Those scores carry no independent authority.
+  `draft_evaluation_test/a-measured-revision-through-mcp-survives-restart`,
+  `draft_evaluation_test/a-model-comes-with-a-repeatability-check`,
+  `draft_evaluation_test/a-coordinator-programs-an-experiment-inside-a-run`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
   In the request thread, the asker can explicitly add guidance while the Run is active.
   Posting to the thread remains a separate action.

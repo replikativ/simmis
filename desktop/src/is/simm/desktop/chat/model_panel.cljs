@@ -168,10 +168,14 @@
                        (when (and started ended)
                          (str " · " (.toFixed (/ (- ended started) 1000) 1) " s"))
                        (when (:reviews entry) " · proposal")
+                       (when-let [label (session/measurement-summary (:measurement entry))]
+                         (str " · " label))
                        (when-let [label (session/helper-summary (:family entry))]
                          (str " · " label))))
                 (when-let [tree (:family entry)] (family-tree tree))
                 (el/p {} (summary entry))
+                (when-let [{:keys [label path]} (:measurement entry)]
+                  (el/p {} (str label " · " path " · " (session/measurement-summary (:measurement entry)))))
                 (el/element :small {}
                   (str (cond (:published? entry) "Reply published"
                              (:silent? entry) "No reply requested"

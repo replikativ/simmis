@@ -690,3 +690,10 @@
       (let [file-tab (layout/address tab resource)
             attempt (layout/step (layout/initial) [:open file-tab])]
         (is (not-any? #{file-tab} (layout/tabs (layout/reconcile attempt [] [a]))))))))
+
+(deftest a-score-names-the-draft-that-was-checked
+  (is (nil? (session/measurement-summary nil)))
+  (let [result {:phase :mismatch :output {:version 3} :score {:passed 1} :cases 2}]
+    (is (= "Draft v3 · 1 of 2 matched" (session/measurement-summary result)))
+    (is (= "Draft v3 · draft changed, score discarded"
+           (session/measurement-summary (assoc result :phase :stale))))))

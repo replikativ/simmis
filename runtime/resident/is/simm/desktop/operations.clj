@@ -32,6 +32,7 @@
             [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.block-editor :as block-editor]
             [is.simm.desktop.draft :as draft]
+            [is.simm.desktop.draft-evaluation :as assessment]
             [is.simm.desktop.notebook :as notebook]
             [dvergr.agent.run :as run]
             [dvergr.room.capacity :as capacity]
@@ -68,7 +69,7 @@
 (defn- fold [state {:keys [op command enabled text position] :as row}]
   (let [s (cond-> (assoc state :position position) command (assoc-in [:receipts command] row))]
     (case op
-      (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published) (turn/fold state row)
+      (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published :model-evaluated) (turn/fold state row)
       (:raise-issue :change-issue :settle-issue) (issues/project s row)
       (:answer-request :request-changed :withdraw-permission) (requests/project s row)
       :change-message (conversation/change s row)
@@ -1067,8 +1068,17 @@
                              (filter #(= (:revision row) (:revision %))))
                     (rows (get-in s [:turns (or (:run row) (get-in row [:model-run :run])) :reviews]))))
         ;; An id obeys the same rights as the proposal that it names.
-        visible (fn [row] (let [seen (when (:reviews row) (mapv :id (rows (:reviews row))))]
-                            (cond-> (dissoc row :reviews) (seq seen) (assoc :reviews seen))))
+        visible (fn [{:keys [run reviews] :as row}]
+                  (let [seen (rows reviews)
+                        turn (get-in s [:turns run])
+                        {:keys [review memory evaluation]} (:revision-plan turn)]
+                    (cond-> (dissoc row :reviews)
+                      (seq seen) (assoc :reviews (mapv :id seen))
+                      (and evaluation (= actor (:actor turn))
+                           (or (some #(= review (:id %)) seen) (seq (rows [review])))
+                           (not-any? #(= (:path evaluation) (first %))
+                                     (hidden/pairs @((:file-conn host) memory))))
+                      (assoc :measurement (assessment/progress turn (:run @(:active (:models desk))))))))
         enrich (fn [row]
                  (let [refs (seq (changes row))
                        author (when (= op :file-history) (get (:people desk) (:author row)))]
@@ -1225,11 +1235,13 @@
                                              #(assoc (draft/suggestion ((:file-conn host) memory) actor cmd) :memory memory))))
                         (#{:workspace :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model} op)
-                        (assoc :read-source #(cited-file host actor room %))
+                        (assoc :read-source #(cited-file host actor room %)
+                               :draft-check #(dissoc (assessment/resolve! (:draft-checks host) room %1 %2) :check))
                         (#{:agent-memories :model-context :ask-model} op)
                         (assoc :discover #(authority/agent-catalog host actor room %))
                         (= :ask-model op)
                         (assoc :wiki-cursor (::cursor host)
+                               :measure! (partial assessment/measure! (partial invoke! host) (:draft-checks host) room)
                                :repair-from (::repair-from host)
                                :repair! (fn [from request]
                                           (invoke! (assoc host ::repair-from from) actor :ask-model
@@ -1281,7 +1293,12 @@
       (require! (contract/valid? (contract/object props required) args) :invalid)
       (case op
         :simulation-job (simulation-job! host actor args)
-        :read-proposal (git-server/read! host actor args)
+        :read-proposal
+        (let [{:keys [proposal] :as reply} (git-server/read! host actor args)
+              {:keys [manage-agents? room shown version]} proposal
+              offers (when (and manage-agents? room (= (:number shown) version))
+                       (assessment/choices (:draft-checks host) room proposal))]
+          (cond-> reply (seq offers) (assoc-in [:proposal :evaluations] offers)))
         :edit-proposal (git-server/edit! host actor args)
         :save-draft
         (let [room (:room args)

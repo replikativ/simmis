@@ -53,6 +53,7 @@
    `operations/invoke!` takes. Options:
    :organization  its database, by default the one of the Dvergr home
    :wake!         called with a person's id when something they see changed
+   :draft-checks  approved local checkers by [room-id memory-id path]
    :credit :allowance  what a new instance starts with, in microdollars: the
                   company's credit and what each person may spend of it a month
    :luna? :models :preferences  the models every room may use"
@@ -68,6 +69,7 @@
         (let [base {:batches (batches/service path)
                     :worlds (worlds/service (str path "/simulations")) :screens (str (java.io.File. (str path) "screens"))
                     :organization organization :fence (Object.) :file-conn file-conn :branches branches
+                    :draft-checks (:draft-checks options)
                     :routes (turn/offered luna? models)
                     :template (bootstrap/prepare!) :history-pages (atom [])
                     :notify! #(run! (comp wake! str) (keys (organization/names @organization)))}

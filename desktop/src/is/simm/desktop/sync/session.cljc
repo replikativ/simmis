@@ -641,6 +641,21 @@
                  (not-any? #(= id (:reply %)) chat))
         {:id id :handle handle :reason reason}))))
 
+(defn measurement-summary [{:keys [phase score cases output]}]
+  (when phase
+    (str (if-let [v (:version output)] (str "Draft v" v " · ") "Draft check · ")
+         (case phase
+           :waiting "waiting for the agent"
+           :checking "checking"
+           (:matched :mismatch) (str (:passed score) " of " cases " matched")
+           :stale "draft changed, score discarded"
+           :incomplete "Run incomplete"
+           :interrupted "check interrupted"
+           :denied "access changed"
+           :invalid-score "invalid score"
+           :check-failed "check failed"
+           "result unavailable"))))
+
 (defn helper-summary
   "Count visible descendants separately from the parent and from tool steps."
   [{:keys [children limited?]}]
