@@ -79,6 +79,11 @@
          [:simmis.token/epoch :db.type/long]
          [:simmis.token/created :db.type/instant]
          [:simmis.token/until :db.type/instant]
+         ;; A browser that stays signed in. Only the hash of its cookie is kept.
+         [:simmis.browser/secret-hash :db.type/string :db.unique/identity]
+         [:simmis.browser/person :db.type/ref]
+         [:simmis.browser/epoch :db.type/long]
+         [:simmis.browser/until :db.type/instant]
          ;; A credential for another service belongs to one person. Only the
          ;; host can open its envelope. A revision is fresh on each replacement.
          [:simmis.github/id :db.type/uuid :db.unique/identity]
@@ -840,14 +845,58 @@
 
 (defn password-hash [db id] (:party/password-hash (person db id)))
 
+(defn- browsers [db id]
+  (->> (d/q '[:find [?b ...] :in $ ?id :where [?p :party/id ?id] [?b :simmis.browser/person ?p]] db id)
+       (map #(d/entity db %))))
+
 (defn set-password!
-  "Replace a password. `prior` is the hash the person just proved to know."
+  "Replace a password. `prior` is the hash the person just proved to know. No browser stays signed
+   in with the old one."
   [conn id prior password-hash]
   (d/transact conn [[:db.fn/call (fn [db]
                                    (check (and (active? db id) (some? prior)
                                                (= prior (:party/password-hash (person db id)))) :denied)
-                                   [{:party/id id :party/password-hash password-hash}])]])
+                                   (into [{:party/id id :party/password-hash password-hash}]
+                                         (map (fn [b] [:db/retractEntity (:db/id b)])) (browsers db id)))]])
   id)
+
+(def ^:private browsers-each 20)
+
+(defn- lasting?
+  "Whether a browser may still sign in as its person."
+  [db {:simmis.browser/keys [person epoch until]}]
+  (and (active? db (:party/id person)) (= epoch (:simmis.party/epoch person 0))
+       (.after ^java.util.Date until (java.util.Date.))))
+
+(defn remember-browser!
+  "Let the browser with this secret sign in as `id` until then. `password-hash` is what the person
+   just proved to know. Whoever uses more browsers signs in again on the one that would end first.
+   Answers nil if the password has changed since."
+  [conn id password-hash secret-hash until]
+  (d/transact conn
+    [[:db.fn/call
+      (fn [db]
+        (if-not (and (active? db id) (some? password-hash) (= password-hash (:party/password-hash (person db id))))
+          []
+          (let [{live true ended false} (group-by #(lasting? db %) (browsers db id))
+                surplus (drop (dec browsers-each) (sort-by :simmis.browser/until #(compare %2 %1) live))]
+            (into [{:simmis.browser/secret-hash secret-hash :simmis.browser/person [:party/id id]
+                    :simmis.browser/epoch (:simmis.party/epoch (person db id) 0)
+                    :simmis.browser/until until}]
+                  (map (fn [b] [:db/retractEntity (:db/id b)])) (concat ended surplus)))))]])
+  (when (d/entity @conn [:simmis.browser/secret-hash secret-hash]) secret-hash))
+
+(defn browser-account
+  "The person who stays signed in with this browser as {:id :name :password-hash}, or nil. For the host only."
+  [db secret-hash]
+  (when-let [b (when (string? secret-hash) (d/entity db [:simmis.browser/secret-hash secret-hash]))]
+    (when (lasting? db b)
+      (let [p (:simmis.browser/person b)]
+        {:id (:party/id p) :name (:party/display-name p) :password-hash (:party/password-hash p)}))))
+
+(defn forget-browser! [conn secret-hash]
+  (when (and secret-hash (d/entity @conn [:simmis.browser/secret-hash secret-hash]))
+    (d/transact conn [[:db/retractEntity [:simmis.browser/secret-hash secret-hash]]])))
 
 (defn tokens
   "The access tokens this person can still use, without anything secret."

@@ -193,6 +193,11 @@ added there.
   `discovery_test/conversation-targets-stay-out-of-file-workspaces`,
   `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
   `session_test/mail-is-only-requested-while-visible-and-connected`
+* **R14** Whoever signs in with a password can stay signed in on that browser for 30 days, also when the
+  server restarts. The organization keeps only a hash of the cookie. It works under the public https
+  address alone. Signing out ends it in all tabs of the browser. A new password or a suspension
+  ends it everywhere, and being active again does not bring it back.
+  `server_test/a-browser-stays-signed-in-over-a-restart`
 
 ## Pages and blocks
 
