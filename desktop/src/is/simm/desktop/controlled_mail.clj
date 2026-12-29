@@ -140,10 +140,10 @@
                                  :limits (select-keys grant [:max-age-ms :expires-at :purge-by]))))))))
 
 (defn- start-verifier
-  [{:keys [organization gmail-connector] :as host} owner {:keys [roster grant folder manifest]}]
+  [{:keys [organization gmail-connector] :as host} owner {:keys [roster grant folder manifest]} live?]
   (let [{:keys [current now verify!]} gmail-connector
         permitted? (fn []
-                     (try (and (= grant (current owner folder))
+                     (try (and (live?) (= grant (current owner folder))
                                (= roster (org/room-audience @organization owner (:room roster))))
                           (catch Exception _ false)))
         authority (gmail-authority host owner folder (:ids manifest)
@@ -159,14 +159,31 @@
            :candidate-room (:room roster) :candidate-choice (:choice manifest)
            :candidate-thread (get-in manifest [:source :thread]))))
 
+(defn- review-gmail! [host owner data live? once?]
+  (review/decide! host (str owner)
+                  #(when (live?)
+                     (try
+                       (when-let [plan (connector-plan host owner data)]
+                         (cond-> plan once? (assoc-in [:display :action] "gmail-check-once-v1")))
+                       (catch Exception _ nil)))
+                  #(start-verifier host owner % live?)))
+
 (defn authorize-gmail!
   "Host-only controlled test. Confirm bounded provider reads independently
    of room disclosure. A successful result stays on the host. The connector
    supplies a nonblocking grant lookup and a verifier bound to its revision."
   [host owner data]
-  (review/decide! host (str owner)
-                  #(try (connector-plan host owner data) (catch Exception _ nil))
-                  (partial start-verifier host owner)))
+  (review-gmail! host owner data (constantly true) false))
+
+(defn check-once!
+  "One private comparison. Never install the resulting authority in a
+   room. Release it even if verification fails or the client goes away."
+  [host actor live? data]
+  (let [result (review-gmail! host (parse-uuid actor) data live? true)]
+    (if-let [refresh! (:refresh! result)]
+      (try (if (and (live?) (refresh!)) {:verified true} {:error :unverified})
+           (finally ((:withdraw! result))))
+      result)))
 
 (defn- authorized-copy
   "current is a nonblocking lookup of an immutable, verified snapshot. The

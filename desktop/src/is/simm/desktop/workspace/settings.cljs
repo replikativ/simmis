@@ -457,6 +457,26 @@
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
+(defn- google-access [{:keys [google selection] :as source} reply dispatch!]
+  (let [change! #(dispatch! [:google-connection (assoc (select-keys source [:selection :revision]) :action %)])]
+    (el/div {}
+      (if-let [until (:until google)]
+        (el/p {:class "team-note"} (str "Google checks available until " (.toLocaleTimeString (js/Date. until))
+                                        ". Each check requires your paired terminal."))
+        (el/p {:class "team-note"}
+          "Google grants mailbox-wide read access. Simmis checks your identity and primary address. Checking selected messages and mailbox changes requires a separate terminal confirmation. Access lasts up to 15 minutes. Nothing is sent or shared."))
+      (cond
+        (:until google) nil
+        (and (:pending google) (:url reply) (= selection (:selection reply)))
+        (el/a {:href (:url reply) :target "_blank" :rel "noopener noreferrer"} "Continue to Google")
+        :else
+        (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                    :on-click #(change! :connect)}
+          (if (:pending google) "Restart Google sign-in" "Enable Google checks")))
+      (when (or (:pending google) (:until google))
+        (el/button {:class "thread-action" :on-click #(change! :remove)}
+          (if (:pending google) "Cancel Google sign-in" "End Google access in Simmis"))))))
+
 (defn- github-connections [connections {:keys [pending changed error]} dispatch!]
   (let [form (fn [{:keys [id name revision]}]
                (el/form {:class "settings-password" :key (or revision "add")
@@ -580,7 +600,8 @@
                       (if connected? "Disconnect mail" "Connect mail"))
                     (when connected?
                       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
-                        "Open Memory")))) offers)
+                        "Open Memory"))
+                    (when (:google source) (google-access source (:mail-reply state) dispatch!)))) offers)
           (when (get-in state [:mail-reply :error])
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))
       (when-let [connections (:github personal)]

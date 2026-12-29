@@ -53,6 +53,64 @@ later members would see the history. Type `REHEARSE` to finish or press
 Enter to decline. A rehearsal grants no rights, creates no reusable approval
 and sends no mail. A changed preview needs a fresh rehearsal.
 
+## Check a selection with Google
+
+**Development pilot for synthetic mail.** This checks a preview against
+Gmail. Start with a [private Gmail copy](#google-workspace-or-gmail) and a
+[paired terminal](mcp.md#pair-a-local-reviewer). Google checks neither
+create nor update that file. A check also leaves the room unchanged.
+
+1. In **Settings → Connections**, connect the copy. Choose **Enable Google
+   checks**, then **Continue to Google**. In the new tab, select the exact
+   account used for the copy. Google grants read access across the mailbox,
+   even for one label. Simmis checks your verified primary address, account
+   identity and Gmail profile before enabling checks.
+2. Return to Simmis and open that Memory. Preview a message, thread or copy
+   for a room you own. Leave **Follow room membership** off.
+3. Start the paired reviewer and choose **Check selection with Google**.
+   Compare the text, room and readers in your terminal. Type `VERIFY` to
+   allow one check, or press Enter to decline. **Rehearse confirmation**
+   remains a separate local exercise.
+4. Check the result in the preview. A match applies to that check only.
+   A mismatch, an incomplete history or a failed request cannot produce
+   a match. Review the copy again before retrying.
+
+Verification reads the selected raw messages, which can include attachments,
+and mailbox-wide change metadata, including changes to unrelated mail.
+The host compares text, grouping and selection membership. It discards the
+verification result's text and history cursor immediately after the check.
+A check has at most one minute. The terminal can keep scrollback.
+No mail is sent. No room, agent or external client receives the result.
+
+**End Google access in Simmis** removes the temporary grant locally.
+Disconnecting the Memory, signing out of the initiating session, suspension,
+host restart and expiry also end it. The host keeps the token only in
+memory for up to 15 minutes and never requests offline access. You can also
+[remove access at Google](https://myaccount.google.com/connections).
+Local disconnect leaves the Google project's other grants alone. The
+private file has its own [retention and removal steps](#private-mail-memories).
+
+### Operator setup for the pilot
+
+Use a dedicated Google web application client and test account. Enable Gmail
+and register exactly `https://<your-simmis-host>/google/callback` for the
+[web server flow](https://developers.google.com/identity/protocols/oauth2/web-server).
+Set `SIMMIS_URL` to that HTTPS origin. Preserve the public Host header.
+Exclude callback queries, cookies and credentials from proxy logs and traces.
+Set `SIMMIS_GMAIL_OAUTH_FILE` to the absolute path of a private EDN file
+outside the web root, repository and Memories, readable only by the host
+user. It contains `{:client-id "…" :client-secret "…"}`. Start with
+`scripts/desktop.sh`, which adds the optional `:mail` dependencies when
+configured. Only the person configured with `SIMMIS_REVIEW_SOCKET` sees
+this option on their connected Gmail copies.
+
+The client requests exactly `openid`, `email` and
+`https://www.googleapis.com/auth/gmail.readonly`. Google classifies
+[Gmail read access](https://developers.google.com/workspace/gmail/api/auth/scopes)
+as restricted. Review consent, verification, retention and
+[Workspace data use](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
+before any live deployment. The offline copy still has the limitations below.
+
 ## Prepare one copy
 
 The operator and mailbox owner should agree on the account, selection,

@@ -329,21 +329,21 @@
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
-                :review-mail
+                (:review-mail :verify-gmail)
                 (let [session (:token @link)
                       location [:enquiries :editors x :review]
                       pending {:head (:head y) :pending true :id (random-uuid)}]
                   (swap! state assoc-in location pending)
-                  ((:review-mail! transport) session y
+                  ((if (= op :verify-gmail) (:verify-gmail! transport) (:review-mail! transport)) session y
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
-                :mail-connection
+                (:mail-connection :google-connection)
                 (let [session (:token @link)]
                   (swap! state assoc-in [:enquiries :mail-reply] {:pending true})
-                  ((:mail! transport) session x
+                  ((if (= op :google-connection) (:google! transport) (:mail! transport)) session x
                    #(when (= session (:token @link))
-                      (swap! state assoc-in [:enquiries :mail-reply] %))))
+                      (swap! state assoc-in [:enquiries :mail-reply] (assoc % :selection (:selection x))))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})
                           ((:github! transport) session x
