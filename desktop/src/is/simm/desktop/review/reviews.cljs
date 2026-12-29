@@ -6,6 +6,7 @@
             [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.office :as office]
             [is.simm.desktop.review.comparison :as comparison]
+            [is.simm.desktop.review.workflow :as workflow]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.ui.controls :as ui]
@@ -367,7 +368,7 @@
 (defn- file-index [pane version changes expanded? dispatch!]
   (let [review? (nil? (layout/resource pane))]
     (el/details {:class (if review? "review-index" "branch-index") :open expanded?}
-      (el/summary {} (str (count changes) " changed files"))
+      (el/summary {} (str (count changes) (if (= 1 (count changes)) " changed file" " changed files")))
       (mapv (fn [i {:keys [path change]}]
               (el/div {:key path :class "proposal-path"}
                 (if (= :removed change)
@@ -390,7 +391,9 @@
       (el/div {:class "file-toolbar"}
         (el/h2 {} path)
         (when (not= :removed change)
-          (ui/jump dispatch! (layout/proposal-files pane (:number shown) path) "Open proposed file"))
+          (ui/jump dispatch! (layout/proposal-files pane (:number shown) path)
+                   (if (workflow/available? proposal path (:after note))
+                     "Review workflow" "Open proposed file")))
         ;; What it builds on is in the Memory once that is accepted.
         (when (and mount base (not= :added change) (or (nil? builds-on) (= :accepted (:status builds-on))))
           (icons/tool :history "Open base" (open! base)))
@@ -545,7 +548,9 @@
         (when (contains? paths playing)
           (el/div {}
             (el/p {} (str "Version " (:number shown) " · Shared in this room. Starts separately from the published simulation."))
-            (el/element :code {:class "playtest-pin"} (pr-str (:playtest target)))
+            (el/details {}
+              (el/summary {} "Playtest reference")
+              (el/element :code {:class "playtest-pin"} (pr-str (:playtest target))))
             (scene/view {:path playing} target dispatch!)))))))
 
 (defn- proposal-tree [pane version tree dispatch!]
@@ -586,7 +591,10 @@
         removed? (= :removed (:change entry))
         editable? (and (:propose? proposal) (session/pending? proposal) (string? source) (<= (count source) 262144))
         playable? (and (not (:draft editor)) (scene/scene? path) (string? source) (:room mount) (session/pending? proposal))
-        playing? (and playable? (:playtest editor))]
+        playing? (and playable? (:playtest editor))
+        program (:program editor)
+        run (:run program)
+        runnable? (and entry (not removed?) (:source-id state) (workflow/available? proposal path source))]
     (el/div {:class "review-content branch-files" :key (layout/route pane)}
       (el/h2 {} title)
       (el/div {:class "file-toolbar"}
@@ -606,10 +614,26 @@
               (el/div {:class "page-mode" :role "group" :aria-label "Show"}
                 (el/button {:aria-pressed (boolean (not playing?)) :on-click #(dispatch! [:editor pane {}])} "Source")
                 (el/button {:aria-pressed (boolean playing?) :on-click #(dispatch! [:editor pane {:playtest path}])} "Playtest")))
-            (when (and editable? (not playing?) (not (:draft editor)))
+            (when (and runnable? (not program) (not (:draft editor)))
+              (el/button {:on-click #(dispatch! [:editor pane {:program {:path path}}])} "Review and run"))
+            (when (and editable? (not playing?) (not (:draft editor)) (or run (not program)))
               (el/button {:on-click #(dispatch! [:editor pane {:draft {:text source :saved source}}])} "Edit file"))
             (when-not (or removed? (= source :unavailable))
               (icons/tool :download "Download file" #(dispatch! [:download target]))))
+          (cond
+            run
+            (el/div {:class "workflow-review" :role "status"}
+              (el/p {} (str "Run " (short-id run) " started. In the room, open Participants → Activity → Runs for helpers and checks."))
+              (el/div {:class "file-toolbar"}
+                (ui/jump dispatch! (layout/pane :room (:room proposal)) "Open room")
+                (when (:thread proposal)
+                  (el/button {:on-click #(open-thread! dispatch! (layout/pane :room (:room proposal)) (:thread proposal) pane)}
+                    "Open room thread"))
+                (ui/jump dispatch! (layout/proposal-files pane (:version proposal) nil) "Browse latest draft")))
+            (and program runnable?) (workflow/panel state proposal path dispatch!)
+            (and program (not= version (:version proposal)))
+            (el/p {:role "alert"} "A newer version is available. "
+              (ui/jump dispatch! (layout/proposal-files pane (:version proposal) path) "Review latest version")))
           (cond
             (:draft editor) (proposal-editor state proposal dispatch!)
             removed? (el/p {} "This file was deleted in this version.")

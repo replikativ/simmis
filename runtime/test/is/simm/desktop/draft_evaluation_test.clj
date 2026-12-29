@@ -183,3 +183,67 @@
                   (is (= 4096 (:budget-at-start r)))
                   (is (= 300 (:charged r)))
                   (is (= 1 (get-in r [:accounting :refused])))))))))))))
+
+(deftest a-workflow-preview-binds-the-output-and-check-through-mcp
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [path "Team.clj" output "Result.txt"
+              source "(ns workflow) (defn run [{:keys [folder]}] (spit (str folder \"/Result.txt\") \"Done\") \"Ready\")"
+              room (:room-id host)
+              configured (assoc host :draft-checks {[room c/memory output] [(evaluation/text-check "Result" {:equals "Done"})]})
+              client! (client configured)
+              local (c/as configured (:owner host))
+              conn ((:file-conn host) c/memory)
+              _ (files/save! conn (:owner host) {:command (uuid) :basis (files/head conn) :path path :text "Initial"})
+              id (get-in (call :save-draft {:command (uuid) :memory c/memory :basis (files/head conn)
+                                            :path path :text source}) [:receipt :proposal])
+              target {:memory c/memory :proposal id}
+              proposal (:proposal (client! :read-proposal target))
+              doc (:document (client! :read-proposal (assoc target :path path :version 1 :side "after")))
+              program {:path path :source-id (:source-id doc) :timeout-ms 30000 :output output}
+              params (assoc (dissoc req :command) :room room :review id :workflow program :max-microdollars 1000000)
+              preview (client! :model-context params)
+              check (first (:evaluations preview))
+              reviewed (assoc params :evaluation (:id check))
+              digest (get-in (client! :model-context reviewed) [:context :digest])
+              request (assoc reviewed :command (uuid) :context-digest digest)]
+          (is (some #(= (:agent req) (:id %)) (:rehearsal-agents proposal)))
+          (is (= (:tip proposal) (get-in preview [:context :review-basis :tip])))
+          (is (some #(and (:propose? %) (= c/memory (:memory %))) (:access preview)))
+          (is (= output (:path check)))
+          (is (not= digest (get-in preview [:context :digest])))
+          (is (= :invalid (:error (local :model-context (assoc-in params [:workflow :output] "../elsewhere")))))
+          (doseq [changed [(dissoc request :evaluation)
+                           (assoc request :text "Another task")
+                           (assoc-in request [:workflow :source-id] (uuid))
+                           (assoc-in request [:workflow :output] "Other.txt")]]
+            (is (= :stale (:error (local :ask-model changed)))))
+          (is (empty? (:turns @(:state host))))
+          (let [receipt (:receipt (client! :ask-model request))]
+            (is (:run receipt))
+            (join! host)
+            (let [entry (:run (client! :model-run {:room room :run (:run receipt)}))]
+              (is (= "matched" (get-in entry [:measurement :phase])) (pr-str (select-keys entry [:status :failure-detail :failure :settlement-status]))))
+            (is (= receipt (:receipt (client! :ask-model request))))
+            (is (= :stale (:error (local :ask-model (assoc request :command (uuid))))))
+            (is (= 1 (count (:turns @(:state host))))))))))))
+
+(deftest sharing-an-agent-does-not-share-workflow-approval
+  (c/with-rooms {:peers ["Reviewer"]}
+    (fn [{:keys [owner peers open]}]
+      (open
+       (fn [host]
+         (let [call (c/as host owner) guest (c/as host (first peers)) agent (uuid)
+               _ (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada"
+                                                 :persona "reviewer" :policy "manual"})))
+               _ (is (:receipt (call :set-agent {:command (uuid) :agent agent :basis 1 :ask "room"
+                                                 :policy "contextual" :route "rehearsal"})))
+               id (draft! host call "Team.clj")
+               request {:agent agent :review id :text "Run" :route "rehearsal" :max-microdollars 1000000
+                        :workflow {:path "Team.clj" :source-id (uuid) :timeout-ms 10000}}]
+           (is (some #(= agent (:id %)) (:agents (guest :workspace {}))))
+           (is (= :denied (:error (guest :model-context request))))
+           (is (= :denied (:error (guest :ask-model (assoc request :command (uuid) :context-digest (uuid))))))
+           (is (empty? (:turns @(:state host))))))))))

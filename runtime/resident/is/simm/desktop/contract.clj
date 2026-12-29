@@ -33,6 +33,7 @@
 (def model-fields {:thread id-field :review id-field :evaluation id-field :stack {:type "boolean"} :repair {:type "integer" :minimum 1 :maximum 2}
                    :max-microdollars {:type "integer" :minimum 1 :maximum 1000000000000}
                    :workflow (object {:path (assoc text-field :maxLength 512) :source-id id-field
+                                      :output (assoc text-field :maxLength 512)
                                       :timeout-ms {:type "integer" :minimum 1 :maximum 600000}}
                                      [:path :source-id :timeout-ms])
                    :activation id-field :messages text-field
@@ -312,7 +313,7 @@
                       :helper-reserve {:type "integer" :minimum 1 :maximum 1000000000000}) [:command :agent]]
    :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives titles, ids, rights and counts." :admin
                     {:agent id-field} [:agent]]
-   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. For a revision, check context.review-basis for the tip and status. Pass context.digest as context-digest to pin the request. For workflow, inspect the draft source first and supply its path, source-id (hasch UUID of bytes) and timeout-ms." :ask
+   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. For a revision, check context.review-basis for the tip and status. Pass context.digest as context-digest to pin the request. For workflow, inspect read-proposal with version, path and side=after. Supply path, document.source-id and timeout-ms. Optional output names the expected file, without limiting writes. Review access and evaluations in the preview. To select a check, preview again with its evaluation id before ask-model." :ask
                    (assoc model-fields :unaddressed {:type "boolean"}) [:agent]]
    :steer-model ["Add a message to a running task. This wakes a coordinator waiting for helpers. The agent reads it before its next model step, with any others added since the last one. If it has just written its answer, it takes one more step and posts one complete answer. A message stays unread if the Run stops, fails or has no steps or credit left. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
                  {:command id-field :run id-field :text text-field} [:command :run :text]]

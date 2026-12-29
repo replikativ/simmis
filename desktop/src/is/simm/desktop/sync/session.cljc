@@ -126,6 +126,8 @@
       (not unknown?) (dissoc :waiting :origin :submitted-editor :submitted-draft)
       (and (nil? error) origin (:review cmd) (#{:post :ask-model} (:op cmd)))
       (assoc-in [:editors origin :feedback-sent] (:command cmd))
+      (and origin (:workflow cmd) (not unknown?) (= (:command cmd) (get-in q [:editors origin :program :command])))
+      (assoc-in [:editors origin :program] (if error {:error error} {:run (:run receipt)}))
 
       ;; Only an acknowledgement of this editing session advances its basis.
       (and (nil? error) origin (= :save-file (:op cmd)) (:revision receipt)
@@ -411,6 +413,19 @@
   [{:keys [status]}]
   (contains? #{:draft :open} status))
 
+(defn workflow-command
+  "Only the inspected file on the current draft can use this preview.
+   Keep one command id through double clicks and command recovery."
+  [{:keys [id room status tip shown manage-agents?]} path source-id
+   {:keys [request command reply]}]
+  (let [{:keys [digest review-basis workflow]} (:context reply)]
+    (when (and manage-agents? (= :draft status (:status review-basis))
+               tip (= tip (:oid shown) (:tip review-basis))
+               (= [id room] ((juxt :review :room) request))
+               source-id (= [path source-id] ((juxt :path :source-id) workflow))
+               (= workflow (:workflow request)) command digest)
+      (assoc request :op :ask-model :command command :context-digest digest))))
+
 (defn checkable?
   "Whether there is code in a pending proposal that the checks of the server can read."
   [{:keys [changes] :as proposal}]
@@ -459,12 +474,12 @@
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
-      :proposal (let [{:keys [request data files effects source findings]} (get-in q [:opened pane])]
+      :proposal (let [{:keys [request data files effects source source-id findings]} (get-in q [:opened pane])]
                   (assoc (select-keys q [:proposals :directory :owned :waiting :working? :issue :recovered])
                          :editor editor
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
-                         :files files :effects effects :source source :findings findings))
+                         :files files :effects effects :source source :source-id source-id :findings findings))
       :search (let [request (get-in q [:editors :search])]
                 {:request request :perspectives panes/perspectives :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})

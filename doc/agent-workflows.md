@@ -498,13 +498,37 @@ money. Keep private evaluation inputs in the host. The source limit is
 excludes the simulation batch and independent checker. The owner can
 stop the Run. A change of instructions needs a fresh preview.
 
-The normal revision operations provide the same admission. Supply
-`workflow` with `path`, `source-id` (the string form of `hasch/uuid` of
-the file bytes) and `timeout-ms` in both requests. Include the spending
-limit and pass the preview digest to `ask-model`. The host verifies the
-source against the seeded draft before execution. The Run history shows
-the program identity, time limit and family. The private exercise also
-records the output, verified batch and separate measurement.
+### Running a proposed workflow in a room
+
+As the room owner, open the latest draft in **Proposals**. Open the changed
+Clojure file that defines `(ns workflow)` and read the complete source. Choose
+**Review and run**. Select the coordinator, route, task, expected output,
+spending limit and timeout. The task appears in the proposal thread.
+Rehearsal works for deterministic programs. The room needs available credit
+even when execution ultimately costs nothing.
+
+**Preview permissions and checks** shows the file access of the assignment.
+The output path tells an optional check which file to measure. It does not
+restrict what the program can edit. Choosing a check refreshes the preview.
+Only **Run once** starts work. In the room, open **Participants → Activity →
+Runs** for the helper tree and result. Open the proposal to compare versions.
+Review and acceptance stay separate. A repeatable model can still be wrong.
+
+An owner using full-account MCP has the same authority. Read
+`simmis_read-proposal` with the draft version, path and `side="after"`.
+Inspect the decoded bytes and use `document.source-id` (the string form of
+`hasch/uuid` of those bytes). Send `simmis_model-context` the usual revision
+request including `max-microdollars` and a `workflow` object with `path`,
+`source-id`, `timeout-ms` and optionally `output`. Check the draft tip,
+`access` and `evaluations`. To measure the output, repeat the preview with
+the chosen top-level `evaluation` ID. Pass the unchanged request and final
+`context.digest` as `context-digest` to `simmis_ask-model` with one new
+command ID. Reuse it on retry. The host verifies the seeded source before
+execution. A fresh command can start fresh work.
+
+The private exercise above additionally journals the verified simulation
+batch before independent measurement. An ordinary room Run with a check
+measures its next draft directly. A batch is a separate simulation job.
 
 After a disconnect, reopen the journal and use `advance!` as above.
 The journal follows the original Run. A terminated program cannot restart

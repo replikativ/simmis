@@ -667,12 +667,15 @@
 (defn- revision-plan
   "The version of a proposal from which a Run starts, to revise it or to build
    another one on it."
-  [{:keys [proposal draft-check]} {:keys [review stack evaluation]}]
-  (let [{:keys [id memory status tip paths space thread-id started? check-failure version] :as row} (proposal review)]
+  [{:keys [proposal draft-check]} {:keys [review stack evaluation workflow]}]
+  (let [{:keys [id memory status tip paths space thread-id started? check-failure version] :as row} (proposal review)
+        output (:output workflow)]
+    (when output (files/check-path! output))
     (check (and (#{:draft :open} status) (= :review space)) :stale)
     (cond-> {:review id :stack (boolean stack) :memory memory :tip tip :status status :paths paths
              :thread thread-id :started? started? :check-failure check-failure}
-      evaluation (assoc :version version :evaluation (draft-check row evaluation)))))
+      (or evaluation output) (assoc :version version)
+      evaluation (assoc :evaluation (draft-check (cond-> row output (assoc :paths [output])) evaluation)))))
 
 (defn- plain-request?
   "What people other than the owner can ask for: their own words to the agent
@@ -766,8 +769,15 @@
 
 (defn preview [host actor cmd]
   (let [plan (request-context host (assoc cmd :actor actor))
-        basis (context/review-basis plan)]
+        basis (context/review-basis plan)
+        output (get-in plan [:workflow :output])]
     (cond-> (select-keys plan [:agent :handle :assignment-version :model :context :history :trimmed? :source])
+      (:workflow plan)
+      (assoc :access (->> (get-in plan [:memory-authority :bounds])
+                          (map (fn [[[memory _] {:keys [rights]}]]
+                                 {:memory memory :propose? (contains? rights :propose)}))
+                          (sort-by :memory) vec))
+      output (assoc :evaluations ((:draft-choices host) (assoc (:revision-plan plan) :id (:review plan) :paths [output])))
       basis (assoc-in [:context :review-basis] basis))))
 
 (defn command! [{:keys [state models control notify!] :as host} actor

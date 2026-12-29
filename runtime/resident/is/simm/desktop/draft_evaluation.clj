@@ -58,9 +58,11 @@
 (defn measure!
   "Run outside the room lock. Recover the pinned checker from trusted
    configuration, then let the review program verify receipt and output."
-  [invoke! registry room {:keys [actor command run context revision-plan agent route]}]
+  [invoke! registry room {:keys [actor command run context revision-plan agent route workflow]}]
   (let [{:keys [review memory version tip evaluation]} revision-plan
-        {:keys [id path cases check]} (resolve! registry room (assoc revision-plan :id review) (:id evaluation))]
+        draft (cond-> (assoc revision-plan :id review)
+                (:output workflow) (assoc :paths [(:output workflow)]))
+        {:keys [id path cases check]} (resolve! registry room draft (:id evaluation))]
     (review/measure! {:invoke! invoke! :room room :actor actor :evaluation id :cases cases :check check}
                      {:run run :command command
                       :basis {:proposal review :memory memory :version version :tip tip

@@ -5,6 +5,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [datahike.api :as d]
+            [dvergr.agent.sci-program :as sci-program]
             [dvergr.discourse :as discourse]
             [geschichte.repo :as repo]
             [geschichte.server :as server]
@@ -452,15 +453,20 @@
            :discussion (mapv #(select-keys % [:id :author :text :time])
                              (:chat (conversation/window desk {:thread thread :actor actor :limit 6}))))
     (and models (= :review space) (pending? row) (or (access/can? desk actor :admin) (= actor (:author row))))
-    (assoc :agents (let [s @state routes (remove #{"rehearsal"} (:routes models))
-                         owner? (access/can? desk actor :admin)]
-                     ;; Others ask for the next version of what is theirs, as the owner set up the agent.
-                     (vec (for [{:keys [id handle active] :as a} (agents/visible s) :when (and active (access/asks? desk actor id))
-                                :let [route (:route (agents/effective s a))]
-                                model (cond (some #{route} routes) [route] owner? (sort routes))]
-                            {:id id :handle handle :route model :usual? (= model route)})))
-           :manage-agents? (access/can? desk actor :admin)
-           :funded? (nil? (:unfunded (allowance/funds desk))))))
+    (merge (let [s @state routes (remove #{"rehearsal"} (:routes models))
+                 owner? (access/can? desk actor :admin)
+                 available (for [{:keys [id handle active] :as a} (agents/visible s)
+                                 :when (and active (access/asks? desk actor id))]
+                             {:id id :handle handle :route (:route (agents/effective s a))})]
+             (cond-> {:manage-agents? owner?
+                      :funded? (nil? (:unfunded (allowance/funds desk)))
+                      ;; Others can ask only as the owner configured the agent.
+                      :agents (vec (for [{:keys [route] :as a} available
+                                         model (cond (some #{route} routes) [route] owner? (sort routes))]
+                                     (assoc a :route model :usual? (= model route))))}
+               ;; A deterministic program can run without a paid model.
+               (and owner? (= :draft (:status row)) (some #{"rehearsal"} (:routes models)))
+               (assoc :rehearsal-agents (mapv #(assoc % :route "rehearsal") available)))))))
 
 (defn read!
   "One proposal in full, or with `:side` one of its files `before` or `after`, or
@@ -485,7 +491,10 @@
       side
       (let [bytes (branches/file branches memory proposal request)]
         (locking fence (may!))
-        {:document (merge {:path path :side side} (files/contents (file-conn memory) bytes))})
+        {:document (merge {:path path :side side}
+                          (when (and (= side "after") (<= 1 (alength ^bytes bytes) sci-program/max-source-bytes))
+                            {:source-id (str (hasch/uuid bytes))})
+                          (files/contents (file-conn memory) bytes))})
 
       :else
       (let [found (branches/detail (with-checker host memory) memory proposal request)

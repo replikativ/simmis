@@ -310,7 +310,9 @@
                          ;; Comparison text may be abbreviated or absent. Read the pinned bytes.
                          (when (and path (not (media/kind path)))
                            (read-file! (assoc target :path path :side "after")
-                                       #(put! :source (if (:large %) :binary (proposal-source %))) #(put! :source :unavailable)))
+                                       #(do (put! :source-id (:source-id %))
+                                            (put! :source (if (:large %) :binary (proposal-source %))))
+                                       #(put! :source :unavailable)))
                          (do
                            ((:send! transport) (:token @link) (assoc target :op :read-proposal :effects true)
                             (fn [{:keys [effects]}] (put! :effects (or effects :unavailable))))
@@ -365,6 +367,14 @@
                            #(swap! state assoc-in [:enquiries :password-reply] %))
                 :discard-invitation (swap! state update :enquiries dissoc :invitation)
                 :discard-token (swap! state update :enquiries dissoc :access-token)
+                :preview-workflow
+                (let [location [:enquiries :editors x :program]
+                      pending {:command (str (random-uuid)) :request y}]
+                  (swap! state assoc-in location pending)
+                  ((:send! transport) (:token @link) (assoc y :op :model-context)
+                   (fn [reply]
+                     (when (= pending (get-in @state location))
+                       (swap! state assoc-in location (assoc pending :reply reply))))))
                 :proposal-file
                 (let [request (get-in @state [:enquiries :opened x :request])
                       put! (fn [file] (swap! state update-in [:enquiries :opened x]

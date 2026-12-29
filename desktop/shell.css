@@ -1252,3 +1252,15 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .run-helpers { margin-block: 4px; font-size: 13px; }
 .run-helpers > summary { color: var(--mono-text-secondary); cursor: pointer; }
 .run-family .helper-failed { color: var(--danger); }
+
+.workflow-review { margin:12px 0; padding:6px 16px 12px; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:8px; overflow-wrap:anywhere; }
+.workflow-review .file-toolbar { flex-wrap:wrap; }
+.workflow-review .file-toolbar strong { margin-right:auto; }
+.workflow-review .team-note { padding:0; background:none; border:0; font-size:13px; color:var(--mono-text-secondary); }
+.workflow-review p { margin-block:8px; }
+.room-desktop .workflow-review button.workflow-action { color:var(--accent); background:var(--accent-muted); border:1px solid currentColor; padding:6px 12px; font-weight:600; }
+.room-desktop .workflow-review button.workflow-action:hover { text-decoration:underline; }
+.workflow-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr)); gap:0 16px; }
+.workflow-review label { display:grid; gap:4px; font-size:13px; margin-block:8px; }
+.workflow-review :is(select,input,textarea) { box-sizing:border-box; min-width:0; width:100%; padding:7px; font:inherit; }
+.workflow-review summary { cursor:pointer; padding-block:4px; }

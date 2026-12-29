@@ -721,3 +721,23 @@
     (is (not (str/includes?
               (pr-str (session/change-layout state layout/step [:open (layout/pane :room "other")]))
               "Approved text")))))
+
+(deftest a-workflow-can-launch-only-from-its-reviewed-file
+  (let [p {:manage-agents? true :status :draft :tip "v1" :shown {:oid "v1"} :room "r" :id "d"}
+        workflow {:path "Team.clj" :source-id "bytes" :output "Result.txt" :timeout-ms 5000}
+        request {:workflow workflow :room "r" :review "d" :max-microdollars 10000 :text "Work"}
+        preview {:command "once" :request request
+                 :reply {:context {:workflow workflow :digest "pin" :review-basis {:tip "v1" :status :draft}}}}
+        launch #(session/workflow-command % "Team.clj" "bytes" preview)
+        cmd (launch p)
+        state {:editors {:file {:program preview}} :origin :file :waiting cmd}]
+    (is (= (assoc request :op :ask-model :context-digest "pin" :command "once") cmd))
+    (is (nil? (session/workflow-command p "Other.clj" "bytes" preview)))
+    (is (nil? (session/workflow-command p "Team.clj" "changed" preview)))
+    (doseq [edit [{:manage-agents? false} {:id "other"} {:room "other"} {:status :open}
+                  {:tip "v2"} {:shown {:oid "old"}}]]
+      (is (nil? (launch (merge p edit)))))
+    (is (= {:run "run"} (get-in (session/finish-command state cmd {:receipt {:run "run"}} false)
+                                 [:editors :file :program])))
+    (is (= preview (get-in (session/finish-command state cmd {:error :unavailable} true)
+                           [:editors :file :program])))))
