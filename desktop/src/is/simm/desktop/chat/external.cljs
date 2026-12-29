@@ -185,6 +185,54 @@
               :denied "Reload this page and try again."
               "Telegram is unavailable. Check the token, bot configuration and other pollers.")))))))
 
+(defn- asking
+  "The agent of this room can be asked from the group. Its owner decides that, and each person
+   links their own Telegram account."
+  [{:keys [external workspace pane editor]} dispatch!]
+  (let [{:keys [answers link owner? room version handle asking unanswered online? keep?]} external
+        {:keys [pending error]} (:source-status editor)
+        agents (filterv #(and (:id %) (or (= answers (:id %)) (and (:active %) (:route %)))) (:agents workspace))
+        chosen (some #(when (= answers (:id %)) %) agents)
+        name (or (:name chosen) "The agent")
+        busy? (or (boolean pending) (and keep? (not online?)))
+        request! #(dispatch! [:conversation-source pane (assoc % :path {:room room :version version})])]
+    (when (or owner? answers)
+      (el/element :details {:class "telegram-help telegram-ask" :key "ask"}
+        (el/element :summary {} (str (if answers (str "Ask " name " from Telegram") "Ask an agent from Telegram")
+                                     (when (pos? (or asking 0)) (str " · " asking " open"))))
+        (when owner?
+          (el/label {} "Answers in the group "
+            (el/element :select {:key (str "answers" answers) :aria-label "Agent that answers in Telegram" :disabled busy?
+                                 :on-change (fn [e]
+                                              (let [node (.-target e) id (.-value node)]
+                                                (set! (.-value node) (or answers ""))
+                                                (when (or (= id "") (js/confirm "Let this agent answer in the Telegram group without your review? Everybody in the group reads its answers, also people who are not in this room. It works with the rights of whoever asks, and you pay."))
+                                                  (request! (cond-> {:action :answers} (not= id "") (assoc :agent id))))))}
+              (el/element :option {:value "" :selected (nil? answers)} "Nobody")
+              (mapv (fn [{:keys [id name handle]}]
+                      (el/element :option {:key id :value id :selected (= id answers)} (or name handle))) agents))))
+        (when answers
+          (el/div {}
+            (el/p {} (str "Write " handle " and your question in the group, or reply to an answer. " name
+                          " gets that one message and nothing else of the group. The question appears in this room under your name, and the answer goes to everybody in the group."))
+            (when (= "owner" (:ask chosen))
+              (el/p {} (if owner? "Only you can ask so far. Under Agents in Room settings you can let the others ask, too." "So far only the owner of this room can ask.")))
+            (cond
+              (:linked? link)
+              (el/div {}
+                (el/span {} "Your Telegram account is linked. ")
+                (el/button {:class "thread-action" :disabled (boolean pending) :on-click #(request! {:action :unlink})} "Unlink"))
+              (:command link)
+              (el/div {}
+                (el/p {} "Post this in the group within ten minutes. By that you agree that what you ask there goes to an AI model.")
+                (el/element :code {:class "telegram-command"} (:command link)))
+              :else
+              (el/button {:class "desk-action" :disabled busy? :on-click #(request! {:action :link})} "Link my Telegram account"))))
+        (when unanswered
+          (el/p {:role "alert"} (str "An answer of " (.toLocaleString (js/Date. unanswered)) " may not have reached the group. It is in this room.")))
+        (when error
+          (el/p {:role "alert"} (if (= error :terminal) "You confirm what is sent in a terminal, so no agent can answer by itself." "That did not work. Check this attachment.")))))))
+
 (defn controls [{:keys [external editor pane] :as state} dispatch!]
   (let [{:keys [provider mode version title owner? memory room live? phase handle reason share-command managed?]} external
         {:keys [pending error]} (:source-status editor)
@@ -258,6 +306,7 @@
                        #(request! state dispatch! {:action :display :mode (keyword (.. % -target -value))}))
           (el/span {} (case mode :separate "Separate" :interleaved "Interleaved" :mirror "Mirror")))
         (when (:code external) (instructions external))
+        (when managed? (asking state dispatch!))
         (when share-command
           (el/element :details {}
             (el/element :summary {} "How to share")
@@ -275,14 +324,14 @@
             "Detach"))
         (when error (el/span {:role "alert"} "The action did not complete. Check this attachment."))))))
 
-(defn- message [source {:keys [author text time edited? simulated? reply id topic voice? sent?]} reply!]
+(defn- message [source {:keys [author text time edited? simulated? reply id topic voice? sent? answer?]} reply!]
   (let [parent (when reply (some #(when (= reply (:id %)) %) (:messages source)))]
     (el/div {:key id :class "external-message"}
       (el/strong {} author)
       (el/span {:class "team-note"} (str " · " (:provider source) " · " (:title source)
                                          (when simulated? " · Simulated")
                                          (when voice? " · Voice transcript")
-                                         (when sent? " · Sent from Simmis")
+                                         (cond answer? " · Answered by an agent" sent? " · Sent from Simmis")
                                          " · " (.toLocaleString (js/Date. time))
                                          (when edited? " · Edited")
                                          (when topic " · Topic")))

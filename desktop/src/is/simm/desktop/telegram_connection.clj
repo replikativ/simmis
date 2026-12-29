@@ -7,7 +7,8 @@
             [is.simm.desktop.bot-token :as bot-token]
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]
-            [is.simm.desktop.telegram :as telegram])
+            [is.simm.desktop.telegram :as telegram]
+            [is.simm.desktop.telegram-ask :as ask])
   (:import [java.util.concurrent ExecutorService]))
 
 (defn- ready [reason]
@@ -221,6 +222,8 @@
         detached (parse-uuid (:memory path))]
     (org/change! organization person {:op :attach-conversation :room room :command memory})
     (let [generation (:generation (org/conversation-path @organization person memory audience {:standing? true}))]
+      ;; Who may ask from the group is decided again, as in the room itself.
+      (swap! (:state external) dissoc :answers :links :codes :unanswered)
       (swap! (:state external) assoc :audience audience :terminal? (contains? reviewers (str person))
              :path {:memory (str memory) :room (str room) :generation generation})
       (source/pause! host {:forget-token? true})
@@ -265,6 +268,11 @@
             owner (or (:owner audience) owner)
             room (or (:room audience) room)]
         (cond
+          (and managed? (:path s) (#{:answers :link :unlink} action))
+          (if (and (active?) (= path {:room (str room) :version version}) (source/admitted host (parse-uuid actor)))
+            (ask/change! host actor data (and (= actor (str owner)) (org/can? @organization owner :manage [:room room]))
+                         (contains? (:reviewers host) actor))
+            {:error :denied})
           (and (:keep? s) (:path s))
           (if (and (active?) (= path {:room (str room) :version version}))
             (change-kept! host actor data active?)
@@ -331,6 +339,16 @@
             (launch! host s)
             (:keep? s) (reset! (get-in host [:external :state]) (assoc s :phase :paused :version (str (random-uuid))))
             :else (write! nil))))
+      (when (:managed? (:external host))
+        ;; Apart from the sweep, since it waits for Telegram and for the room.
+        (.submit executor
+                 ^Runnable
+                 (fn []
+                   (try
+                     (while (not @stopping)
+                       (Thread/sleep 2000)
+                       (ask/drive! host))
+                     (catch InterruptedException _ nil)))))
       (.submit executor
                ^Runnable
                (fn []

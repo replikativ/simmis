@@ -2,7 +2,8 @@
   "One paired group. No credential, delivery or agent adapter here."
   (:require [clojure.string :as str]
             [is.simm.desktop.conversation-source :as source]
-            [is.simm.desktop.organization :as org]))
+            [is.simm.desktop.organization :as org]
+            [is.simm.desktop.telegram-ask :as ask]))
 
 (defn rehearsal
   "A synthetic authority supplies the verified bot, group and group admin.
@@ -106,7 +107,7 @@
        (not-any? msg [:sender_chat :forward_origin :via_bot :business_connection_id :is_automatic_forward])
        (#{"group" "supergroup"} (get-in msg [:chat :type]))))
 
-(defn- mirrored [{:keys [share-code rows members voice? assistant? keep?] :as s} group id msg edit?]
+(defn- mirror [{:keys [share-code rows members voice? assistant? keep?] :as s} group id msg edit?]
   (when (direct-human? msg)
     (let [sender (get-in msg [:from :id])
           text (:text msg)
@@ -147,6 +148,13 @@
                 (cond-> (and edit? (some #(and (= (:id %) (get-in s [:draft :reply]))
                                                 (= (:remote %) (:message_id msg))) rows)) (dissoc :draft)))))))))
 
+(defn- mirrored
+  "What a standing group keeps, and what it asks the agent of the room."
+  [s group id msg edit?]
+  (when (direct-human? msg)
+    (let [asked (ask/heard s group msg edit?)]
+      (or (mirror (or asked s) group id msg edit?) asked))))
+
 (defn- edited-page
   "An edit of a message that lies in a page. The page is written before the update counts as received."
   [{:keys [read-page write-page!]} {:keys [pages rows] :as s} group id {:keys [message_id] :as msg}]
@@ -181,6 +189,8 @@
           (source/publish! external (-> s (dissoc :draft)
                                         (assoc :rows (filterv #(not= sender (:sender %)) rows)
                                                :members (disj members sender)
+                                               :links (dissoc (:links s) sender)
+                                               :asks (filterv #(not= sender (:sender %)) (:asks s))
                                                :speakers (disj (or speakers #{}) sender))))
           (notify!)
           {:changed true})
@@ -192,6 +202,7 @@
   (-> s (assoc :chat chat)
       (update :rows (partial mapv #(-> % (dissoc :remote :parent :thread) (assoc :moved? true))))
       (update :pages (partial mapv (constantly {})))
+      (update :asks (partial mapv #(dissoc % :message)))
       (dissoc :draft)))
 
 (defn- voice-text [host token message]

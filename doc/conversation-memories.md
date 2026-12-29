@@ -723,8 +723,7 @@ Erasing does not reach backups of the profile. Give those an end as well.
 #### Optional processing
 
 Both options start off. Offer them only where the particular processing
-is authorized. Joining alone permits neither. No Telegram message starts a
-room agent or becomes part of a room agent's history.
+is authorized. Joining alone permits neither.
 
 - With the desktop's local file transcriber available, enable voice when
   connecting. After joining, a sender can opt in with `/voice@YourBot CODE`.
@@ -737,6 +736,27 @@ room agent or becomes part of a room agent's history.
   that one text. Its answer still needs the owner's send decision. Editing
   or withdrawing the source retires the suggestion. There is no general
   room agent, MCP or provider access to the mirror.
+
+#### Ask an agent from the group
+
+1. The owner opens **Ask an agent from Telegram** at the top of the group and
+   chooses the agent. It then answers without a review of each answer.
+2. Each person who wants to ask chooses **Link my Telegram account** there and
+   posts the shown `/link@YourBot CODE` in the group within ten minutes. By
+   that they agree that what they ask goes to an AI model.
+3. Write `@YourBot` and the question, or reply to an answer.
+
+The question appears in the room under the name of who asked, with the answer
+below it, and stays there like any message of the room. The agent has the rights
+of who asks, and the owner of the room pays. Others than the owner can ask only
+if the settings of the agent allow it. The agent gets that one message, not the
+conversation in the group. Everybody in the group reads the answer, also people
+without access to the room, so do not ask there about what they should not see.
+
+Ten questions can be open at once, and each waits up to ten minutes while the room is
+busy. If Telegram does not confirm an answer, it is not sent again. The group in
+Simmis says so. `/forget@YourBot` or **Unlink** ends asking. Neither removes earlier
+questions from the room, where their authors can delete them.
 
 #### Host and recovery
 

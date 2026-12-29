@@ -76,6 +76,25 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (process.argv[3] === 'ask') {
+      const ask = page.locator('.telegram-ask');
+      await ask.locator('summary').click();
+      await ask.getByText('Your Telegram account is linked.').waitFor();
+      await ask.getByText(/may not have reached the group/).waitFor();
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/ask.png'});
+      await button('Unlink').click();
+      await button('Link my Telegram account').click();
+      await ask.getByText(/^\/link@FoundersBot [a-z0-9]{10}$/).waitFor();
+      const agent = page.getByLabel('Agent that answers in Telegram');
+      const chosen = await agent.inputValue();
+      await agent.selectOption('');
+      await button('Link my Telegram account').waitFor({state:'detached'});
+      page.once('dialog', dialog => dialog.accept());
+      await agent.selectOption(chosen);
+      await button('Link my Telegram account').waitFor();
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv[3] === 'mirror') {
       await button('Room settings').first().click();
       await page.getByLabel('Telegram retention').selectOption('1');

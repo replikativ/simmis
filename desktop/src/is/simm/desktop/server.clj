@@ -524,7 +524,7 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
-      (and (= uri "/conversation-source") (#{:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over} (:action data)))
+      (and (= uri "/conversation-source") (#{:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over :answers :link :unlink} (:action data)))
       (respond ((if (= "Slack" (get-in host [:external :provider])) slack/change! telegram/change!)
                 host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (#{:send :review :edit :discard :suggest :resolve} (:action data)))

@@ -442,8 +442,8 @@ file would be exported from, so every part of the tree has a place in the text:
   Instead the owner can choose before pairing to keep the history (E15).
   A voice transcript needs separate sender consent and a local transcriber.
   An optional host reply agent gets just one explicitly directed message
-  after the owner asks. Its answer is a draft. This grants no room agent
-  access and never starts a Run.
+  after the owner asks. Its answer is a draft. Only E16 lets the group ask an agent
+  of the room.
   Only the owner in Mirror may review and send an external text or reply.
   Editing retires the reviewed version. A reply requires the same source
   message revision. Recheck at the decision and record the attempt before
@@ -475,6 +475,17 @@ file would be exported from, so every part of the tree has a place in the text:
   everything of one author for a person who cannot ask the bot. No assistant,
   search of Simmis or export reads it.
   `server_test/a-kept-telegram-history`
+* **E16** The owner of a room can let one of its agents answer in the attached Telegram
+  group without a review of each answer. Only a person of the room can ask, after linking their
+  Telegram account with a code that only they see in Simmis. That is their consent to
+  the use of AI, apart from joining. A question names the bot or replies to an answer.
+  It becomes an ordinary request of that person in the room, so A1, A3 and A4 decide who may
+  start the agent, with whose rights and who pays. The agent gets that one message
+  and nothing else of the group. The published answer goes to the whole group. It is
+  recorded before it is sent and never sent twice. Withdrawing, unlinking, leaving the
+  room or losing the connection ends open questions. A new owner decides again. Not
+  available to who confirms outside actions in a terminal.
+  `server_test/asking-an-agent-from-telegram`
 
 ## Decisions
 

@@ -312,6 +312,15 @@
   (when-let [desk (and (string? id) ((:lookup host) id))]
     (access/describe desk)))
 
+(defn answer-of
+  "For the host: how a Run that this person asked for stands, and its answer. The same rights
+   as for reading the room."
+  [host actor room run]
+  (when-let [desk (room-host host room)]
+    (let [turn (get-in @(:state desk) [:turns run])]
+      (when (and (= actor (:actor turn)) (can? desk actor :read))
+        (select-keys turn [:status :published? :answer])))))
+
 (defn discuss-conversation!
   "Desktop only. The host supplies the current source check, never a
    capability from the caller. Serialize the claim, Dvergr post and receipt
