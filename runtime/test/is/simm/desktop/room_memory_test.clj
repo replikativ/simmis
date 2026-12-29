@@ -1,6 +1,7 @@
 (ns is.simm.desktop.room-memory-test
   "How much of the server's memory the code of agents may keep in a room."
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dvergr.room.capacity :as capacity]
             [dvergr.sandbox :as sandbox]
@@ -132,7 +133,7 @@
                  (doseq [f (conj (map #(str "root/usr/bin/" %) programs) "image.json") :let [f (io/file directory name f)]]
                    (io/make-parents f) (spit f about)))
         ended (atom 0) asked (atom [])]
-    (image! "development" "{\"Id\":\"sha256:1\",\"Config\":{\"Env\":[\"PATH=/opt/java/bin:/usr/bin\",\"OPTIONS=a=b\"],\"Labels\":{\"org.opencontainers.image.title\":\"Development\"}}}"
+    (image! "development" "{\"Id\":\"sha256:1\",\"Config\":{\"Env\":[\"PATH=/opt/java/bin:/usr/bin\",\"OPTIONS=a=b\"],\"Labels\":{\"org.opencontainers.image.title\":\"Development\",\"is.simm.commands\":\"gcc bb gcc /hidden bad;word\"}}}"
             "python3" "clojure" "clj-nrepl-eval")
     (image! "plain" "{\"Id\":\"sha256:2\",\"Config\":{\"Env\":null,\"Labels\":null}}" "python3" "clojure")
     (with-redefs [programs/installed (delay ["node" "python"])]
@@ -160,12 +161,16 @@
                    (doseq [who [kim admin]] (is (= :denied (no who {:programs ["python"] :image "development"})))))
                  (choose! {:programs ["python"]})
                  ((:once (programs/checker desk)) "python")
+                 (is (not (str/includes? (programs/note desk) "room image lists")))
                  (is (= [nil] @asked) "those of the server")
                  (testing "another image ends what runs"
                    (reset! ended 0)
                    (choose! {:programs ["clojure" "python"] :image "development"})
                    (is (= 1 @ended))
                    (is (= "development" (:image (c/entry host sam room))))
+                   (let [note (programs/note desk)]
+                     (is (str/includes? note "commands for machine: gcc, bb."))
+                     (is (not (re-find #"/hidden|bad;word|OPTIONS" note))))
                    (is (re-find #"clj-nrepl-eval -p 7888" (programs/note desk)))
                    (choose! {:programs ["clojure"]})
                    (is (= 1 @ended) "and the same one does not"))
@@ -173,6 +178,10 @@
                    (is (nil? ((:once (programs/checker desk)) "python")))
                    (is (= :once ((:once (programs/checker desk)) "clojure")))
                    (is (= {:rootfs (str directory "/development/root") :env {"PATH" "/opt/java/bin:/usr/bin" "OPTIONS" "a=b"}} (last @asked))))
+                 (testing "the command hints go away with the programs"
+                   (choose! {:programs []})
+                   (is (nil? (programs/note desk)))
+                   (choose! {:programs ["clojure"]}))
                  (testing "without it the room runs nothing, until its owner chooses again"
                    (programs/keep-in! {:end! (fn [_]) :forget! identity :memory 1048576})
                    (is (empty? (programs/available desk)))

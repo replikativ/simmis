@@ -385,6 +385,20 @@ clj-nrepl-eval -p 7888 "(require 'my.shop :reload) (my.shop/total [1 2])"
 * Java needs memory. The tests of Simmis itself took 1.9 GB. An admin can
   [give a room more](desktop.md#limit-the-server-memory-of-a-room) than the usual 1 GB.
 
+With **Studio**, enable **Python** and use `machine` from the directory of the project in the Memory.
+For example, a Run can make a sound and a texture even with **What programs reach** set to **Nothing**.
+
+```bash
+machine ffmpeg -loglevel error -f lavfi -i sine=frequency=740:duration=0.2 -af afade=t=out:d=0.2 tone.wav
+machine convert -size 128x64 gradient:teal-ivory -strip enamel.png
+machine blender -b -t 2 --factory-startup --python-exit-code 1 --python make-parcel.py
+```
+
+The last line needs your own script. Have it export a self-contained GLB without Draco compression.
+Keep the script next to the project. Put only the files a [scene](worlds.md) uses under its
+`NAME.assets/` directory and declare each with `// @asset`. Test small exports first. Two Blender
+threads still share the room's memory with every other program.
+
 ### Choose what programs reach
 
 The owner of a room chooses this under **What programs reach** in **Room settings**. It
