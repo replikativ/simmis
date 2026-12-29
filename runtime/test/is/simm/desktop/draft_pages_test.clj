@@ -93,6 +93,52 @@
               (is (= ["Ada"] (map :title (get-in (look owner nil {:path types :as-type "customer"}) [:document :domain :table :rows]))))
               (is (= "# Our staff" (main "Staff.md"))))))))))
 
+(deftest a-draft-is-the-same-after-a-restart
+  ;; While one edits, what one sees is what one saved. After a restart it is
+  ;; put together from the commits of the draft again.
+  (c/with-rooms {}
+    (fn [{:keys [open owner]}]
+      (let [scope {:room c/room :memory c/memory :generation 1}
+            draft (atom nil) seen (atom nil)
+            look (fn [host & [more]] (ops/invoke! host owner :files (merge scope {:proposal @draft} more)))
+            write! (fn [host op args]
+                     (:receipt (c/do! host owner op (merge scope {:basis (:revision (if @draft (look host) (ops/invoke! host owner :files scope)))
+                                                                  :proposal (or @draft "new")} args))))
+            everything (fn [host]
+                         {:pages (into {} (for [path ["Hours.md" "Staff.md" "People/Ada.md"]]
+                                            [path (update (dissoc (look host {:path path}) :files) :history
+                                                                   ;; Git counts in seconds.
+                                                                   (partial mapv #(update % :time quot 1000)))]))
+                          :paths (map :path (:files (look host)))
+                          :customers (get-in (look host {:path types :as-type "customer"}) [:document :domain :table])
+                          :proposal (select-keys (c/proposal host owner @draft) [:version :title :paths :commits :changes :merge])})]
+        (open
+         (fn [host]
+           (reset! draft (:proposal (write! host :save-file {:path "Hours.md" :text "# Hours\n\nSee [[Staff]] and [[Ada]]."})))
+           (write! host :save-file {:path "Staff.md" :text "# Staff"})
+           (write! host :extend-crm {:path types :property "customer" :kind "type"})
+           (write! host :extend-crm {:path types :as-type "customer" :property "name" :kind "text"})
+           (let [field (:id (first (get-in (look host {:path types :as-type "customer"}) [:document :domain :fields])))]
+             (write! host :save-entity {:path "Ada.md" :text (json/write-value-as-string {:roles ["customer"] :values {field "Ada"} :body "See [[Hours]]"})}))
+           (write! host :arrange-files {:kind "move" :files [{:path "Ada.md" :destination "People/Ada.md"}]})
+           (let [{:keys [revision]} (write! host :arrange-files {:kind "delete" :files [{:path "Hours.md"}]})]
+             (write! host :arrange-files {:kind "undo" :revision revision}))
+           (write! host :save-file {:path "Staff.md" :text "# Staff\n\nAda"})
+           (reset! seen (everything host))
+           (is (= 9 (get-in @seen [:proposal :version])))
+           (is (= ["Ada"] (map :title (:rows (:customers @seen)))))
+           (is (= #{"People/Ada.md"} (set (get-in @seen [:pages "Hours.md" :backlinks]))))))
+        (open
+         (fn [host]
+           (let [again (everything host)]
+             (doseq [part (keys again)] (is (= (part @seen) (part again)) part)))
+           (testing "and goes on from there, with what was done before"
+             (is (= 10 (:version (write! host :arrange-files {:kind "undo" :revision (get-in @seen [:pages "Staff.md" :revision])}))))
+             (is (= "# Staff" (get-in (look host {:path "Staff.md"}) [:document :text]))))
+           (doseq [decision ["proposed" "accepted"]]
+             (is (:receipt (c/decide! host owner (c/proposal host owner @draft) decision))))
+           (is (= (:customers @seen) (get-in (ops/invoke! host owner :files (merge scope {:path types :as-type "customer"})) [:document :domain :table])))))))))
+
 (deftest a-draft-shows-the-memory-as-it-is-now
   (with-draft
     (fn [{:keys [host owner look read-once text write! row decide!]}]
@@ -286,7 +332,7 @@
 
 (deftest an-action-that-would-do-something-else
   (with-tools
-    (fn [{:keys [owner write! save! drill loans act! steps accept! in-memory! loan]}]
+    (fn [{:keys [owner write! save! drill act! steps accept! in-memory! loan]}]
       (save! "Actions/number.action.clj"
              "(ns shed.number)
               (def action {:title \"Number\" :on :tool :inputs [[:tool :tool]] :says \"Number {tool}\"})

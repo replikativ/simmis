@@ -572,6 +572,18 @@
                   (exchange/merge! child edited options)
                   (main child))))))
 
+(defn- with-objects!
+  "Give the `commit` of the private fork `child` its Git form, and call `publish!`
+   with its `:oid` and the open objects. `known` are OIDs below it."
+  [{:keys [objects]} child commit known publish!]
+  (with-open [source (exchange/open-objects child)]
+    (project/persist-missing! child source commit)
+    (publish! {:oid (oid-of child commit)
+               :source source
+               ;; Following main can add packs behind this open handle.
+               ;; object refreshes the catalog on a miss.
+               :haves (filterv #(store/object objects %) known)})))
+
 (defn- with-commit!
   "Commit `files`, bytes or nil by path, on top of the commit `from`, nil for
    none, and of the Memory's commit `onto`, if `from` does not have it yet.
@@ -581,7 +593,7 @@
    there is one.
    Call publish! with the exact commit and a borrowed source store while its
    workspace is live. Nil if the files change nothing."
-  [{:keys [conn] main-objects :objects} from onto files {:keys [message author basis into lenient? settled]} publish!]
+  [{:keys [conn] :as repository} from onto files {:keys [message author basis into lenient? settled]} publish!]
   (checkout/with-workspace! conn
     (fn [child]
       (if from
@@ -602,17 +614,11 @@
                                   [(:geschichte.commit/id into) (:geschichte.commit/id (main child))])
                               [before own])]
         (when (and commit (not= before commit))
-          (with-open [objects (exchange/open-objects child)]
-            (project/persist-missing! child objects commit)
-            (publish! {:oid (oid-of child commit)
-                       :own (oid-of child own)
-                       :paths (or settled (exchange/changed-paths child before commit))
-                       :source objects
-                       ;; Following main can add packs behind this open handle.
-                       ;; object refreshes the catalog on a miss.
-                       :haves (filterv #(store/object main-objects %)
-                                       (keep #(some->> % (oid-of child))
-                                             [(:geschichte.commit/id from) onto (:geschichte.commit/id into)]))})))))))
+          (with-objects! repository child commit
+            (keep identity [(some->> from :geschichte.commit/id (oid-of child)) (some->> onto (oid-of child))
+                            (some->> into :geschichte.commit/id (oid-of child))])
+            #(publish! (assoc % :own (oid-of child own)
+                              :paths (or settled (exchange/changed-paths child before commit))))))))))
 
 (defn- free-branch [conn name]
   (let [taken (set (keys (heads conn)))]
@@ -716,6 +722,10 @@
              (reachable/ancestor? objects oid (tip proposal)))
     {:from (atom (:db known)) :haves [oid]}))
 
+(defn- snapshot [live child]
+  ;; A stored commit does not know where its store is.
+  (assoc (d/commit-as-db @live (d/commit-id @child)) :config (:config @live)))
+
 (defn- viewed!
   "What the Memory would be with a proposal: the `:db`, its `:revision`, the
    `:paths` where both changed the same lines, which are as in the proposal, and
@@ -736,8 +746,7 @@
                          (let [made (exchange/stage-incoming! child {:oid (tip proposal) :source objects :haves haves}
                                                               {:max-objects max-objects :author "simmis"
                                                                :message "Take in what changed in the Memory"})]
-                           ;; A stored commit does not know where its store is.
-                           (assoc made :db (assoc (d/commit-as-db @live (d/commit-id @child)) :config (:config @live))))))))
+                           (assoc made :db (snapshot live child)))))))
             made (some-> (view-before repository proposal known) make)
             ;; A record that a draft takes back was never in the Memory, though in the last view.
             made (if (and made (not (:error made))) made (make {:from live :haves (keep identity [(main-oid repository)])}))
@@ -759,6 +768,19 @@
   [service memory id]
   (call service memory {:space (space-of service memory id)}
     (fn [repository] (viewed! repository (find! repository id)))))
+
+(defn- keep-view!
+  "Make the fork `child`, in which somebody just made the commit `oid`, the view of
+   the proposal that got it, unless the Memory was at another `state` when it was forked."
+  [{:keys [conn live views] :as repository} child id oid state]
+  (let [proposal (find! repository id) k (view-key repository proposal)
+        ;; The repository names what it receives after its OID, as in every other view.
+        revision (:geschichte.commit/id (commit-of conn oid))]
+    (when (= [oid state] (subvec k 0 2))
+      (d/transact child [[:db/add [:geschichte.commit/id (:geschichte.commit/id (main child))] :geschichte.commit/id revision]
+                         {:kg/cut (str revision)}])
+      (swap! views assoc (:simmis.proposal/id proposal)
+             {:key k :db (snapshot live child) :revision (str revision) :steps (overtaken repository proposal live)}))))
 
 (defn- version-of-command [conn command]
   (d/q '[:find ?v . :in $ ?c :where [?v :simmis.version/command ?c]] @conn (parse-uuid command)))
@@ -793,33 +815,41 @@
               (found (str (d/q '[:find ?id . :in $ ?v :where [?p :simmis.proposal/versions ?v] [?p :simmis.proposal/id ?id]] @conn version))))
           (let [prior (some->> proposal (find! repository))
                 _ (check (or (nil? prior) (pending? prior)) :decided)
-                {:keys [db revision paths error]} (if prior (viewed! repository prior) {:db @live :revision (files/head live)})
+                {:keys [db revision paths error] [_ state] :key} (if prior (viewed! repository prior) {:db @live :revision (files/head live)})
                 _ (check (nil? error) (:reason error) error)
                 _ (check (= basis revision) :stale)
                 next? (and prior own?)
-                {:keys [files message title keep? step]}
-                (checkout/with-workspace! (atom db)
-                  (fn [child]
-                    (let [before (:geschichte.commit/id (main child))
-                          made (write! child)
-                          after (:geschichte.commit/id (main child))]
-                      (assoc made :files (exchange/difference child before after)
-                             :message (:geschichte.commit/message (repo/commit-by-id child after))))))
+                from (if prior (commit-of conn (tip prior)) (main conn))
                 old (when next? (tip prior))
-                branch (if next? (:simmis.proposal/branch prior) (free-branch conn (str "edits/" (files/slug title))))
-                given (cond-> {:command (parse-uuid command) :step step}
-                        (not next?) (assoc :id (parse-uuid command) :title title :room room :status :draft
-                                           ;; The title says it, and the commit has what a program needs.
-                                           :text (when step "")
-                                           :parent (:simmis.proposal/id prior)))]
-            (check (if keep? (seq paths) (seq files)) :invalid)
-            (let [made (with-commit! repository (if prior (commit-of conn (tip prior)) (main conn))
-                         (when prior (:geschichte.commit/id (main conn))) files
-                         {:message message :author (files/author conn actor) :lenient? true :settled (when keep? paths)}
-                         (fn [commit] (fence! #(record-version! repository actor branch old commit given))))]
-              (check made :invalid)
-              (check-submission! repository made)
-              (found (:id made)))))))))
+                made (checkout/with-workspace! (atom db)
+                       (fn [child]
+                         (let [before (main child)
+                               {:keys [title keep? step]} (write! child)
+                               after (main child)
+                               files (exchange/difference child (:geschichte.commit/id before) (:geschichte.commit/id after))
+                               _ (check (if keep? (seq paths) (seq files)) :invalid)
+                               branch (if next? (:simmis.proposal/branch prior) (free-branch conn (str "edits/" (files/slug title))))
+                               given (cond-> {:command (parse-uuid command) :step step}
+                                       (not next?) (assoc :id (parse-uuid command) :title title :room room :status :draft
+                                                          ;; The title says it, and the commit has what a program needs.
+                                                          :text (when step "")
+                                                          :parent (:simmis.proposal/id prior)))
+                               record! (fn [commit] (fence! #(record-version! repository actor branch old commit given)))
+                               message (:geschichte.commit/message (repo/commit-by-id child (:geschichte.commit/id after)))]
+                           ;; The view is the last version and nothing else. Then the commit that `write!` made is the next.
+                           (if (and prior (not keep?) (= revision (str (:geschichte.commit/id from)))
+                                    (= [revision] (map (comp str :geschichte.commit/id) (:geschichte.commit/parents after))))
+                             (with-objects! repository child (:geschichte.commit/id after) [(tip prior)]
+                               (fn [{:keys [oid] :as commit}]
+                                 (let [made (record! (assoc commit :own oid :paths (vec (sort (keys files)))))]
+                                   (keep-view! repository child (:id made) oid state)
+                                   made)))
+                             (with-commit! repository from (when prior (:geschichte.commit/id (main conn))) files
+                               {:message message :author (files/author conn actor) :lenient? true :settled (when keep? paths)}
+                               record!)))))]
+            (check made :invalid)
+            (check-submission! repository made)
+            (found (:id made))))))))
 
 (defn open-draft!
   "Propose a draft, with a new `title` if there is one: ask those who decide, and
@@ -868,7 +898,7 @@
   [service memory actor {:keys [id from proposal others branch files message author] :as given}]
   (check (<= 1 (count files) exchange/max-changed-files) :limit)
   (call service memory {:create? true :space :review}
-    (fn [{:keys [conn objects] :as repository}]
+    (fn [{:keys [conn] :as repository}]
      (if-let [made (some->> id (proposal-at repository))]
       (assoc (summary made) :event :current)
       (let [below (some #(when (contains-work? repository (:oid from) (keys files) %) %) others)
@@ -951,7 +981,7 @@
    actor may still do this, once for each attempt."
   [service memory actor id oid message fence!]
   (call service memory {:space (space-of service memory id)}
-    (fn [{:keys [conn objects live] :as repository}]
+    (fn [{:keys [objects live] :as repository}]
       (loop [attempt 1]
         (let [proposal (find! repository id)]
           (if (and (= :accepted (:simmis.proposal/status proposal)) (= oid (tip proposal)))
