@@ -8,6 +8,7 @@
     :invalid-file "Check the file name and contents."
     :file-limit "Files can be up to 2 GiB, Word and Excel 4 MiB, and text you edit here 256 KiB."
     :space "The disk of the server is nearly full. An admin has to make room first."
+    :attributes "The .gitattributes of this Memory is not text that can be extended, so a large file cannot be added."
     :erased "This file was erased for good, so it cannot be saved again."
     :attachment-limit "File saved. Shorten the message before attaching it."
     :last-admin "There has to be at least one admin."

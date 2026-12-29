@@ -235,9 +235,14 @@
                    (and (str/includes? uri "/info/lfs/objects/") (#{:get :head} (:request-method request)))
                    (str/includes? (or (:query-string request) "") "git-upload-pack")))
           (plain 403 "This Memory has hidden files, which a clone would contain. Until they are erased or shown again, it can only be pushed to.")
-          (and (= :put (:request-method request)) (may? :write)
-               (not (large/room? ((:file-conn host) memory) (some-> (get-in request [:headers "content-length"]) parse-long))))
-          (plain 507 "The disk of the server is nearly full.")
+          (and (= :put (:request-method request)) (may? :write))
+          (try (large/with-room! ((:file-conn host) memory) (or (some-> (get-in request [:headers "content-length"]) parse-long) 0)
+                 #(serve request nil))
+               (catch clojure.lang.ExceptionInfo e
+                 (case (:reason (ex-data e))
+                   :space (plain 507 "The disk of the server is nearly full.")
+                   :limit (plain 413 "This file is too large.")
+                   (throw e))))
           (not (and (str/ends-with? uri "/git-receive-pack") (may? :write)))
           (serve request nil)
           :else

@@ -52,6 +52,17 @@
                 (is (map? (arrange! conn "undo" {:revision uploaded})))
                 (is (= :missing (why #(shown "Calls/Team a.webm"))))
                 (is (map? (arrange! conn "restore" {:revision uploaded :path "Calls/Team a.webm"}))))
+              (testing "other attributes are never lost"
+                (is (= [3000000] (keep #(when (= "Calls/Team a.webm" (:path %)) (:size %)) (:files (files/browse conn {})))) "also in the overview")
+                (let [text (:text (shown ".gitattributes"))
+                      save! (fn [raw] (files/save! conn "owner" {:command (id) :basis (files/head conn) :path ".gitattributes"
+                                                                 :base64 (.encodeToString (java.util.Base64/getEncoder) raw)}))]
+                  (save! (byte-array [0 1 2]))
+                  (is (= :attributes (why #(put! conn "More.webm" (byte-array 9)))))
+                  (save! (.getBytes ^String text))
+                  (is (map? (arrange! conn "delete" {:files [{:path ".gitattributes"} {:path "Data.csv"}]})))
+                  (is (map? (arrange! conn "undo" {:revision (files/head conn)})))
+                  (is (= text (:text (shown ".gitattributes"))))))
               (testing "moved, with the links to it"
                 (is (map? (arrange! conn "move" {:files [{:path "Calls" :destination "Meetings"}]})))
                 (is (= oid (get-in (shown "Meetings/Team a.webm") [:large :oid])))
@@ -60,6 +71,7 @@
               (testing "what cannot be saved"
                 (is (= :limit (why #(put! conn "Budget.xlsx" video))) "Office files are read")
                 (is (= :invalid (why #(large/put! conn (ByteArrayInputStream. (byte-array 5)) 6))))
+                (is (= :space (with-redefs [large/room? (constantly false)] (why #(large/put! conn (ByteArrayInputStream. (byte-array 5)) 5)))))
                 (is (= :limit (why #(large/room! conn (* 3 1024 1024 1024)))))
                 (is (= :missing (why #(files/save! conn "owner" (with-meta {:command (id) :basis (files/head conn) :path "No.webm"}
                                                                   {::files/large {:oid (apply str (repeat 64 "0")) :size 5}}))))))

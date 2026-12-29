@@ -1338,7 +1338,7 @@
           conn (when-not error (file-conn memory))]
       (cond
         error {:error error}
-        recorded {:receipt {:command (:command cmd) :path path :revision (files/recorded-revision conn (:command cmd))}}
+        recorded {:receipt (files/uploaded conn (:command cmd) path size)}
         ;; A new file replaces nothing that somebody else saved.
         (not (or create-only (= basis (files/head conn)))) {:error :stale}
         :else (do (files/binary-path! path) (large/room! conn size) {})))
@@ -1350,9 +1350,9 @@
    once they are there. Then a new file goes onto what others saved in the meantime. What
    is refused stays in the store until it is erased."
   [{:keys [fence file-conn] :as host} actor {:keys [memory create-only] :as cmd} in size]
-  (let [{:keys [error receipt] :as reply} (may-upload? host actor cmd size)]
-    (if (or error receipt)
-      reply
+  (let [{:keys [error]} (may-upload? host actor cmd size)]
+    (if error
+      {:error error}
       (try
         (let [conn (file-conn memory) file (large/put! conn in size)]
           (locking fence

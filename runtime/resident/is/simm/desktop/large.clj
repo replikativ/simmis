@@ -17,6 +17,8 @@
 
 (def ^:private spare-bytes "What an upload leaves free on the disk." 2147483648)
 
+(defonce ^{:private true :doc "Bytes that the uploads of this moment were promised. All stores are on one disk."} reserved (atom 0))
+
 (defonce ^{:private true :doc "The open stores, by the store of their Memory."} stores (atom {}))
 
 (defn- config [conn] (:config @conn))
@@ -68,7 +70,7 @@
 (defn room?
   "The disk has room for this many bytes more."
   [conn size]
-  (< (+ spare-bytes (or size 0)) (.getUsableSpace (.getParentFile (io/file (folder conn))))))
+  (< (+ spare-bytes @reserved (or size 0)) (.getUsableSpace (.getParentFile (io/file (folder conn))))))
 
 (defn room!
   "Refuse a file that is too large, for Simmis or for the disk."
@@ -76,11 +78,19 @@
   (check (and (int? size) (<= 0 size contract/max-large-bytes)) :limit)
   (check (room? conn size) :space))
 
+(defn with-room!
+  "Call `f` while `size` bytes are kept for it. What it has written already counts twice,
+   so this errs on the side of too much room."
+  [conn size f]
+  (locking reserved
+    (room! conn size)
+    (swap! reserved + size))
+  (try (f) (finally (swap! reserved - size))))
+
 (defn put!
   "Store the `size` bytes of `in`. Returns what `pointer-bytes` takes."
   [conn in size]
-  (room! conn size)
-  (try (store/put! (store conn true) in size)
+  (try (with-room! conn size #(store/put! (store conn true) in size))
        (catch clojure.lang.ExceptionInfo e
          (check (not= ::store/erased (:type (ex-data e))) :erased)
          (check (not= :geschichte.content/stream-size-mismatch (:type (ex-data e))) :invalid)
@@ -100,3 +110,10 @@
     (if (seq lines)
       (str text (when (and (seq text) (not (str/ends-with? text "\n"))) "\n") (str/join "\n" lines) "\n")
       text)))
+
+(defn only-lines-added?
+  "`after` has nothing but what `attributes` adds to `before`."
+  [before after]
+  (let [before (set (some-> before str/split-lines)) after (set (some-> after str/split-lines))]
+    (and (every? after before)
+         (every? #(re-matches #"/\S+ filter=lfs diff=lfs merge=lfs -text" %) (remove before after)))))

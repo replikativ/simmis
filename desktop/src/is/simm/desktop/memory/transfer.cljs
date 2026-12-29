@@ -22,23 +22,27 @@
    outside app state. Stop on an unknown outcome. A refused file is the end of
    a single upload. Among several it is skipped and named at the end."
   [{:keys [files basis folder paths target]} read-head! save! active? progress! finish!]
-  (letfn [(done [skipped issue]
+  (letfn [(place [name] (str (when (and folder (not= folder "/")) (str folder "/")) name))
+          (done [skipped issue]
             (when (seq skipped)
               (js/alert (str "Not uploaded, because of their content, name or size, or because they already exist:\n\n"
                              (str/join "\n" (take 20 skipped))
                              (when (> (count skipped) 20) (str "\n… and " (- (count skipped) 20) " more")))))
             (finish! issue))
-          (step [i revision skipped]
-            (let [[name file] (get files i)]
+          ;; A new large file goes onto what others saved meanwhile, which nobody here has
+          ;; seen. So files that replace others come before it.
+          (order [files] (vec (sort-by #(not (contains? paths (place (first %)))) files)))
+          (step [ordered i revision skipped]
+            (let [[name file] (get ordered i)]
               (cond
                 (or (not file) (not (active?))) (done skipped nil)
                 (nil? revision) (done skipped :unavailable)
                 :else
-                (let [path (str (when (and folder (not= folder "/")) (str folder "/")) name)
+                (let [path (place name)
                       replace? (contains? paths path)
                       skip! (fn [issue]
                               (if (next files)
-                                (step (inc i) revision (conj skipped path))
+                                (step ordered (inc i) revision (conj skipped path))
                                 (finish! issue)))]
                   (if (and replace? (not (js/confirm (str "Replace " path " with a new revision?"))))
                     (done skipped nil)
@@ -51,14 +55,14 @@
                                      replace? (dissoc :create-only))
                                    (fn [{:keys [error receipt]}]
                                      (cond
-                                       (nil? error) (step (inc i) (:revision receipt) skipped)
+                                       (nil? error) (step ordered (inc i) (:revision receipt) skipped)
                                        (#{:invalid :limit :conflict} error) (skip! nil)
                                        :else (done skipped nil))))
                             (done skipped nil)))
                         skip!)))))))]
-    (if basis (step 0 basis [])
+    (if basis (step (order files) 0 basis [])
         (read-head! (assoc target :op :files :folder "/")
-                    (fn [{:keys [revision error]}] (if error (finish! error) (step 0 revision [])))))))
+                    (fn [{:keys [revision error]}] (if error (finish! error) (step (order files) 0 revision [])))))))
 
 (defn pasted
   "Files on the clipboard as [path file] pairs, such as a screenshot, or nil.

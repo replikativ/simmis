@@ -204,6 +204,8 @@
                   [status reply] (send! t video)]
               (is (= [200 "Calls/Team.webm"] [status (get-in reply [:receipt :path])]) (str "onto what was saved meanwhile " (:error reply)))
               (is (= (get-in reply [:receipt :revision]) (get-in (second (ask token command size)) [:receipt :revision])) "asked again, it is there")
+              (is (= :conflict (:error (second (ask token (assoc command :path "Other.webm") size)))) "for this file only")
+              (is (= :conflict (:error (second (ask token command (inc size))))))
               (is (= 404 (first (send! t (byte-array 5))))))
             (is (= [{:path "Calls/Team.webm" :size size}] (:files (post "/command" token (merge scope {:op :files :folder "Calls"})))))
             (is (= {:binary true :size size} (select-keys (:document (post "/command" token (assoc watch :op :files))) [:binary :size :state])))

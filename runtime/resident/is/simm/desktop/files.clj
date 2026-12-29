@@ -152,6 +152,9 @@
          entries (when-not (= r "empty") (hidden/tree-at snapshot (parse-uuid r)))]
      {:revision r :files (mapv (fn [[path entry]] (with-meta {:path path :size (:size entry)} entry)) entries)})))
 
+(defn- sized "With the sizes of large files instead of those of their pointers." [snapshot files]
+  (mapv #(if-let [entry (meta %)] (assoc % :size (large/size snapshot entry)) %) files))
+
 (defn listing
   "Project one directory or path search from a published tree. Reads no blobs but
    those that may stand for a large file."
@@ -171,7 +174,7 @@
                      (drop-while #(and after-path (not (pos? (compare (:path %) after-path)))))
                      (take 101) vec)]
     {:revision revision
-     :files (mapv #(if-let [entry (meta %)] (assoc % :size (large/size snapshot entry)) %) (take 100 entries))
+     :files (sized snapshot (take 100 entries))
      :next (when (> (count entries) 100) (:path (nth entries 99)))}))
 
 (defn- commit-rows [db commits]
@@ -494,20 +497,30 @@
                               focused (assoc :completions (mapv :path (take 100 (:files tree))))
                               focused (update :files #(filterv (comp targets :path) %))))
                      :else (merge (history snapshot) tree))]
-        (assoc result :head current :state (state snapshot))))))
+        (assoc (cond-> result (not (or folder search)) (update :files (partial sized snapshot)))
+               :head current :state (state snapshot))))))
 
 (defn receipt [conn actor command]
   (boolean (and actor (uuid-text? command)
                 (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
 
-(defn recorded-revision "What a command made, which `receipt` found." [conn command]
-  (some-> (d/entity @conn [:file-save/id (parse-uuid command)]) :file-save/revision str))
+(defn uploaded
+  "The receipt of a command that `receipt` found, if it saved a large file of this path
+   and size. Its bytes are only compared once they are sent again."
+  [conn command path size]
+  (let [revision (some-> (d/entity @conn [:file-save/id (parse-uuid command)]) :file-save/revision)]
+    (check (= size (some-> revision (as-> r (repo/read-at conn r path)) large/pointer :size)) :conflict)
+    {:command command :path path :revision (str revision)}))
 
 (defn- with-attributes
   "The files to write, with what tells Git clients which of them stand for large ones."
   [snapshot revision sources]
   (let [paths (for [[path value] sources :when (and (bytes? value) (large/pointer value))] path)
-        text (when (seq paths) (or (get sources large/attributes-path) (source snapshot large/attributes-path revision)))
+        path large/attributes-path
+        text (when (seq paths) (if (contains? sources path) (get sources path) (source snapshot path revision)))
+        ;; Never write over one that cannot be read as text.
+        _ (check (or (empty? paths) text (contains? sources path) (= revision "empty")
+                     (nil? (get (repo/tree-at snapshot (parse-uuid revision)) path))) :attributes)
         next-text (when (seq paths) (large/attributes text paths))]
     (cond-> sources (not= text next-text) (assoc large/attributes-path next-text))))
 
@@ -536,7 +549,9 @@
         id (parse-uuid command)
         digest (hasch/uuid (if (or (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files :run-action} (:op cmd)))
                              [actor cmd]
-                             [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
+                             [actor (:room cmd) (:memory cmd) (:generation cmd)
+                              ;; A new large file goes onto what others saved during its upload.
+                              (when-not (and (::large (meta cmd)) (:create-only cmd)) basis) path
                               (cond (::large (meta cmd)) [:large (::large (meta cmd)) (:create-only cmd)]
                                     (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)]
                                     :else (:text cmd))]))]
