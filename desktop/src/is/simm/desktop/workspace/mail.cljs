@@ -114,6 +114,8 @@
 
 (defn- reply-dialog [{:keys [suggestion messages sender]} {:keys [index basis send?]} pending error cancel! submit!]
   (let [stale? (not= basis (:version suggestion))
+        uncertain? (and send? (or (#{:unknown :unavailable} error)
+                                   (#{:locked :unknown} (:outcome sender))))
         target (nth messages index)
         close! (fn [e]
                  (.preventDefault e)
@@ -134,35 +136,36 @@
                 :on-submit (fn [e]
                              (.preventDefault e)
                              (let [fields (js/FormData. (.-currentTarget e))]
-                               (when-not (or stale? pending)
+                               (when-not (or stale? pending uncertain?)
                                  (submit! (if send?
                                             {:action :send-shared :to (.get fields "to")}
                                             {:action :suggest :index index :text (.get fields "text")})))))}
         (if send?
           (el/div {}
-            (el/div {:class "mail-body"} (:text suggestion))
+            (when-not stale? (el/div {:class "mail-body"} (:text suggestion)))
             (el/label {} "To" (el/input {:type "email" :required true :name "to" :maxlength 254
                                          :disabled pending :placeholder "One email address"})))
           (el/label {} "Suggested reply"
             (el/textarea {:rows 6 :required true :aria-label "Suggested reply" :name "text" :maxlength 32768 :spellcheck "false"
                           :disabled pending :ref #(when (and % (not stale?))
                                                     (set! (.-defaultValue %) (or (:text suggestion) "")))})))
-        (when (or pending stale? error)
+        (when (or pending stale? error uncertain?)
           (el/p {:role "status"}
             (cond
               pending (if send? "Waiting for terminal confirmation or provider response…" "Saving…")
+              uncertain? "This reply may have been sent. Check Settings → Connections and your sent mail before trying again."
               stale? "Someone changed the suggestion. Check the latest version before editing again."
               (= error :declined) "Declined in the terminal."
               (= error :invalid) "Check the recipient or reply text."
               send? "Submission unconfirmed. Check Settings → Connections and your sent mail."
               :else "Save unconfirmed. Check the suggestion before trying again.")))
         (el/div {:class "activity-links"}
-          (el/button {:type "submit" :class "desk-action" :disabled (or pending stale?)}
+          (el/button {:type "submit" :class "desk-action" :disabled (boolean (or pending stale? uncertain?))}
             (if send? "Confirm send in terminal" "Save suggestion"))
           (el/button {:type "button" :class "thread-action" :disabled pending :on-click close!} "Cancel"))))))
 
-(defn- shared-reply [{:keys [suggestion sender can-suggest?] :as item} i
-                     {:keys [editing pending error edit! submit!]}]
+(defn- shared-reply [{:keys [suggestion sender can-suggest?]} i
+                     {:keys [pending edit! submit!]}]
   (let [{:keys [index author text version]} suggestion
         here? (= index i)
         disabled? (boolean pending)]
@@ -182,13 +185,10 @@
                         :on-click #(when (js/confirm "Remove the suggestion for all readers?")
                                      (submit! {:action :discard-suggestion}))}
               "Discard suggestion"))
-          (when (and here? sender)
-            (case (:outcome sender)
-              :sending (el/span {:role "status"} "A reply is being submitted.")
-              (:unknown :locked) (el/span {:role "status"} "Sending paused. Check Settings → Connections.")
-              (el/button {:class "desk-action" :disabled disabled?
-                          :on-click #(edit! {:index i :basis version :send? true})}
-                "Review privately"))))))))
+          (when (and here? sender (not (#{:unknown :locked :sending} (:outcome sender))))
+            (el/button {:class "desk-action" :disabled disabled?
+                        :on-click #(edit! {:index i :basis version :send? true})}
+              "Review privately")))))))
 
 (defn shared-detail [{:keys [messages owner?] :as item} loading? waiting show! room-title discuss! detach!
                      {:keys [editing pending error accepted edit! submit!] :as actions}]
@@ -212,8 +212,11 @@
                         :on-click #(when (js/confirm "Remove this mail selection for everyone in this room?")
                                      (detach!))}
               "Remove from room"))
-          (when accepted
-            (el/p {:role "status"} "Accepted by the mail provider. Delivery is unconfirmed."))
+          (case (get-in item [:sender :outcome])
+            :sending (el/p {:role "status"} "A reply is being submitted.")
+            (:unknown :locked) (el/p {:role "alert"} "Sending paused. Check Settings → Connections and your sent mail.")
+            (when accepted
+              (el/p {:role "status"} "The provider accepted your previous submission. Delivery is unconfirmed.")))
           (when (and error (not editing))
             (el/p {:role "alert"} "Could not confirm the change. Check the latest suggestion."))
           (when editing

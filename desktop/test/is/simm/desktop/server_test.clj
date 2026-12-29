@@ -1195,12 +1195,19 @@
       (if (Boolean/getBoolean "simmis.test.room-mail")
         (let [{:keys [exit err]} (shell/sh "node" "test/shared-reply.cjs" (str port))]
           (is (zero? exit) err))
-        (is (:accepted (send! attempt))))
-      (is (= 1 (count @sent)))
+        (do
+          (is (:accepted (send! attempt)))
+          (is (:changed (propose "Uncertain submission")))
+          (is (= :unknown (:error (send! (call)))))))
+      (is (= 2 (count @sent)))
       (is (= (if (Boolean/getBoolean "simmis.test.room-mail") "Thursday works" "Let's meet")
              (:text (first @sent))))
+      (is (= "Uncertain submission" (:text (second @sent))))
+      (let [{:keys [selection delivery]} (first (get-in (post "/observe" owner {}) [:settings :personal :mail]))]
+        (is (= :unknown (:outcome delivery)))
+        (is (:changed (post "/mail-send" owner {:action :resolve :selection selection :attempt (:attempt delivery)}))))
       (is (= :denied (:error (send! attempt))))
-      (is (= 1 (count @sent)))
+      (is (= 2 (count @sent)))
       (is (= ["a" "personal@example.invalid" "sam@example.invalid"]
              ((juxt :id :from :to) (first @sent))))
       (is (nil? (get-in (read! kim) [:suggestion :text])))
@@ -1257,9 +1264,22 @@
                                    (assoc (dissoc path :conversations) :action :suggest
                                           :index 0 :basis nil :text "Lost access")))))
       (is (= [2] (mapv :count (rows))))
-      (is (:receipt (member :remove-member)))
-      (is (:receipt (member :add-member)))
-      (is (nil? (rows))))))
+      (testing "losing a reader during terminal confirmation invalidates the suggestion even if they rejoin"
+        (let [target {:room room :selection (:selection (first (rows)))}
+              detail #(page (assoc target :conversations true))]
+          (is (:changed (post "/mail-reply" kim (assoc target :action :suggest :index 1
+                                                       :basis nil :text "Answer the later message"))))
+          (reset! answer (fn [{:keys [id review]}]
+                           (is (= "Later" (get-in review [:target :text])))
+                           (is (:receipt (member :remove-member)))
+                           (is (:receipt (member :add-member)))
+                           id))
+          (is (= :changed (:error (post "/mail-send" owner
+                                       (assoc target :action :send-shared :to "sam@example.invalid"
+                                              :basis (get-in (detail) [:suggestion :version]))))))
+          (is (= 2 (count @sent)))
+          (is (nil? (detail)))
+          (is (nil? (rows))))))))
 
 (deftest google-check-through-a-private-preview
   (let [answer (atom (constantly "")) calls (atom [])
@@ -1357,7 +1377,9 @@
          :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
          :prepare-send! (fn [_ target envelope allowed?]
                           (when (allowed?)
-                            (fn [] (swap! sent conj (assoc envelope :id (:id target))) true)))
+                            (fn []
+                              (swap! sent conj (assoc envelope :id (:id target)))
+                              (not= "Uncertain submission" (:text envelope)))))
          :mail-sources (fn [conn]
                          {(str (:id (organization/account @conn "ada@example.invalid")))
                           [(assoc (select-keys sample-mail [:address :folder :provider])
