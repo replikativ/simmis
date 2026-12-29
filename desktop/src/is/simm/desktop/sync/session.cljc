@@ -53,8 +53,7 @@
 
 (def book-writes #{:create-book :post-entry :reverse-entry})
 
-(def file-writes #{:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :extend-crm :save-collection})
-(def draft-writes "Those that can also go to a draft." #{:edit-block :arrange-files :save-file :save-entity :install-crm :extend-crm})
+(def file-writes "They can also go to a draft." #{:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :extend-crm :save-collection})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
@@ -146,9 +145,9 @@
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (update :editors dissoc origin)
       (and (nil? error) (= :run-action (:op cmd)) (:revision receipt))
-      (assoc :undo {:label said
-                    :command (assoc (select-keys cmd [:room :memory :generation]) :op :arrange-files
-                                    :kind "undo" :revision (:revision receipt) :basis (:revision receipt))})
+      (assoc :undo {:label (cond-> said (:proposal receipt) (str " in the draft"))
+                    :command (merge (select-keys cmd [:room :memory :generation]) (select-keys receipt [:proposal])
+                                    {:op :arrange-files :kind "undo" :revision (:revision receipt) :basis (:revision receipt)})})
       ;; Its form closes, also beside text that is not saved yet.
       (and (nil? error) origin (= :run-action (:op cmd))) (update-in [:editors origin] dissoc :action)
       ;; A page can get a type that was made while its form was open.
@@ -230,7 +229,7 @@
       ;; Only files change in a draft.
       (and (= :memory (panes/kind pane)) (drafting? q pane))
       (into (filterv (complement (conj (writes file-writes) "simmis_evaluate")) actions)
-            (when (writable? q pane) (filter (writes draft-writes) manage-actions)))
+            (when (writable? q pane) (filter (writes file-writes) manage-actions)))
       (or (= room "owned") (some #(and (= room (:id %)) (:manage-room? %)) directory))
       (into (vec actions) manage-actions)
       (and room (writable? q pane))
@@ -241,7 +240,7 @@
   "The page in a draft where a command left its files, unless `pane` shows that."
   [pane {:keys [op path]} {:keys [proposal]}]
   (when (and proposal (= :memory (panes/kind pane)) (not= proposal (panes/draft pane))
-             (or (draft-writes op) (= :save-draft op)))
+             (or (file-writes op) (= :save-draft op)))
     (let [at (dissoc (panes/resource pane) :proposal :revision)]
       (panes/address pane (assoc (if (or (nil? path) (= path (:path at))) at {:path path}) :proposal proposal)))))
 

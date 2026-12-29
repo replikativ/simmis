@@ -27,11 +27,13 @@
             [geschichte.workspace :as ws]
             [hasch.core :as hasch]
             [is.simm.decision :as decision]
+            [is.simm.desktop.actions :as actions]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.proposal-checks :as checks]
-            [replikativ.logging :as log]))
+            [replikativ.logging :as log])
+  (:import [java.time LocalDate ZoneOffset]))
 
 (defn- check
   ([ok reason] (check ok reason nil))
@@ -65,6 +67,7 @@
          [:simmis.version/agent :db.type/string]
          [:simmis.version/run :db.type/string :db/index true]
          [:simmis.version/command :db.type/uuid :db/index true] ; what somebody did in Simmis that made it
+         [:simmis.version/step :db.type/string] ; the action that made it, see `actions/run!`
          [:simmis.version/base :db.type/uuid] ; the last commit it then had in common with main
          [:simmis.version/paths :db.type/string :db/cardinality :db.cardinality/many]
          [:simmis.version/reports :db.type/string]
@@ -118,7 +121,7 @@
   (let [conn (d/connect (assoc (:config @live) :branch (ws/branch-key (spaces space))))]
     (when-let [missing (seq (remove #(d/entity @conn [:db/ident (:db/ident %)]) schema))]
       (d/transact conn (vec missing)))
-    {:conn conn :objects (exchange/open-objects conn) :live live :space space :merges (atom {}) :views (atom {})}))
+    {:conn conn :objects (exchange/open-objects conn) :live live :space space :merges (atom {}) :views (atom {}) :tried (atom {})}))
 
 (defn- main [conn] (repo/head-commit conn))
 (defn- oid-of [conn id] (:geschichte.commit/git-oid (repo/commit-by-id conn id)))
@@ -154,6 +157,11 @@
        (sort-by (juxt :simmis.proposal/opened :db/id))))
 
 (defn- versions [proposal] (vec (sort-by :simmis.version/number (:simmis.proposal/versions proposal))))
+(defn- steps
+  "The actions that people ran in a proposal, each with the `:oid` of its commit, in their order."
+  [proposal]
+  (for [{:simmis.version/keys [step oid]} (versions proposal) :when step] (assoc (edn/read-string step) :oid oid)))
+
 (defn- tip [proposal] (:simmis.version/oid (peek (versions proposal))))
 (defn- open? [proposal] (= :open (:simmis.proposal/status proposal)))
 (defn- draft? [proposal] (= :draft (:simmis.proposal/status proposal)))
@@ -207,11 +215,12 @@
                            :simmis.check/exit (long exit) :simmis.check/ms (long ms)}))
            vec))))
 
-(defn- version-tx [conn oid actor number {:keys [run agent paths ran command]}]
+(defn- version-tx [conn oid actor number {:keys [run agent paths ran command step]}]
   (present {:simmis.version/number number :simmis.version/oid oid :simmis.version/at (java.util.Date.)
             :simmis.version/base (when-let [head (main conn)]
                                    (merge/merge-base conn (:geschichte.commit/id head) (:geschichte.commit/id (commit-of conn oid))))
             :simmis.version/by actor :simmis.version/command command :simmis.version/run run :simmis.version/agent agent
+            :simmis.version/step (some-> step pr-str)
             :simmis.version/checks (not-empty (checks conn oid ran))
             :simmis.version/paths (not-empty (vec (take 24 paths)))}))
 
@@ -484,6 +493,8 @@
           (check commit :missing)
           (mapv #(hidden/read-at conn commit %) paths))))))
 
+(declare overtaken)
+
 (defn detail
   "One proposal with its versions, commits, the files that it changes and whether
    it can be accepted. `:version` selects an earlier one. Texts come for the
@@ -514,7 +525,8 @@
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))
           (:simmis.version/reports shown) (assoc :reports (reports shown))
-          (pending? proposal) (assoc :merge (trial (assoc-in repository [:checker :preview?] true) (tip proposal))))))))
+          (pending? proposal) (assoc :merge (trial (assoc-in repository [:checker :preview?] true) (tip proposal)))
+          (and (pending? proposal) (seq (steps proposal))) (assoc :steps (overtaken repository proposal (:live repository))))))))
 
 (defn compared
   "What a version of a proposal changes, see `git-exchange/compared`."
@@ -652,7 +664,48 @@
 
 (def ^:private max-views "Kept for each repository." 12)
 
-(defn- view-key [{:keys [live]} proposal] [(tip proposal) (files/state live)])
+(defn- view-key [{:keys [live]} proposal]
+  ;; Actions can depend on the day.
+  [(tip proposal) (files/state live) (when (seq (steps proposal)) (str (LocalDate/now ZoneOffset/UTC)))])
+
+(defn- overtaken
+  "The actions of a proposal that would not do the same on the Memory as it is at
+   `from`, each with the `:problem`, its `:says` and the `:revision` that undoes it. Files alone cannot
+   tell: two loans of one tool are two files. Each action is run again after what
+   the proposal has before it. That is remembered, as it depends only on the two.
+   One that was taken out again does not count."
+  [{:keys [conn objects tried]} proposal from]
+  (when-let [steps (seq (steps proposal))]
+    (let [id-of #(:geschichte.commit/id (commit-of conn %))
+          before (fn [{:keys [oid]}] (:geschichte.commit/git-oid (first (:geschichte.commit/parents (commit-of conn oid)))))
+          changed (fn [a b] (exchange/changed-paths conn (id-of a) (id-of b)))
+          there? (fn [{:keys [oid] :as step}]
+                   (some (set (changed (before step) oid)) (changed (before step) (tip proposal))))
+          main (some->> (files/head from) parse-uuid (oid-of conn))
+          today (str (LocalDate/now ZoneOffset/UTC))
+          ;; It ran on all that the Memory has.
+          same? (fn [{:keys [oid] :as step}]
+                  (and main (= today (:today step)) (reachable/ancestor? objects main oid)))
+          steps (remove same? (filter there? steps))
+          key-of (fn [{:keys [oid]}] [oid (files/state from) today])
+          known @tried
+          tried-again (fn [step]
+                        (let [start (before step)]
+                          (checkout/with-workspace! from
+                            (fn [child]
+                              (try
+                                (when-not (and main (reachable/ancestor? objects start main))
+                                  (exchange/stage-incoming! child {:oid start :source objects :haves (keep identity [main])}
+                                                            {:max-objects max-objects :author "simmis" :message "Try an action again"}))
+                                (actions/again child step)
+                                (catch clojure.lang.ExceptionInfo e
+                                  (when-not (:reason (ex-data e)) (throw e))
+                                  {:problem "What the draft has before it does not fit the Memory."}))))))
+          found (into {} (comp (remove #(contains? known (key-of %))) (map (juxt key-of tried-again))) steps)
+          results (merge known found)]
+      (swap! tried #(into (if (< (count %) 256) % {}) (remove (comp :slow? val)) found))
+      (not-empty (vec (for [{:keys [oid says] :as step} steps :let [wrong (results (key-of step))] :when wrong]
+                        (assoc wrong :says (hidden/mask @conn says) :revision (str (id-of oid)))))))))
 
 (defn- view-before
   "The last view, if the proposal only got more commits since and it had nothing
@@ -664,25 +717,31 @@
     {:from (atom (:db known)) :haves [oid]}))
 
 (defn- viewed!
-  "What the Memory would be with a proposal: the `:db`, its `:revision`, and the
-   `:paths` where both changed the same lines, which are as in the proposal. Kept
-   until either side moves. What is wrong with it is the `:error`."
-  [{:keys [live conn objects views] :as repository} proposal]
+  "What the Memory would be with a proposal: the `:db`, its `:revision`, the
+   `:paths` where both changed the same lines, which are as in the proposal, and
+   the `:steps` that are `overtaken`. Kept until either side moves. What is wrong with it is the `:error`."
+  [{:keys [live objects views] :as repository} proposal]
   (let [id (:simmis.proposal/id proposal) k (view-key repository proposal) known (get @views id)]
     (if (= k (:key known))
       known
-      (let [{:keys [from haves]} (or (view-before repository proposal known) {:from live :haves (keep identity [(main-oid repository)])})
-            incoming {:oid (tip proposal) :source objects :haves haves}
-            made (try
-                   (checkout/with-workspace! from
-                     (fn [child]
-                       (let [made (exchange/stage-incoming! child incoming {:max-objects max-objects :author "simmis"
-                                                                            :message "Take in what changed in the Memory"})]
-                         ;; A stored commit does not know where its store is.
-                         (assoc made :db (assoc (d/commit-as-db @live (d/commit-id @child)) :config (:config @live))))))
-                   (catch Exception e
-                     (when-not (:reason (ex-data e)) (log/error ::view-failed "A proposal cannot be shown" {:error (ex-message e)}))
-                     {:error (merge {:reason :unavailable} (select-keys (ex-data e) [:reason :path]))}))]
+      (let [attempt (fn [f]
+                      (try (f)
+                           (catch Exception e
+                             (when-not (:reason (ex-data e)) (log/error ::view-failed "A proposal cannot be shown" {:error (ex-message e)}))
+                             {:error (merge {:reason :unavailable} (select-keys (ex-data e) [:reason :path]))})))
+            make (fn [{:keys [from haves]}]
+                   (attempt
+                    #(checkout/with-workspace! from
+                       (fn [child]
+                         (let [made (exchange/stage-incoming! child {:oid (tip proposal) :source objects :haves haves}
+                                                              {:max-objects max-objects :author "simmis"
+                                                               :message "Take in what changed in the Memory"})]
+                           ;; A stored commit does not know where its store is.
+                           (assoc made :db (assoc (d/commit-as-db @live (d/commit-id @child)) :config (:config @live))))))))
+            made (some-> (view-before repository proposal known) make)
+            ;; A record that a draft takes back was never in the Memory, though in the last view.
+            made (if (and made (not (:error made))) made (make {:from live :haves (keep identity [(main-oid repository)])}))
+            made (if (:error made) made (attempt #(assoc made :steps (overtaken repository proposal live))))]
         (get (swap! views #(assoc (if (or (% id) (< (count %) max-views)) % {}) id (assoc made :key k))) id)))))
 
 (defn view
@@ -720,7 +779,7 @@
    version. With `:keep?` from `write!`, that settles where both changed the same
    lines: it stays as the view has it. Without a proposal, or if it is not `own?`,
    they begin a draft that has the id `command` and builds on it. `write!` returns
-   `:reply`, and as `:title` what to call the draft. Repeating a command finds what it did. `fence!` is as for
+   `:reply`, as `:title` what to call the draft, and as `:step` the action that it ran. Repeating a command finds what it did. `fence!` is as for
    `accept!`. Returns a summary with the `:revision` that has the change."
   [service memory actor {:keys [command proposal own? basis room]} write! fence!]
   (call service memory {:create? true :space (if proposal (space-of service memory proposal) :review)}
@@ -738,7 +797,7 @@
                 _ (check (nil? error) (:reason error) error)
                 _ (check (= basis revision) :stale)
                 next? (and prior own?)
-                {:keys [files message title keep?]}
+                {:keys [files message title keep? step]}
                 (checkout/with-workspace! (atom db)
                   (fn [child]
                     (let [before (:geschichte.commit/id (main child))
@@ -748,8 +807,10 @@
                              :message (:geschichte.commit/message (repo/commit-by-id child after))))))
                 old (when next? (tip prior))
                 branch (if next? (:simmis.proposal/branch prior) (free-branch conn (str "edits/" (files/slug title))))
-                given (cond-> {:command (parse-uuid command)}
+                given (cond-> {:command (parse-uuid command) :step step}
                         (not next?) (assoc :id (parse-uuid command) :title title :room room :status :draft
+                                           ;; The title says it, and the commit has what a program needs.
+                                           :text (when step "")
                                            :parent (:simmis.proposal/id prior)))]
             (check (if keep? (seq paths) (seq files)) :invalid)
             (let [made (with-commit! repository (if prior (commit-of conn (tip prior)) (main conn))
@@ -908,6 +969,8 @@
                       (let [checkpoint (d/commit-id @child)
                             key (merge-key oid child (:checker repository))
                             before (:geschichte.commit/id (main child))
+                            subject (assoc subject :steps (overtaken repository proposal (atom @child)))
+                            _ (accepted! subject)
                             revision (exchange/merge-incoming!
                                       child incoming {:max-objects max-objects :commit? true :message message
                                                       :author (files/author live actor)

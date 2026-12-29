@@ -182,6 +182,20 @@
     (check (= definition (edn/read-string text)) :invalid)
     text))
 
+(defn view-path? "Whether a path is that of a saved table." [path]
+  (boolean (and (string? path) (re-matches #"Collections/[a-zA-Z0-9][a-zA-Z0-9 _-]{0,79}\.edn" path))))
+
+(defn submitted-view
+  "The saved table in a file, as Simmis writes it, if its types are known."
+  [{:keys [schema ids]} text]
+  (let [{:keys [role columns filter equals] :as view} (try (edn/read-string text) (catch RuntimeException _) (catch StackOverflowError _))
+        properties (set (map (comp ids :name) (concat (:attrs schema) (:homs schema))))]
+    (check (and (map? view) (= #{:role :columns :filter :equals} (set (keys view)))
+                (some #(= role (ids %)) (:objects schema)) (set? columns) (every? properties columns)
+                (= (some? filter) (some? equals)) (or (nil? filter) (contains? columns filter))
+                (or (nil? equals) (string? equals)) (= text (source-text view))) :invalid-view)
+    view))
+
 (defn record-path [id]
   (check (uuid? id) :invalid-id)
   (str "Entities/" id ".md"))

@@ -77,6 +77,7 @@
                         (case detail
                           (:unknown-type :no-schema) " needs a type that this Memory does not have. Merge main into the branch and adapt it."
                           :conflict " would become a record of another type."
+                          :invalid-view " is not a saved table of types that this Memory has."
                           :invalid-value " holds a value or reference that its type does not allow."
                           " is not a valid record of its type."))
            :referenced (str (listed paths) " is still used by " (listed by) ".")
@@ -537,7 +538,7 @@
                         :decide? (access/memory-can? host actor :decide memory)
                         :missing (decision/missing
                                   {:status (:status found) :seen (get-in found [:shown :oid]) :tip (:tip found)
-                                   :parent (:builds-on found) :merge (:merge found)
+                                   :parent (:builds-on found) :merge (:merge found) :steps (:steps found)
                                    :agrees? (access/memory-can? host actor :decide memory)
                                    ;; Only people whom one meets in the room of the proposal anyway.
                                    :people (when enter?
@@ -545,7 +546,7 @@
                                                    :when (and (not= who actor) (access/memory-can? host who :decide memory))]
                                                name))})
                         :mine? (= actor (:author found)))
-                 (dissoc :thread)
+                 (dissoc :thread :steps)
                  (update :versions (partial mapv #(cond-> (assoc % :by-name (person host (:by %))) (not enter?) (dissoc :run))))
                  (update :commits (partial mapv #(assoc % :author-name (or (organization/person-name (:organization host) (:author %))
                                                                            (:author %)))))
@@ -587,13 +588,13 @@
 
 (defn viewed
   "The Memory with a proposal in it, as a connection for reading and with the
-   `:paths` that conflict, see `branches/view!`. Never waits."
+   `:paths` that conflict and the `:steps` that were overtaken, see `branches/view!`. Never waits."
   [{:keys [branches] :as host} actor memory proposal]
   (readable-row! host actor memory proposal)
-  (let [{:keys [db paths error] :as found} (branches/view branches memory proposal)]
+  (let [{:keys [db paths steps error] :as found} (branches/view branches memory proposal)]
     (when-not found (throw (ex-info "Not there yet" {:reason :preparing})))
     (when error (throw (ex-info "This proposal does not fit the Memory" {:reason (:reason error) :problem (:path error)})))
-    {:conn (atom db) :paths paths}))
+    {:conn (atom db) :paths paths :steps steps}))
 
 (def ^:private longest-look-ms 5000)
 

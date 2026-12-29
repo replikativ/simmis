@@ -1,12 +1,14 @@
 (ns is.simm.desktop.draft-pages-test
   "The pages, forms, workbooks and files of a Memory, in a draft."
   (:require [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.actions-test :as actions-test]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git]
             [is.simm.desktop.operations :as ops]
-            [jsonista.core :as json]))
+            [jsonista.core :as json])
+  (:import [java.time LocalDate ZoneOffset]))
 
 (defn- with-draft
   "Call `f` with what a person needs to work in drafts of the Memory `conn`."
@@ -201,10 +203,113 @@
           (testing "and those who decide can continue it"
             (is (= draft (get-in (write! owner draft :save-file {:path "Staff.md" :text "# Staff\n\nBen"}) [:receipt :proposal])))
             (is (= 2 (:version (row ben draft)))))
-          (testing "but only files change in a draft"
-            (doseq [[op args] [[:run-action {:action "Lend.action.clj" :text "{}"}]
-                               [:arrange-files {:kind "hide" :files [{:path "Hours.md"}]}]]]
-              (is (some? (:error (write! ben draft op args))))))))
+          (testing "but nothing is hidden in one"
+            (is (= :managed (:error (write! ben draft :arrange-files {:kind "hide" :files [{:path "Hours.md"}]})))))))
       (is (= :denied (:error (ops/invoke! host ben :files {:room c/room :memory c/memory :generation 1 :proposal (c/id)})))
           "one that does not exist")
       (is (seq (:files (look ben nil)))))))
+
+(defn- with-tools
+  "`with-draft` for a Memory that lends tools."
+  [f]
+  (with-draft
+    (fn [{:keys [conn look owner write! row] :as desk}]
+      (let [{:keys [drill ladder ana rows run! save!]} (actions-test/shed! conn c/memory)
+            today (LocalDate/now ZoneOffset/UTC)
+            loan (fn [tool] {:tool tool :to ana :until (str (.plusDays today 5))})]
+        (f (assoc desk :drill drill :ladder ladder :loan loan :save! save!
+                  :loans #(sort (map (fn [row] (first (row "loan/tool"))) (rows "loan")))
+                  :in-memory! (fn [action inputs] (:said (run! action inputs)))
+                  :act! (fn [actor proposal action inputs]
+                          (write! actor proposal :run-action {:action (str "Actions/" action ".action.clj") :today (str today)
+                                                              :text (json/write-value-as-string inputs)}))
+                  :steps (fn [proposal] (mapv :problem (:steps (look owner proposal))))
+                  :missing (fn [proposal]
+                             (get-in (ops/invoke! (:host desk) owner :read-proposal {:memory c/memory :proposal proposal}) [:proposal :missing]))
+                  :accept! (fn [proposal]
+                             ((:decide! desk) owner (row owner proposal) "proposed")
+                             ((:decide! desk) owner (row owner proposal) "accepted"))))))))
+
+(deftest an-action-in-a-draft
+  (with-tools
+    (fn [{:keys [owner ben look write! row drill ladder loan loans act! steps accept!]}]
+      (let [{:keys [said receipt]} (act! owner "new" "lend" (loan drill))
+            draft (:proposal receipt)]
+        (is (re-find #"^Lent Drill to Ana until " said))
+        (is (= said (:title (row owner draft))) "the draft is called after what was done")
+        (is (= [] (loans)) "the Memory stays as it is")
+        (testing "the page offers what can be done next, by the rules"
+          (is (= ["Lend" "Take back"] (map :button (get-in (look owner draft {:path "Tools/Drill.md"}) [:document :actions]))))
+          (is (= "It is already on loan." (:problem (act! owner draft "lend" (loan drill)))))
+          (is (:receipt (act! owner draft "lend" (loan ladder))))
+          (is (:receipt (act! owner draft "return" {:tool ladder}))))
+        (testing "it is undone at once, and can be done again"
+          (let [undo! (fn [{:keys [revision]}] (write! owner draft :arrange-files {:kind "undo" :revision revision}))]
+            (is (:receipt (undo! (:receipt (act! owner draft "lend" (loan ladder))))))
+            (is (nil? (:error (look owner draft))))
+            (is (:receipt (act! owner draft "lend" (loan ladder))))
+            (is (:receipt (act! owner draft "return" {:tool ladder})))))
+        (testing "who may not change the Memory begins a draft with it"
+          (is (= :denied (:error (act! ben nil "lend" (loan drill)))))
+          (is (= :draft (:status (row ben (get-in (act! ben "new" "lend" (loan drill)) [:receipt :proposal]))))))
+        (testing "one between others was taken out"
+          (let [{:keys [receipt]} (act! owner draft "lend" (loan ladder))]
+            (is (:receipt (act! owner draft "return" {:tool drill})))
+            (is (:receipt (write! owner draft :arrange-files {:kind "undo" :revision (:revision receipt)})))
+            (is (:receipt (act! owner draft "lend" (loan drill))))))
+        (is (:receipt (write! owner nil :save-file {:path "Hours.md" :text "# Hours"})))
+        (is (= [] (steps draft)) "other changes do not matter")
+        (is (:receipt (accept! draft)))
+        (is (= ["Drill" "Drill" "Ladder" "Ladder"] (loans)))))))
+
+(deftest an-action-that-was-overtaken
+  (with-tools
+    (fn [{:keys [owner look write! drill ladder loan loans in-memory! act! steps missing accept!]}]
+      (let [draft (get-in (act! owner "new" "lend" (loan drill)) [:receipt :proposal])]
+        (is (:receipt (act! owner draft "lend" (loan ladder))))
+        (is (some? (in-memory! "lend" (loan drill))))
+        (testing "the draft says which one and why, and no file conflicts"
+          (is (= ["It is already on loan."] (steps draft)))
+          (is (nil? (:conflicts (look owner draft))))
+          (is (= [["Lend Drill to Ana" "It is already on loan."]]
+                 (for [{:keys [need steps]} (missing draft) :when (= :steps need) {:keys [says problem]} steps]
+                   [(first (re-find #"^(Lend \w+ to \w+)" says)) problem]))))
+        (testing "it cannot be accepted like this"
+          (is (= :steps (:error (accept! draft))))
+          (is (= ["Drill"] (loans))))
+        (testing "once it is taken out, the rest is accepted"
+          (let [{:keys [revision steps]} (look owner draft)]
+            (is (:receipt (write! owner draft :arrange-files {:kind "undo" :revision (:revision (first steps)) :basis revision}))))
+          (is (= [] (steps draft)))
+          (is (:receipt (accept! draft)))
+          (is (= ["Drill" "Ladder"] (loans))))))))
+
+(deftest an-action-that-would-do-something-else
+  (with-tools
+    (fn [{:keys [owner write! save! drill loans act! steps accept! in-memory! loan]}]
+      (save! "Actions/number.action.clj"
+             "(ns shed.number)
+              (def action {:title \"Number\" :on :tool :inputs [[:tool :tool]] :says \"Number {tool}\"})
+              (defn changes [{:keys [rows]} {:keys [tool]}] [[:set tool {:price (count (rows :loan))}]])")
+      (let [draft (get-in (act! owner "new" "number" {:tool drill}) [:receipt :proposal])]
+        (is (= [] (steps draft)))
+        (is (some? (in-memory! "lend" (loan drill))))
+        (is (= ["It would do something else now."] (steps draft)))
+        (is (= :steps (:error (accept! draft))))
+        (testing "nor without its rules"
+          (is (:receipt (write! owner nil :arrange-files {:kind "delete" :files [{:path "Actions/number.action.clj"}]})))
+          (is (= ["This action is not there any more."] (steps draft))))))))
+
+(deftest a-saved-table-in-a-draft
+  (with-tools
+    (fn [{:keys [owner paths look write! accept! loan drill in-memory!]}]
+      (let [view "Collections/Loans.edn"
+            table (fn [proposal] (mapv :title (get-in (look owner proposal {:path view}) [:document :domain :table :rows])))
+            draft (get-in (write! owner "new" :save-collection {:path view :as-type "loan"}) [:receipt :proposal])]
+        (is (contains? (paths owner draft) view))
+        (is (not (contains? (paths owner nil) view)))
+        (is (= 0 (count (table draft))))
+        (in-memory! "lend" (loan drill))
+        (is (= 1 (count (table draft))))
+        (is (:receipt (accept! draft)))
+        (is (= 1 (count (table nil))))))))

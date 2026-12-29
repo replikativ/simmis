@@ -23,8 +23,8 @@
     (do (check (or after (not there?)) :record :invalid)
         ;; Queries and references rely on a record, so it is retired in Simmis.
         (check (or after (not before)) :managed nil))
-    ;; The schema can grow, which `managed/changes` checks.
-    (check (or (not (managed/reserved? path)) (and (= managed/path path) after)) :managed nil)))
+    ;; The schema can grow, which `managed/changes` checks. `changes` reads a saved table.
+    (check (or (not (managed/reserved? path)) (and (or (= managed/path path) (managed/view-path? path)) after)) :managed nil)))
 
 (defn changes
   "The facts of the records and typed pages in `docs`, `{path {:after
@@ -48,4 +48,8 @@
         (fits path (fn []
                      (check @definition :no-schema nil)
                      (managed/submitted-record @definition id after))))
+      (doseq [[path {:keys [after]}] docs :when (managed/view-path? path)]
+        (fits path (fn []
+                     (check @definition :no-schema nil)
+                     (managed/submitted-view @definition after))))
       (fits nil #(managed/changes db (update-vals docs :after) (partial contains? entries))))))

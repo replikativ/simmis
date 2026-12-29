@@ -307,8 +307,8 @@
                               [(get-in (proposal! host owner p) [:merge :reason]) (:error (decide host owner p "accepted"))])]
                  (git! root "Ada" "clone" "-q" remote "wc")
                  (testing "typed records"
-                   (commit! wc "Ada" "Edit a type" {"Collections/People.edn" "{}"})
-                   (is (str/includes? (push "types") "Collections/People.edn defines what records hold"))
+                   (commit! wc "Ada" "Edit a type" {"Schema/people.edn" "{}"})
+                   (is (str/includes? (push "types") "Schema/people.edn defines what records hold"))
                    (is (= [:managed :managed] (state "types")))
                    (again!))
                  (testing "links out of the Memory"
