@@ -842,7 +842,7 @@
   (let [owner (random-uuid) actor (str owner)
         root (.toFile (Files/createTempDirectory "mail-send" (make-array FileAttribute 0)))
         config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
-        sends (atom []) check! (atom (fn [])) result (atom false) answer (atom (constantly ""))]
+        sending (atom nil) sends (atom []) check! (atom (fn [])) result (atom false) answer (atom (constantly ""))]
     (try
       (with-mail-organization config owner (random-uuid)
         (fn [{:keys [mail organization] :as host} id]
@@ -859,7 +859,7 @@
                                           (is (= "a" (:id target)))
                                           (is (allowed?))
                                           (@check!)
-                                          (fn [] (swap! sends conj envelope) @result)))
+                                          (fn [] (when @sending (@sending)) (swap! sends conj envelope) @result)))
                 start #(assoc h :delivery (mail-delivery/service h))
                 host (start)
                 status #(get-in (first (mail/settings % actor)) [:delivery])
@@ -886,7 +886,14 @@
             (is (:changed (mail/rehearse-reply! host actor (call :discard))))
             (draft!)
             (let [attempt (call :send)]
+              (let [broken (assoc-in (start) [:delivery k :write!] (fn [_] (throw (java.io.IOException.))))]
+                (is (= :unavailable (:error (send! broken attempt))))
+                (is (= :locked (:outcome (status broken))))
+                (is (= attempt (call :send)))
+                (is (empty? @sends)))
+              (reset! sending #(is (= :sending (:outcome (status host)))))
               (is (= :unknown (:error (send! host attempt))))
+              (reset! sending nil)
               (is (= :denied (:error (send! host attempt))))
               (is (= 1 (count @sends)))
               (let [again (start)]

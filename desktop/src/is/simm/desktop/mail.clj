@@ -49,7 +49,8 @@
     (mapv (fn [source]
             (let [item (offer @organization actor source)
                   item (if-let [account (and (:connected? item) (get delivery [actor (:selection item)]))]
-                         (assoc item :delivery (assoc @(:state account) :via (:via account)))
+                         (assoc item :delivery (cond-> (assoc @(:state account) :via (:via account))
+                                                 (some-> account :busy deref) (assoc :outcome :sending)))
                          item)
                   item (if-let [status (and (:connected? item) (:status mail-sync))]
                          (if-let [sync (status actor source item)] (assoc item :sync sync) item)

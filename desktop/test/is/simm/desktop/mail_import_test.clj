@@ -368,7 +368,8 @@
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (deftest reply-target-and-envelope
-  (let [fetch (fn [path _ _]
+  (let [raw (.getBytes (str "References: <private@prior>\r\n" (String. ^bytes raw "UTF-8")) "UTF-8")
+        fetch (fn [path _ _]
                 (json/write-value-as-bytes
                  (if (= path "/gmail/v1/users/me/messages/a")
                    {:id "a" :threadId "t" :labelIds ["INBOX"] :internalDate "123"
@@ -380,10 +381,17 @@
         envelope {:from address :to "bob@example.invalid" :subject "Check" :text "Ça va ?"}
         build #(send/message (javax.mail.Session/getInstance (java.util.Properties.)) % headers)
         msg (build envelope)]
-    (is (= {:parent "<one@test>" :references "<one@test>"} headers))
+    (is (= {:parent "<one@test>"} headers))
     (is (= "<one@test>" (.getHeader msg "In-Reply-To" " ")))
     (is (= "<one@test>" (.getHeader msg "References" " ")))
     (is (= ["bob@example.invalid"] (mapv str (.getAllRecipients msg))))
+    (is (re-matches #"<[0-9a-f-]+@example[.]invalid>" (.getMessageID msg)))
+    (let [submitted (atom false)
+          transport (proxy [com.sun.mail.smtp.SMTPTransport] [(javax.mail.Session/getInstance (java.util.Properties.)) nil]
+                      (supportsExtension [_] false)
+                      (sendMessage [_ _] (reset! submitted true)))]
+      (is (thrown? clojure.lang.ExceptionInfo (#'send/submit! transport msg)))
+      (is (false? @submitted)))
     (is (= "Check" (.getSubject msg)))
     (is (= "Ça va ?" (.getContent msg)))
     (is (thrown? Exception (build (assoc envelope :subject "Check\r\nBcc: bob@example.invalid"))))

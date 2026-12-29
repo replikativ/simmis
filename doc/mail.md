@@ -63,7 +63,7 @@ one delivery route to the offer and reconnect it.
   `:delivery {:via :smtp :host "smtp.example.org" :port 465 :credential-file "/run/simmis/smtp.edn"}`.
   The private file contains `{:username "…" :password "…"}`. Use a dedicated
   account authorized to submit as the configured address. The operator
-  chooses the server. The host checks its TLS certificate and hostname.
+  chooses the server. The host checks its TLS certificate and hostname and requires authentication.
 
 Choose **Draft a private reply** on one original. Enter one recipient
 and the plain text. Choose **Review reply**. Simulation remains available.
@@ -73,7 +73,8 @@ text in the terminal. It can retain them in scrollback. Type `SEND`
 once. The host checks the original against Gmail or the local Briefkasten
 snapshot. A missing or unsupported Message-ID, changed content or moved
 message can prevent submission. Later incoming messages can still cross
-your reply. There are no attachments, Cc or Bcc.
+your reply. The recipient receives the original Message-ID as the only
+reply reference. There are no attachments, Cc or Bcc.
 
 Check **Settings → Connections → Mail** if the result is unclear.
 Acceptance means the provider took the message. A lost acknowledgement

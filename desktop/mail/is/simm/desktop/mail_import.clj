@@ -81,8 +81,7 @@
                 :to (short-text (str/join ", " (.getRecipients m Message$RecipientType/TO)) 1024)
                 :subject (short-text (.getSubject m) 512)}
                (contents m))
-          {::message-id (.getMessageID m)
-           ::references (.getHeader m "References" " ")}))
+          {::message-id (.getMessageID m)}))
       (catch Exception _ nil))))
 
 (defn- collect-folder [source rows read-one]
@@ -355,11 +354,9 @@
                       (gmail-message fetch source nil expected))
                   (some #(when (= (:id %) (:id expected)) %)
                         (:messages (briefkasten (:name sync) folder (:directory sync) address))))
-        {::keys [message-id references]} (meta message)
-        valid #"<[A-Za-z0-9._+%=-]+@[A-Za-z0-9.-]+>"
-        chain (vec (distinct (conj (vec (re-seq valid (or references ""))) message-id)))]
+        {::keys [message-id]} (meta message)
+        valid #"<[A-Za-z0-9._+%=-]+@[A-Za-z0-9.-]+>"]
     (check (and message (= (dissoc expected :attachments) (fmt/text-message message))
-                (string? message-id) (re-matches valid message-id) (str/includes? message-id "@")
-                (< (count (str/join " " chain)) 900)
+                (string? message-id) (re-matches valid message-id) (< (count message-id) 900)
                 (not (re-find #"[\p{Cntrl}]" (:subject message)))))
-    {:parent message-id :references (str/join " " chain)}))
+    {:parent message-id}))

@@ -56,6 +56,7 @@ def show(tty, review):
         return "Type READ to attach this group", "READ"
     if review["action"] == "mail-send-v1":
         print("Send one real plain text reply. The host rechecks the original first.", file=tty)
+        print("The recipient also receives the original Message-ID as the reply reference.", file=tty)
         for name in ("via", "destination", "from", "to", "subject", "target", "observed", "text"):
             field(name, review[name])
         return "Type SEND to submit this exact reply once", "SEND"

@@ -573,6 +573,8 @@
       {:conversation-memory memory :request request
        :review-status (get-in q [:editors pane :review])
        :reply-status (get-in q [:editors pane :reply-status])
+       :send-outcome (some #(when (= (:memory request) (:selection %)) (get-in % [:delivery :outcome]))
+                           (get-in q [:settings :personal :mail]))
        :destinations (when (:preview request)
                        (vec (for [room (:directory q)
                                   :when (and (:manage-room? room) (not (:personal? room)))]

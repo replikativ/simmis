@@ -703,6 +703,7 @@
                           (el/p {:role "status"}
                             (str (when at (str (.toLocaleString (js/Date. at)) " · " (name transport) " · "))
                                  (case outcome
+                                   :sending "Submitting reply…"
                                    :accepted "Last reply accepted by provider. Delivery unconfirmed."
                                    :unknown "Last send uncertain. Check the provider before enabling another send."
                                    :acknowledged "Uncertain send acknowledged."

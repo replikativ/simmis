@@ -8,19 +8,21 @@
   (:import [java.net HttpURLConnection URI]
            [java.util Properties Base64]
            [java.io ByteArrayOutputStream]
+           [com.sun.mail.smtp SMTPTransport]
            [javax.mail Session Message$RecipientType]
            [javax.mail.internet MimeMessage InternetAddress]))
 
-(defn message [session {:keys [from to subject text]} {:keys [references parent]}]
-  (check (every? #(and (string? %) (not (re-find #"[\r\n]" %))) [from to subject parent references]))
+(defn message [session {:keys [from to subject text]} {:keys [parent]}]
+  (check (every? #(and (string? %) (not (re-find #"[\r\n]" %))) [from to subject parent]))
   (doto (MimeMessage. ^Session session)
     (.setFrom (InternetAddress. ^String from true))
     (.setRecipient Message$RecipientType/TO (InternetAddress. ^String to true))
     (.setSubject subject "UTF-8")
     (.setText text "UTF-8")
     (.setHeader "In-Reply-To" parent)
-    (.setHeader "References" references)
-    (.saveChanges)))
+    (.setHeader "References" parent)
+    (.saveChanges)
+    (.setHeader "Message-ID" (str "<" (random-uuid) "@" (last (str/split from #"@")) ">"))))
 
 (defn- gmail! [token thread ^MimeMessage msg]
   (let [out (ByteArrayOutputStream.)
@@ -43,6 +45,12 @@
           (boolean (seq (:id response)))))
       (finally (.disconnect conn)))))
 
+(defn- submit! [^SMTPTransport transport ^MimeMessage msg]
+  ;; JavaMail can connect without authenticating when AUTH was absent.
+  (check (.supportsExtension transport "AUTH"))
+  (.sendMessage transport msg (.getAllRecipients msg))
+  true)
+
 (defn- smtp [{:keys [host port credential-file]} envelope headers]
   (let [{:keys [username password]} ((requiring-resolve 'is.simm.desktop.private-store/credential) credential-file)
         _ (check (and (every? #(and (string? %) (not (str/blank? %))) [username password host])
@@ -59,8 +67,7 @@
       (let [transport (.getTransport session "smtps")]
         (try
           (.connect transport host (int port) username password)
-          (.sendMessage transport msg (.getAllRecipients msg))
-          true
+          (submit! transport msg)
           (finally (try (.close transport) (catch Exception _ nil))))))))
 
 (defn prepare! [{:keys [sync delivery provider google-account] :as offer} expected envelope allowed?]

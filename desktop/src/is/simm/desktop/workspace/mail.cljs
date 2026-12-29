@@ -7,7 +7,7 @@
 (defn- stamp [millis] (if (pos? millis) (.toLocaleString (js/Date. millis)) "Date unknown"))
 (defn- title [subject] (if (str/blank? subject) "(No subject)" subject))
 
-(defn- reply-panel [{:keys [request result pane reply-status]} dispatch! {:keys [id subject]}]
+(defn- reply-panel [{:keys [request result pane reply-status send-outcome]} dispatch! {:keys [id subject]}]
   (let [{:keys [version state to text at observed]} (get-in result [:replies id])
         busy? (boolean (:pending reply-status))
         error (when (= id (:message reply-status)) (:error reply-status))
@@ -58,7 +58,10 @@
                   (el/button {:class "desk-action" :disabled busy?
                               :on-click #(change! :simulate nil)} "Simulate reply"))
                 (when (and (= :review state) (:send-via result))
-                  (button (if (= :gmail (:send-via result)) "Confirm Gmail send in terminal" "Confirm SMTP send in terminal") :send))
+                  (case send-outcome
+                    :sending (el/span {:role "status"} "A reply is being submitted.")
+                    (:unknown :locked) (el/span {:role "status"} "Sending paused. Check Settings → Connections.")
+                    (button (if (= :gmail (:send-via result)) "Confirm Gmail send in terminal" "Confirm SMTP send in terminal") :send)))
                 (when (= :review state) (button "Edit reply" :edit))
                 (button (if (= :simulated state) "Clear simulation" "Discard reply") :discard))))))
       (when (and (= id (:message reply-status)) (:accepted reply-status))

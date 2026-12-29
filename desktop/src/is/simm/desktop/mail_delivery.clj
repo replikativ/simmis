@@ -42,6 +42,7 @@
 (defn- plan [host actor active? {:keys [request message basis] :as data}
              {:keys [state busy via offer]}]
   (when (and busy (not @busy) (active?) (not (#{:unknown :locked} (:outcome @state)))
+             (not= basis (:attempt @state))
              (= #{:request :message :action :basis} (set (keys data)))
              (= #{:memory :generation :thread :revision :conversations?} (set (keys request))))
     (let [{:keys [messages replies reply-from observed]} (mail/observe host actor request nil)
@@ -67,8 +68,8 @@
                    :transport (get-in reviewed [:display :via])}]
         (locking fence
           (check (and (fn? dispatch!) (allowed?)))
-          (check (:changed (mail/rehearse-reply! host actor (assoc data :action :discard))))
           (save! host actor account claim)
+          (check (:changed (mail/rehearse-reply! host actor (assoc data :action :discard))))
           (reset! busy true))
         (let [accepted? (try (true? (dispatch!)) (catch Exception _ false))]
           (locking fence
@@ -76,7 +77,7 @@
             (if accepted?
               (do (save! host actor account (assoc claim :outcome :accepted))
                   {:accepted true})
-              {:error :unknown})))))))
+              (do ((:wake! (:mail host)) actor) {:error :unknown}))))))))
 
 (defn change! [{:keys [delivery] :as host} actor active? {:keys [request action attempt] :as data}]
   (try
