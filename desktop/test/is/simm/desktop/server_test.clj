@@ -1521,6 +1521,110 @@
               (is (nil? (:browsers reply)))
               (is (= ["Ada"] (mapv :name (:readers (with-head (:head together)))))))))))))
 
+(deftest private-replies-are-only-simulated
+  (let [file (java.io.File/createTempFile "private-reply" ".json")
+        running (atom nil)]
+    (try
+      (spit file (json/write-value-as-string sample-mail))
+      (with-server
+        (fn [post port]
+          (let [login #(-> (post "/login" nil {:email %1 :password %2}) :token)
+                owner (login "ada@example.invalid" "correct horse")
+                invite (post "/command" owner {:op :add-person :command (str (random-uuid))
+                                               :role "admin" :name "Eve" :email "other@example.invalid"})
+                admin (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
+                offer #(first (get-in (post "/observe" owner {}) [:settings :personal :mail]))
+                connect! #(post "/mail-connection" owner (assoc (select-keys (offer) [:selection :revision]) :connect %))
+                _ (is (:changed (connect! true)))
+                {:keys [selection generation]} (offer)
+                scope {:memory selection :generation generation :conversations? true}
+                read! #(get-in (post "/observe" owner {:browsers {"tab" %}}) [:browsers "tab" :data])
+                listing (loop [n 80]
+                          (let [result (read! scope)]
+                            (if (or (:rows result) (zero? n)) result
+                                (do (Thread/sleep 25) (recur (dec n))))))
+                detail (assoc scope :thread "pair" :revision (:revision listing))
+                slot #(get-in (read! detail) [:replies "a"])
+                request (fn [action] {:request detail :message "a" :action action :basis (:version (slot))})
+                act! #(post "/mail-reply" owner %)
+                body {:to "bob@example.invalid" :text "Only in the private review"}
+                review! #(act! (merge (request :review) body))
+                host @running
+                actor (first (keys (get-in host [:mail :sources])))
+                refresh! (fn [copy]
+                           (spit file (json/write-value-as-string copy))
+                           (#'mail/refresh! host [actor selection]))]
+            (is (= 2 (count (:rows listing))))
+            (is (string? admin))
+            (is (= :denied (:error (post "/mail-reply" admin (request :edit)))))
+            (is (= :invalid (:error (act! (assoc-in (request :edit) [:request :room] "sales")))))
+            (is (= :denied (:error (act! (assoc (request :edit) :message "c")))))
+            (is (= :stale (:error (act! (request :simulate)))))
+            (is (:changed (act! (request :edit))))
+            (doseq [change [{:to "a@example.org,b@example.org"} {:to "a@example.org\nBcc: b@example.org"}
+                            {:from "another@example.org"} {:text " "} {:text (apply str (repeat 32769 "a"))}
+                            {:attachments []} {:bcc "b@example.org"}]]
+              (is (= :invalid (:error (act! (merge (request :review) body change))))))
+            (is (:changed (review!)))
+            (is (= body (select-keys (slot) [:to :text])))
+            (is (= "personal@example.invalid" (:reply-from (read! detail))))
+            (is (= listing (read! scope)))
+            (let [other (read! (assoc detail :thread "different"))
+                  preview (read! (assoc detail :preview {:message "a"}))]
+              (is (= (:head listing) (:head other)))
+              (is (empty? (:replies other)))
+              (is (= ["Private agenda"] (mapv :text (:messages preview))))
+              (is (not (str/includes? (pr-str preview) (:text body)))))
+            (let [old (request :simulate)
+                  edit (request :edit)
+                  encode @#'server/encode]
+              (testing "editing during encoding prevents delivery of an outdated review"
+                (let [reply (with-redefs [server/encode
+                                          (fn [exchange value]
+                                            (let [out (encode exchange value)]
+                                              (when (get-in value [:browsers "tab" :data :replies "a"])
+                                                (is (:changed (act! edit))))
+                                              out))]
+                              (post "/observe" owner {:browsers {"tab" detail}}))]
+                  (is (= :changed (:error reply)))
+                  (is (nil? (:browsers reply)))))
+              (is (= :stale (:error (act! old))))
+              (is (:changed (review!)))
+              (is (= :stale (:error (act! old)))))
+            (let [confirm (request :simulate)
+                  receipt {:simulated (:basis confirm)}]
+              (is (= :invalid (:error (act! (assoc confirm :to "other@example.org")))))
+              (refresh! (assoc sample-mail :observed 2000))
+              (let [results (mapv (fn [_] (future (act! confirm))) (range 2))]
+                (is (= [receipt receipt] (mapv #(dissoc @% :status) results))))
+              (is (= :simulated (:state (slot))))
+              (is (= 2000 (:observed (slot))))
+              (is (pos-int? (:at (slot))))
+              (is (= (:basis confirm) (:occurrence (slot))))
+              (is (:changed (act! (request :discard))))
+              (is (nil? (:text (slot))))
+              (is (= :stale (:error (act! confirm)))))
+            (is (:changed (act! (request :edit))))
+            (is (:changed (review!)))
+            (let [confirm (request :simulate)]
+              (refresh! (update sample-mail :messages conj (assoc (first (:messages sample-mail)) :id "new")))
+              (is (= :changed (:error (act! confirm))))
+              (refresh! sample-mail)
+              (is (nil? (slot)))
+              (is (= :stale (:error (act! confirm)))))
+            (when (Boolean/getBoolean "simmis.test.room-mail")
+              (let [{:keys [exit err]} (shell/sh "node" "test/mail-reply.cjs" (str port))]
+                (is (zero? exit) err)))
+            (is (:changed (act! (request :edit))))
+            (is (:changed (review!)))
+            (let [confirm (request :simulate)]
+              (is (:changed (connect! false)))
+              (is (= :denied (:error (act! confirm))))
+              (is (:changed (connect! true)))
+              (is (= :denied (:error (act! confirm)))))))
+        (assoc (private-mail file file) :test-host running))
+      (finally (io/delete-file file)))))
+
 (deftest private-mail-selection
   (let [answer (atom nil)
         file (java.io.File/createTempFile "private-mail" ".json")

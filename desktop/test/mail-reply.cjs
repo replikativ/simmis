@@ -1,0 +1,53 @@
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright-core');
+
+async function run() {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(20000);
+    page.on('pageerror', e => errors.push(e.message));
+    const origin = 'http://127.0.0.1:' + Number(process.argv[2]);
+    await page.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      errors.push('Unexpected external request');
+      return route.abort();
+    });
+    await page.goto(origin);
+    await page.locator('#login-email').fill('ada@example.invalid');
+    await page.locator('#login-password').fill('correct horse');
+    await page.locator('#login-password').press('Enter');
+    await page.getByRole('link', {name:'personal@example.invalid · INBOX', exact:true}).click();
+    await page.locator('.mail-row').filter({hasText:'Later'}).click();
+    const message = page.locator('.mail-letter').filter({hasText:'Private agenda'});
+    const button = name => message.getByRole('button', {name, exact:true});
+    await button('Try a private reply').click();
+    const to = message.getByLabel('To', {exact:true});
+    const text = message.getByRole('textbox', {name:'Reply', exact:true});
+    assert.equal(await to.inputValue(), '');
+    await to.fill('bob@example.invalid');
+    await text.fill('First version');
+    await button('Review reply').click();
+    await message.getByText('To bob@example.invalid', {exact:true}).waitFor();
+    await button('Edit reply').click();
+    await text.waitFor();
+    assert.equal(await text.inputValue(), 'First version');
+    await to.fill('sam@example.invalid');
+    await text.fill('Only a simulation');
+    await button('Review reply').click();
+    await message.getByText('To sam@example.invalid', {exact:true}).waitFor();
+    await button('Simulate reply').click();
+    await message.getByText('Simulated outbox · Nothing was sent', {exact:true}).waitFor();
+    assert.equal(await button('Simulate reply').count(), 0);
+    assert.equal(await page.evaluate(() => [localStorage, sessionStorage].some(
+      storage => JSON.stringify(storage).includes('Only a simulation'))), false);
+    await button('Clear simulation').click();
+    await button('Try a private reply').waitFor();
+    assert.equal(await page.getByText('Only a simulation').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

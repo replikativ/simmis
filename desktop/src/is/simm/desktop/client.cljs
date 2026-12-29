@@ -344,6 +344,15 @@
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
+                :rehearse-reply
+                (let [session (:token @link)
+                      location [:enquiries :editors x :reply-status]
+                      pending {:message (:message y) :pending (random-uuid)}]
+                  (swap! state assoc-in location pending)
+                  ((:mail-reply! transport) session y
+                   (fn [{:keys [error]}]
+                     (when (and (= session (:token @link)) (= pending (get-in @state location)))
+                       (swap! state assoc-in location (when error {:message (:message y) :error error}))))))
                 (:review-mail :verify-gmail)
                 (let [session (:token @link)
                       location [:enquiries :editors x :review]
