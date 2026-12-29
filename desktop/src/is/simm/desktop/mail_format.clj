@@ -23,17 +23,23 @@
   (check (and (text? name 200) (or (nil? data) (string? data))))
   {:name name :data data})
 
-(defn- message [m]
-  (let [{:keys [id thread subject from to date text attachments]} m]
-    (check (and (text? id 160) (seq id) (text? thread 160) (seq thread)
-                (text? subject 512) (text? from 512) (text? to 1024)
-                (nat-int? date) (text? text 32768) (vector? attachments) (<= (count attachments) 32)))
-    (let [files (mapv attachment attachments)
-          sizes (for [{:keys [data]} files :when data]
-                  (alength (.decode (java.util.Base64/getDecoder) ^String data)))]
-      (check (<= (reduce + 0 sizes) max-attachment))
-      (assoc (select-keys m [:id :thread :subject :from :to :date :text])
-             :partial? (true? (:partial m)) :attachments files))))
+(defn text-message
+  "Bound visible text without reading or decoding any attachment."
+  [{:keys [id thread subject from to date text] :as m}]
+  (check (and (text? id 160) (seq id) (text? thread 160) (seq thread)
+              (text? subject 512) (text? from 512) (text? to 1024)
+              (nat-int? date) (text? text 32768)))
+  (assoc (select-keys m [:id :thread :subject :from :to :date :text])
+         :partial? (true? (:partial m))))
+
+(defn- message [{:keys [attachments] :as m}]
+  (check (and (vector? attachments) (<= (count attachments) 32)))
+  (let [row (text-message m)
+        files (mapv attachment attachments)
+        sizes (for [{:keys [data]} files :when data]
+                (alength (.decode (java.util.Base64/getDecoder) ^String data)))]
+    (check (<= (reduce + 0 sizes) max-attachment))
+    (assoc row :attachments files)))
 
 (defn validate [selection {:keys [messages observed] :as snapshot}]
   (selection! selection)

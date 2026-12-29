@@ -251,7 +251,14 @@ file would be exported from, so every part of the tree has a place in the text:
   whose visible post arrived last comes first. A reply brings the thread forward even
   if its date is older. Chat and Conversations open the same thread and use the same composer.
   `conversation_test/conversations-by-latest-visible-post`
-* **E8 Planned** A private mailbox stays personal. A room can attach a separate conversation
+* **E8** A private mailbox stays personal. In a controlled source test, a
+  separately confirmed selection has its own read-only attachment. It grants
+  no file rights. Only the fixed readers can use its exact room path while
+  the source still vouches for the reviewed content, identity and time limits.
+  Recheck before delivery, even on a cache hit. The organization stores only
+  opaque references. An attachment alone cannot restore a lost review.
+  `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
+  **Planned** A room can attach a live conversation
   Memory to read selected messages for an approved audience. Review the exact
   selection, future updates and audience policy independently. Adding a reader to
   a room with standing access requires confirmation of that disclosure. Check the selection and the
@@ -527,7 +534,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. **Planned** Show approved sources in rooms (E8–E9). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together (E8). **Planned** Show approved sources in rooms (E8–E9). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

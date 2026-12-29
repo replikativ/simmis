@@ -617,27 +617,39 @@
   (some #(when (= memory-id (:system/id (:grant/system %))) %) (room-grants db room-id)))
 
 (defn attached-level
-  "What the members of a room may do with a Memory lent to it, or nil."
+  "The file permission lent to a room, or nil."
   [db room-id memory-id]
-  (permission->level (:grant/permission (attachment db room-id memory-id))))
+  (when (memory db memory-id)
+    (permission->level (:grant/permission (attachment db room-id memory-id)))))
+
+(defn- attach [db id system level prior]
+  (let [generation (inc (:simmis.room/attached (room db id) 0))]
+    (check (not= :owner (:grant/permission prior)) :invalid)
+    {:result id
+     :tx (into (if prior [[:db/retractEntity (:db/id prior)]] [])
+               ;; Replacing or reattaching never resumes old work.
+               [{:grant/id (random-uuid) :grant/room [:room/id id] :grant/system system
+                 :simmis.grant/generation generation
+                 :grant/permission (level->permission level) :grant/created (java.util.Date.)}
+                {:room/id id :simmis.room/attached generation}])}))
 
 (defmethod change :attach [db actor {:keys [level] id :room memory :memory}]
   ;; Sharing needs both sides: the Memory is yours and you are in the room.
   (check (and (can? db actor :manage [:memory memory]) (can? db actor :contribute [:room id])) :denied)
-  ;; What a private assistants room remembers stays there.
   (check (not (home-memory? db memory)) :private)
   (check (levels level) :invalid)
-  (let [prior (attachment db id memory)
-        generation (inc (:simmis.room/attached (room db id) 0))]
-    (check (not= :owner (:grant/permission prior)) :invalid)
-    {:result id
-     :tx (into (if prior [[:db/retractEntity (:db/id prior)]] [])
-               ;; A fresh generation each time: work admitted under the previous
-               ;; attachment cannot continue under this one.
-               [{:grant/id (random-uuid) :grant/room [:room/id id] :grant/system [:system/id memory]
-                 :simmis.grant/generation generation
-                 :grant/permission (level->permission level) :grant/created (java.util.Date.)}
-                {:room/id id :simmis.room/attached generation}])}))
+  (attach db id [:system/id memory] level (attachment db id memory)))
+
+(defmethod change :attach-conversation [db actor {:keys [command room] :as request}]
+  ;; Host only. The command ID names a new selection. Never record source
+  ;; identifiers, reader lists or any mail in the organization command log.
+  (check (= #{:op :command :room} (set (keys request))) :invalid)
+  (check (can? db actor :manage [:room room]) :denied)
+  (check (not (home? db room)) :private)
+  (check (not (d/entity db [:system/id command])) :conflict)
+  (update (attach db room "selection" :read nil) :tx conj
+          {:db/id "selection" :system/id command :system/type :conversation-selection
+           :system/owner [:party/id actor] :system/created (java.util.Date.)}))
 
 (defmethod change :detach [db actor {id :room memory :memory}]
   (check (or (can? db actor :manage [:memory memory]) (can? db actor :manage [:room id])) :denied)
@@ -884,6 +896,26 @@
   (check (= reviewed (room-audience db owner room-id policy)) :stale)
   true)
 
+(defn conversation-path
+  "The one read path of a controlled selection. Only the source reader
+   supplies the retained audience and checks the source before disclosure."
+  [db reader selection {:keys [room owner policy] :as audience}]
+  (check (= :fixed policy) :denied)
+  (recheck-audience! db reader room audience)
+  (let [g (attachment db room selection)
+        m (:grant/system g)
+        target [(str selection) :conversations]
+        rights (grant-rights g reader)
+        organization (str (id db))]
+    (check (and (= :conversation-selection (:system/type m))
+                (owns? m :system/owner owner) (= #{:read} rights)) :denied)
+    (memory/admit {:organization organization
+                   :rooms {(str room) {:links {target {:generation (:simmis.grant/generation g)
+                                                       :ceiling #{:read}}}}}}
+                  {:organization organization :actor (str reader)
+                   :grants {[(str room) target] (assoc (room-version db reader room) :rights rights)}}
+                  (str room) target :read)))
+
 (defn open!
   "The organization of the current Dvergr home."
   []
@@ -915,7 +947,9 @@
                      (filter #(can? db actor :read [:room %])))
           owned (d/q '[:find [?id ...] :in $ ?p :where [?e :party/id ?p] [?s :system/owner ?e]
                        [?s :system/type :repo] [?s :system/id ?id]] db actor)
-          reached (for [r rooms g (room-grants db r)] (:system/id (:grant/system g)))]
+          ;; The file catalog never advertises a conversation, even to its owner.
+          files (fn [r] (filter #(= :repo (:system/type (:grant/system %))) (room-grants db r)))
+          reached (for [r rooms g (files r)] (:system/id (:grant/system g)))]
       {:rooms (->> rooms
                    (mapv (fn [id]
                            (let [r (room db id)]
@@ -926,7 +960,7 @@
                               :manage? (can? db actor :manage [:room id])
                               :members (vec (sort (members r)))
                               :memory (:system/id (:simmis.room/memory r))
-                              :memories (->> (room-grants db id)
+                              :memories (->> (files id)
                                              (mapv (fn [g] {:id (:system/id (:grant/system g)) :generation (:simmis.grant/generation g)
                                                             :rights (grant-rights g actor)}))
                                              (sort-by :id) vec)})))
