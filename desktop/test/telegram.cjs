@@ -1,0 +1,80 @@
+// An isolated host supplies synthetic Bot API updates and an approved attachment.
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright-core');
+
+async function run() {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    const origin = 'http://127.0.0.1:' + Number(process.argv[2]);
+    page.setDefaultTimeout(20000);
+    page.on('pageerror', e => errors.push(e.message));
+    await page.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      errors.push('Unexpected external request');
+      return route.abort();
+    });
+    await page.goto(origin);
+    await page.locator('#login-email').fill('ada@example.invalid');
+    await page.locator('#login-password').fill('correct horse');
+    await page.locator('#login-password').press('Enter');
+    await page.getByRole('link', {name:'Founders', exact:true}).click();
+    const button = name => page.getByRole('button', {name, exact:true});
+    const visible = text => page.getByText(text, {exact:true}).waitFor();
+    const modes = page.getByLabel('Display in this room');
+    const field = page.getByLabel('Telegram message', {exact:true});
+    const local = page.getByLabel('Team message', {exact:true});
+    if (process.argv[3] === 'attach') {
+      assert.equal(await modes.inputValue(), 'separate');
+      await modes.selectOption('interleaved');
+      await button('Attach group').click();
+      await visible('Meet on Tuesday?');
+      await local.waitFor();
+      assert.equal(await modes.inputValue(), 'interleaved');
+      page.once('dialog', dialog => dialog.accept());
+      await button('Detach').click();
+      await modes.waitFor({state:'detached'});
+      assert.equal(await page.locator('.external-message').count(), 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    await field.waitFor();
+    await visible('Meet on Wednesday?');
+    assert.equal(await page.locator('.external-message a').count(), 0);
+    assert.equal(await page.getByText('Internal only').count(), 0);
+    await page.locator('.external-message').filter({hasText:'Meet on Wednesday?'}).first()
+      .getByRole('button', {name:'Reply in Telegram'}).click();
+    await field.fill('See you there');
+    await button('Simulate send to Founders group').click();
+    await visible('See you there');
+    await button('Cancel reply').waitFor({state:'detached'});
+    await button('Internal chat').click();
+    await visible('Internal only');
+    await local.fill('Keep this draft here');
+    await button('Telegram · Founders group').click();
+    await field.waitFor();
+    assert.equal(await field.inputValue(), '');
+    await modes.selectOption('separate');
+    await local.waitFor();
+    assert.equal(await local.inputValue(), 'Keep this draft here');
+    assert.equal(await page.locator('.external-message').count(), 0);
+    await button('Telegram · Founders group').click();
+    await visible('See you there');
+    assert.equal(await field.count(), 0);
+    await modes.selectOption('interleaved');
+    await local.waitFor();
+    await visible('Meet on Wednesday?');
+    await visible('Internal only');
+    assert.equal(await field.count(), 0);
+    await button('Post message').click();
+    await visible('Keep this draft here');
+    await modes.selectOption('mirror');
+    await field.waitFor();
+    assert.equal(await page.getByText('Keep this draft here').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+run().catch(error => {console.error(error); process.exitCode = 1;});

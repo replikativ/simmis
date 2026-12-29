@@ -9,7 +9,7 @@
                              ;; Merging a whole imported history takes a while, and
                              ;; a large file gets a second more for every 100 KB.
                              (+ (cond (= path "/transcribe") 3600000
-                                   (= path "/mail-review") 135000
+                                   (#{"/mail-review" "/conversation-source"} path) 135000
                                    (= path "/google/verify") 195000
                                    (or (:proposal data) (#{:save-draft :decide-proposal} (:op data))) 300000
                                    :else 30000)
@@ -82,7 +82,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/mail-review" "/mail-reply" "/google/verify" "/ticket"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/google/verify" "/ticket"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -124,6 +124,7 @@
        :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
        :google! (fn [token data reply!] (request! token "/google/connect" data reply!))
        :verify-gmail! (fn [token data reply!] (request! token "/google/verify" data reply!))
+       :source! (fn [token data reply!] (request! token "/conversation-source" data reply!))
        :mail-reply! (fn [token data reply!] (request! token "/mail-reply" data reply!))
        :review-mail! (fn [token data reply!] (request! token "/mail-review" data reply!))
        :mail! (fn [token data reply!] (request! token "/mail-connection" data reply!))

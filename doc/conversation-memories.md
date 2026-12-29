@@ -1,7 +1,7 @@
 # Mail and room conversations
 
-[E7–E9 in the specification](spec.md#conversation) distinguish the native room
-view from planned source access and external delivery.
+[E7–E9 and E11 in the specification](spec.md#conversation) cover room threads,
+controlled mail access and the [Telegram rehearsal](#try-a-simulated-group).
 This design proposes how to implement it. [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
 
@@ -564,20 +564,55 @@ uses *portal* for a room dedicated to one remote room and *plumbed* for an
 existing room connected to remote rooms. That describes which rooms are linked.
 Simmis also needs to say what is visible and what leaves the room.
 
-| Choice | What happens when Sam writes in Telegram | What happens when I post in Founders |
-|---|---|---|
-| Attached, separate | The authorized message appears in the group Memory. | The post stays in Founders. |
-| Attached, interleaved | The same source item appears with a Telegram label in Chat. **Discuss here** opens a local thread. | The post stays in Founders. A separate **Reply in Telegram** would show the bot and group before confirmation. |
-| Dedicated mirror, deferred | One Simmis room represents one group. Incoming messages keep their external identities. | Only a clearly marked external composer may relay to that group. Internal notes, agent work and other Memories never cross. |
+The group is an external conversation Memory. The owner chooses the display
+when attaching it and can change it for the whole room later. Each choice uses
+the same reviewed selection, readers and attachment. In the Telegram rehearsal
+(E11), Sam and the group are simulated.
 
-A mirror of provider data on disk says nothing about forwarding. Interleaving is
-a read preference on a room attachment. Neither a change of view nor a new
-attachment can turn a mixed room into a bridge. Keep delivery separate from
-`:display`. Never relay one attached source to another.
+| Display | What happens when Sam writes in Telegram | What happens when I post in Founders |
+|---|---|---|
+| Separate (default) | Open **Telegram · Founders group** to read the group on its own. | The room composer posts locally. |
+| Interleaved | The same labeled text also appears among the latest posts in Chat. | The room composer still posts locally. |
+| Mirror | Founders opens on the group. Choose **Internal chat** to return to local work. | The group has its own simulated composer. Internal chat stays in Founders. |
+
+Interleaved is the closest fit to a plumbed room here. It describes presentation
+only. Even in Mirror, forwarding a local post would require a different policy.
+Never relay one attached source to another. The rehearsal shows external text
+as plain text and keeps native posts, threads, drafts and agent routing separate.
+Mail keeps its own Conversations view and local discussion actions (E8–E9).
+
+### Try a simulated group
+
+From the repository root with the [desktop prerequisites](desktop.md), run
+
+```sh
+cd desktop
+clojure -M:build -m shadow.cljs.devtools.cli compile app
+DVERGR_HOME="$(mktemp -d)" clojure -M:server:test -e \
+  "(require '[is.simm.desktop.server-test :as tour]) (tour/try-telegram!) (shutdown-agents)"
+```
+
+1. Open the printed loopback address. Sign in as `ada@example.invalid` with
+   `correct horse`. Open **Founders**. The fixture plays the group admin and
+   the independent reviewer. No Telegram credentials are used.
+2. Check the readers, choose **Interleaved** and click **Attach group**.
+   Sam asks about Tuesday. Post a local note, then type a line as Sam in the
+   terminal. Both appear in Chat with their own authors and origins.
+3. Choose **Mirror**, then **Reply in Telegram** on Sam's message. Check the
+   group and bot above **Simulate send**. Only the simulated group gets the
+   reply. **Internal chat** still shows the local note.
+4. Choose **Separate**, open the group from the room, then **Detach**. A
+   blank line in the terminal closes the instance.
+
+Each demo runs one in-memory group with a 30-minute access limit. It accepts up to
+100 messages including simulated sends and 500 incoming updates including
+edits. It has partial history, no recovery after restart and no durable
+external drafts. Changing views can discard unsent group text. The ordinary
+desktop has no Telegram receiver or delivery credentials.
 
 ### Telegram group first, Slack channel second
 
-For a founders' group, connect the bot once under **Connections**. Pair the
+For a live founders' group, plan to connect the bot once under **Connections**. Pair the
 exact group using a single-use challenge confirmed by an authorized group admin
 and the signed-in owner in Simmis. Show participants what the bot can read and
 where it will appear. Bind the bot and numeric chat ID, then approve the selection
@@ -594,12 +629,12 @@ transcription and retention need separate approval and provider policy review.
 
 Use one update receiver for the bot. Deduplicate updates across restarts and
 route a group to exactly one ingestion path. The
-[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.453/src/dvergr/adapters/core.clj#L145)
+[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.458/src/dvergr/adapters/core.clj#L145)
 relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
 the routed agent. Keep both out of attached sources. Before enabling any
 delivery, test that a bot echo, edit or replay changes one item at most and
 starts no Run. Recheck the sender, remote destination and current audience at
-dispatch. A dedicated mirror would need a separate delivery policy beyond E9.
+dispatch. Live delivery from Mirror needs a separate decision under E9.
 
 Then exercise the same choices with a Slack channel. Bind workspace and channel,
 check [history](https://docs.slack.dev/reference/methods/conversations.history/)
@@ -624,12 +659,13 @@ is required.
 | 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
+| 5a. Group rehearsal | Attach one simulated Telegram group (E11). | Switch all three displays on one attachment. Revoke during a read. Confirm no room post, agent request or provider write from incoming text. |
 | 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
 and E9 for discussion and delivery. E9 covers local discussion in the controlled
-test and private reply simulation in mail Memories. Live sharing, Chat
-interleaving and external decisions remain planned.
+test and private reply simulation in mail Memories. E11 exercises Chat interleaving with a simulated group. Live sharing and
+external delivery remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a
