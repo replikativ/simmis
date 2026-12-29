@@ -963,11 +963,18 @@
   (check (= reviewed (room-audience db owner room-id policy)) :stale)
   true)
 
+(defn conversation?
+  "Whether this selection is still attached to the room. Says nothing about who may read it."
+  [db room-id selection]
+  (= :conversation-selection (:system/type (:grant/system (attachment db room-id selection)))))
+
 (defn conversation-path
   "The one read path of a controlled selection. Only the source reader
-   supplies the retained audience and checks the source before disclosure."
-  [db reader selection {:keys [room owner policy] :as audience}]
-  (check (= :fixed policy) :denied)
+   supplies the retained audience and checks the source before disclosure.
+   A standing audience follows the members of the room. Only a caller whose
+   people were told so may ask for it."
+  [db reader selection {:keys [room owner policy] :as audience} & [{:keys [standing?]}]]
+  (check (= (if standing? :members :fixed) policy) :denied)
   (recheck-audience! db reader room audience)
   (let [g (attachment db room selection)
         m (:grant/system g)

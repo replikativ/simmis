@@ -10,11 +10,11 @@
   (when (and (:managed? external) (active?))
     (let [person (parse-uuid actor)
           s (source/admitted host person)]
-      (when (and (= :mirror (:mode s)) (= person (get-in s [:audience :owner]))
+      (when (and (= :mirror (:mode s)) (source/receiving? host) (= person (get-in s [:audience :owner]))
                  (= path (assoc (:path s) :version (:version s))))
         s))))
 
-(defn- target [s id] (when id (some #(when (= id (:id %)) %) (:rows s))))
+(defn- target [s id] (when id (some #(when (and (= id (:id %)) (not (:moved? %))) %) (:rows s))))
 
 (defn- valid? [text]
   (and (string? text) (not (str/blank? text)) (<= (count text) 4096)))
@@ -69,12 +69,13 @@
                     row {:id (str (random-uuid)) :remote (:message_id result)
                          :author (:handle s) :text (:text params) :sent? true
                          :time now :received now :thread (:message_thread_id params)
-                         :parent (get-in params [:reply_parameters :message_id])}]
+                         :parent (get-in params [:reply_parameters :message_id])
+                         :reply (let [to (get-in params [:reply_parameters :message_id])]
+                                  (some #(when (and to (= to (:remote %))) (:id %)) (:rows s)))}]
                 (source/publish! external
-                  (cond-> (dissoc s :working?)
-                    confirmed? (dissoc :attempt)
-                    confirmed? (assoc :outcome :sent)
-                    confirmed? (update :rows #(vec (take-last source/capacity (conj % row))))))
+                  (if confirmed?
+                    (source/retain external (-> (dissoc s :working? :attempt) (assoc :outcome :sent) (update :rows conj row)))
+                    (dissoc s :working?)))
                 (notify!)))
             (if confirmed? {:sent true} {:error :unknown})))))))
 

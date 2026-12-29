@@ -69,7 +69,7 @@
                (if edit?
                  (and prior (= (:sender prior) (:id from)) (or (:managed? group) (> update-id (:update prior)))
                       (= message_thread_id (:thread prior)))
-                 (and (nil? prior) (< (count rows) source/capacity))))
+                 (and (nil? prior) (or (:keep? binding) (< (count rows) source/capacity)))))
       (let [topic (when message_thread_id
                     (or (some #(when (= message_thread_id (:thread %)) (:topic %)) rows)
                         (str (random-uuid))))
@@ -106,7 +106,7 @@
        (not-any? msg [:sender_chat :forward_origin :via_bot :business_connection_id :is_automatic_forward])
        (#{"group" "supergroup"} (get-in msg [:chat :type]))))
 
-(defn- mirrored [{:keys [share-code rows members voice? assistant?] :as s} group id msg edit?]
+(defn- mirrored [{:keys [share-code rows members voice? assistant? keep?] :as s} group id msg edit?]
   (when (direct-human? msg)
     (let [sender (get-in msg [:from :id])
           text (:text msg)
@@ -135,16 +135,64 @@
 
         :else
         (let [candidate (cond-> msg suggest? (assoc :text (subs text (count draft))))
-              window (if (and (not edit?) (>= (count rows) source/capacity))
+              window (if (and (not keep?) (not edit?) (>= (count rows) source/capacity))
                        (assoc s :rows (vec (rest rows))) s)]
           (when-let [accepted (accept (assoc window :seen #{} :floor 0) group id candidate edit?)]
             (-> accepted
                 (update :rows (fn [items]
                                 (mapv #(if (= (:remote %) (:message_id msg))
-                                         (assoc % :suggest? (boolean suggest?) :voice? (boolean (:voice msg))
+                                         (assoc % :reply (some (fn [row] (when (and (:parent %) (= (:parent %) (:remote row))) (:id row))) items)
+                                                  :suggest? (boolean suggest?) :voice? (boolean (:voice msg))
                                                   :received (or (:received %) now)) %) items)))
                 (cond-> (and edit? (some #(and (= (:id %) (get-in s [:draft :reply]))
                                                 (= (:remote %) (:message_id msg))) rows)) (dissoc :draft)))))))))
+
+(defn- edited-page
+  "An edit of a message that lies in a page. The page is written before the update counts as received."
+  [{:keys [read-page write-page!]} {:keys [pages rows] :as s} group id {:keys [message_id] :as msg}]
+  (when (and (int? message_id) (not-any? #(= message_id (:remote %)) rows))
+    ;; Ranges can overlap, since what Simmis sends is numbered before what is still to be received.
+    (when-let [n (first (for [[i {:keys [from to]}] (map-indexed vector pages)
+                              :when (and from (<= from message_id to)
+                                         (some #(= message_id (:remote %)) (read-page (inc i))))]
+                          (inc i)))]
+      (when-let [changed (mirrored (assoc s :rows (read-page n)) group id msg true)]
+        (write-page! n (:rows changed))
+        s))))
+
+(defn- kept!
+  "The same rules as for a mirror, over all that is kept."
+  [external {:keys [pages members] :as s} group id msg edit?]
+  (let [sender (get-in msg [:from :id])
+        forget? (and (direct-human? msg) (= (:text msg) (str "/forget" (:handle group))))]
+    (when forget? (source/forget-in-pages! external s sender))
+    (if (and edit? (not forget?) (seq pages) (contains? members sender)
+             (not-any? #(= (:message_id msg) (:remote %)) (:rows s)))
+      (edited-page external s group id msg)
+      (some->> (mirrored s group id msg edit?) (source/retain external)))))
+
+(defn erase-person!
+  "The owner removes everything of the author of one message, as if that person had asked the bot."
+  [{:keys [external notify!]} {:keys [rows pages members speakers] :as s} {:keys [message page]}]
+  (let [row (some #(when (= message (:id %)) %)
+                  (if (and (int? page) (<= 1 page (count pages))) ((:read-page external) page) rows))]
+    (if-let [sender (:sender row)]
+      (do (source/forget-in-pages! external s sender)
+          (source/publish! external (-> s (dissoc :draft)
+                                        (assoc :rows (filterv #(not= sender (:sender %)) rows)
+                                               :members (disj members sender)
+                                               :speakers (disj (or speakers #{}) sender))))
+          (notify!)
+          {:changed true})
+      {:error :changed})))
+
+(defn- moved
+  "A group that becomes a supergroup gets a new ID, and its messages are counted from one again."
+  [s chat]
+  (-> s (assoc :chat chat)
+      (update :rows (partial mapv #(-> % (dissoc :remote :parent :thread) (assoc :moved? true))))
+      (update :pages (partial mapv (constantly {})))
+      (dissoc :draft)))
 
 (defn- voice-text [host token message]
   (let [{:keys [file_size duration file_id]} (:voice message)]
@@ -167,7 +215,7 @@
            (when (and (:managed? external) (:voice message) (pos-int? update_id) (direct-human? message))
              (locking fence
                (let [{:keys [chat voice? speakers token] :as binding} (source/admitted host (:owner external))]
-                 (when (and voice? (= bot (:bot external)) (= chat (get-in message [:chat :id]))
+                 (when (and voice? (source/receiving? host) (= bot (:bot external)) (= chat (get-in message [:chat :id]))
                             (contains? speakers (get-in message [:from :id])) (newer? update_id binding (:now external)))
                    token))))]
     (if-let [text (voice-text host token message)] (assoc-in u [:message :text] text) u)
@@ -184,14 +232,23 @@
             chat (or (:chat @state) (:chat external))
             msg (or message edited_message)]
         (when (and (= bot (:bot external)) chat (pos-int? update_id)
+                   (source/receiving? host)
                    (or (not live?) (newer? update_id @state now)))
           (cond
+            (and (:keep? @state) (= chat (get-in my_chat_member [:chat :id])))
+            (when-not (= "member" (get-in my_chat_member [:new_chat_member :status]))
+              (source/pause! host {:reason :removed :received update_id}))
+            (and (:keep? @state) (= chat (get-in msg [:chat :id])) (:migrate_to_chat_id msg))
+            (when (neg-int? (:migrate_to_chat_id msg))
+              (source/publish! external (assoc (moved @state (:migrate_to_chat_id msg)) :floor update_id :last-update (now)))
+              (notify!)
+              true)
             (or (= chat (get-in my_chat_member [:chat :id]))
                 (and (= chat (get-in msg [:chat :id])) (:migrate_to_chat_id msg)))
             (source/withdraw! host)
             (and (= chat (get-in msg [:chat :id])) (not (and message edited_message)))
             (when-let [binding (source/admitted host (:owner audience))]
-              (let [apply-message (cond managed? mirrored live? directed :else accept)]
+              (let [apply-message (cond (:keep? binding) (partial kept! external) managed? mirrored live? directed :else accept)]
                 (when-let [next-state (apply-message binding (assoc external :chat chat) update_id msg (some? edited_message))]
                   (if (and live? (not managed?) (>= (count (:seen next-state)) 500))
                     (source/withdraw! host)

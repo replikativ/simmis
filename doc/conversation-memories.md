@@ -659,7 +659,8 @@ on the default local launcher. If the operator configured the temporary
    and [content licensing terms](https://telegram.org/tos/content-licensing)
    before use. Obtain all necessary permissions. Do not use this to collect
    training data or submit other people's material.
-3. In the room open **Room settings → Telegram** and choose the retention.
+3. In the room open **Room settings → Telegram** and choose what stays: the
+   last 100 messages for a while, or [the whole history](#keep-the-history).
    Paste the token in **Telegram bot token** and choose **Connect Telegram**.
    The host checks the identity, privacy setting and webhook before polling.
 4. In the room, copy the displayed command. A Telegram group administrator
@@ -695,6 +696,30 @@ receiver hides the group. Check the bot and choose **Reconnect** in Room setting
 Everybody in the room sees there who connected the group. Other admins see in
 **System settings** that the connection is taken, but not in which room.
 
+#### Keep the history
+
+For the own group of a team choose **Keep the history** when you connect. It
+cannot be switched on later, because people agree to it when they join:
+
+- Everybody in the room reads it, also those who join the room later. Who
+  leaves the room no longer does. The connection goes on.
+- Messages stay until they are erased, also after the bot is disconnected.
+  There is no backfill. It starts with each person's `/join`.
+- **Earlier messages** turns the pages and **Search this group** finds text
+  and names in all of them. The search of Simmis does not include it.
+- `/forget@YourBot` erases everything from its sender. For somebody who can no
+  longer ask the bot, search one of their messages and choose **Erase all from**.
+- **Room settings → Telegram → Disconnect Telegram** removes the token and
+  keeps the history. To go on enter the token of the same bot. **Erase
+  history** removes all of it for everybody.
+- If another person becomes the owner of the room, nobody sees the history
+  until that person, who has to be an admin, chooses **Take over**.
+
+GDPR and similar laws name no maximum. They ask for a purpose, a stated period
+and erasure on request. Telegram's terms for bots ask that people expressly
+agree to what stays after a bot stops. Use a time limit for groups with others.
+Erasing does not reach backups of the profile. Give those an end as well.
+
 #### Optional processing
 
 Both options start off. Offer them only where the particular processing
@@ -726,7 +751,8 @@ for independent storage. Losing the key makes the snapshot unreadable.
 
 The host replaces one encrypted `telegram.sealed` snapshot in the desktop
 profile. The connection, consent, most recent 100 messages and pending
-attempt status survive restart. Text ages out after one hour, one day or
+attempt status survive restart. A kept history adds one sealed file for each
+further hundred messages in `telegram-history`. Without it text ages out after one hour, one day or
 seven days from receipt. While stopped there is no cleanup. Old messages
 are filtered before display and pruned on recovery. The participant list
 is limited to 200. Telegram may omit updates during outages. Reconnecting

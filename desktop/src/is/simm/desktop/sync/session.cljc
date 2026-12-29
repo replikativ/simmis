@@ -413,6 +413,11 @@
         activity (when (some #{:history} (panes/showing layout)) (:request (history-scope enquiries)))
         accounting (when (some #{:accounting} (panes/showing layout)) (:request (book-scope enquiries)))
         basic (cond-> base
+                (get-in enquiries [:external :keep?])
+                (assoc :conversation (some (fn [pane]
+                                             (when (= [:room (get-in enquiries [:external :room])] [(first pane) (panes/room pane)])
+                                               (not-empty (select-keys (get-in enquiries [:editors pane :source-history]) [:page :query]))))
+                                           (filter vector? (panes/showing layout))))
                 accounting (assoc :accounting accounting)
                 activity (assoc :activity activity)
                 (some #{:feed :inbox} (panes/showing layout))

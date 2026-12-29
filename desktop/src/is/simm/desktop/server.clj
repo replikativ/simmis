@@ -524,7 +524,7 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
-      (and (= uri "/conversation-source") (#{:connect :pair :cancel :resume :disconnect} (:action data)))
+      (and (= uri "/conversation-source") (#{:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over} (:action data)))
       (respond ((if (= "Slack" (get-in host [:external :provider])) slack/change! telegram/change!)
                 host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (#{:send :review :edit :discard :suggest :resolve} (:action data)))
@@ -559,6 +559,7 @@
         ;; Outside too, since that can take a while.
         (ops/prepare-views! host signed-in (concat (take 3 (when (map? (:browsers data)) (vals (:browsers data))))
                                                    (take 16 (when (map? (:rail data)) (vals (:rail data))))))
+        (source/prepare! host signed-in data)
         (respond
           (locking fence
             (when-let [{:keys [actor]} (active host token)]
