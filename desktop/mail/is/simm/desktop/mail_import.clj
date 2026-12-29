@@ -221,7 +221,9 @@
 
 (defn- previous-copy [source file]
   (when (and file (.isFile (io/file file)))
-    (let [{:keys [history-id messages]} (fmt/read-copy (assoc source :file file))]
+    ;; The previous approval may have covered more messages. Check the
+    ;; account and selection before using only the newly listed subset.
+    (let [{:keys [history-id messages]} (fmt/read-copy (assoc source :file file :window fmt/max-private-window))]
       {:cursor history-id
        :cached (into {} (map (fn [m] [(:id m) (-> m (assoc :partial (:partial? m)) (dissoc :partial?))])) messages)})))
 
@@ -258,7 +260,7 @@
                          (vswap! changed into (comp (map changed-id) (filter cached)) messages))))
       @changed
       (catch clojure.lang.ExceptionInfo e
-        (when-not (#{:expired-history :history-overflow} (:reason (ex-data e))) (throw e))
+        (when-not (#{:expired-history :history-overflow :limit} (:reason (ex-data e))) (throw e))
         nil))))
 
 (defn- gmail-copy [fetch {:keys [address window] :as source} file]

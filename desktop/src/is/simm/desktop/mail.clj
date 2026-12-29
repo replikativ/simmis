@@ -239,7 +239,7 @@
       (do
         (org/change! organization (parse-uuid actor)
                      {:op :select-mail :command (random-uuid) :source (parse-uuid selection)
-                      :connect connect :revision (some-> revision parse-uuid)})
+                      :connect connect :window (:window prior) :revision (some-> revision parse-uuid)})
         (when-not connect (withdraw! mail actor selection))
         (swap! (:cache mail) dissoc [actor selection])
         ((:wake! mail) actor)
@@ -266,7 +266,6 @@
                    (check (and (= "gmail" provider) (true? (:refresh selection)))))
                  (assoc selection :id (hasch/uuid (cond-> [actor address (or folder :account) provider file]
                                                     (:google-account selection) (conj (:google-account selection))
-                                                    (:window selection) (conj [:window (:window selection)])
                                                     (:refresh selection) (conj :refresh)
                                                     (:sync selection) (conj (:sync selection))
                                                     (:delivery selection) (conj (:delivery selection))))))
@@ -326,6 +325,16 @@
                                  (mapcat val sources))
             :when (some #(or (:refresh %) (:sync %)) copies)]
       (check (= 1 (count copies))))
+    ;; Keep the Memory identity stable. Changing a window retires the
+    ;; connection and its schedule even if the operator later changes back.
+    (when-let [conn (:organization host)]
+      (doseq [[actor offers] sources
+              {:keys [id window]} offers
+              :let [person (parse-uuid actor)
+                    prior (when-let [db @conn] (org/mail-connection db person id))]
+              :when (and (:connected? prior) (not= window (:window prior)))]
+        (org/change! conn person {:op :select-mail :command (random-uuid) :source id
+                                  :connect false :revision (:revision prior)})))
     (when (seq sources)
       (.scheduleWithFixedDelay worker ^Runnable #(run! refresh (keys @cache)) 30 30 TimeUnit/SECONDS))
     (->Mailbox sources cache wake! #(.execute worker ^Runnable (partial refresh %))

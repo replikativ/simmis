@@ -63,6 +63,7 @@
          [:simmis.party/epoch :db.type/long]
          ;; Each private selection has independent consent, even after disconnect.
          [:simmis.mail/generation :db.type/long]
+         [:simmis.mail/window :db.type/long]
          [:simmis.mail/epoch :db.type/long]
          [:simmis.mail/connected? :db.type/boolean]
          [:simmis.mail/revision :db.type/uuid]
@@ -395,12 +396,13 @@
     (let [row (d/entity db [:system/id source])]
       (when (and (= :conversations (:system/type row)) (owns? row :system/owner actor)
                  (= (:simmis.mail/epoch row) (:simmis.party/epoch (person db actor) 0)))
-        {:connected? (can? db actor :read-conversations [:memory source])
-         :revision (:simmis.mail/revision row) :generation (:simmis.mail/generation row)}))))
+        (cond-> {:connected? (can? db actor :read-conversations [:memory source])
+                 :revision (:simmis.mail/revision row) :generation (:simmis.mail/generation row)}
+          (pos-int? (:simmis.mail/window row)) (assoc :window (:simmis.mail/window row)))))))
 
-(defmethod change :select-mail [db actor {:keys [command source revision connect]}]
+(defmethod change :select-mail [db actor {:keys [command source revision connect window]}]
   (check (can? db actor :signed-in :organization) :denied)
-  (check (and (uuid? source) (boolean? connect)) :invalid)
+  (check (and (uuid? source) (boolean? connect) (or (nil? window) (pos-int? window))) :invalid)
   (let [prior (d/entity db [:system/id source])
         current (mail-connection db actor source)]
     (check (or (nil? prior) (and (= :conversations (:system/type prior)) (owns? prior :system/owner actor))) :denied)
@@ -408,6 +410,8 @@
     {:result command
      :tx [{:system/id source :system/type :conversations :system/owner [:party/id actor]
            :simmis.mail/connected? connect :simmis.mail/revision command
+           ;; Zero is the default offer without mailbox history.
+           :simmis.mail/window (or window 0)
            :simmis.mail/generation (inc (or (:simmis.mail/generation prior) 0))
            :simmis.mail/epoch (:simmis.party/epoch (person db actor) 0)}]}))
 

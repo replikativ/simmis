@@ -859,7 +859,20 @@
                     (is (:changed (change restarted request)))
                     (is (:changed (mail/change! host actor (assoc request :connect false))))
                     ((tick restarted))
-                    (is (= 2 (count @copies))))))))))
+                    (is (= 2 (count @copies)))
+                    (testing "changing the approved window and back cannot revive a schedule"
+                      (let [fresh (select-keys (status restarted) [:selection :revision])]
+                        (is (:changed (mail/change! host actor (assoc fresh :connect true)))))
+                      (is (:changed (change restarted (select-keys (status restarted) [:selection :revision]))))
+                      ((get-in restarted [:mail-sync :stop!]))
+                      (doseq [size [120 150]]
+                        (with-open [next-mail (mail/service h {actor [(assoc offer :window size)]} identity)]
+                          (let [next-host (assoc h :mail next-mail)
+                                next-host (assoc next-host :mail-sync (sync/service next-host #(deref now)))]
+                            (is (= id (:selection (status next-host))))
+                            (is (false? (:connected? (status next-host))))
+                            (is (nil? (get-in (status next-host) [:sync :id])))
+                            ((get-in next-host [:mail-sync :stop!])))))))))))))
       (finally
         (d/delete-database config)
         (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))

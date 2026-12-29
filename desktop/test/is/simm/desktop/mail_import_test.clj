@@ -353,7 +353,7 @@
         source {:address address :google-account account-key :folder "INBOX" :provider "gmail" :window 52}
         ids (atom (mapv str (range 52)))
         cursor (atom "10")
-        stale (atom false)
+        stale (atom nil)
         removed (atom #{})
         reads (atom [])
         history (atom [])
@@ -372,7 +372,7 @@
                        (> (count @ids) (+ offset maxResults)) (assoc :nextPageToken "more")))
                    "/gmail/v1/users/me/history"
                    (do (swap! history conj (select-keys params [:startHistoryId :pageToken]))
-                       (when @stale (throw (ex-info "Expired" {:reason :expired-history})))
+                       (when @stale (throw (ex-info "History unavailable" {:reason @stale})))
                        (case (:startHistoryId params)
                          "10" (if (:pageToken params)
                                 {:historyId "22" :history [{:id "22" :labelsRemoved [{:message {:id "3"}}]}]}
@@ -407,14 +407,19 @@
       (is (= {:count 51 :partial false} (refresh)))
       (is (= "20" (:startHistoryId (last @history))))
       (is (empty? @reads))
-      (reset! stale true)
-      (is (= {:count 51 :partial false} (refresh)))
-      (is (= 51 (count @reads)))
-      (is (every? #(= "minimal" (second %)) @reads))
+      (doseq [reason [:expired-history :limit]]
+        (reset! stale reason)
+        (reset! reads [])
+        (is (= {:count 51 :partial false} (refresh)))
+        (is (= 51 (count @reads)))
+        (is (every? #(= "minimal" (second %)) @reads)))
       (let [before (slurp file)]
         (swap! ids conj "new")
         (is (thrown? Exception (refresh)))
         (is (= before (slurp file))))
+      (let [small (dissoc source :window)]
+        (is (= {:count 50 :partial true} (mi/refresh-gmail! fetch small file (fn [_ move!] (move!)))))
+        (is (= 50 (count (:messages (fmt/read-copy (assoc small :file file)))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (deftest refresh-a-pinned-window
