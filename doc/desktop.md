@@ -148,6 +148,16 @@ Jitsi announces. In room settings under **Calls**, an admin of the room can choo
 **Writing down** in the bar means that the transcriber has confirmed that it started. You are responsible for telling the people in the room with
 you, and for what the law asks for where they are.
 
+With a [recorder](deploy.md#recordings), a call is recorded with pictures and sound in the same way: **Record video** is
+ticked before you join, **Stop recording for everyone** ends it, and the room settings have a default of their own. Turning one
+off leaves the other on. The recorder can be in one call at a time. If it is busy, the call bar says that this call is not recorded.
+
+A few moments after the call, **Watch recording** on the call card opens the video. It is a file in the room's Memory,
+next to the transcript, for example `Calls/2026-12-28 Purchasing/15.30 recording.mp4`. The time is that of the server.
+Everyone who can read this Memory can watch it. It stays until somebody deletes it, and even then in the history, until
+an admin [erases it for good](memory.md#erase-a-large-file-for-good). The transcript is an ordinary file: it can be deleted or hidden, but not
+yet erased.
+
 If the server is [set up for it](deploy.md#transcripts), the call card in the room shows the last three
 sentences as people finish them, and up to 200 when you open it. Everyone in the room sees them, also
 without joining. During the call you can ask an assistant, for example "@Vár what did we just
@@ -245,7 +255,11 @@ Simmis reads existing and newly completed `transcript*.json` files, up to
 8 MiB each, in the directory or one level below it, also after a restart. The conference name must
 match a room issued by this installation. An empty call produces no post.
 Repeated delivery uses the conference, start instant and section number.
-Simmis never deletes these files.
+Simmis never deletes these files. It writes each transcript into the room's Memory once.
+
+For recordings, `SIMMIS_RECORDINGS_DIR` names a private directory that Simmis can write to. Each recording has its own
+directory there, with a video called `<conference>_<yyyy-MM-dd-HH-mm-ss>.mp4`, its start in UTC, and at last an empty file `finished`.
+Simmis deletes the directory once the video is in the Memory.
 
 ### Import an existing transcript
 

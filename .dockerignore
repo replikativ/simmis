@@ -8,5 +8,6 @@
 deploy/watch/local
 deploy/meet/transcripts
 deploy/meet/models
+deploy/meet/recordings
 deploy/meet/simmis.env
 deploy/meet/transcriber.properties

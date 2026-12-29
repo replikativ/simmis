@@ -174,7 +174,7 @@ is the proxy of `deploy/https.yaml`, add `deploy/meet/https.yaml` to `COMPOSE_FI
   room and lasts five minutes. Whoever has the secret in `simmis.env` can make invitations to every call, so instances that
   share a Jitsi must trust each other's administrators.
 - **What it reaches:** sound and video go through this server, encrypted on the way to it and from it, and not to a server of Jitsi or
-  anybody else. Nothing is recorded.
+  anybody else. Nothing is recorded unless you add the recorder below.
 - **Moderator** is who joins first. That person can mute and remove others.
 
 `MEET_PORT` and `MEET_MEDIA_PORT` in its `.env` change the ports.
@@ -191,7 +191,7 @@ On a server with an AMD EPYC and four processors for it, sentences read aloud ap
 people who all speak at once, and 2.1 seconds with eight. Of the words 4 % were wrong in English, 7 % in German and 6 % in French.
 Expect more mistakes in real calls, most of all in names.
 
-A call is only written down when somebody in it asks for that, see [Meeting notes](desktop.md#meeting-notes-and-screen-recordings).
+A call is written down unless somebody in it turns that off, see [Meeting notes](desktop.md#meeting-notes-and-screen-recordings).
 For the finished text to come into the room, add `deploy/meet/simmis.yaml` to the `COMPOSE_FILE` of the instance. It can
 read the transcripts of all calls of this Jitsi, so do this for one instance only. The files stay in
 `deploy/meet/transcripts` until you delete them.
@@ -214,6 +214,32 @@ org.jitsi.jigasi.transcription.SEND_JSON_REMOTE_URLS=https://simmis.example.com/
 Jitsi [plans to remove](https://jitsi.github.io/handbook/docs/devops-guide/transcription/) this transcriber for one that
 gets the sound from its video bridge. We stay with the version in `compose.yaml` until that is ready for one's own server.
 
+### Recordings
+
+Add `recording` as well, as in `./setup.sh https://meet.example.com 203.0.113.7 transcription,recording https://simmis.example.com`.
+[Jibri](https://github.com/jitsi/jibri) then joins a call as a hidden browser and films what everybody sees and hears. When
+it is over, Simmis moves the video into the Memory of the room. For this it also needs `deploy/meet/simmis.yaml` in the
+`COMPOSE_FILE` of the instance. As with transcripts, do this for one instance only.
+
+- **One call at a time.** In a second call people read that it is not recorded. Its transcript is not affected.
+- **What it takes:** 3 GB for the image, up to 3 GB of memory and three processors, or as many as `MEET_RECORDER_CPUS` says.
+  In our trial an hour was about 300 MB. A video needs its size twice for a moment, and Simmis keeps 2 GB of its disk free. If
+  there is less, the video waits in `deploy/meet/recordings` until there is room.
+- **What is left there:** nothing, once the video is in the Memory. If the computer stops during a recording, its
+  incomplete file stays. Delete it yourself.
+
+For calls that you have already, write these lines into `deploy/meet/.env`, each password from `openssl rand -hex 32`, and the two that
+begin with `MEET_TRANSCRIPTION` and `MEET_RECORDING` also into the `.env` of Simmis. Then `mkdir recordings`,
+`chmod 777 recordings` and start both again:
+
+```sh
+COMPOSE_PROFILES=transcription,recording
+MEET_TRANSCRIPTION=1
+MEET_RECORDING=1
+MEET_JIBRI_PASSWORD=...
+MEET_RECORDER_PASSWORD=...
+```
+
 ### Keep it safe
 
 The versions of Jitsi are written in `compose.yaml`. After an update of Simmis run `docker compose up -d --build` in `deploy/meet`, which
@@ -221,7 +247,7 @@ ends calls for a moment. Then join real calls, and try to get in without a right
 
 ```sh
 npm ci --prefix desktop
-CHROME_BIN=/usr/bin/chromium node scripts/check-meet.cjs deploy/meet/simmis.env
+CHROME_BIN=/usr/bin/chromium node scripts/check-meet.cjs deploy/meet/simmis.env   # with RECORD=1 before it also a recording
 ```
 
 ## Which gVisor

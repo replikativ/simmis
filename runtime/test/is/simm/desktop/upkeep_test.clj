@@ -2,7 +2,7 @@
   "How agents keep the wiki of a room, and what they take from its meetings."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [dvergr.discourse :as d]
             [is.simm.desktop.automation :as automation]
             [is.simm.desktop.company :as c]
@@ -542,6 +542,42 @@
                  (assoc docs "Journal/other/2026.md" "extra")]]
       (is (= :journal (assess bad)) (keys bad)))))
 
+(deftest a-recording-comes-into-the-memory
+  (fixture
+   (fn [open _]
+     (open
+      (fn [host call]
+        (let [memory (:native-id host) conn ((:file-conn host) memory)
+              paths #(set (map :path (:files (files/tree conn))))
+              film (doto (java.io.File/createTempFile "film" ".mp4") (spit "moving pictures"))
+              card #(some :call (:chat (call :workspace {})))
+              _ (ops/call-presence! host c/room (:owner host) :joined)
+              _ (ops/call-presence! host c/room (:owner host) :video)
+              start (:start (card)) before (paths)
+              found {:conference "sample" :at start :file film}
+              deliver! #(ops/receive-recording! host (constantly "sample") %)]
+          (is (thrown? Exception (deliver! (assoc found :conference "another"))))
+          (is (= before (paths)))
+          (ops/call-presence! host c/room (:owner host) :finished)
+          (dotimes [_ 2] (deliver! found))
+          (let [[path & more] (:recordings (card))]
+            (is (nil? more) "delivered once")
+            (is (re-matches #"Calls/\d{4}-\d\d-\d\d [^/]+/\d\d\.\d\d recording\.mp4" path))
+            (is (= [(.length film) nil] ((juxt :size (comp :state :large)) (files/document conn {:path path}))) "beside the history, though it is small")
+            (testing "a second part has a name of its own"
+              (deliver! (assoc found :at (inc start)))
+              (is (= [path (str/replace path "recording" "recording 2")] (:recordings (card)))))
+            (testing "the transcript lies next to it"
+              (dotimes [_ 2]
+                (ops/receive-meeting! host (constantly "sample")
+                  {:conference "sample" :start (str (java.time.Instant/ofEpochMilli start))
+                   :parts ["Meeting · then – later · 1/2\nParticipants · Jo, Kim\n9:00  Jo: *We* take it" "Meeting · then – later · 2/2\nParticipants · Jo, Kim\n9:01  Kim: Fine"]}))
+              (let [page (str/replace path "recording.mp4" "transcript.md")]
+                (is (= "# Meeting · then – later\n\nParticipants · Jo, Kim\n\n9:00  Jo: \\*We\\* take it\n\n9:01  Kim: Fine\n"
+                       (:text (files/document conn {:path page}))))
+                (is (= 3 (count (remove before (disj (paths) ".gitattributes")))))))
+            (.delete film))))))))
+
 (deftest room-call-history
   (fixture
    (fn [open _]
@@ -559,6 +595,13 @@
             (is (= (join (:owner host)) (join (:owner host))))
             (let [tell #(do (ops/call-presence! host c/room (:owner host) %) (:call-off (room)))]
               (is (= ["Owner" "Owner" nil] (map tell [:transcript-off :transcript-off :transcript-on]))))
+            (testing "its video is a matter of its own"
+              (is (true? (:offer-video? (room))))
+              (is (:receipt (call :set-call-default (assoc settings :command (uuid) :kind "video" :basis (:call-version (room))))))
+              (is (= [false false] ((juxt :offer-video? :offer-captions?) (room))))
+              (let [tell #(do (ops/call-presence! host c/room (:owner host) %) ((juxt :video-off :video-busy? :call-off) (room)))]
+                (is (= [["Owner" nil nil] [nil nil nil] [nil true nil] [nil nil nil]]
+                       (map tell [:video-off :video-on :video-busy :video])))))
             (let [card (last (:chat (call :workspace {})))
                   start (get-in card [:call :start])
                   event {:conference "sample" :start (str (java.time.Instant/ofEpochMilli start))

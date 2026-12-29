@@ -1,6 +1,7 @@
-# On top of compose.yaml: transcripts of calls come into the rooms. See doc/deploy.md.
+# On top of compose.yaml: transcripts and recordings of calls come into the rooms. See doc/deploy.md.
 services:
   simmis:
     environment:
-      SIMMIS_TRANSCRIPTS_DIR: /transcripts
-    volumes: ["./deploy/meet/transcripts:/transcripts:ro"]
+      SIMMIS_TRANSCRIPTS_DIR: ${MEET_TRANSCRIPTION:+/transcripts}
+      SIMMIS_RECORDINGS_DIR: ${MEET_RECORDING:+/recordings}
+    volumes: ["./deploy/meet/transcripts:/transcripts:ro", "./deploy/meet/recordings:/recordings"]

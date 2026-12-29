@@ -373,10 +373,17 @@ async function roomCall(page) {
     const scope='jitsi_meet_external_api_'+new URLSearchParams(location.hash.slice(1)).get('jitsi_meet_external_api_id');
     parent.postMessage(JSON.stringify({postis:true, scope, method:'message', params:{type:'event',data:{name,on}}}), '*');
   }, [name,on]);
+  // What Jitsi says about its recorder
+  const film = (on, error) => frame.locator('body').evaluate((_, data) => {
+    const scope='jitsi_meet_external_api_'+new URLSearchParams(location.hash.slice(1)).get('jitsi_meet_external_api_id');
+    parent.postMessage(JSON.stringify({postis:true, scope, method:'message', params:{type:'event',data}}), '*');
+  }, {name:'recording-status-changed',mode:'file',on,error});
   assert.equal(await page.getByText('Call in progress',{exact:true}).count(),0);
   // It is on, and says so before anybody joins
   await page.getByText(/This call is written down\. Everyone in this room can read it right away/).waitFor();
   assert.ok(await page.getByLabel('Write down what is said').isChecked());
+  await page.getByText(/This call is recorded, with pictures and sound\. Everyone who can read/).waitFor();
+  assert.ok(await page.getByLabel('Record video').isChecked());
   const named = await frame.locator('body').evaluate(() => new URLSearchParams(location.hash.slice(1)).get('config.localSubject'));
   assert.equal(JSON.parse(named), (await page.locator('.call-bar strong').textContent()));
   await emit('video-conference-joined');
@@ -384,6 +391,10 @@ async function roomCall(page) {
   await emit('transcribing-status-changed',true);
   await page.getByText('Writing down · shared with room',{exact:true}).waitFor();
   await page.getByText('Call in progress',{exact:true}).waitFor();
+  await page.getByText('Waiting for the recorder',{exact:true}).waitFor();
+  await film(true);
+  await page.getByText('Recording · shared with room',{exact:true}).waitFor();
+  if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/call.png'});
   const first = invitations[0];
   assert.ok(first.valid);
   assert.equal(first.path,'/'+first.claims.room);
@@ -418,6 +429,24 @@ async function roomCall(page) {
   assert.equal(await say('Lee','On the record.'),200);
   await button('Minimize call').click();
   assert.equal(await live.getByText(/Off the record/).count(),0);
+  // The recording ends for everyone, and the video comes into the room's Memory
+  await button('Restore call').click();
+  await button('Stop recording for everyone').click();
+  await film(false);
+  await page.getByText(/Not recorded · turned off by/).waitFor();
+  await page.getByText('Writing down · shared with room',{exact:true}).or(page.getByText('Waiting for the transcriber',{exact:true})).waitFor();
+  await button('Record for everyone').click();
+  await page.getByText('Waiting for the recorder',{exact:true}).waitFor();
+  await film(false,'resource-constraint');
+  await page.getByText('Not recorded · the recorder is busy or not running',{exact:true}).waitFor();
+  await button('Minimize call').click();
+  const directory = process.env.SIMMIS_RECORDINGS_DIR+'/session';
+  fs.mkdirSync(directory);
+  fs.writeFileSync(directory+'/'+first.claims.room+'_'+new Date().toISOString().slice(0,19).replace(/[T:]/g,'-')+'.mp4','a film');
+  fs.writeFileSync(directory+'/finished','');
+  await page.getByRole('button',{name:'Watch recording',exact:true}).waitFor();
+  assert.ok(!fs.existsSync(directory));
+  if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/card.png'});
   const file = process.env.SIMMIS_TRANSCRIPTS_DIR+'/transcript_sample.json';
   const meeting = {room_name:first.claims.room+'@muc.meet.jitsi',start_time:'2024-01-01T09:00:00Z',
     end_time:'2024-01-01T09:05:00Z',events:[{event:'SPEECH',timestamp:1704099600000,
@@ -439,6 +468,8 @@ async function roomCall(page) {
   assert.notEqual(invitations[1].path,first.path);
   // Who does not want it decides that before joining
   await page.getByLabel('Write down what is said').uncheck();
+  await page.getByLabel('Record video').uncheck();
+  assert.equal(await page.getByText(/This call is recorded/).count(),0);
   assert.equal(await page.getByText(/This call is written down/).count(),0);
   await emit('video-conference-joined');
   await page.getByText(/Not written down · turned off by/).waitFor();

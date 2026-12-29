@@ -199,16 +199,19 @@
       (settings/room state (navigation/room-info directory id) dispatch!)
       (navigation/links state dispatch!)
       (let [info (navigation/room-info directory id)]
-        (when (and (:captions? info) (ui/allowed? state :set-call-default))
+        (when (and (or (:captions? info) (:records-calls? info)) (ui/allowed? state :set-call-default))
           (el/div {:class "memory-links"}
             (el/h3 {} "Calls")
-            (el/element :label {}
-              (el/input {:type "checkbox" :disabled (boolean waiting)
-                         :checked (boolean (:offer-captions? info))
-                         :on-change #(dispatch! [:act {:op :set-call-default :room id
-                                                       :enabled (.. % -target -checked)
-                                                       :basis (:call-version info)}])})
-              " Write down what is said · anyone in a call can turn it off"))))
+            (mapv (fn [[kind here? on? label]]
+                    (when here?
+                      (el/element :label {:key kind}
+                        (el/input {:type "checkbox" :disabled (boolean waiting) :checked (boolean on?)
+                                   :on-change #(dispatch! [:act {:op :set-call-default :room id :kind kind
+                                                                 :enabled (.. % -target -checked)
+                                                                 :basis (:call-version info)}])})
+                        (str " " label " · anyone in a call can turn it off"))))
+                  [["transcript" (:captions? info) (:offer-captions? info) "Write down what is said"]
+                   ["video" (:records-calls? info) (:offer-video? info) "Record video"]]))))
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}
           (el/h3 {} "Agents")

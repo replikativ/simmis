@@ -30,8 +30,8 @@
                 token (jwt/sign-hs256 secret
                         {:iss app :aud app :sub "*" :room conference :nbf (- now 10) :exp (+ now 300)
                          :context {:user {:id actor :name display}
-                                   ;; Whoever may join may ask for a transcript. Jitsi refuses what is not named.
-                                   :features {:transcription true}}})]
+                                   ;; Whoever may join may ask for a transcript and a recording. Jitsi refuses what is not named.
+                                   :features {:transcription true :recording true}}})]
             {:src (str (.resolve uri (str "/" conference)) "?jwt=" token
                        "#config.disableDeepLinking=true")}))))))
 
@@ -85,12 +85,51 @@
               (log/warn ::pending "A transcript of a meeting could not be delivered yet" {:reason (or (:reason (ex-data e)) (class e))}))
             (swap! seen assoc path {:failed version})))))))
 
-(defn watch! [path deliver! expire!]
+(defn- recording
+  "What the recorder left in `directory`, or nil. The last thing it does there is to
+   write `finished`, see deploy/meet/finished.sh. The name of the video has the
+   conference and when it began."
+  [^java.io.File directory]
+  (when (.isFile (io/file directory "finished"))
+    (some (fn [^java.io.File file]
+            (when-let [[_ conference begun] (re-matches #"([a-f0-9-]{36})_(\d{4}(?:-\d\d){5})\.mp4" (.getName file))]
+              (when (java.nio.file.Files/isRegularFile (.toPath file) (into-array [java.nio.file.LinkOption/NOFOLLOW_LINKS]))
+                {:conference conference :file file
+                 :at (-> (java.time.LocalDateTime/parse begun (java.time.format.DateTimeFormatter/ofPattern "yyyy-MM-dd-HH-mm-ss"))
+                         (.toInstant java.time.ZoneOffset/UTC) .toEpochMilli)})))
+          (.listFiles directory))))
+
+(defn collect!
+  "Hand over each finished recording below `root` and delete it there, so that the room's
+   Memory has the only one. What cannot be delivered is tried again after a minute."
+  [^java.io.File root seen deliver!]
+  (doseq [^java.io.File directory (.listFiles root)
+          :when (and (.isDirectory directory) (not (java.nio.file.Files/isSymbolicLink (.toPath directory)))
+                     (< 60000 (- (System/currentTimeMillis) (get-in @seen [directory :at] 0))))]
+    (try
+      (when-let [found (recording directory)]
+        (deliver! found)
+        (run! io/delete-file (.listFiles directory))
+        (io/delete-file directory)
+        (swap! seen dissoc directory))
+      (catch Exception e
+        (let [reason (or (:reason (ex-data e)) (class e))]
+          (when (not= reason (get-in @seen [directory :reason]))
+            (log/warn ::recording "The recording of a call could not be delivered yet" {:reason reason}))
+          (swap! seen assoc directory {:reason reason :at (System/currentTimeMillis)}))))))
+
+(defn watch!
+  "Look every five seconds for what the transcriber and the recorder finished, each in
+   its directory if there is one. A long video holds up nothing else."
+  [path deliver! expire! & [recordings deliver-recording!]]
   (if-not expire!
     (reify java.io.Closeable (close [_]))
     (let [root (some-> path io/file .toPath)
           seen (atom {})
-          worker (java.util.concurrent.Executors/newSingleThreadScheduledExecutor)]
+          recordings (some-> recordings io/file)
+          worker (java.util.concurrent.Executors/newScheduledThreadPool 2)]
+      (when (and recordings (not (and (.isDirectory recordings) (.canWrite recordings))))
+        (throw (ex-info "SIMMIS_RECORDINGS_DIR must be the private directory of the recorder, and writable" {})))
       (when (and root (not (.isDirectory (.toFile root))))
         (throw (ex-info "SIMMIS_TRANSCRIPTS_DIR must be a private Jigasi output directory" {})))
       (.scheduleWithFixedDelay worker
@@ -99,4 +138,10 @@
                          (catch Exception e
                            (log/error ::inbox "The transcripts of meetings cannot be read" {:reason (class e)}))))
         0 5 java.util.concurrent.TimeUnit/SECONDS)
+      (when recordings
+        (.scheduleWithFixedDelay worker
+          ^Runnable (fn [] (try (collect! recordings seen deliver-recording!)
+                                (catch Exception e
+                                  (log/error ::recordings "The recordings of calls cannot be read" {:reason (class e)}))))
+          0 5 java.util.concurrent.TimeUnit/SECONDS))
       worker)))

@@ -88,7 +88,7 @@
                                 :checklist {:command command :fields (str/split text #" ")})
       :wiki-skip (assoc-in s [:activities (:activation row) :plan :cursor] (:cursor row))
       (:set-monitor :monitor-tick :observation-result) (automation/project s row)
-      :call-event (let [{:keys [call event at participant transcript]} row]
+      :call-event (let [{:keys [call event at participant transcript path]} row]
                     (case event
                       :joined (-> s (assoc :live-call call)
                                   (update-in [:calls call :start] #(or % at))
@@ -97,6 +97,12 @@
                       ;; Somebody in the call does not want it written down, or wants it again.
                       :off (assoc-in s [:calls call :off] participant)
                       :on (update-in s [:calls call] dissoc :off)
+                      ;; The same for its video, of which there can be several when it was stopped in between.
+                      :video (update-in s [:calls call] #(-> % (assoc :video? true) (dissoc :video-busy?)))
+                      :video-busy (assoc-in s [:calls call :video-busy?] true)
+                      :video-off (assoc-in s [:calls call :video-off] participant)
+                      :video-on (update-in s [:calls call] dissoc :video-off :video-busy?)
+                      :recorded (update-in s [:calls call :recordings] (fnil conj []) path)
                       ;; What is said comes in. The words are not in the journal.
                       :heard (update-in s [:calls call] assoc :captioned? true :heard? true)
                       :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
@@ -107,7 +113,7 @@
                        :finished (update-in s [:shares share] assoc :end at :pictures pictures :video? video?)
                        :transcript (assoc-in s [:shares share :transcript] transcript)
                        :cleared (assoc-in s [:shares share :cleared?] true)))
-      :set-call-default (assoc s :offer-captions? enabled :call-version position)
+      :set-call-default (assoc s (if (= "video" (:kind row)) :offer-video? :offer-captions?) enabled :call-version position)
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
       :wiki-note (assoc-in s [:wiki-notes (:message row)] (get-in row [:submission :proposal]))
       s)))
@@ -367,6 +373,11 @@
             :transcript-off (when (and live (not (get-in s [:calls live :off])))
                               (call-event! desk live :off {:participant (get (:people desk) actor)}))
             :transcript-on (when (get-in s [:calls live :off]) (call-event! desk live :on {}))
+            (:video :video-busy) (when (and live (not (get-in s [:calls live ({:video :video? :video-busy :video-busy?} event)])))
+                                   (call-event! desk live event {}))
+            :video-off (when (and live (not (get-in s [:calls live :video-off])))
+                         (call-event! desk live :video-off {:participant (get (:people desk) actor)}))
+            :video-on (when (some (get-in s [:calls live]) [:video-off :video-busy?]) (call-event! desk live :video-on {}))
             :finished (when live (call-event! desk live :finished {}))))))))
 
 (defn- conference-room
@@ -394,6 +405,42 @@
           (require! (screens/hear! screens (:room-id desk) live-call (-> at (min (System/currentTimeMillis)) (max start)) who text) :limit)
           (if heard? ((:notify! desk)) (call-event! desk live-call :heard {})))))))
 
+(defn- call-at
+  "The call of a room that went on at a moment."
+  [desk at]
+  (some (fn [[k {:keys [start end]}]] (when (<= start at (or end Long/MAX_VALUE)) k)) (:calls @(:state desk))))
+
+(defn- call-file!
+  "Keep what is left of a call in the room's own Memory, once for each `id`, also if
+   somebody moves or deletes it afterwards. Returns its path if it is new."
+  [{:keys [file-conn]} desk id at {[kind extension] :file :keys [text large]}]
+  (let [conn (file-conn (:native-id desk)) command (str id) actor "calls"
+        local (.atZone (java.time.Instant/ofEpochMilli at) (java.time.ZoneId/systemDefault))
+        written #(.format local (java.time.format.DateTimeFormatter/ofPattern %))
+        room (str/trim (str/replace (or (organization/title @(:organization desk) (access/id (:room-id desk))) "Call") #"[^\p{L}\p{N} _-]+" " "))
+        base (str "Calls/" (written "yyyy-MM-dd") " " room "/" (written "HH.mm") " " kind)
+        taken? (into #{} (map :path) (:files (files/tree conn)))
+        path (first (remove taken? (cons (str base extension) (map #(str base " " % extension) (iterate inc 2)))))]
+    (when-not (files/receipt conn actor command)
+      (files/save! conn actor (with-meta (cond-> {:command command :basis (files/head conn) :path path} text (assoc :text text))
+                                (cond-> {::files/author "Calls <calls@agents.simmis.invalid>"} large (assoc ::files/large large))))
+      ((:notify! desk))
+      path)))
+
+(defn receive-recording!
+  "The finished video of a call, from the trusted recorder: `file` was begun `at`. It
+   goes beside the history of the room's Memory, however small it is, so that it can be erased."
+  [{:keys [fence file-conn] :as host} conference-id {:keys [conference at ^java.io.File file]}]
+  (let [desk (locking fence (conference-room host conference-id conference))
+        large (with-open [in (java.io.FileInputStream. file)]
+                (large/put! (file-conn (:native-id desk)) in (.length file)))]
+    (locking fence
+      (let [desk (conference-room host conference-id conference)]
+        (locking (:state desk)
+          (when-let [path (call-file! host desk (hasch/uuid [::recording conference at]) at {:file ["recording" ".mp4"] :large large})]
+            (when-let [call (call-at desk at)]
+              (call-event! desk call :recorded {:path path}))))))))
+
 (defn receive-meeting!
   "Trusted completed-conference delivery only. No desktop command can
    select the meeting author, destination, or provider event identity."
@@ -405,14 +452,14 @@
         (require! (seq parts) :invalid)
         (let [at (.toEpochMilli (java.time.Instant/parse start))
               ;; Jigasi starts when captions are requested, often well after join.
-              call (some (fn [[k {:keys [start end]}]]
-                           (when (<= start at (or end Long/MAX_VALUE)) k))
-                         (:calls @(:state desk)))
+              call (call-at desk at)
               posts (conversation/meeting! desk id parts call)
               first-id (get-in posts [0 :receipt :message])]
           (when (and call (not= first-id (get-in @(:state desk) [:calls call :transcript])))
             (call-event! desk call :transcript {:transcript first-id})
             (when-let [root (:screens host)] (screens/clear! root (:room-id desk) call)))
+          (call-file! host desk (hasch/uuid [::meeting-file conference start]) at
+                      {:file ["transcript" ".md"] :text (transcript/page parts)})
           posts)))))
 
 (declare review-index)
@@ -469,6 +516,9 @@
                         (assoc room
                                :offer-captions? (:offer-captions? s true) :call-version (:call-version s 0)
                                :call-off (get-in s [:calls (:live-call s) :off])
+                               :offer-video? (:offer-video? s true)
+                               :video-off (get-in s [:calls (:live-call s) :video-off])
+                               :video-busy? (get-in s [:calls (:live-call s) :video-busy?])
                                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))

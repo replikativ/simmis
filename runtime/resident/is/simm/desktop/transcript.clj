@@ -109,3 +109,13 @@
                     (str title (when (< 1 (count parts)) (str " · " (inc n) "/" (count parts)))
                          "\n" (when (seq names) (str "Participants · " (apply str (take 240 names)) "\n")) body))
                   (range) parts)}))
+
+(defn page
+  "The posts of one meeting as one Markdown file."
+  [parts]
+  (let [[title who & _] (str/split-lines (first parts))
+        named? (str/starts-with? (or who "") "Participants · ")
+        said (mapcat #(remove (fn [line] (re-find #"^(Meeting|Participants) · " line)) (str/split-lines %)) parts)]
+    (str "# " (str/replace title #" · \d+/\d+$" "") "\n\n" (when named? (str who "\n\n"))
+         ;; What was said is no Markdown.
+         (str/join "\n\n" (map #(str/replace % #"([\\`*_\[\]<>#|])" "\\\\$1") said)) "\n")))
