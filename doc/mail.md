@@ -74,6 +74,40 @@ later members would see the history. Type `REHEARSE` to finish or press
 Enter to decline. A rehearsal grants no rights, creates no reusable approval
 and sends no mail. A changed preview needs a fresh rehearsal.
 
+## Scheduled private sync
+
+For synthetic mail, choose **Start mail sync** on a connected copy under
+**Settings → Connections → Mail**. Confirm the selection with `SYNC` on
+your [paired terminal](mcp.md#pair-a-local-reviewer). The host refreshes
+the bounded window immediately and then every 15 minutes for seven days,
+including while you are signed out. A restart resumes the remaining time.
+The next scheduled run retries a failed read. Check the last successful
+update and partial-copy indicator. **Stop sync** cancels further updates.
+Disconnecting also ends the schedule. Neither action erases the plaintext
+copy. The operator must remove that file separately.
+
+The operator sets `SIMMIS_CREDENTIAL_KEY_FILE` for the encrypted schedule
+and configures the paired reviewer. Keep the same host key across restarts.
+For an existing Telegram installation, see the key setup in the
+[Telegram guide](conversation-memories.md#connect-a-telegram-group-in-settings).
+Add one of these fields to an offer in `SIMMIS_MAIL_SOURCES`, then restart
+and reconnect. Use one dedicated output per selection.
+
+* For Gmail add `:sync {:credential-file "/run/simmis/mail-read.edn"}`.
+  Use a host-owned private file (0600 or 0400) outside the repository,
+  web root and Memories with `{:client-id "…" :client-secret "…" :refresh-token "…"}`.
+  Provision a dedicated [offline grant](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
+  with exactly `openid`, `email` and `https://www.googleapis.com/auth/gmail.readonly`.
+  The host verifies the account key and primary address each time.
+  Ending temporary Google checks leaves this separate grant alone.
+* For Briefkasten add `:sync {:name "sales" :directory "/srv/briefkasten/sales"}`.
+  The host reads the existing local account and checks the folder copy.
+  Keep the upstream IMAP sync running independently.
+
+Use the [same limits and data-use precautions](#google-workspace-or-gmail)
+as for manual refresh. The scheduled reader never sends mail or publishes
+messages to a room.
+
 ## Refresh from Gmail
 
 **Development pilot for synthetic mail.** The operator can enable this per
@@ -98,8 +132,7 @@ attachments. It has two minutes after approval to publish the new file.
 Ending Google access or disconnecting before publication keeps the old
 file. If the browser loses the response, check **Last copied** before
 trying again. The plaintext file survives logout, grant expiry and
-disconnect until the operator removes it. There is no scheduled Google
-access, room sharing or sending.
+disconnect until the operator removes it. This one-time approval grants no scheduled access, room sharing or sending.
 
 ## Check a selection with Google
 

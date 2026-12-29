@@ -54,6 +54,14 @@ def show(tty, review):
         print("Keep up to 100 messages in memory only. Coverage and deletion notices can be incomplete.", file=tty)
         print("Tell participants who can read their text, how long, and how to withdraw before sharing.", file=tty)
         return "Type READ to attach this group", "READ"
+    if review["action"] == "mail-sync-v1":
+        if (review["storage"] != "private-plaintext-file" or review["limit"] != 50
+                or review["minutes"] != 15 or review["days"] != 7):
+            raise ValueError()
+        field("Private mail selection", review["source"])
+        print("Use the host credential or local mirror every 15 minutes for seven days, even after logout.", file=tty)
+        print("Replace up to 50 messages and small attachments. Plaintext stays after disconnect.", file=tty)
+        return "Type SYNC to start. No room sharing or sending.", "SYNC"
     if review["action"] == "gmail-refresh-v1":
         if (review["storage"] != "private-plaintext-file" or review["limit"] != 50
                 or review["source"]["provider"] != "gmail"):

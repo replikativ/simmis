@@ -384,11 +384,12 @@
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
-                (:mail-connection :google-connection :refresh-gmail)
+                (:mail-connection :google-connection :refresh-gmail :mail-sync)
                 (let [session (:token @link)
                       location [:enquiries :mail-reply]
                       pending {:pending true :selection (:selection x) :refresh? (= op :refresh-gmail) :id (random-uuid)}
                       send! (case op
+                              :mail-sync (:mail-sync! transport)
                               :refresh-gmail (:refresh-gmail! transport)
                               :google-connection (:google! transport)
                               (:mail! transport))]

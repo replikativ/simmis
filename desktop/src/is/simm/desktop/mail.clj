@@ -44,10 +44,13 @@
     (assoc (select-keys source [:address :folder :provider :account])
            :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
-(defn settings [{:keys [mail organization gmail-connector]} actor]
+(defn settings [{:keys [mail organization gmail-connector mail-sync]} actor]
   (when-let [sources (get-in mail [:sources actor])]
     (mapv (fn [source]
-            (let [item (offer @organization actor source)]
+            (let [item (offer @organization actor source)
+                  item (if-let [status (and (:connected? item) (:status mail-sync))]
+                         (if-let [sync (status actor source item)] (assoc item :sync sync) item)
+                         item)]
               (if-let [status (and (:connected? item) (= "gmail" (:provider item))
                                    (when-let [status (:status gmail-connector)] (status actor (:id source))))]
                 (assoc item :google (cond-> status (:refresh source) (assoc :refresh true)))
@@ -257,7 +260,8 @@
                    (check (and (= "gmail" provider) (true? (:refresh selection)))))
                  (assoc selection :id (hasch/uuid (cond-> [actor address (or folder :account) provider file]
                                                     (:google-account selection) (conj (:google-account selection))
-                                                    (:refresh selection) (conj :refresh)))))
+                                                    (:refresh selection) (conj :refresh)
+                                                    (:sync selection) (conj (:sync selection))))))
                selections)])
 
 (defn published!
@@ -271,6 +275,15 @@
                 (not= (:revision snapshot) (get-in % [:snapshot :revision]))
                 (dissoc :replies :reply-head)))
       (wake! actor))))
+
+(defn publish-copy!
+  "Validate the staged bytes outside the fence. Only move them under current authority."
+  [{:keys [mail fence]} actor selection source allowed? staged move!]
+  (let [snapshot (load-folder (assoc source :file staged))]
+    (locking fence
+      (check (allowed?))
+      (move!)
+      (published! mail [actor selection] snapshot))))
 
 (defn- refresh! [{:keys [fence mail] :as host} [actor selection :as k]]
   (let [cache (:cache mail)
@@ -303,7 +316,7 @@
     ;; A writable offer must never feed another person's copy.
     (doseq [[_ copies] (group-by #(.getCanonicalPath (java.io.File. ^String (:file %)))
                                  (mapcat val sources))
-            :when (some :refresh copies)]
+            :when (some #(or (:refresh %) (:sync %)) copies)]
       (check (= 1 (count copies))))
     (when (seq sources)
       (.scheduleWithFixedDelay worker ^Runnable #(run! refresh (keys @cache)) 30 30 TimeUnit/SECONDS))

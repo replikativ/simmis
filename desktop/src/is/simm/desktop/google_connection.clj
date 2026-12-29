@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.mail :as mail]
+            [is.simm.desktop.private-store :as private]
             [is.simm.desktop.mail-format :as fmt :refer [check]]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.organization :as org]
@@ -79,14 +80,28 @@
               (assoc m k v)))
           {} (str/split query #"&")))
 
-(defn- credential [{:keys [access_token expires_in scope token_type refresh_token]}]
+(defn- checked-token [required {:keys [access_token expires_in scope token_type refresh_token]}]
   ;; Use the exchange response, never scopes supplied in a browser redirect.
   (check (and (= "Bearer" token_type) (nil? refresh_token)
               (string? access_token) (re-matches #"[!-~]+" access_token)
               (pos-int? expires_in) (string? scope)
-              (= (set scopes) (into #{} (replace {"https://www.googleapis.com/auth/userinfo.email" "email"})
+              (= (set required) (into #{} (replace {"https://www.googleapis.com/auth/userinfo.email" "email"})
                                     (str/split scope #" +")))))
   [access_token (* 1000 (min 900 expires_in))])
+
+(defn standing-token
+  "Operator provisioned offline credential. Never promote the online browser grant."
+  [file required allowed?]
+  (let [{:keys [client-id client-secret refresh-token] :as data} (private/credential file)]
+    (check (and (= #{:client-id :client-secret :refresh-token} (set (keys data)))
+                (every? #(and (string? %) (not (str/blank? %))) (vals data))
+                (allowed?)))
+    (first (checked-token required (exchange! {:client_id client-id :client_secret client-secret
+                                               :refresh_token refresh-token :grant_type "refresh_token"})))))
+
+(defn standing-reader [file allowed?]
+  (let [fetch (google/gmail-token-reader (standing-token file scopes allowed?))]
+    (fn [& args] (check (allowed?)) (apply fetch args))))
 
 (defn service
   "All state changes and grant lookups hold the host fence. Only the
@@ -155,7 +170,7 @@
                   (check key)
                   (try
                     (check (and (not error) (seq code) (or (nil? iss) (= iss "https://accounts.google.com"))))
-                    (let [[token lifetime] (credential (exchange! {:client_id client-id :redirect_uri redirect
+                    (let [[token lifetime] (checked-token scopes (exchange! {:client_id client-id :redirect_uri redirect
                                                                   :grant_type "authorization_code" :code code
                                                                   :code_verifier verifier}))
                           until (+ start lifetime)
@@ -207,7 +222,7 @@
 (defn refresh!
   "Review one replacement of a host-selected private copy. Fetch and stage
    outside the fence. Recheck authority at each request and at publication."
-  [{:keys [mail fence gmail-connector] :as host} actor active? {:keys [selection revision] :as data}]
+  [{:keys [mail gmail-connector] :as host} actor active? {:keys [selection revision] :as data}]
   (let [{:keys [current now] update-copy! :refresh!} gmail-connector
         offer (some #(when (= selection (str (:id %))) %) (get-in mail [:sources actor]))
         source (select-keys offer [:provider :address :folder :account :google-account])
@@ -227,10 +242,6 @@
             live? #(and (< (now) until) (active?))]
         (try
           (update-copy! (:grant plan) live? source (:file offer)
-                        (fn [staged move!]
-                          (let [snapshot (mail/load-folder (assoc source :file staged))]
-                            (locking fence
-                              (check (and (live?) (= plan (prepare))))
-                              (move!)
-                              (mail/published! mail [actor selection] snapshot)))))
+                        (partial mail/publish-copy! host actor selection source
+                                 #(and (live?) (= plan (prepare)))))
           (catch Exception _ {:error :unavailable}))))))

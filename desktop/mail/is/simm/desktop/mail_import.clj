@@ -317,6 +317,9 @@
   (check (= "gmail" (:provider source)))
   (write-copy! output #(gmail-copy fetch source output) commit!))
 
+(defn refresh-mirror! [{:keys [name directory]} source output commit!]
+  (write-copy! output #(briefkasten name (:folder source) directory) commit!))
+
 (defn refresh! [provider account folder input output]
   (write-copy! output
                #(case provider
