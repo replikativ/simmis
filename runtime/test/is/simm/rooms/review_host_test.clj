@@ -30,13 +30,7 @@
                     draft (get-in (call :save-draft {:command (uuid) :memory c/memory
                                                     :basis (files/head conn) :path path :text "Draft"})
                                   [:receipt :proposal])
-                    correct! (fn []
-                               (let [target {:memory c/memory :proposal draft}
-                                     p (:proposal (call :read-proposal target))]
-                                 (:receipt (call :edit-proposal
-                                                 (merge target (select-keys p [:tip :version])
-                                                        {:command (uuid) :mode "version"
-                                                         :path path :text "Later"})))))
+                    correct! #(c/save-in! host (:owner host) c/memory draft path "Later")
                     request (assoc (dissoc req :command) :review draft)
                     assignment (merge (dissoc request :review)
                                       {:proposal draft :memory c/memory :path path

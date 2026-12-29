@@ -290,6 +290,48 @@
              (= "markdown" (source/language (:path document))))
     (re-find #"^# [^\r\n]+(?:\r?\n|$)" (subs (:text document) (or (:body-from document) 0)))))
 
+(defn- named-files [paths]
+  (let [n (count paths)]
+    (str (str/join ", " (take 3 paths)) (when (< 3 n) (str " and " (- n 3) " more")))))
+
+(defn- draft-band
+  "Says that a page is in a draft or an open proposal, and what follows from that."
+  [{:keys [pane files waiting]} row dispatch! keep!]
+  (let [id (layout/draft pane)
+        path (:path (layout/resource pane))
+        {:keys [title status mine? decide?]} row
+        draft? (= :draft status)
+        kind (if draft? "draft" "proposal")
+        {:keys [conflicts error]} files
+        here (cond-> {:proposal nil} path (assoc :path path))]
+    (el/div {:class "draft-band" :role "note" :aria-label (if (= "new" id) "New draft" (str "In a " kind))}
+      (el/div {:class "file-toolbar"}
+        (cond
+          (= "new" id) (el/span {} (el/strong {} "New draft") " It begins with the first thing that you save. The Memory stays as it is.")
+          (nil? row) (el/span {} (el/strong {} "This proposal is not available any more."))
+          (not (session/pending? row)) (el/span {} (el/strong {} title) (str " This was " (name status) ". Its files cannot be changed here any more."))
+          :else
+          (el/span {} (el/strong {} (str (if draft? "Draft" "Proposal") " · " title))
+            (if (or mine? decide?)
+              " You see the files as they are with it. What you save goes into it, and the Memory stays as it is."
+              " You see the files as they are with it. What you save becomes a draft of your own that builds on it.")))
+        (when row
+          (jump dispatch! (reviews/destination row) (cond (and draft? (or mine? decide?)) "Compare or propose" (= :open status) "Review" :else "Compare")))
+        (el/button {:on-click #(dispatch! [:layout :open (layout/address pane here)])} "Back to the Memory"))
+      (when (and error (not= :preparing error))
+        (el/p {:role "alert"} (str "It does not fit the Memory as it is now" (when-let [at (:problem files)] (str ", because of " at))
+                                   ". Its own page says what is wrong.")))
+      (when (seq conflicts)
+        (el/div {:class "file-toolbar draft-conflicts" :role "alert"}
+          (el/span {} (str "The Memory changed the same " (if (next conflicts) "places in " "place in ") (named-files conflicts)
+                           ". You see what this " kind " says. Change it here if both should count, and then keep it."))
+          (mapv (fn [path]
+                  (el/button {:key path :on-click #(dispatch! [:layout :alongside (layout/address pane {:proposal nil :path path})])}
+                    (str "Show the Memory's " (filename path))))
+                (take 3 conflicts))
+          (when keep!
+            (el/button {:disabled (boolean waiting) :on-click keep!} (str "Keep what the " kind " says"))))))))
+
 (defn view [{:keys [pane directory files editor waiting actions] :as state} dispatch!]
   (let [{:keys [path] editing :draft} editor
         {:keys [revision document history error]} files
@@ -301,15 +343,18 @@
         selected (:revision editor)
         memory (:memory (session/file-request directory pane))
         proposals (filterv #(= memory (:memory %)) (:proposals state))
-        readonly? (or selected (not (session/writable? directory pane))
+        in-draft (layout/draft pane)
+        drafting? (session/drafting? state pane)
+        shown-in (session/draft-row state pane)
+        readonly? (or selected (not (session/writable? state pane))
                       (not (some #{"simmis_save-file"} actions)))
-        executable? (and (not readonly?) (not (layout/document pane))
+        executable? (and (not readonly?) (not drafting?) (not (layout/document pane))
                          (some #{"simmis_evaluate"} actions) (not (scene/part? path)))
         select! #(dispatch! [:editor pane %])
         addressed? (:path (layout/resource pane))
         visit! #(dispatch! [:follow pane %])
         latest! #(cond addressed? (visit! (assoc location :path path))
-                       (layout/resource pane) (dispatch! [:layout :open (layout/base pane)])
+                       (layout/resource pane) (dispatch! [:layout :open (layout/listing pane)])
                        :else (select! {}))
         open! #(if (:room %)
                  (dispatch! [:follow (layout/pane :room (:room %)) (:resource %)])
@@ -325,27 +370,28 @@
                                        (cond-> {:op :save-file} (:region data) (assoc :inline true))) pane]))
         write! #(dispatch! [:act (merge (session/file-request directory pane) %) pane])
         md? (= "markdown" (source/language path))
-        ;; What forms and tables write can not be kept in a draft yet.
-        draftable? (and (not selected) path (some #{"simmis_save-draft"} actions)
+        ;; The text of a page can also go to a draft that there is already.
+        draftable? (and (not selected) (not in-draft) path (some #{"simmis_save-draft"} actions)
                         (not (or (:domain document) (re-find #"^(Entities|Collections|Schema)/" path))))
-        ;; Who may not change this Memory can still propose something.
-        suggest? (and draftable? readonly? (= "propose" (session/permission directory pane)))
-        fixed? (and readonly? (not suggest?))
+        ;; Who may not change this Memory chooses the draft for a text.
+        suggest? (and draftable? drafting?)
+        direct? (not (or readonly? suggest?))
         state (cond-> state
                 draftable?
                 (assoc :save-in-draft
                        (fn [draft]
                          (reviews/save-in-draft (filter #(and (:mine? %) (= :draft (:status %))) proposals) waiting
-                                                #(write! (cond-> (assoc (select-keys draft [:path :basis :text]) :op :save-draft)
-                                                           % (assoc :proposal %)))))))
+                                                #(dispatch! [:act (cond-> (merge (dissoc (session/file-request directory pane) :proposal)
+                                                                                  (select-keys draft [:path :basis :text]) {:op :save-draft})
+                                                                    % (assoc :proposal %)) pane])))))
         ;; Other text files need no editing mode. Only unsaved text is a draft.
-        code (when (and addressed? path (not (or md? fixed?)))
+        code (when (and addressed? path (not (or md? readonly?)))
                (if document
                  (when (and (:text document) (not (some document [:binary :office :domain])))
                    (session/code-draft editor document revision))
                  (when (:code? editing) editing)))
         ;; A note is read and edited in the same place.
-        note? (and md? path (not fixed?) (not (:new? editing))
+        note? (and md? path (not readonly?) (not (:new? editing))
                    (if document
                      (and (:text document) (not (some document [:binary :office :domain])))
                      (:note? editing)))
@@ -375,6 +421,9 @@
                  (edit! {:id (random-uuid) :path path :text (:text document) :saved (:text document)
                          :basis revision :inline? inline? :region region :note? (boolean note?)
                          :selection (when offset {:anchor offset :head offset})}))
+        keep! (when (and in-draft (not readonly?) (not (session/changed? draft)))
+                #(dispatch! [:arrange (assoc (session/file-request directory pane) :op :arrange-files :kind "keep" :basis revision)
+                             pane (when addressed? {:path path})]))
         ready? (and revision (or (not path) (= path (:path document)))
                     (or (not selected) (= selected revision)))]
     (let [edit-body
@@ -385,7 +434,7 @@
                          :path (if cell "cell.clj" (:path draft))
                          :inline? (and (not cell) (= "markdown" (source/language (:path draft))) inline?) :selection selection
                          :wiki wiki :links (or (:completions files) (mapv :path (:files files)))
-                         :read-only? (or fixed? (and new? waiting))
+                         :read-only? (or readonly? (and new? waiting))
                          :label (if cell "Edit Clojure cell" "Markdown source") :auto-focus? (not new?)}
                   render! (fn [prefix suffix evaluate!]
                             (let [whole #(str prefix % suffix)]
@@ -401,7 +450,7 @@
                 preview
                 (notebook/page state dispatch! wiki body-start
                                (cond-> preview (not executable?) (dissoc :units))
-                               (when-not fixed?
+                               (when-not readonly?
                                  (fn [inline? caret & [region]]
                                    (edit! (-> draft (dissoc :preview)
                                               (assoc :inline? inline? :region region
@@ -410,7 +459,7 @@
                 region
                 (let [{:keys [original start end body-start]} region]
                   (notebook/page state dispatch! wiki body-start original
-                                 (when-not fixed?
+                                 (when-not readonly?
                                    (fn [inline? caret & [next-region]]
                                      (edit! (-> (notebook/switch-region draft inline? caret next-region)
                                                 (notebook/rebase-region document)))))
@@ -456,9 +505,10 @@
                    :mark! #(select! (assoc editor :marked %1 :mark-anchor %2))}
           drop (listing-drop "/" scope changes)]
     (el/div {:on-dragover (:on-dragover drop) :on-dragleave (:on-dragleave drop) :on-drop (:on-drop drop)
-             :class (if addressed? "file-browser open-document" "file-browser")
+             :class (str "file-browser" (when addressed? " open-document") (when in-draft " in-draft"))
              :data-memory-scope (pr-str (merge (session/file-request directory pane) (select-keys editor [:revision])))
              :data-wiki-scope (when (:inline? (or note draft)) (pr-str (dissoc wiki :open! :picture)))}
+      (when in-draft (draft-band state shown-in dispatch! keep!))
       (el/div {:class (if addressed? "file-toolbar document-heading" "file-toolbar")}
         (when addressed?
           (el/div {:class "document-title" :title path}
@@ -470,29 +520,38 @@
                                                      :on-click #(select! (if source? (assoc editor :source? true) (dissoc editor :source?)))} label))]
             (el/div {:class "page-mode" :role "group" :aria-label "Show"} (mode false "Scene") (mode true "Source"))))
         (if addressed?
-          (el/button {:on-click #(dispatch! [:layout :open (layout/base pane)])} "All files")
+          (el/button {:on-click #(dispatch! [:layout :open (layout/listing pane)])} "All files")
           (el/strong {} "Files"))
         (when addressed?
           (preview/control :settings "Memory settings" "See which rooms use this Memory and manage its attachments." #(dispatch! [:layout :open (layout/settings-tab pane)])))
         (when addressed? (el/span {:class "branch-divider"} "/"))
         (when revision
           (el/details {:class "proposal-menu"}
-            (el/summary {:title revision} (if selected "Historical revision" "Branch · main"))
+            (el/summary {:title revision} (cond selected "Historical revision"
+                                                in-draft (if (contains? #{nil :draft} (:status shown-in)) "Draft" "Proposal")
+                                                :else "Branch · main"))
             (el/div {:class "proposal-popover"}
               (el/strong {} "Branches & proposals")
               (el/span {} (str "main · " (if selected "latest" (subs revision 0 (min 7 (count revision))))))
-              (reviews/ancestry-link dispatch! (session/file-request directory pane))
+              (when-not in-draft (reviews/ancestry-link dispatch! (session/file-request directory pane)))
               (when selected
                 (el/button {:disabled locked? :on-click latest!}
                   "Open main"))
-              (reviews/listing proposals dispatch! false {:path addressed?}))))
+              (when in-draft
+                (el/button {:disabled locked? :on-click #(dispatch! [:layout :open (layout/address pane (cond-> {:proposal nil} addressed? (assoc :path path)))])}
+                  "Open main"))
+              (when (and (not selected) (not= "new" in-draft) (contains? #{"write" "propose"} (session/permission directory pane)))
+                (el/button {:disabled locked? :on-click #(dispatch! [:layout :open (layout/address pane (cond-> {:proposal "new"} addressed? (assoc :path path)))])}
+                  "Start a draft"))
+              (reviews/listing proposals dispatch! false pane))))
         (when (and addressed? document (not draft))
           (icons/tool :download "Download file"
                       #(dispatch! [:download (assoc (session/file-request directory pane)
                                                     :path path :revision revision)])))
-        (revision-history history locked? (if addressed?
-                                            #(visit! (assoc location :revision % :path path))
-                                            #(visit! {:revision %})))
+        (when-not in-draft
+          (revision-history history locked? (if addressed?
+                                              #(visit! (assoc location :revision % :path path))
+                                              #(visit! {:revision %}))))
         (when (and (:source? editor) (not draft) (not (scene/scene? path)))
           (el/button {:on-click #(select! (dissoc editor :source?))} "Back to note"))
         (when (and (:record-source document) (not (:source? editor)) (not (:entity editor)))
@@ -517,7 +576,7 @@
               (when hide!
                 (el/button {:on-click #(ask-hide [path] (partial hide! :listing))}
                   (if (and selected (not (paths path))) "Hide all versions" "Delete and hide")))
-              (when-not (= "owned" (layout/room pane))
+              (when-not (or in-draft (= "owned" (layout/room pane)))
                 (el/button {:disabled locked?
                             :on-click #(dispatch! [:cite (layout/pane :room (layout/room pane))
                                                    (session/reference directory pane path revision)])}
@@ -537,12 +596,13 @@
                       (let [path (first (remove paths (cons (str title extension) (map #(str title " " % extension) (iterate inc 2)))))]
                         (dispatch! [:act (merge (session/file-request directory pane) content
                                                 {:op :save-file :path path :basis revision :create-only true})
-                                    pane #(when-not (:error %) (visit! {:path path}))])))))
+                                    ;; A new draft is opened by itself.
+                                    pane #(when-not (or (:error %) (not= in-draft (get-in % [:receipt :proposal]))) (visit! {:path path}))])))))
         (when (and (not addressed?) ready? (not readonly?))
           (transfer/upload "Upload file" locked? #(upload! "/" %)))
         (when (or selected error)
           (el/button {:disabled locked? :on-click latest!} "Return to latest"))
-        (when (and selected addressed? document (not (:domain document)) (session/writable? directory pane)
+        (when (and selected addressed? document (not (:domain document)) (not drafting?) (session/writable? state pane)
                    (some #{"simmis_arrange-files"} actions))
           (el/button {:disabled locked?
                       :on-click #(dispatch! [:arrange (assoc scope :op :arrange-files :kind "restore" :path path :revision selected
@@ -550,11 +610,10 @@
             "Restore this version")))
       (when (and error (some editor [:as-type :property :after-path]))
         (el/button {:on-click #(select! {})} "Reset property view"))
-      (when-let [{:keys [memory proposal title]} (:submitted editor)]
-        (el/p {:role "status"} (str "Saved in the draft “" title "”. The Memory stays as it is. ")
-          (jump dispatch! (layout/proposal-tab memory proposal) "Open draft")))
-      (when error (el/p {:role "alert"} (str "File unavailable · " (name error))))
-      (when (and (not ready?) (not error)) (el/p {} "Loading files…"))
+      (when (and drafting? (not in-draft) (not selected))
+        (el/p {:class "team-note"} "You can propose changes to this Memory. What you save begins a draft, and the Memory stays as it is."))
+      (when (and error (or (not in-draft) (#{:missing :denied} error))) (el/p {:role "alert"} (str "File unavailable · " (name error))))
+      (when (and (not ready?) (contains? #{nil :preparing} error)) (el/p {} "Loading files…"))
       (when (or ready? draft)
         (el/div {:class (cond addressed? "document-pane"
                               (or code note? draft document) "file-panes"
@@ -565,21 +624,26 @@
             (file-tree (:files files) open! path locked?
                        (assoc scope :revision revision) changes dispatch!))
           (cond
+            ;; In a proposal it runs by itself, as it was saved last.
+            (and scene? in-draft)
+            (if (and (session/pending? shown-in) (:room scope))
+              (scene/view {:path path} (reviews/playtest-target scope in-draft (:version shown-in) (:tip shown-in)) dispatch!)
+              (el/p {} "It runs once this draft has begun, in a room with this Memory."))
             scene?
             (let [shown (scene/view (cond-> document code (assoc :text (:text code)))
-                                    (assoc (session/file-request directory pane) :copy (scene/copy-of (:fragment location))) dispatch!)]
-              (if code (el/div {:class "file-editor scene-page"} (notebook/code-file state dispatch! code false (when-not readonly? save!) shown)) shown))
+                                    (assoc (dissoc scope :proposal) :copy (scene/copy-of (:fragment location))) dispatch!)]
+              (if code (el/div {:class "file-editor scene-page"} (notebook/code-file state dispatch! code false (when direct? save!) shown)) shown))
             code
             (el/div {:class "file-editor"}
               (when (and document (= :image (media/kind path)))
                 (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!))
               (when document (page-actions/about (:action document)))
-              (notebook/code-file state dispatch! code executable? (when-not readonly? save!)))
+              (notebook/code-file state dispatch! code executable? (when direct? save!)))
             note?
             (el/div {:class "file-editor"}
               (notebook/edit-bar
                {:draft note :document document :waiting waiting :save-in-draft (:save-in-draft state)
-                :store! (when-not readonly? #(store-note! (:text note)))
+                :store! (when direct? #(store-note! (:text note)))
                 :discard! #(if source?
                              (edit! (assoc note :id (random-uuid) :text (:text document) :saved (:text document) :basis revision))
                              (select! (dissoc editor :draft)))
@@ -596,7 +660,7 @@
                 (el/p {:role "alert"} "Unable to render this text. Check the frontmatter and block markers. Your text is still here."))
               (when-not source? (properties))
               (if note
-                (edit-body note (when-not readonly? store-note!))
+                (edit-body note (when direct? store-note!))
                 (when document
                   (notebook/page state dispatch! wiki body-start
                                  (if executable? document (dissoc document :units)) begin!))))
@@ -653,7 +717,7 @@
                        waiting dispatch!))
             (and (:binary document) (media/kind path))
             (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!
-                        (when (and (not readonly?) (not locked?) (not (:large document)) (some :narration? directory))
+                        (when (and (not readonly?) (not drafting?) (not locked?) (not (:large document)) (some :narration? directory))
                           #(dispatch! [:write-down pane (assoc (session/file-request directory pane) :path path)])))
             (:legacy document)
             (el/div {:class "file-editor"}
@@ -669,7 +733,7 @@
                 (el/div {}
                   (when-not (or readonly? (:entity editor))
                     (page-actions/bar document editor select! open! write! (boolean (or waiting (:refreshing? files)))))
-                  (collections/view document editor select! open! write! readonly? waiting wiki))))
+                  (collections/view document editor select! open! write! readonly? waiting wiki (not drafting?)))))
             document
             (el/div {:class "file-editor"}
               (page-actions/about (:action document))

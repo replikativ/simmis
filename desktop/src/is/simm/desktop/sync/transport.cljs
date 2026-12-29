@@ -11,7 +11,7 @@
                              (+ (cond (= path "/transcribe") 3600000
                                    (= path "/mail-review") 135000
                                    (= path "/google/verify") 195000
-                                   (#{:read-proposal :save-draft :edit-proposal :decide-proposal} (:op data)) 300000
+                                   (or (:proposal data) (#{:save-draft :decide-proposal} (:op data))) 300000
                                    :else 30000)
                                 (quot (count body) 100)))]
     (-> (js/fetch path

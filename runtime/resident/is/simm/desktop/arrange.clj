@@ -203,8 +203,12 @@
 
 (defn write!
   "`copies` in the receipt of \"hide\" are files with the same content that stay."
-  [conn actor {:keys [kind] :as cmd}]
+  [conn actor {:keys [kind revision] :as cmd}]
   (locking conn
+    ;; Files of a commit that came from Git are there once somebody asks for them.
+    (when (#{"undo" "restore"} kind)
+      (let [{:geschichte.commit/keys [parents]} (repo/load-commit! conn (parse-uuid (files/revision! conn revision)))]
+        (run! #(repo/load-commit! conn (:geschichte.commit/id %)) parents)))
     (let [copies (atom nil)
           result (publish! conn actor cmd copies)]
       (case kind

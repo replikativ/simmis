@@ -515,6 +515,9 @@
       (= uri "/observe")
       ;; Wait outside admission. Only observe after reacquiring current rights.
       (let [cursor (:cursor (channel/observe! (stream-of host signed-in) (:cursor data) 20000 (constantly {})))]
+        ;; Outside too, since that can take a while.
+        (ops/prepare-views! host signed-in (concat (take 3 (when (map? (:browsers data)) (vals (:browsers data))))
+                                                   (take 16 (when (map? (:rail data)) (vals (:rail data))))))
         (respond
           (locking fence
             (when-let [{:keys [actor]} (active host token)]
@@ -530,7 +533,7 @@
                                    {:error :denied})))
                              data))
       ;; These enter the fence by themselves, where they check and publish.
-      (case uri "/command" (ops/slow? (:op data)) "/mcp" (mcp/slow? data) false)
+      (case uri "/command" (ops/slow? (:op data) data) "/mcp" (mcp/slow? data) false)
       (respond
         (when-let [{:keys [actor mcp]} (locking fence
                                          (vreset! cut (version))

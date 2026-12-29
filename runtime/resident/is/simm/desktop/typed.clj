@@ -10,8 +10,8 @@
   (when-not ok (throw (ex-info (name reason) {:reason reason :detail detail}))))
 
 (defn whole?
-  "Whether a file means something only as a whole. Lines of two records or
-   schemas do not make a third one."
+  "Whether a file means something only as a whole. Lines of two records
+   do not make a third one."
   [path]
   (managed/reserved? path))
 

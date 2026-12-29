@@ -46,7 +46,7 @@
           (let [row (first (:chat (invoke! :workspace {:room room :anchor message :compact true})))]
             (when (= message (:id row)) {:title (:author row) :detail (:text row)}))
           (and path (:memory target))
-          (let [args (cond-> (select-keys target [:room :memory :generation :revision :path])
+          (let [args (cond-> (select-keys target [:room :memory :generation :proposal :revision :path])
                        block (assoc :locate block))
                 doc (:document (invoke! :files (assoc args :compact true)))]
             (when (and doc (or (nil? revision) (= revision (:revision doc))))

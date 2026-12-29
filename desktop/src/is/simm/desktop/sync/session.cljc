@@ -53,12 +53,13 @@
 (def book-writes #{:create-book :post-entry :reverse-entry})
 
 (def file-writes #{:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :extend-crm :save-collection})
+(def draft-writes "Those that can also go to a draft." #{:edit-block :arrange-files :save-file :save-entity :install-crm :extend-crm})
 
 (defn interrupted [{:keys [op command room] :as cmd}]
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     ;; The next look at the job or the proposal says what became of these.
-    (#{:git-sync :decide-proposal :edit-proposal :save-draft} op) nil
+    (#{:git-sync :decide-proposal :save-draft} op) nil
     (nil? command) cmd
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (or (file-writes op) (book-writes op) (= :file-receipt op))
@@ -89,21 +90,24 @@
 
 (defn- undoable
   "What the last change to whole files did, with the command to take it back."
-  [{:keys [kind files path] :as cmd} {:keys [revision copies]}]
+  [{:keys [kind files path] :as cmd} {:keys [revision copies proposal]}]
   (let [[{from :path :keys [destination]} & more] files]
     (cond->
-     {:label (case kind
-              "delete" (if more (str "Deleted " (count files) " files or folders") (str "Deleted " from))
-              "move" (if more (str "Moved " (count files) " files or folders") (str "Moved " from " to " destination))
-              "restore" (str "Restored " path)
-              "hide" (str "Hidden. Nobody can open any version."
-                          (when (seq copies) (str " The same content is still in " (str/join ", " (take 3 copies))
-                                                  (when (next (drop 2 copies)) " and others") ".")))
-              "show" "Its versions can be opened again, from the revision history.")}
+     {:label (cond->
+               (case kind
+                 "delete" (if more (str "Deleted " (count files) " files or folders") (str "Deleted " from))
+                 "move" (if more (str "Moved " (count files) " files or folders") (str "Moved " from " to " destination))
+                 "restore" (str "Restored " path)
+                 "hide" (str "Hidden. Nobody can open any version."
+                             (when (seq copies) (str " The same content is still in " (str/join ", " (take 3 copies))
+                                                     (when (next (drop 2 copies)) " and others") ".")))
+                 "show" "Its versions can be opened again, from the revision history.")
+               proposal (str " in the draft"))}
      ;; Hiding is taken back in the list of hidden files.
      (not (#{"hide" "show"} kind))
-     (assoc :command (assoc (select-keys cmd [:op :room :memory :generation])
-                     :kind "undo" :revision revision :basis revision)))))
+     (assoc :command (cond-> (assoc (select-keys cmd [:op :room :memory :generation])
+                                    :kind "undo" :revision revision :basis revision)
+                       proposal (assoc :proposal proposal))))))
 
 (defn finish-command
   "Only the still-attached origin may consume its submitted text."
@@ -133,14 +137,11 @@
            (= (get-in q [:submitted-editor :draft :id]) (get-in q [:editors origin :draft :id])))
       (update-in [:editors origin :draft] assoc :basis (:revision receipt) :saved (:text cmd))
       (and (nil? error) (file-writes (:op cmd))) (dissoc :undo)
-      (and (nil? error) (= :arrange-files (:op cmd)) (not= "undo" (:kind cmd)) (:revision receipt))
+      (and (nil? error) (= :arrange-files (:op cmd)) (not (#{"undo" "keep"} (:kind cmd))) (:revision receipt))
       (assoc :undo (undoable cmd receipt))
-      (and (nil? error) origin (= :edit-proposal (:op cmd)) (:proposal receipt)
-           (= (:submitted-editor q) (get-in q [:editors origin])))
-      (update :editors dissoc origin)
       (and (nil? error) origin (= :save-draft (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
-      (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal :title])})
+      (update :editors dissoc origin)
       (and (nil? error) (= :run-action (:op cmd)) (:revision receipt))
       (assoc :undo {:label said
                     :command (assoc (select-keys cmd [:room :memory :generation]) :op :arrange-files
@@ -170,15 +171,9 @@
                (= (:reply cmd) (reply-to origin (get drafts origin)))))
       (update :drafts dissoc origin))))
 
-(defn file-request [directory pane]
-  (let [room (panes/room pane)
-        [_ memory generation] (panes/document pane)
-        native (when-not memory (some #(when (= room (:id %)) (first (filter :native? (:memories %)))) directory))]
-    (when (and (= :memory (panes/kind pane)) (or memory native))
-      (cond-> {:memory (or memory (:id native)) :generation (or generation (:generation native))}
-        (not= room "owned") (assoc :room room)))))
-
-(defn permission [directory pane]
+(defn permission
+  "What a person may do in the Memory of a pane, as its room has it."
+  [directory pane]
   (let [room (panes/room pane)
         base (assoc (panes/base pane) 2 0)]
     (if (= room "owned")
@@ -188,19 +183,64 @@
                 (some #(when (= base (panes/attachment room %)) (:permission %)) (:memories r))))
             directory))))
 
-(defn writable? [directory pane]
-  (= "write" (permission directory pane)))
+(defn file-request
+  "What every request about the files of a pane names. It has the draft that they
+   are read and changed in. Who can only propose changes begins one."
+  [directory pane]
+  (let [room (panes/room pane)
+        [_ memory generation] (panes/document pane)
+        native (when-not memory (some #(when (= room (:id %)) (first (filter :native? (:memories %)))) directory))
+        proposal (or (panes/draft pane) (when (and (= :memory (panes/kind pane)) (= "propose" (permission directory pane))) "new"))]
+    (when (and (= :memory (panes/kind pane)) (or memory native))
+      (cond-> {:memory (or memory (:id native)) :generation (or generation (:generation native))}
+        (not= room "owned") (assoc :room room)
+        proposal (assoc :proposal proposal)))))
+
+(defn pending?
+  "A draft or an open proposal can still change."
+  [{:keys [status]}]
+  (contains? #{:draft :open} status))
+
+(defn draft-row
+  "The proposal that a pane of a Memory shows the files with, if it is listed."
+  [{:keys [proposals]} pane]
+  (when-let [id (panes/draft pane)] (some #(when (= id (:id %)) %) proposals)))
+
+(defn writable?
+  "Whether the files of a pane can be changed: in the Memory, or in a draft."
+  [{:keys [directory] :as q} pane]
+  (let [id (panes/draft pane)]
+    (and (contains? #{"write" "propose"} (permission directory pane))
+         (or (contains? #{nil "new"} id) (pending? (draft-row q pane))))))
+
+(defn drafting?
+  "Whether what one saves in a pane goes to a draft."
+  [{:keys [directory]} pane]
+  (some? (:proposal (file-request directory pane))))
 
 (defn actions
   "Commands to offer in one pane."
-  [{:keys [directory actions manage-actions]} pane]
-  (let [room (panes/room pane)]
+  [{:keys [directory actions manage-actions] :as q} pane]
+  (let [room (panes/room pane)
+        writes #(into #{} (map (fn [op] (str "simmis_" (name op)))) %)]
     (cond
+      ;; Only files change in a draft.
+      (and (= :memory (panes/kind pane)) (drafting? q pane))
+      (into (filterv (complement (conj (writes file-writes) "simmis_evaluate")) actions)
+            (when (writable? q pane) (filter (writes draft-writes) manage-actions)))
       (or (= room "owned") (some #(and (= room (:id %)) (:manage-room? %)) directory))
       (into (vec actions) manage-actions)
-      (and room (writable? directory pane))
-      (into (vec actions) (filter (into #{} (map #(str "simmis_" (name %))) file-writes)) manage-actions)
+      (and room (writable? q pane))
+      (into (vec actions) (filter (writes file-writes)) manage-actions)
       :else actions)))
+
+(defn drafted
+  "The page in a draft where a command left its files, unless `pane` shows that."
+  [pane {:keys [op path]} {:keys [proposal]}]
+  (when (and proposal (= :memory (panes/kind pane)) (not= proposal (panes/draft pane))
+             (or (draft-writes op) (= :save-draft op)))
+    (let [at (dissoc (panes/resource pane) :proposal :revision)]
+      (panes/address pane (assoc (if (or (nil? path) (= path (:path at))) at {:path path}) :proposal proposal)))))
 
 (defn reference [directory pane path revision]
   (let [{:keys [memory generation]} (file-request directory pane)]
@@ -304,7 +344,7 @@
   (or (citation-request q pane)
       (record-request q pane)
       (when (panes/memory-settings? pane)
-        (when-let [request (file-request (:directory q) pane)]
+        (when-let [request (some-> (file-request (:directory q) pane) (dissoc :proposal))]
           (cond-> (assoc request :git? true)
             (get-in q [:editors pane :git-path]) (assoc :path (get-in q [:editors pane :git-path])))))
       (when-let [request (when-not (panes/memory-settings? pane) (file-request (:directory q) pane))]
@@ -389,8 +429,7 @@
 
 (defn- proposal-target [q pane]
   (when-let [proposal (panes/proposal pane)]
-    (merge proposal (select-keys (get-in q [:editors pane]) [:version])
-           (select-keys (panes/resource pane) [:version]))))
+    (merge proposal (select-keys (get-in q [:editors pane]) [:version]))))
 
 (defn proposal-requests
   "What to read for each proposal that is showing, by pane, with the row that
@@ -405,11 +444,6 @@
 
 (defn room-proposals [{:keys [proposals]} room]
   (filterv #(= room (:room %)) proposals))
-
-(defn pending?
-  "A draft or an open proposal can still change."
-  [{:keys [status]}]
-  (contains? #{:draft :open} status))
 
 (defn checkable?
   "Whether there is code in a pending proposal that the checks of the server can read."
@@ -459,12 +493,12 @@
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
-      :proposal (let [{:keys [request data files effects source findings]} (get-in q [:opened pane])]
+      :proposal (let [{:keys [request data files effects findings]} (get-in q [:opened pane])]
                   (assoc (select-keys q [:proposals :directory :owned :waiting :working? :issue :recovered])
                          :editor editor
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
-                         :files files :effects effects :source source :findings findings))
+                         :files files :effects effects :findings findings))
       :search (let [request (get-in q [:editors :search])]
                 {:request request :perspectives panes/perspectives :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})
