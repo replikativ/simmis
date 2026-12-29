@@ -516,10 +516,12 @@
         (el/section {}
           (el/h3 {} "Connections")
           (el/strong {} "Mail")
-          (el/p {:class "team-note"} "Each folder opens as a private, read-only Memory. Disconnecting closes its tabs. The source keeps its own copy.")
+          (el/p {:class "team-note"} "Each folder or account copy opens as a private, read-only Memory. Disconnecting closes its tabs. The source keeps its own copy.")
           (mapv (fn [{:keys [selection connected?] :as source}]
                   (el/div {:key selection}
                     (el/p {} (mail/label source))
+                    (when (:account source)
+                      (el/p {:class "team-note"} "Across Gmail, including sent and archived mail. Drafts, spam and trash are excluded."))
                     (el/button {:class "desk-action" :disabled (boolean (get-in state [:mail-reply :pending]))
                                 :on-click #(dispatch! [:mail-connection (assoc (select-keys source [:selection :revision])
                                                                               :connect (not connected?))])}

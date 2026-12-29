@@ -87,10 +87,13 @@ added there.
   the simulation on that connection cannot follow the viewer into the new one.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
   `live_test/a-reconnect-retires-the-previous-connection`
-  A review of a room's audience expires when membership, a member's account
-  status or room ownership changes, even if the change is reversed. This
-  check grants no access to a Memory.
-  `organization_test/an-audience-review-ends-even-when-the-same-people-return`
+  A fixed audience review expires when membership, a member's account status
+  or room ownership changes, even if reversed. An explicit review that follows
+  membership checks active readers at use. It expires on owner suspension or
+  transfer, even if reversed. Neither policy grants Memory access or revives
+  an individual reader's expired admission.
+  `organization_test/an-audience-review-ends-even-when-the-same-people-return`,
+  `organization_test/following-membership-still-requires-a-current-reader-and-owner`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
   both read it. `organization_test/agent-authority-follows-both-people` On their next Run, agents
   reach the file Memories their room can reach. See E8 for conversations. A Run keeps its
@@ -122,8 +125,10 @@ added there.
   and stages a bounded batch. Only normal Memory changes and proposals publish files.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
   `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
-* **R13** Each connected mail folder is a private, read-only conversation Memory.
-  Each offer binds one person, provider, address, folder and file. Only that person
+* **R13** Each connected mail copy is a private, read-only conversation Memory.
+  Each offer binds one person, provider, address, scope and file. A Gmail
+  account copy requires an explicit offer separate from any folder. Its
+  bounded window excludes drafts, spam and trash. Only that person
   can open it. Each tab keeps its own search and thread. Disconnecting ends pending
   reads and invalidates old links even after reconnecting. Other folders stay open.
   Suspension ends access to all of them. No room, agent or administrator inherits
@@ -133,12 +138,16 @@ added there.
   Refresh checks the selection again before reusing a body. A newer copy time
   alone leaves an open thread readable. A changed copy requires reopening it.
   An incomplete IMAP sync cannot replace a published copy.
-  The owner may privately preview one message or the current messages in a
-  thread and see the active readers of a nonpersonal room they own. Show
+  The owner may privately preview one message, a thread or the current
+  folder or account copy. Show the active readers of a nonpersonal room
+  they own. Default to a fixed audience each time a room is chosen. Following
+  membership is independent of adding future messages. Show
   sender, visible To recipients, subject, date, text including quotations and
   any incomplete-copy warning. Omit attachments. The preview saves nothing
   in the room and grants no access. Sharing remains planned (E8).
   `organization_test/selected-conversation-reference`,
+  `server_test/a-mail-account-copy-is-a-distinct-source`,
+  `mail_import_test/gmail-account-is-an-explicit-separate-copy`,
   `mail_import_test/gmail-rechecks-the-selected-window-before-reusing-bodies`,
   `mail_import_test/incomplete-mirror-and-missing-or-changed-content-cannot-publish`,
   `server_test/refresh-discards-an-invalid-or-idle-copy`,
@@ -231,7 +240,9 @@ file would be exported from, so every part of the tree has a place in the text:
   if its date is older. Chat and Conversations open the same thread and use the same composer.
   `conversation_test/conversations-by-latest-visible-post`
 * **E8 Planned** A private mailbox stays personal. A room can attach a separate conversation
-  Memory to read selected messages for an approved audience. Check the selection and the
+  Memory to read selected messages for an approved audience. Review the exact
+  selection, future updates and audience policy independently. Adding a reader to
+  a room with standing access requires confirmation of that disclosure. Check the selection and the
   specific attachment before revealing even a count (R1–R4). Showing a source separately,
   in Conversations or interleaved in Chat changes neither rights nor delivery.
   Room agents and delegated clients get no automatic access (R5, R9, D1). Withdrawal closes

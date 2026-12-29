@@ -855,29 +855,33 @@
          (sort-by (juxt :name :id)) vec)))
 
 (defn room-audience
-  "Host-only basis for a room owner's review. Compare again before disclosure.
-   This names the active readers and detects even reversed changes. It confers
-   no access to a source, and must never be accepted from the client."
-  [db owner room-id]
-  (check (can? db owner :manage [:room room-id]) :denied)
-  (check (not (home? db room-id)) :private)
-  (let [r (room db room-id)
-        people (members r)]
-    {:organization (id db) :room room-id :owner owner
-     :ownership (ownership db (:system/id (:simmis.room/memory r)))
-     :roster (:simmis.room/roster r 0)
-     ;; A suspended member could be restored and suspended again in between.
-     :epochs (into {} (map (fn [person] [person (epoch db person)])) people)
-     :readers (into #{} (filter #(active? db %)) people)}))
+  "Host-only review basis. Fixed reviews pin the roster. Following membership
+   still pins the original owner's tenure and account epoch. Neither is a grant."
+  ([db owner room-id] (room-audience db owner room-id :fixed))
+  ([db owner room-id policy]
+   (check (#{:fixed :members} policy) :invalid)
+   (check (can? db owner :manage [:room room-id]) :denied)
+   (check (not (home? db room-id)) :private)
+   (let [r (room db room-id)
+         basis {:organization (id db) :room room-id :owner owner :policy policy
+                :ownership (ownership db (:system/id (:simmis.room/memory r)))}]
+     (if (= :members policy)
+       (assoc basis :owner-epoch (epoch db owner))
+       (let [people (members r)]
+         (assoc basis :roster (:simmis.room/roster r 0)
+                ;; A suspended member could be restored and suspended again in between.
+                :epochs (into {} (map (fn [person] [person (epoch db person)])) people)
+                :readers (into #{} (filter #(active? db %)) people)))))))
 
 (defn recheck-audience!
-  "Check the intended reader and exact room against a host-retained review.
-   The caller must also admit the source path and check its current version."
-  [db reader room-id reviewed]
+  "Check room eligibility against a host-retained review. Even with a standing
+   audience the caller must recheck the individual reader's admitted path,
+   including membership revision, and the current source."
+  [db reader room-id {:keys [owner policy readers] :as reviewed}]
   (check (and (= room-id (:room reviewed))
               (can? db reader :read [:room room-id])
-              (contains? (:readers reviewed) reader)) :denied)
-  (check (= reviewed (room-audience db (:owner reviewed) room-id)) :stale)
+              (or (= :members policy) (contains? readers reader))) :denied)
+  (check (= reviewed (room-audience db owner room-id policy)) :stale)
   true)
 
 (defn open!

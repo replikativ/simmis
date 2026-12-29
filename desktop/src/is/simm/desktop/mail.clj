@@ -14,7 +14,7 @@
         ;; A freshness check changes the subscription head. Only a changed
         ;; selection or visible content should invalidate an open thread.
         revision (str (hasch/uuid [(:provider selection) (:address selection)
-                                   (:folder selection) partial? (vec rows)]))]
+                                   (or (:folder selection) :account) partial? (vec rows)]))]
     {:revision revision :head [revision observed] :observed observed :partial? partial?
      :threads (->> rows (group-by :thread) vals
                    (sort-by (comp (juxt :date :id) peek) #(compare %2 %1)) vec)}))
@@ -41,7 +41,7 @@
 
 (defn- offer [db actor {:keys [id] :as source}]
   (let [{:keys [revision connected? generation]} (org/mail-connection db (parse-uuid actor) id)]
-    (assoc (select-keys source [:address :folder :provider])
+    (assoc (select-keys source [:address :folder :provider :account])
            :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
 (defn settings [{:keys [mail organization]} actor]
@@ -58,8 +58,9 @@
   "Project only connected offers into the owner's desktop directory. Keep
    addresses out of the file catalog consumed by Git, MCP and room agents."
   [offers]
-  (for [{:keys [selection generation address folder provider connected?]} offers :when connected?]
-    {:id selection :generation generation :title (str address " · " folder)
+  (for [{:keys [selection generation address folder provider account connected?]} offers :when connected?]
+    {:id selection :generation generation :title (str address " · " (if account "Account copy" folder))
+     :account? (true? account)
      :capabilities [:conversations :search :attachments] :provider provider
      :permission "read" :read-only? true :private? true}))
 
@@ -69,25 +70,31 @@
                    :when (:conversations? request)]
                [pane (get-in cache [[actor (:memory request)] :snapshot :head])]))))
 
-(defn- preview [db actor {:keys [memory generation thread preview]} page previous]
-  ;; The owner can inspect the projection before choosing a destination.
-  ;; No grant, approval or room record is created by observation.
-  (if (:error page)
-    page
+(defn- preview [db actor offer snapshot {:keys [memory generation thread preview revision query] :as request} previous]
+  ;; Scope comes from the host offer, never a union of folders with matching addresses.
+  (cond
+    (nil? snapshot) {:error :unavailable}
+    (not= revision (:revision snapshot)) {:error :changed}
+    :else
     (try
       (let [person (parse-uuid actor)
-            room (when (string? (:room preview)) (parse-uuid (:room preview)))]
-        (check (and (map? preview) thread (or room (not (contains? preview :room)))))
-        (let [audience (when room (org/room-audience db person room))
+            room (when (string? (:room preview)) (parse-uuid (:room preview)))
+            policy (:audience preview :fixed)]
+        (check (and (map? preview)
+                    (or room (not (or (contains? preview :room) (contains? preview :audience))))
+                    (if (nil? thread) (nil? query) (and (text? thread 160) (seq thread)))))
+        (let [audience (when room (org/room-audience db person room policy))
               readers (when audience
                         (mapv #(select-keys % [:name :handle :owner?]) (org/room-people db room)))
-              source {:owner person :memory memory :generation generation :thread thread}
-              {:keys [messages selection]} (selection/review source (:messages page) (dissoc preview :room))
-              head (str (hasch/uuid [(:head page) selection room readers]))]
+              source {:owner person :memory memory :generation generation :thread thread
+                      :scope (if (:account offer) :account :folder)}
+              rows (if thread (:messages (page snapshot request)) (into [] cat (:threads snapshot)))
+              {:keys [messages selection]} (selection/review source rows (dissoc preview :room :audience))
+              head (str (hasch/uuid [(:head snapshot) selection room policy readers]))]
           (if (= previous head)
             {:unchanged? true}
-            (cond-> (assoc (select-keys page [:observed :partial?]) :head head :messages messages)
-              readers (assoc :readers readers)))))
+            (cond-> (assoc (select-keys snapshot [:observed :partial?]) :head head :messages messages)
+              readers (assoc :readers readers :audience policy)))))
       (catch clojure.lang.ExceptionInfo _ {:error :denied}))))
 
 (defn observe
@@ -111,7 +118,7 @@
             (cond
               (not (contains? entry :snapshot)) {:error :loading}
               (contains? request :preview)
-              (preview @(:organization host) actor request (page snapshot request) previous)
+              (preview @(:organization host) actor offer snapshot request previous)
               (and snapshot (= previous (:head snapshot))) {:unchanged? true}
               :else (page snapshot request)))))))
 
@@ -138,7 +145,7 @@
   [actor (mapv (fn [{:keys [address folder provider file] :as selection}]
                  (fmt/selection! selection)
                  (check (and (string? file) (.isAbsolute (java.io.File. file))))
-                 (assoc selection :id (hasch/uuid [actor address folder provider file])))
+                 (assoc selection :id (hasch/uuid [actor address (or folder :account) provider file])))
                selections)])
 
 (defn- refresh! [{:keys [fence mail] :as host} [actor selection :as k]]

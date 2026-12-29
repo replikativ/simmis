@@ -46,6 +46,38 @@
         (is (:partial truncated))
         (is (= [{:name "note.txt"}] (:attachments truncated)))))))
 
+(deftest gmail-account-is-an-explicit-separate-copy
+  (let [root (.toFile (Files/createTempDirectory "gmail-account" (make-array java.nio.file.attribute.FileAttribute 0)))
+        file (io/file root "account.json")
+        labels (atom {"a" ["SENT"] "b" [] "c" ["DRAFT"] "d" ["TRASH"] "e" ["SPAM"]})
+        fetch (fn [path params _]
+                (json/write-value-as-bytes
+                 (case path
+                   "/gmail/v1/users/me/profile" {:emailAddress address}
+                   "/gmail/v1/users/me/messages"
+                   (do (is (= {:includeSpamTrash false :q "-in:drafts" :maxResults 50} params))
+                       {:messages (mapv #(hash-map :id %) (sort (keys @labels))) :nextPageToken "more"})
+                   (let [id (last (str/split path #"/"))]
+                     (cond-> {:id id :threadId "pair" :labelIds (get @labels id)}
+                       (= "raw" (:format params))
+                       (assoc :internalDate "123" :raw (.encodeToString (Base64/getUrlEncoder) raw)))))))
+        account {:address address :provider "gmail" :account true :file (str file)}
+        refresh #(mi/refresh! "gmail-account" address "--all-mail" "unused" file)]
+    (try
+      (with-redefs [google/gmail-reader (constantly fetch)]
+        (is (thrown? Exception (mi/gmail fetch address nil)))
+        (is (thrown? Exception (mi/refresh! "gmail-account" address "INBOX" "unused" file)))
+        (is (= {:count 2 :partial true} (refresh)))
+        (is (= ["a" "b"] (mapv :id (:messages (fmt/read-copy account)))))
+        (is (thrown? Exception (fmt/read-copy (assoc account :folder "INBOX"))))
+        (is (thrown? Exception (mi/gmail fetch address "INBOX" file)))
+        (swap! labels assoc "a" ["TRASH"])
+        (is (= {:count 1 :partial true} (refresh)))
+        (is (= ["b"] (mapv :id (:messages (fmt/read-copy account)))))
+        (mi/publish! {:address address :provider "gmail" :folder "INBOX" :observed 1 :messages []} file)
+        (is (thrown? Exception (refresh))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
 (deftest export-existing-mirror
   (let [root (.toFile (Files/createTempDirectory "test-mail" (make-array java.nio.file.attribute.FileAttribute 0)))
         output (io/file root "copy.json")]

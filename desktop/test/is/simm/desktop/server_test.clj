@@ -476,6 +476,33 @@
             (is (empty? @(:cache service))))))
       (finally (io/delete-file file)))))
 
+(deftest a-mail-account-copy-is-a-distinct-source
+  (let [actor (str (random-uuid))
+        account (-> sample-mail (dissoc :folder) (assoc :account true :partial true))
+        file (java.io.File/createTempFile "mail-account" ".json")
+        offer #(assoc (select-keys % [:address :provider :account :folder]) :file (str file))
+        host {:fence (Object.) :organization (atom nil)}
+        revision (random-uuid)]
+    (try
+      (spit file (json/write-value-as-string account))
+      (is (thrown? Exception (mail/load-folder (offer sample-mail))))
+      (with-open [service (mail/service host {actor [(offer sample-mail) (offer account)]} identity)]
+        (with-redefs [organization/mail-connection (fn [_ _ _] {:connected? true :revision revision :generation 1})]
+          (let [host (assoc host :mail service)
+                [folder copy] (mail/memories (mail/settings host actor))
+                k [actor (:id copy)]
+                read! #(mail/observe host actor (merge {:memory (:id copy) :generation 1 :conversations? true} %) nil)]
+            (is (not= (:id folder) (:id copy)))
+            (is (:account? copy))
+            (swap! (:cache service) assoc k {:connection (str revision) :last-read (System/currentTimeMillis)})
+            (#'mail/refresh! host k)
+            (let [scope {:revision (:revision (read! {})) :preview {:scope :account}}
+                  preview (read! scope)]
+              (is (= 3 (count (:messages preview))))
+              (is (:partial? preview))
+              (is (= :denied (:error (read! (assoc scope :preview {:scope :folder})))))))))
+      (finally (io/delete-file file)))))
+
 (defn- check-private-preview [post owner other member-id detail]
   (testing "private review names the current audience without giving it access"
     (let [response [:browsers "tab" :data]
@@ -504,6 +531,25 @@
           (is (= ["Ada" "Kim"] (mapv :name (:readers together))))
           (is (every? #(= #{:name :handle :owner?} (set (keys %))) (:readers together)))
           (is (= [visible] (:messages together)))
+          (is (= :fixed (:audience together)))
+          (let [folder (-> detail (dissoc :thread) (assoc :preview {:scope :folder :room room}))
+                fixed (read-mail folder)
+                members (assoc-in folder [:preview :audience] :members)
+                standing (get-in (post "/observe" owner {:browsers {"tab" members}
+                                                         :heads {"tab" (:head fixed)}}) response)]
+            (is (= :members (:audience standing)))
+            (is (not= (:head fixed) (:head standing)))
+            (is (= (:messages fixed) (:messages standing)))
+            (is (= ["Private agenda" "Later" "Unrelated"] (mapv :text (:messages standing))))
+            (is (not-any? #(some % [:id :thread :attachments]) (:messages standing)))
+            (is (= :denied (get-in (observe other members) (conj response :error))))
+            (doseq [bad [(assoc folder :query "agenda") (assoc folder :thread "pair")
+                         (assoc-in folder [:preview :scope] :account)
+                         (assoc-in folder [:preview :audience] :all)
+                         (assoc-in folder [:preview :future?] true)
+                         (assoc whole :thread false)]]
+              (is (= :denied (:error (read-mail bad)))))
+            (is (= :changed (:error (read-mail (assoc folder :revision "old"))))))
           (is (= ["Private agenda" "Later"] (mapv :text (:messages (read-mail whole)))))
           (is (= :denied (get-in (observe other whole) (conj response :error))))
           (is (not (str/includes? (pr-str (post "/observe" other {})) "Private agenda")))
