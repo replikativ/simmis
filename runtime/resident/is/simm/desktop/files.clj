@@ -518,8 +518,8 @@
   "Where the command `id`, which wrote one file, put it."
   [conn id]
   (let [snapshot @conn revision (:file-save/revision (d/entity snapshot [:file-save/id (parse-uuid id)]))
-        tree #(if % (repo/tree-at snapshot %) {})
-        before (tree (:geschichte.commit/id (first (:geschichte.commit/parents (repo/commit-by-id snapshot revision)))))]
+        tree #(if % (repo/tree-at conn %) {})
+        before (tree (:geschichte.commit/id (first (:geschichte.commit/parents (repo/commit-by-id conn revision)))))]
     (some #(when-not (or (= large/attributes-path %) (contains? before %)) %) (keys (tree revision)))))
 
 (defn large-path!

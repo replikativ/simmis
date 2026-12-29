@@ -99,11 +99,12 @@
                 (when-let [target (frame)]
                   (.postMessage target (js/JSON.stringify #js {:postis true :scope scope :method method :params params}) origin)))
         joined? (atom false)
-        ;; Of each kind: whether this person wants it, whether they said no before joining, whether it is
-        ;; stopped for everyone and whether it runs. Only who unticks the box decides for the others. A room
+        ;; Of each kind: whether this person wants it, whether they chose that themselves or said no
+        ;; before joining, whether it is stopped for everyone and whether it runs. Only who unticks the box decides for the others. A room
         ;; that does without by default does not. What goes on already is ticked, so that nobody joins unaware.
-        now (atom (into {} (for [kind kinds :let [{:keys [here? default? runs?] :as facts} (about info kind)]]
-                             [kind {:here? here? :wanted? (boolean (and here? (or default? runs?))) :refused? false
+        offered? (fn [{:keys [here? default? runs?]}] (boolean (and here? (or default? runs?))))
+        now (atom (into {} (for [kind kinds :let [{:keys [here?] :as facts} (about info kind)]]
+                             [kind {:here? here? :wanted? (offered? facts) :chosen? false :refused? false
                                     :stopped? (stopped? facts) :running? false}])))
         put! (fn [kind value] (swap! now update kind merge value))
         command! (fn [kind on?]
@@ -177,7 +178,7 @@
              :video {:status :off :wanted? (:wanted? (:video @now))}
              ;; Before joining
              :choose! (fn [kind on?]
-                        (put! kind {:wanted? on? :refused? (not on?)})
+                        (put! kind {:wanted? on? :chosen? true :refused? (not on?)})
                         (show! kind {:wanted? on?}))
              ;; In the call
              :turn! (fn [kind on?]
@@ -187,10 +188,10 @@
              :decided! (fn [info]
                          (when-not @joined?
                            (doseq [kind kinds
-                                   :let [{:keys [wanted? refused? here?]} (@now kind)]
-                                   :when (and here? (:runs? (about info kind)) (not wanted?) (not refused?))]
-                             (put! kind {:wanted? true})
-                             (show! kind {:wanted? true})))
+                                   :let [{:keys [wanted? chosen?]} (@now kind) offered (offered? (about info kind))]
+                                   :when (and (not chosen?) (not= wanted? offered))]
+                             (put! kind {:wanted? offered})
+                             (show! kind {:wanted? offered})))
                          (doseq [kind kinds
                                  :let [before (:stopped? (@now kind)) facts (about info kind) after (stopped? facts)]
                                  :when (not= before after)]

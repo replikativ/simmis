@@ -491,7 +491,7 @@ async function roomCall(page) {
   assert.equal(await page.getByText(/This call is recorded/).count(),0);
   const seat = called(await edn('/meeting', `{:room "${TEAM}"}`, other), 'ticket');
   const tell = event => edn('/meeting', `{:room "${TEAM}" :ticket "${seat}" :event "${event}"}`, other);
-  await tell('joined'); await tell('video');
+  for (const event of ['joined','video']) assert.match(await tell(event),/:ok true/);
   await page.getByText(/This call is recorded, with pictures and sound/).waitFor();
   assert.ok(await page.getByLabel('Record video').isChecked());
   await tell('left');
