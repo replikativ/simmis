@@ -31,14 +31,20 @@
 (defn- tell [s chat text & [more]]
   (update s :notices (fnil conj []) (merge {:id (str (random-uuid)) :chat chat :text text} more)))
 
-(defn- forget
-  "These files are to be taken away. One that somebody else sent, too, is theirs from then on."
-  [s rows]
-  (reduce (fn [{:keys [kept] :as s} {:keys [memory digest new?] :as row}]
-            (let [other (when new? (first (keep-indexed #(when (= [memory digest] ((juxt :memory :digest) %2)) %1) kept)))]
-              (-> (cond-> s other (assoc-in [:kept other :new?] true))
-                  (update :forget (fnil conj []) (assoc row :id (str (random-uuid)) :new? (and new? (nil? other)))))))
-          s rows))
+(defn- forget "These files are to be taken away." [s rows]
+  (update s :forget (fnil into []) (map #(assoc % :id (str (random-uuid)))) rows))
+
+(defn- same-file [{:keys [memory digest]}] #(and digest (= [memory digest] [(:memory %) (:digest %)])))
+
+(defn- handed-on
+  "One that somebody else sent by now, too, is theirs, and is not erased with the row `id`."
+  [{:keys [forget kept inbox] :as s} id]
+  (let [{:keys [new?] :as row} (some #(when (= id (:id %)) %) forget)
+        at (fn [rows of] (first (keep-indexed #(when ((same-file row) (of %2)) %1) rows)))
+        place (when new?
+                (if-let [n (at kept identity)] [:kept n :new?]
+                  (when-let [n (at inbox #(when (:file %) (:saving %)))] [:inbox n :saving :new?])))]
+    (cond-> s place (-> (assoc-in place true) (update :forget (partial mapv #(cond-> % (= id (:id %)) (assoc :new? false))))))))
 
 (defn- dropped
   "These messages are not said. What was saved of their files already goes, too."
@@ -106,8 +112,8 @@
     (cond
       (not edit?) (when-not (or waiting (some #(= message_id (:remote %)) posts)) (update s :inbox (fnil conj []) entry))
       waiting (assoc-in s [:inbox waiting :text] text)
-      :else (when-let [{:keys [post rest]} (some #(when (and (= message_id (:remote %)) (= (:id from) (:by %)) (= (:person link) (:person %))) %) posts)]
-              (update s :inbox (fnil conj []) (assoc entry :edit post :rest rest))))))
+      :else (when-let [{:keys [post]} (some #(when (and (= message_id (:remote %)) (= (:id from) (:by %)) (= (:person link) (:person %))) %) posts)]
+              (update s :inbox (fnil conj []) (assoc entry :edit post))))))
 
 ;; What people of the room do in Simmis.
 
@@ -256,7 +262,9 @@
   "One message from the group, as its author says it in the room."
   [{:keys [external organization] :as host} {:keys [id link edit at author message thread rest] :as entry}]
   (locking (:fence host)
-    (let [text (lines (:text entry) rest) entry (assoc entry :text text)
+    (let [;; A page can have been added since the edit came.
+          rest (if edit (some #(when (= edit (:post %)) (:rest %)) (:posts @(:state external))) rest)
+          text (lines (:text entry) rest) entry (assoc entry :text text)
           s @(:state external) room (str (get-in s [:audience :room])) person (str (:person link)) now ((:now external))]
       (when (and (going? host) (some #(= id (:id %)) (:inbox s)))
         (cond
@@ -302,10 +310,10 @@
     (if-let [{:keys [id author by text reply agent]} (first (remove (comp known :id) found))]
       (let [asked (some #(when (= reply (:post %)) %) posts)
             ;; What an assistant names is where it knows something from, not a file that it brings.
-            shared (when by (set (named text)))]
+            shared (when by (named text))]
         (send! host {:id id :text (str author ": " text) :message (:remote asked) :thread (:thread asked)
-                     :parcels (map #(parcel id by %) (take 10 shared))
-                     :keep {:post id :agent agent :author author :text (hasch/uuid text) :thread (:thread asked) :shares by :shared shared}}
+                     :parcels (map #(parcel id by %) shared)
+                     :keep {:post id :agent agent :author author :text (hasch/uuid text) :thread (:thread asked) :shares by :shared (set shared)}}
                #(update % :passed (fnil conj #{}) id)))
       ;; The place moves on once nothing before it is left.
       (when (not= position next-position)
@@ -340,7 +348,7 @@
                                                                                     words (-> (assoc % :text (hasch/uuid words))
                                                                                               (cond-> shares (assoc :shared (set links)))
                                                                                               (update :files (partial filterv (comp (set links) :link))))))))
-                                     (update :parcels (fnil into []) (map #(assoc (parcel post shares %) :message remote :thread thread)) (take 10 added))))))
+                                     (update :parcels (fnil into []) (map #(assoc (parcel post shares %) :message remote :thread thread)) added)))))
                            (do (change-state! host assoc :wait-until (+ ((:now external)) (or wait 10000))) nil))))
         stale (for [{:keys [post text] :as row} sent :let [words (get now post)]
                     :when (or (nil? words) (not= text (hasch/uuid words)))] [row words])]
@@ -432,6 +440,8 @@
                 ;; This is known before the file is there, so that /forget finds it after any interruption.
                 saving (merge place {:entry id :by sender :person person :command command :page (page-command id)})
                 _ (when-not (:error place) (change-state! host entry! id #(assoc % :saving saving)))
+                ;; The same file is about to be erased, so this waits for that.
+                _ (when (some (every-pred :new? (same-file saving)) (:forget @(:state external))) (throw (ex-info "busy" {:reason :busy})))
                 {:keys [error path] named :link} (if (:error place) place
                                                    (ops/keep-file! host (owner-of host) (merge place {:author person :room room :command command :path path :bytes bytes :still? still?})))]
             (when error (paused! host))
@@ -475,7 +485,8 @@
           (cond-> s page (forget [(select-keys row [:memory :page])])))))))
 
 (defn- forget! [{:keys [external] :as host} {:keys [id] :as row}]
-  (let [{:keys [audience]} @(:state external)
+  (let [{:keys [audience forget]} (or (change-state! host handed-on id) @(:state external))
+        row (or (some #(when (= id (:id %)) %) forget) row)
         {:keys [error]} (ops/forget-file! host (str (:owner audience)) (assoc row :room (str (:room audience))))]
     (when error (throw (ex-info "A file was not taken away" {:reason error})))
     (change-state! host (without-id :forget id))))

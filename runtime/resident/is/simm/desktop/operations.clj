@@ -1632,7 +1632,8 @@
   (some #(when (= room (:id %)) (first (filter chosen? (:memories %)))) (:directory (directory/describe (directory/view host actor)))))
 
 (defn- free-path [conn path]
-  (let [taken? (into #{} (map (comp str/lower-case :path)) (:files (files/tree conn)))
+  (let [;; Also the names of folders
+        taken? (into #{} (comp (map (comp str/lower-case :path)) (mapcat #(reductions (fn [a b] (str a "/" b)) (str/split % #"/")))) (:files (files/tree conn)))
         [_ base extension] (re-matches #"(?s)(.*?)(\.[^./]+)?" path)]
     (first (remove (comp taken? str/lower-case) (cons path (map #(str base " " % extension) (iterate inc 2)))))))
 
