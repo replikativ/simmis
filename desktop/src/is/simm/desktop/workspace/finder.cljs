@@ -10,9 +10,9 @@
         message #(layout/address dest {:anchor %})]
     (el/section {:key (str kind id)}
       (el/h3 {} (jump dispatch! dest title) (el/span {:class "team-note"} (if (= kind :room) " · Team" " · Memory")))
-      (mapv (fn [{:keys [path snippet] :as hit}]
+      (mapv (fn [{:keys [path title snippet] :as hit}]
               (el/div {:key path}
-                (jump dispatch! (layout/address dest (select-keys hit [:path :block])) path)
+                (jump dispatch! (layout/address dest (select-keys hit [:path :block])) (if title (el/span {:title path} title) path))
                 (when snippet (el/p {:class "team-note"} snippet)))) files)
       (mapv (fn [{:keys [id summary author]}]
               (el/div {:key id} (jump dispatch! (message id) (str author " · " summary)))) messages)

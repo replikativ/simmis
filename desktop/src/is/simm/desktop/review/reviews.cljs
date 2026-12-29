@@ -57,13 +57,13 @@
   (cond (and agent author-name) (str agent " for " author-name)
         :else (or agent author-name "Someone")))
 
-(defn- files-text [paths]
-  (when (seq paths) (str (first paths) (when (next paths) (str " +" (dec (count paths)))))))
+(defn- files-text [{:keys [paths file-title]}]
+  (when (seq paths) (str (or file-title (first paths)) (when (next paths) (str " +" (dec (count paths)))))))
 
 (defn card
   "A proposal in a list. With `in`, a tab of its Memory, it leads to the files as
    they are with it."
-  [dispatch! {:keys [id title memory-title version paths parent] :as row} & [in]]
+  [dispatch! {:keys [id title memory-title version parent] :as row} & [in]]
   (let [in (when (session/pending? row) in)
         tab (if in (layout/address in {:proposal id :path (:path (layout/resource in))}) (destination row))
         open? (= :open (:status row))]
@@ -77,7 +77,7 @@
       (el/span {}
         (el/strong {} title)
         (el/element :small {}
-          (str/join " · " (remove nil? [(author row) memory-title (files-text paths)
+          (str/join " · " (remove nil? [(author row) memory-title (files-text row)
                                         (when (< 1 version) (str "Version " version))
                                         (when parent "Builds on another")]))))
       (el/span {:class (str "proposal-status" (when (and open? (:decide? row)) " awaiting"))} (status row)))))
@@ -112,8 +112,8 @@
         (el/summary {} "Save in a draft")
         (el/div {:class "proposal-popover"}
           (button "New draft" nil)
-          (mapv (fn [{:keys [id title paths]}]
-                  (button (str title (when-let [n (seq paths)] (str " · " (files-text n)))) id)) rows))))))
+          (mapv (fn [{:keys [id title] :as row}]
+                  (button (str title (when-let [files (files-text row)] (str " · " files))) id)) rows))))))
 
 (defn perspective [{:keys [proposals] :as state} dispatch!]
   (el/div {:class "team-view tasks-view"}
@@ -380,10 +380,11 @@
   (let [{:keys [changes]} proposal]
     (el/details {:class "review-index"}
       (el/summary {} (str (count changes) " changed files"))
-      (mapv (fn [i {:keys [path change]}]
-              (let [tab (when (not= :removed change) (files-tab mount proposal path))]
+      (mapv (fn [i {:keys [path change comparison]}]
+              (let [label (or (get-in comparison [:properties :record-title]) path)
+                    tab (when (not= :removed change) (files-tab mount proposal path))]
                 (el/div {:key path :class "proposal-path"}
-                  (if tab (ui/jump dispatch! tab path) (el/span {} (str path (when (= :removed change) " · Deleted"))))
+                  (if tab (ui/jump dispatch! tab label) (el/span {} (str label (when (= :removed change) " · Deleted"))))
                   (el/button {:on-click (fn [e]
                                           (let [root (.closest (.-currentTarget e) ".review-content")
                                                 file (aget (.querySelectorAll root ".review-file") i)]
@@ -401,7 +402,7 @@
         open! (fn [revision] #(dispatch! [:layout :open (layout/address (:pane mount) {:path path :revision revision})]))]
     (el/div {:key path :class "review-file" :tabindex -1}
       (el/div {:class "file-toolbar"}
-        (el/h2 {} path)
+        (el/h2 {:title path} (or (get-in note [:comparison :properties :record-title]) path))
         (when-let [tab (when (not= :removed change) (files-tab mount proposal path))]
           (ui/jump dispatch! tab "Open proposed file"))
         (when (and runnable? (not inspecting?))
