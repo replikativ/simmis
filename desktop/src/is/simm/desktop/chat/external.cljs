@@ -142,8 +142,17 @@
 (defn controls [{:keys [external editor pane] :as state} dispatch!]
   (let [{:keys [provider mode version title owner? memory room live? phase handle reason share-command managed?]} external
         {:keys [pending error]} (:source-status editor)
-        open? (showing? state)]
+        open? (showing? state)
+        slack? (= "Slack" provider)]
     (cond
+      (and slack? (= :ready phase))
+      (el/div {:class "external-controls"}
+        (el/button {:class "thread-action" :disabled (boolean pending)
+                    :on-click #(request! state dispatch! {:action :pair})} "Connect Slack")
+        (when (or error (= reason :failed))
+          (el/span {:role "alert"} "Slack unavailable. Check the bot and public channel membership."))
+        (when (= reason :ended) (el/span {:role "status"} "Slack access ended.")))
+
       (and live? (= :ready phase))
       (el/div {:class "external-controls"}
         (el/button {:class "thread-action" :disabled (boolean pending)
@@ -176,17 +185,19 @@
         (el/span {} (str provider " · " title " via " (:handle external)
                          (cond managed? (str " · Group " (:chat external) " · Admin " (:admin external) " · Readers ") live? " · Read only for " :else " · Simulation for ") (str/join ", " (:readers external))))
         (mode-select (if managed? :mirror :separate) (boolean pending) nil)
-        (el/button {:type "submit" :class "thread-action" :disabled (boolean pending)} "Attach group")
+        (el/button {:type "submit" :class "thread-action" :disabled (boolean pending)} (if slack? "Attach channel" "Attach group"))
         (when live?
-          (el/span {} (if managed?
+          (el/span {} (cond
+                        slack? "Review in your terminal. Show up to 15 recent public posts for 30 minutes. No thread replies or sending."
+                        managed?
                         (str "Connect until detached, including after logout. Keep up to 100 messages for " (:hours external)
                              " hours. Each sender must opt in. Only the owner can send after review in Mirror."
                              (when (:terminal? external) " Start the paired reviewer before attaching."))
-                        "Start the terminal reviewer before attaching. Only new /share text and edits appear.")))
+                        :else "Start the terminal reviewer before attaching. Only new /share text and edits appear.")))
         (when live?
           (el/button {:class "thread-action" :type "button" :disabled (boolean pending)
                       :on-click #(request! state dispatch! {:action :cancel})} "Cancel pairing"))
-        (when error (el/span {:role "alert"} "Group attachment cancelled.")))
+        (when error (el/span {:role "alert"} "Attachment cancelled.")))
 
       :else
       (el/div {:class "external-controls"}
@@ -274,6 +285,7 @@
       (cond
         (and managed? mirror?) (composer state dispatch! target reply!)
         managed? (el/p {:class "room-notice"} "Read only · The room owner can send in Mirror.")
+        (= "Slack" provider) (el/p {:class "room-notice"} "Read only · Recent top-level posts from the last day. Updates about once a minute.")
         live? (el/p {:class "room-notice"} (if full? "Message limit reached. New messages are hidden."
                                              "Read only · Only explicitly shared text appears here."))
         full? (el/p {:role "status"} "This simulation is full.")

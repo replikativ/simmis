@@ -41,6 +41,16 @@ def show(tty, review):
                      "mode", "readers", "hours", "voice?", "assistant?"):
             field(name, review[name])
         return "Type CONNECT to attach this group", "CONNECT"
+    if review["action"] == "slack-read-v1":
+        if (review["audience"] != "fixed" or review["storage"] != "memory-only"
+                or review["provider"] != "Slack" or review["mode"] not in ("separate", "interleaved", "mirror")):
+            raise ValueError()
+        print("Share up to 15 public Slack posts from the past day. Refresh about once a minute.", file=tty)
+        print("Only proceed if allowed to share with every reader below. No sending or thread replies.", file=tty)
+        for name in ("workspace", "channel", "group", "bot-id", "room", "room-id", "mode", "readers"):
+            field(name, review[name])
+        field("Expires", time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(review["expires"] / 1000)))
+        return "Type READ to attach this channel", "READ"
     if review["action"] == "telegram-read-v1":
         if (review["audience"] != "fixed" or review["storage"] != "memory-only"
                 or review["provider"] != "Telegram" or review["mode"] not in ("separate", "interleaved", "mirror")):

@@ -10,6 +10,7 @@
             [jsonista.core :as json]
             [dvergr.system.db :as system]
             [dvergr.channels.telegram :as bot]
+            [is.simm.desktop.slack :as slack]
             [is.simm.desktop.telegram-connection :as telegram-connection]
             [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.accounts :as accounts]
@@ -1888,8 +1889,150 @@
       ;; Absence must never pass a withdrawal check or count as an empty group.
       (cond
         (and v (pred v)) v
-        (zero? left) (throw (ex-info "Timed out waiting for Telegram group state" {}))
+        (zero? left) (throw (ex-info "Timed out waiting for group state" {}))
         :else (do (Thread/sleep 40) (recur (dec left)))))))
+
+(deftest a-reviewed-slack-channel
+  (let [file (java.io.File/createTempFile "slack" ".txt")
+        room (str (random-uuid))
+        config {:room room :channel "C123" :workspace "T123" :token-file (.getAbsolutePath file)}
+        now (atom 1700000000000)
+        block (atom nil)
+        external (atom nil)
+        team (atom "T123")
+        channel (atom {:name "founders" :id "C123" :is_channel true :is_member true
+                       :context_team_id "T123" :shared_team_ids ["T123"] :is_frozen false
+                       :pending_shared [] :pending_connected_team_ids []
+                       :is_private false :is_archived false :is_shared false})
+        row {:type "message" :user "U123" :ts "1699999999.000123" :text "Ready on Friday"}
+        history (atom [row (assoc row :thread_ts "1699999998.000015" :text "Thread only")
+                       (assoc row :files [{:id "F123"}] :text "File")
+                       (assoc row :subtype "thread_broadcast") (assoc row :bot_id "B123")
+                       (assoc row :ts "1699800000.000000" :text "Old")])
+        calls (atom []) review (atom nil) approve? (atom false)
+        answer (atom (fn [prompt] (reset! review (:review prompt)) (if @approve? (:id prompt) "")))
+        api (fn [token method]
+              (when (= "xoxb-fixture-token-only" token)
+                (swap! calls conj method)
+                (cond
+                  (= method "auth.test") {:ok true :team_id @team :bot_id "B123"}
+                  (= method "conversations.info?channel=C123") {:ok true :channel @channel}
+                  (str/starts-with? method "conversations.history?channel=C123&limit=15&oldest=")
+                  (do (when-let [[started release] @block]
+                        (deliver started true)
+                        (deref release 10000 nil))
+                      {:ok true :messages @history}))))
+        reads #(count (filter (fn [method] (str/starts-with? method "conversations.history")) @calls))]
+    (try
+      (Files/setPosixFilePermissions (.toPath file) (PosixFilePermissions/fromString "rw-------"))
+      (spit file "xoxb-fixture-token-only")
+      (is (thrown? clojure.lang.ExceptionInfo (slack/configuration nil config)))
+      (with-server
+        (fn [post port]
+          (let [ada (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                command #(post "/command" ada (assoc % :command (str (random-uuid))))
+                invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+                other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+                see #(post "/observe" % {:rooms [room]})
+                view #(:external (see ada))
+                call! #(post "/conversation-source" %1 %2)
+                request #(assoc % :path (select-keys (view) [:room :version :memory :generation]))
+                pair #(call! ada (request {:action :pair}))
+                attach #(call! ada (request {:action :attach :mode :mirror}))]
+            (is (= room (get-in (post "/command" ada {:op :create-room :command room :title "Founders"}) [:receipt :id])))
+            (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
+            (is (= :ready (:phase (view))))
+            (is (nil? (:external (see other))))
+            (is (= :denied (:error (call! other (request {:action :pair})))))
+            (is (empty? @calls))
+            (reset! team "T999")
+            (is (= :unavailable (:error (pair))))
+            (reset! team "T123")
+            (let [original @channel]
+              (doseq [change [{:is_private true} {:is_shared true} {:is_archived true} {:is_ext_shared true}
+                              {:context_team_id "T999"} {:shared_team_ids ["T123" "T999"]}
+                              {:pending_connected_team_ids ["T999"]} {:is_frozen true}]]
+                (reset! channel (merge original change))
+                (is (= :unavailable (:error (pair)))))
+              (reset! channel original))
+            (is (:changed (pair)))
+            (is (= :declined (:error (attach))))
+            (is (= ["slack-read-v1" "T123" "C123" "B123"] ((juxt :action :workspace :channel :bot-id) @review)))
+            (is (= 2 (count (:readers @review))))
+            (is (zero? (reads)))
+            (is (:changed (call! ada (request {:action :cancel}))))
+            (reset! approve? true)
+            (if (Boolean/getBoolean "simmis.test.room-mail")
+              (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "slack")]
+                (is (zero? exit) err))
+              (do (is (:changed (pair))) (is (:memory (attach)))))
+            (let [current (await-group view #(seq (:messages %)))
+                  rows (:messages current)]
+              (is (= :mirror (:mode current)))
+              (is (= ["Ready on Friday"] (mapv :text rows)))
+              (is (= rows (get-in (see other) [:external :messages])))
+              (is (nil? (:share-command current)))
+              (is (not (str/includes? (pr-str current) "fixture-token")))
+              (is (not (str/includes? (pr-str (dissoc (see other) :external)) "Ready on Friday")))
+              (doseq [action [:simulate :send :suggest :review]]
+                (is (:error (call! ada (request {:action action :text "No"})))))
+              (is (:error (call! other (request {:action :display :mode :interleaved}))))
+              (doseq [mode [:separate :interleaved :mirror]]
+                (is (:changed (call! ada (request {:action :display :mode mode}))))
+                (is (= mode (:mode (view)))))
+              (is (= 1 (reads)))
+              (reset! history [(assoc row :edited {:ts "1700000002.000111"} :text "Ready on Monday")])
+              (swap! now + 66000)
+              (let [edit (first (:messages (await-group view #(get-in % [:messages 0 :edited?]))))]
+                (is (= "Ready on Monday" (:text edit)))
+                (is (= (:id (first rows)) (:id edit))))
+              (reset! history [])
+              (swap! now + 66000)
+              (is (:memory (await-group view #(empty? (:messages %)))))
+              (swap! channel assoc :is_member false)
+              (swap! now + 66000)
+              (is (= :failed (:reason (await-group view #(= :ready (:phase %))))))
+              (is (nil? (:external (see other))))
+              (is (= 3 (reads)))
+              (swap! channel assoc :is_member true)
+              ;; Membership may change after preflight while history is in flight.
+              (let [started (promise) release (promise)]
+                (reset! history [row])
+                (reset! block [started release])
+                (is (:changed (pair)))
+                (is (:memory (attach)))
+                (is (true? (deref started 5000 false)))
+                (swap! channel assoc :is_member false)
+                (deliver release true)
+                (is (= :failed (:reason (await-group view #(= :ready (:phase %))))))
+                (is (nil? (:external (see other))))
+                (swap! channel assoc :is_member true)
+                (swap! now + 66000))
+              ;; A stalled first history request cannot publish a stale window.
+              (let [started (promise) release (promise)]
+                (reset! block [started release])
+                (is (:changed (pair)))
+                (is (:memory (attach)))
+                (try
+                  (is (true? (deref started 5000 false)))
+                  (swap! now + 91000)
+                  (is (= :ended (:reason (await-group view #(= :ready (:phase %))))))
+                  (finally (deliver release true))))
+              ;; Revocation cannot wait for an in-flight provider call to finish.
+              (let [started (promise) release (promise)]
+                (reset! block [started release])
+                (is (:changed (pair)))
+                (is (:memory (attach)))
+                (try
+                  (is (true? (deref started 5000 false)))
+                  (post "/logout" ada {})
+                  (is (nil? (:external (see other))))
+                  (is (= :ended (:reason (await-group #(deref (:state @external)) #(= :ready (:phase %))))))
+                  (finally (deliver release true)))))))
+        {:external-setup (fn [conn] (reset! external (assoc (slack/configuration ((paired answer) conn) config)
+                                                            :request api :now #(deref now))))
+         :review-setup (paired answer)})
+      (finally (io/delete-file file true)))))
 
 (deftest a-standing-telegram-mirror
   (let [root (.toFile (Files/createTempDirectory "group-test" (make-array FileAttribute 0)))
