@@ -66,6 +66,20 @@
                 (check (pos? delay))
                 {:verified-at start
                  :timer (.schedule deadlines ^Runnable #(expire! start) delay TimeUnit/MILLISECONDS)}))
+            (tick! [verify]
+              ;; Keep checking authority during blocked I/O, including the first
+              ;; comparison. Only an attached selection may start another read.
+              (locking fence
+                (try
+                  (let [t (now)]
+                    (when (active? t)
+                      (.schedule deadlines ^Runnable #(tick! verify) 1 TimeUnit/SECONDS)
+                      (when (and (contains? @approvals selection-id)
+                                 (not (:task @state)) (not (:queued? @state))
+                                 (>= (- t (:verified-at @state)) (quot max-age-ms 2)))
+                        (swap! state assoc :queued? true)
+                        (Thread/startVirtualThread (fn [] (refresh! verify))))))
+                  (catch Exception _ (close!)))))
             (begin! [verify]
               (locking fence
                 (let [start (now)]
@@ -74,7 +88,9 @@
                     ;; previous snapshot's earlier deadline still applies.
                     (when (= :pending @state)
                       (reset! state (schedule-expiry! start))
-                      (swap! (:withdrawals mail) assoc close! [(str owner) (str folder)]))
+                      (swap! (:withdrawals mail) assoc close! [(str owner) (str folder)])
+                      (when registry
+                        (.schedule deadlines ^Runnable #(tick! verify) 1 TimeUnit/SECONDS)))
                     (let [source (select-keys offer [:provider :address :folder :account :google-account])
                           previous (:cursor @state)
                           allowed? (fn []
@@ -247,8 +263,9 @@
                   (run! #((:wake! mail) (str %)) readers))]
     (org/change! organization owner {:op :attach-conversation :room room :command id})
     (let [basis (org/conversation-path @organization owner id audience)
-          remaining (- (get-in manifest [:source :expires-at]) (now))]
-      (if-not (pos? remaining)
+          t (now)
+          remaining (- (get-in manifest [:source :expires-at]) t)]
+      (if (>= t (get-in plan [:display :valid-until]))
         {:error :changed}
         (do
           ;; A Gmail authority expires all its approvals with its snapshot.
@@ -267,23 +284,6 @@
                      (try (prepare host owner folder room thread choice)
                           (catch clojure.lang.ExceptionInfo _ nil)))
                   (partial attach! host owner)))
-
-(defn- follow!
-  "Only this selection's verifier may extend its freshness deadline. Check
-   detachment even with no readers. Never block the deadline worker on I/O."
-  [{:keys [fence mail]} {:keys [current now refresh! withdraw!]} owner folder]
-  (let [^ScheduledExecutorService deadlines (:deadlines mail)]
-    (letfn [(tick! []
-              (try
-                (locking fence
-                  (when-let [{:keys [verified-at max-age-ms]} (current owner folder)]
-                    (if (< (- (now) verified-at) (quot max-age-ms 2))
-                      (.schedule deadlines ^Runnable tick! 1 TimeUnit/SECONDS)
-                      (Thread/startVirtualThread
-                       (fn []
-                         (when (refresh!) (tick!)))))))
-                (catch Exception _ (withdraw!))))]
-      (tick!))))
 
 (defn share!
   "Two separate one-use decisions. The browser supplies only a private preview.
@@ -323,9 +323,7 @@
                              (catch Exception _ nil)))
                         (fn [plan]
                           (let [result (attach! writer owner plan)]
-                            (when (:memory result)
-                              (reset! attached? true)
-                              (follow! host source owner (:folder source)))
+                            (when (:memory result) (reset! attached? true))
                             result)))]
             (if (:memory result) {:shared true} result)))
         (finally (when-not @attached? ((:withdraw! source)))))

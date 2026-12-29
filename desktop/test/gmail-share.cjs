@@ -32,7 +32,7 @@ async function run() {
     await share.waitFor({state:'hidden'});
     await follow.uncheck();
     await share.click();
-    await panel.getByText(/Shared in Conversations/).waitFor();
+    await panel.getByText(/Sharing was approved/).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

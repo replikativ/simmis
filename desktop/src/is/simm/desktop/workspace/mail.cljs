@@ -150,7 +150,7 @@
           "Review sharing with this room")))
     (el/p {:role "status"}
       (cond
-        shared "Shared in Conversations. Remove it there to stop sharing. Access also ends if the readers change, a check fails or Google access ends."
+        shared "Sharing was approved. Check Conversations for current access or remove the selection there."
         pending "Waiting for confirmation or checking the selection…"
         verified "The selection matched Gmail at the time of the check. Nothing was shared."
         (= :unverified error) "Could not verify the selection. Check your copy and Google access."

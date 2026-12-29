@@ -1369,7 +1369,79 @@
               (when (and (pos? n) (seq @approvals)) (Thread/sleep 10) (recur (dec n))))
             (is (= [[["a"] nil] [["a"] "123"]] @calls))
             (is (empty? @approvals))
+            (testing "a slow attachment write cannot report expired text as shared"
+              (let [change! organization/change!]
+                (with-redefs [organization/change!
+                              (fn [conn person cmd]
+                                (let [result (change! conn person cmd)]
+                                  (when (= :attach-conversation (:op cmd)) (swap! clock + 60000))
+                                  result))]
+                  (is (= {:error :changed} (share enabled)))))
+              (is (empty? @approvals)))
             (is (empty? @(get-in host [:mail :withdrawals]))))))
+      (finally (d/delete-database config)))))
+
+(deftest independent-gmail-selections-during-refresh
+  (let [owner (random-uuid) actor (str owner) room (random-uuid)
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+    (try
+      (with-mail-organization config owner room
+        (fn [{:keys [fence organization] :as base} folder]
+          (let [clock (atom 100000)
+                approvals (atom {})
+                entered (promise) interrupted (promise) release (promise)
+                failure (atom :unavailable)
+                messages (zipmap (map :id (:messages sample-mail)) (:messages sample-mail))
+                provider (assoc (google-fixture (atom google-response) (atom []))
+                                :now #(deref clock)
+                                :reader (fn [_]
+                                          (fn [id _ _]
+                                            (case id
+                                              "a" (google/check false @failure)
+                                              "b" (do (deliver entered true)
+                                                      (try (deref release 10000 false)
+                                                           (catch InterruptedException _
+                                                             (deliver interrupted true)
+                                                             (google/check false :unavailable)))))))
+                                :verify! (fn [fetch _ _ ids cursor]
+                                           (when cursor (fetch (first ids) {} 100))
+                                           {:messages (mapv messages ids) :cursor "123"}))
+                {:keys [change! finish! current] :as connector} (connection/service base provider)
+                host (-> base (assoc-in [:mail :sources actor 0 :share] true)
+                         (assoc :gmail-connector connector
+                                :controlled-mail {:registry? true :approvals approvals :now (:now connector)}))
+                {:keys [cookie url]} (locking fence
+                                       (change! actor (constantly true)
+                                                {:action :connect :selection (str folder)
+                                                 :revision (str (:revision (organization/mail-connection @organization owner folder)))}))
+                share (fn [id]
+                        (let [request (assoc-in (:request (verification-request host owner folder room)) [:preview :message] id)
+                              data {:request request :head (:head (mail/observe host actor request nil))}]
+                          (controlled/share! host actor (constantly true) data)))]
+            (with-redefs [google/gmail-account (fn [_ _] google-account)]
+              (is (finish! cookie (str "code=test&state=" (second (re-find #"[?&]state=([^&]+)" url))))))
+            (is (:shared (share "a")))
+            (is (:shared (share "b")))
+            (let [b (some (fn [[id item]] (when (= ["b"] (get-in item [:manifest :ids])) id)) @approvals)]
+              (try
+                (swap! clock + 30000)
+                (is (true? (deref entered 5000 false)))
+                (loop [n 100]
+                  (when (and (pos? n) (> (count @approvals) 1)) (Thread/sleep 20) (recur (dec n))))
+                (is (= #{b} (set (keys @approvals))))
+                (locking fence
+                  (organization/change! organization owner {:op :detach :room room :memory b :command (random-uuid)}))
+                (is (true? (deref interrupted 5000 false)))
+                (is (empty? @approvals))
+                (is (some? (current owner folder)))
+                (finally (deliver release true))))
+            (reset! failure :grant-denied)
+            (is (:shared (share "a")))
+            (swap! clock + 30000)
+            (loop [n 150]
+              (when (and (pos? n) (current owner folder)) (Thread/sleep 20) (recur (dec n))))
+            (is (nil? (current owner folder)))
+            (is (empty? @approvals)))))
       (finally (d/delete-database config)))))
 
 (deftest gmail-reads-need-a-separate-decision

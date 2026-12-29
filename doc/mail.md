@@ -269,8 +269,10 @@ No reply is sent. Terminal scrollback and the original private file can remain.
 
 Simmis checks each selection again about every 30 seconds. The previous
 check is valid for at most one minute from its start. Provider changes can
-take that long to appear. An unsuccessful check, changed membership,
-ending either initiating session or ending Google access closes sharing.
+take that long to appear. A failed check closes that selection. Removing one
+message from Gmail leaves unrelated selections available. A rejected Google
+grant ends all selections using it. Access also ends when room membership
+changes, either initiating session ends or you end Google access.
 The temporary Google grant lasts at most 15 minutes in total. Reconnecting
 or restarting requires fresh decisions.
 

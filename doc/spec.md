@@ -348,8 +348,8 @@ file would be exported from, so every part of the tree has a place in the text:
   Only sharing authorizes repeated checks of that selection, about every
   30 seconds while attached. Each has its own history cursor and a maximum
   age of one minute. Removing one leaves independent selections alone.
-  Keep verification and approval in memory. End access on either initiating
-  session ending, grant expiry or host restart. Shared text grants no access
+  Keep verification and approval in memory. End access when either initiating
+  session ends, the grant expires or the host restarts. Shared text grants no access
   to agents or delegated clients and starts no delivery to other services.
   Reading the provider grants no room access. Only the same verified text
   can be offered for the room decision. A changed connector grant or roster
@@ -368,6 +368,7 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/google-access-is-bound-to-the-connected-account`,
   `server_test/google-check-through-a-private-preview`,
   `server_test/gmail-room-checks-follow-only-an-approved-selection`,
+  `server_test/independent-gmail-selections-during-refresh`,
   `server_test/gmail-reads-need-a-separate-decision`,
   `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
@@ -871,7 +872,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own temporary Telegram reader (E12), standing group (E13, E15) or public Slack channel (E14). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own temporary Telegram reader (E12), standing group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). `mail_delivery/change!` controls private email submission (E9). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
