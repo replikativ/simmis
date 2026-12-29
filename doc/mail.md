@@ -70,6 +70,14 @@ install -d -m 700 /srv/simmis-mail/ada
 
 ### Google Workspace or Gmail
 
+**Development pilot.** Use synthetic mail for the file-based examples below.
+Google's [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
+excludes apps whose purpose is manual or one-time email export. It lists
+mail clients and email productivity features as eligible uses. Before a live
+deployment, review the application, account type, consent and retention
+against that policy. The file exporter does not enforce provider cache
+lifetimes or erase files on disconnect.
+
 Supply a short-lived Google access token in a private file outside the desktop
 and the output directory. Request `openid profile email` for
 [Google UserInfo](https://developers.google.com/identity/openid-connect/openid-connect)
@@ -104,6 +112,7 @@ clojure -M:mail -m is.simm.desktop.mail-import gmail \
 
 ### Gmail account copy
 
+The same [pilot limits](#google-workspace-or-gmail) apply here.
 For a separate copy across Gmail labels, explicitly choose the account export
 and give it its own file. This can include sent and archived mail. The exporter
 excludes drafts, spam and trash, checks each message again before reuse and

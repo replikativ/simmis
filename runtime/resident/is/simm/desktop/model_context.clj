@@ -232,7 +232,8 @@
                                                 " something the people here need, such as an answer, a correction or a missing fact."
                                                 " Do not comment on other people's conversation. Otherwise return exactly [SKIP]."))
                                          (when-let [{:keys [memory paths stack thread check-failure]} (:revision-plan turn)]
-                                           (str "\nReview " (:review turn) " in room thread " thread ". "
+                                           (str "\nProposal ID " (:review turn) ". Discussion thread ID " thread
+                                                ". The proposal ID is not a chat message ID. The request above is your instruction. "
                                                 (if stack "Build a separate change on this proposal."
                                                     "Revise this submission in place for review.")
                                                 " Read and edit the seeded files under /memories/" memory
@@ -283,6 +284,7 @@
                                                            ;; A change of those must not refuse a waiting request.
                                                            (conj (into [(assoc system :content base)] pairs) (request nil))
                                                            (cond
+                                                             (:max-microdollars turn) [authority revision (:evaluation turn) (:max-microdollars turn)]
                                                              (:evaluation turn) [authority revision (:evaluation turn)]
                                                              revision [authority revision]
                                                              :else authority)

@@ -190,9 +190,19 @@ and can be lost. Start with periodic polling. On [expired history](https://devel
 rebuild only the authorized scope. A larger backfill needs approval. Omit attachments by default.
 Keep unavailable bodies explicit and never fetch them implicitly during a simulation.
 
-Before using production data, check [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy),
-permitted uses, account type, verification, retention, processor and sharing requirements.
-Begin with a test account. No Google service was contacted by the offline exercises below.
+For production, design Gmail as a user-facing mail client or productivity
+feature. Google's [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
+excludes standalone manual or one-time export. Check verification requirements
+for the deployment and the [restricted Gmail read scope](https://developers.google.com/workspace/gmail/api/auth/scopes).
+An internal deployment and a service for other companies need separate review.
+
+Before using real mail, document consent to the actual data, recipients and uses.
+Enforce provider cache limits as well as the owner's retention policy. Include
+indexes, backups and derived copies in deletion tests. Keep the file-based
+pilot out of production until these conditions are met. The controlled E8
+tests simulate both decisions and keep verification state in memory. They
+establish no permission to train a shared model or replicate the mailbox.
+No Google service was contacted by the offline exercises below.
 
 ## Reproduction and acceptance
 

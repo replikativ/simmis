@@ -6,7 +6,7 @@
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.conversation-selection :as selection]
             [is.simm.desktop.mail-format :as fmt :refer [check text?]])
-  (:import [java.util.concurrent Executors ScheduledExecutorService TimeUnit]))
+  (:import [java.util.concurrent Executors ScheduledExecutorService ScheduledThreadPoolExecutor TimeUnit]))
 
 (defn load-folder [selection]
   (let [{:keys [observed partial? messages]} (fmt/read-copy selection)
@@ -94,12 +94,11 @@
                                      (when room (org/title db room))]))]
           (if (= previous head)
             {:unchanged? true}
-            (cond-> (assoc (select-keys snapshot [:observed :partial?]) :head head :messages messages)
+            (cond-> (assoc (select-keys snapshot [:observed :partial?]) :head head :messages messages :selection selection)
               readers (assoc :readers readers :audience policy)))))
       (catch clojure.lang.ExceptionInfo _ {:error :denied}))))
 
-(defn observe
-  "Under the host fence. Subscribe only to the selected folder."
+(defn- observe*
   [{:keys [mail] :as host} actor {:keys [memory generation] :as request} previous]
   (let [{:keys [connected? revision] :as offer} (current host actor memory)
         cache (:cache mail)
@@ -126,14 +125,19 @@
               (and snapshot (= previous (:head snapshot))) {:unchanged? true}
               :else (page snapshot request)))))))
 
+(defn observe
+  "Under the host fence. Keep the preview's provider IDs on the host."
+  [host actor request previous]
+  (dissoc (observe* host actor request previous) :selection))
+
 (defn review-plan
-  "Rehearse the owner's exact preview. Pin even a standing audience to the
-   roster shown while the decision is pending. No room data or grant is written."
+  "Rebuild the owner's exact preview. Only :display goes to the reviewer.
+   Pin even a standing audience to the roster shown during review."
   [{:keys [organization] :as host} actor {:keys [request head] :as data}]
   (when (and (= #{:request :head} (set (keys data))) (string? head)
              (map? request) (get-in request [:preview :room]))
     (let [{:keys [can-review? readers messages observed partial? audience] :as result}
-          (observe host actor request nil)]
+          (observe* host actor request nil)]
       (when (and can-review? (= head (:head result)))
         (let [db @organization
               room (parse-uuid (get-in request [:preview :room]))
@@ -141,6 +145,8 @@
               choice (:preview request)]
           {:roster (org/room-audience db (parse-uuid actor) room)
            :connection (:revision offer) :head head
+           :manifest (selection/manifest result)
+           :google-account (:google-account (source (:mail host) actor (:memory request)))
            :display {:action "mail-rehearsal" :room (org/title db room) :room-id (str room)
                      :source (select-keys offer [:provider :address :folder :account])
                      :scope (cond (:message choice) :message (:whole-thread? choice) :thread
@@ -163,11 +169,12 @@
         {:changed true})
       {:error :stale})))
 
-(defrecord Mailbox [sources cache wake! refresh! worker fence withdrawals]
+(defrecord Mailbox [sources cache wake! refresh! worker deadlines fence withdrawals]
   java.io.Closeable
   (close [_]
     (locking fence
       (.shutdownNow ^ScheduledExecutorService worker)
+      (.shutdownNow ^ScheduledExecutorService deadlines)
       (reset! cache {})
       (run! (fn [withdraw!] (withdraw!)) (keys @withdrawals)))))
 
@@ -208,8 +215,11 @@
   (let [sources (into {} (map offers) config)
         cache (atom {})
         worker (Executors/newSingleThreadScheduledExecutor)
+        ;; An idle controlled selection must expire even when a private
+        ;; file read stalls. No deadline thread starts until the first grant.
+        deadlines (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true))
         refresh (partial refresh! (assoc host :mail {:sources sources :cache cache :wake! wake!}))]
     (when (seq sources)
       (.scheduleWithFixedDelay worker ^Runnable #(run! refresh (keys @cache)) 30 30 TimeUnit/SECONDS))
     (->Mailbox sources cache wake! #(.execute worker ^Runnable (partial refresh %))
-               worker (:fence host) (atom {}))))
+               worker deadlines (:fence host) (atom {}))))

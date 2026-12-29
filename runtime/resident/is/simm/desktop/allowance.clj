@@ -72,6 +72,14 @@
    ;; covers one coordinator call, never re-reserving the whole family.
    (hold! host (access/id (access/owner host)) (+ (reserve-for model) helper-reserve))))
 
+(defn open-limited!
+  "One hold funds this whole family, including any helpers. A previous
+   unsettled wallet must never add spending power to the new grant."
+  [{:keys [control] :as host} limit]
+  (when-not (zero? (balance control))
+    (throw (ex-info "Room still holds credit" {:reason :busy})))
+  (hold! host (access/id (access/owner host)) limit))
+
 (defn refill!
   "Hold more for a Run that has used up most of it. Whoever started paying
    continues to. Without credit or above the room's limit the Run goes on with what is left."
