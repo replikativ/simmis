@@ -68,6 +68,51 @@ The example's exposed days are test fixtures. A real evaluator must keep
 future answers out of the builder's Memory and record the forecast on a
 separate authority before admitting outcomes.
 
+## Review a forecast in a Memory
+
+Use two ordinary file proposals. The example compares two probabilities
+on days 4 and 5. Days 1–3 belong to calibration. A different experiment
+can use `evaluation/freeze` with a result ID, calibration ID, cutoff,
+source, unit, ordered model names and rows of
+`[period series [prediction ...]]`. Periods are positive integer indices
+on one clock. Choose `:mae` for numeric outcomes or `:brier` for boolean
+events. Each case has equal weight. Avoid pooling unlike units.
+
+```clojure
+(require '[is.simm.simulation.evaluation :as evaluation]
+         '[is.simm.desktop.study-review :as review])
+(def plan (freight/plan prediction))
+(println (evaluation/forecast-page plan))
+(defn later-days []
+  (freight/observations {:source :synthetic/receiving :days {4 true 5 false}}))
+;; The arithmetic alone also works for retrospective comparisons.
+(evaluation/score plan (later-days))
+```
+
+For a prospective study, keep the plan and the original result. Propose
+the exact forecast page in the study Memory. After a person accepts it,
+record `:memory`, `:proposal`, `:version`, `:tip` and `:path` as
+`forecast-pin`. On a host with an authorized reader, run the following.
+Pass a function that retrieves only evidence approved for this audience.
+It must check current access before every read. The comparison page
+includes every observed value and becomes part of the Memory's history.
+
+```clojure
+(def comparison (review/evaluate! host actor forecast-pin plan later-days))
+;; Propose (:page comparison) in a second file. Record its pin after review.
+(review/checked! host actor forecast-pin review-pin plan later-days)
+```
+
+The host reads both decisions with the actor's ordinary proposal access
+and recomputes the comparison. A missing case, duplicate, extra case,
+changed source or altered page fails the check. Acceptance records that
+somebody reviewed these errors. It can be appropriate to accept a report
+that shows the model failed. Revising a forecast starts another comparison.
+The host checks decision ordering by server timestamp, so decisions in the
+same millisecond cannot establish precedence. A reviewer still has to check
+the release history, assumptions, measurement definitions and independence
+of cases. An accepted page cannot grant rights to replay a private source.
+
 ## Declare assumptions and compare two resolutions
 
 The optional `simmis-study` definition belongs in the model file. A draft
