@@ -34,7 +34,7 @@
   [{:keys [method params]}]
   (let [tool (:name params)]
     (and (= "tools/call" method) (string? tool) (str/starts-with? tool prefix)
-         (ops/slow? (keyword (subs tool (count prefix)))))))
+         (ops/slow? (keyword (subs tool (count prefix))) (:arguments params)))))
 
 (defn handle! [context message]
   (when (= "tools/list" (:method message))

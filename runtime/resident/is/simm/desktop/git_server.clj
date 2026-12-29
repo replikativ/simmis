@@ -526,6 +526,64 @@
     (notify!)
     {:receipt {:command command :memory memory :proposal id :title title :version version :tip tip}}))
 
+;; The Memory with a proposal in it
+
+(defn- readable-row! [{:keys [branches] :as host} actor memory proposal]
+  (let [row (branches/row branches memory proposal)]
+    (require! (and row (access/memory-can? host actor :read memory) (may-read? host actor memory row)) :denied)
+    row))
+
+(defn viewed
+  "The Memory with a proposal in it, as a connection for reading and with the
+   `:paths` that conflict, see `branches/view!`. Never waits."
+  [{:keys [branches] :as host} actor memory proposal]
+  (readable-row! host actor memory proposal)
+  (let [{:keys [db paths error] :as found} (branches/view branches memory proposal)]
+    (when-not found (throw (ex-info "Not there yet" {:reason :preparing})))
+    (when error (throw (ex-info "This proposal does not fit the Memory" {:reason (:reason error) :problem (:path error)})))
+    {:conn (atom db) :paths paths}))
+
+(def ^:private longest-look-ms 5000)
+
+(defn prepare-view!
+  "Bring `viewed` up to date. That can take long, or somebody else is changing the
+   proposals of this Memory. Then those who watch are told once it is there."
+  [{:keys [branches fence notify!] :as host} actor memory proposal]
+  (locking fence (readable-row! host actor memory proposal))
+  (when-not (branches/view-current? branches memory proposal)
+    (let [there (promise)]
+      (.start (Thread/ofVirtual)
+              #(try (branches/view! branches memory proposal)
+                    ;; The second to deliver, if nobody waits any more.
+                    (finally (when-not (deliver there true) (notify!)))))
+      (when (= :late (deref there longest-look-ms :late))
+        (deliver there :late)))))
+
+(defn change!
+  "Do what `write!` does to the Memory in a proposal, or in a new draft without
+   `proposal`. Who may propose but not change this one gets a draft that builds on
+   it. `authorize!` checks the room that the page is open in."
+  [{:keys [fence branches organization notify!] :as host} actor {:keys [command memory proposal basis room]} authorize! write!]
+  (let [may! (fn []
+               (authorize!)
+               (require! (and (access/memory-can? host actor :read memory) (access/memory-can? host actor :propose memory)) :denied)
+               (when proposal (readable-row! host actor memory proposal)))
+        row (locking fence (may!))
+        own? (boolean (and row (or (= actor (:author row)) (access/memory-can? host actor :decide memory))))
+        _ (organization/serve-git! organization (access/id memory))
+        reply (volatile! nil)
+        {:keys [id title version tip revision event status]}
+        (branches/change! (with-checker host memory) memory actor
+                          {:command command :proposal proposal :own? own? :basis basis :room room}
+                          (fn [child] (let [made (write! child)] (vreset! reply (:reply made)) made))
+                          (fn [publish!] (locking fence (may!) (publish!))))]
+    (when (and own? (= :open status))
+      (locking fence
+        (tell-room! host memory (branches/row branches memory id) [:updated version nil]
+                    (str (person host actor) " saved version " version "."))))
+    (notify!)
+    (update @reply :receipt merge {:command command :memory memory :proposal id :title title :version version :tip tip :revision revision})))
+
 (defn decide!
   "Accept, reject or withdraw exactly the version that the person has seen, or
    propose or discard a draft."

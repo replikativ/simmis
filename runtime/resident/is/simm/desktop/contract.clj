@@ -23,6 +23,10 @@
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
 (def max-base64 (* 4 (quot (+ max-bytes 2) 3)))
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
+(def ^:private in-proposal
+  "Files of the Memory as it would be with a proposal, or for a change also `new`
+   to begin a draft."
+  {:proposal {:type "string" :maxLength 36}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
                           :as-of {:type "integer" :minimum 0}))
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
@@ -176,8 +180,8 @@
           [:memory :generation :name :question]]
    :file-history ["Page through Memory ancestry without file bodies. Forks are the proposals that it has not taken. Pass older-commits as page. Omit page to return to latest." :read
                   (assoc file-fields :page id-field) [:memory :generation]]
-   :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open Schema/managed.edn with as-type to list the pages of a type, optionally filtered by property and equals. Use focused for linked entries, compact for one file or record card. Omit room for direct ownership." :read
-           (assoc file-selector :path text-field :if-head text-field :download {:type "boolean"} :grid {:type "boolean"}
+   :files ["Read a Memory tree, optional document and revision history. Request download for original file bytes as base64. Select revision, db-commit or as-of (Unix milliseconds), locate a block by UUID. Folder (/ for root) or search returns 100 path entries per page without bodies. Open Schema/managed.edn with as-type to list the pages of a type, optionally filtered by property and equals. Use focused for linked entries, compact for one file or record card. With proposal read the Memory as it would be with that proposal in it. To change it there, send that and the revision as basis to save-file, save-entity, extend-crm, edit-block or arrange-files. This makes the next version, or a draft of your own that builds on it if it is not yours. With proposal new and a revision of the Memory these begin a draft. Omit room for direct ownership." :read
+           (assoc (merge file-selector in-proposal) :path text-field :if-head text-field :download {:type "boolean"} :grid {:type "boolean"}
                   :as-type text-field :property text-field :equals text-field
                   :locate id-field :editing-roles text-field :reference-search (assoc text-field :maxLength 100)
                   :focused {:type "boolean"} :compact {:type "boolean"} :folder text-field :search (assoc text-field :maxLength 128) :after-path text-field) [:memory :generation]]
@@ -185,16 +189,16 @@
           (assoc file-selector :revision id-field :path text-field :as-type text-field :property text-field :equals text-field :after-path id-field)
           [:memory :generation]]
    :install-crm ["Install the contact and matter vocabulary at Schema/managed.edn in this Memory." :admin
-                 collection-command [:memory :generation :path :command :basis]]
+                 (merge collection-command in-proposal) [:memory :generation :path :command :basis]]
    :install-evidence ["Add evidence, sourced claims and external identity candidates to an installed managed schema. No import or external fetch." :admin
                       collection-command [:memory :generation :path :command :basis]]
    :extend-crm ["Add a type, or an optional property of the type as-type, at Schema/managed.edn. The first type makes that file. Property is a lowercase slug and names either. A type can build on as-type and then has its properties too. A ref requires a target type and a choice its choices. A file is the path of any file in the Memory. Naming a choice property again adds choices to it." :admin
-                (assoc collection-command :as-type text-field :property text-field
+                (assoc (merge collection-command in-proposal) :as-type text-field :property text-field
                        :kind {:type "string" :enum ["type" "text" "integer" "decimal" "date" "boolean" "choice" "ref" "file"]} :target text-field
                        :choices {:type "array" :minItems 1 :maxItems 32 :items (assoc text-field :maxLength 100)})
                 [:memory :generation :path :command :basis :property :kind]]
    :save-entity ["Give a Markdown page types and properties, or save the record Entities/<uuid>.md. Text is JSON containing roles (names of types), values (field UUID to string or string array, references use the IDs of pages, files their paths, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Without body an ordinary page keeps its text. Get fields from Schema/managed.edn." :admin
-                 (assoc collection-command :text (assoc text-field :maxLength 262144))
+                 (assoc (merge collection-command in-proposal) :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
    :run-action ["Run an action of this Memory, a file named *.action.clj, on its records as they are now. Text is JSON with a value for each input: page IDs, dates as YYYY-MM-DD, decimals as 12.50, true or false. Basis is the revision in which you read the action, and today your date. Returns the sentence for what was done. Undo it with arrange-files, kind undo and the revision of the receipt." :admin
                 (assoc collection-command :action (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 65536) :today (assoc text-field :maxLength 10))
@@ -211,18 +215,18 @@
                       {:path (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 262144 :minLength 0)}
                       [:path :text]]
    :edit-block ["With kind promote give the part of a page at UTF-16 position an identity: the paragraph, table or list that begins there, with a heading its section, or else the list item around it. With move take identity to destination, to its end or before another UUID. Links to it follow. Supply the observed Memory basis." :admin
-                (assoc collection-command :kind {:type "string" :enum ["promote" "move"]}
+                (assoc (merge collection-command in-proposal) :kind {:type "string" :enum ["promote" "move"]}
                        :position {:type "integer" :minimum 0} :identity id-field :before id-field
                        :destination text-field)
                 [:memory :generation :path :kind :command :basis]]
-   :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back. With hide, which only an owner may do, the files are deleted and nobody can read any version of them, also not of files deleted before, until show with the same paths. The receipt names copies that stay. Hidden is not erased: the server and existing Git clones still hold them, and Git reads are refused meanwhile." :admin
-                   (assoc file-fields :kind {:type "string" :enum ["delete" "move" "restore" "undo" "hide" "show"]}
+   :arrange-files ["Delete, move or bring back files as one revision. With kind delete list files by path. With move give each a destination, its full new path, and links to it are repaired. A path can be a folder. With restore, path gets the content it had at revision. With undo, everything that revision changed is taken back. With keep, a proposal keeps its version of the files that it and the Memory both changed, as files with that proposal shows them under conflicts. With hide, which only an owner may do, the files are deleted and nobody can read any version of them, also not of files deleted before, until show with the same paths. The receipt names copies that stay. Hidden is not erased: the server and existing Git clones still hold them, and Git reads are refused meanwhile." :admin
+                   (assoc (merge file-fields in-proposal) :kind {:type "string" :enum ["delete" "move" "restore" "undo" "keep" "hide" "show"]}
                           :files {:type "array" :minItems 1 :maxItems 100
                                   :items (object {:path text-field :destination text-field} [:path])}
                           :path text-field :revision text-field :command id-field :basis text-field)
                    [:memory :generation :kind :command :basis]]
    :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement. For an XLSX supply edits instead, done in order. Each names a sheet and one change: cell (B2 or a range) with formula, number, text, logical or clear and optionally style; insert or delete rows (3:4) or columns (B:C); size with pixels; merge, unmerge, freeze, filter with column and values, sort with by; chart with data, title and at; add, rename, remove or position for sheets. With create-only the edits make a new workbook that begins with Sheet1." :admin
-               (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 262144 :minLength 0)
+               (assoc (merge file-fields in-proposal) :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 262144 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
                                            :text (assoc text-field :maxLength 8192)
                                            :replacement (assoc text-field :minLength 0 :maxLength 8192)}

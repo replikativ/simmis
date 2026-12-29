@@ -26,6 +26,11 @@
 (defn- heading [text]
   (some-> (re-find #"(?m)^#{1,6}\s+(\S.*)$" (or text "")) second str/trim))
 
+(defn title
+  "What to call a draft that begins with this file."
+  [path text]
+  (or (when (kg/markdown? path) (heading text)) (str/replace path #"^.*/|\.[^./]+$" "")))
+
 (defn- edit
   "One edited file as `branches/propose!` takes it. The command names the
    proposal, so that repeating it makes no second one."
@@ -46,13 +51,12 @@
 (defn change
   "One edited text file as `branches/save-draft!` takes it. The Memory can have
    changed since `basis`. A new draft is named after the page unless `title` says."
-  [conn {:keys [basis path text title]}]
+  [conn {:keys [basis path text] named :title}]
   (check (and (parse-uuid basis) (not (managed/reserved? path))) :invalid)
   (let [original (note conn basis path)]
     (check (and original (not= original text)) :invalid)
     {:basis basis :files {path (files/write-bytes path text)} :message (str "Edit " path)
-     :title (or (some-> title str/trim not-empty) (when (kg/markdown? path) (heading text))
-                (str/replace path #"^.*/|\.[^./]+$" ""))}))
+     :title (or (some-> named str/trim not-empty) (title path text))}))
 
 (defn new-note
   "A page for something that somebody said."
