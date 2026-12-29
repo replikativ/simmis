@@ -168,10 +168,8 @@ assert Path('value.txt').read_text() == Path('expected.txt').read_text(), 'wrong
                  (is (= :checks (:error (accept p))))
                  (is (= [:failed :passed] (statuses p)) (pr-str (results p)))
                  (is (str/includes? (str (:report (first (results p)))) "wrong value"))
-                 (let [edit {:memory c/memory :proposal (:id p) :version (:version p) :tip (:tip p)
-                             :mode "version" :path "value.txt" :text "42" :command (c/id)}]
-                   (is (= 2 (get-in (ops/invoke! host owner :edit-proposal edit) [:receipt :version])))
-                   (is (= [:passed :passed] (statuses p)))))
+                 (is (= 2 (:version (c/save-in! host owner c/memory (:id p) "value.txt" "42"))))
+                 (is (= [:passed :passed] (statuses p))))
                (let [p (propose 42)]
                  (is (= [0 0] (mapv :exit (results p))) (pr-str (results p)))
                  (enable ["node"])

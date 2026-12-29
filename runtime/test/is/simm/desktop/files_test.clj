@@ -170,11 +170,11 @@
 
 (deftest bounded-folder-and-search-projections
   (let [tree {:revision "v1" :files (mapv #(hash-map :path (format "Cases/%03d.md" %)) (range 103))}
-        page (files/listing tree {:folder "Cases"})]
-    (is (= [{:path "Cases" :folder? true}] (:files (files/listing tree {:folder "/"}))))
+        page (files/listing nil tree {:folder "Cases"})]
+    (is (= [{:path "Cases" :folder? true}] (:files (files/listing nil tree {:folder "/"}))))
     (is (= 100 (count (:files page))))
-    (is (= 3 (count (:files (files/listing tree {:folder "Cases" :after-path (:next page)})))))
-    (is (= [{:path "Cases/102.md"}] (:files (files/listing tree {:search "cases/102"}))))))
+    (is (= 3 (count (:files (files/listing nil tree {:folder "Cases" :after-path (:next page)})))))
+    (is (= [{:path "Cases/102.md"}] (:files (files/listing nil tree {:search "cases/102"}))))))
 
 (deftest backlinks-follow-the-published-revision
   (rehearsal

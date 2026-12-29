@@ -10,6 +10,7 @@
                              ;; a large file gets a second more for every 100 KB.
                              (+ (cond (= path "/transcribe") 3600000
                                    (= path "/mail-review") 135000
+                                   (= path "/google/verify") 195000
                                    (or (:proposal data) (#{:save-draft :decide-proposal} (:op data))) 300000
                                    :else 30000)
                                 (quot (count body) 100)))]
@@ -58,6 +59,19 @@
                                               (= (:request old) (:request entry)))
                                        old entry)]))))))
 
+(defn- send-file!
+  "Send a file as it is on the disk, without reading it into the page. `register!`
+   gets the request, whose answer `reply!` is for."
+  [address ^js file register! progress! reply!]
+  (let [request (js/XMLHttpRequest.) unknown! #(reply! {:error :unavailable})]
+    (.open request "POST" address)
+    (.setRequestHeader request "Content-Type" "application/octet-stream")
+    (set! (.-onprogress (.-upload request)) #(when (.-lengthComputable %) (progress! (/ (.-loaded %) (.-total %)))))
+    (set! (.-onerror request) unknown!)
+    (set! (.-onload request) #(if (= 200 (.-status request)) (reply! (edn/read-string (.-responseText request))) (unknown!)))
+    (register! request)
+    (.send request file)))
+
 (defn open! [on-expired!]
   (let [requests (atom {})
         timer (atom nil)
@@ -68,7 +82,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/mail-review"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/mail-review" "/google/verify" "/ticket"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -108,12 +122,25 @@
                      (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
        :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
+       :google! (fn [token data reply!] (request! token "/google/connect" data reply!))
+       :verify-gmail! (fn [token data reply!] (request! token "/google/verify" data reply!))
        :review-mail! (fn [token data reply!] (request! token "/mail-review" data reply!))
        :mail! (fn [token data reply!] (request! token "/mail-connection" data reply!))
        :github! (fn [token data reply!] (request! token "/github-connection" data reply!))
        :password! (fn [token data reply!] (request! token "/password" data reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
        :subscribe! (fn [token interest apply!] (observe! token interest {} apply! nil))
-       :ticket! (fn [token data] (request! token "/ticket" data identity))
+       :ticket! (fn [token data & [reply!]] (request! token "/ticket" data (or reply! identity)))
+       :upload! (fn [token command ^js file progress! reply!]
+                  (let [ticket (str (random-uuid))]
+                    (request! token "/ticket" {:ticket ticket :upload command :size (.-size file)}
+                              (fn [{:keys [error] :as reply}]
+                                (if error
+                                  (reply! reply)
+                                  ;; Like any other request it ends with the session, and says nothing then.
+                                  (let [current? #(contains? @requests ticket)]
+                                    (send-file! (str "/upload/" ticket) file #(swap! requests assoc ticket %)
+                                                #(when (current?) (progress! %))
+                                                #(when (current?) (swap! requests dissoc ticket) (reply! %)))))))))
        :write-down! (fn [token file reply!] (request! token "/transcribe" file reply!))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

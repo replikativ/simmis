@@ -340,7 +340,14 @@ covers both account checks and all Gmail requests within a refresh. Only
 the derived key goes into the copy and the host configuration. This assumes
 a trusted operator and local file. The file cannot prove current access.
 
-For the controlled test the owner makes two decisions through
+The [desktop pilot](mail.md#check-a-selection-with-google) supplies a
+short-lived online grant for one existing Gmail Memory. It offers just the
+first decision below, for **one** comparison. The terminal distinguishes
+this check from both rehearsal and repeated verification. The desktop
+discards the verifier immediately after the result. It cannot install a
+room attachment. Checking the provider does not update the private file.
+
+For the controlled host test the owner makes two decisions through
 [trusted review](../desktop/src/is/simm/desktop/trusted_review.clj).
 The private rehearsal still answers neither one.
 
@@ -364,7 +371,7 @@ during refresh and disclosure. The verifier receives the approved revision
 and must resolve only that authorization at the transport.
 
 The worker uses `mail-import/verify-gmail` with a fresh
-`google-read/gmail-reader` on each refresh. It rechecks authority before
+`google-read/gmail-token-reader` bound to the authorized revision. It rechecks authority before
 each request and before consuming its reply. Withdrawal stops subsequent
 requests and discards late replies. It checks label membership before
 fetching each raw message, on the raw response and again after the batch. Only selected IDs receive body requests.
@@ -388,9 +395,15 @@ cannot establish continuity after a gap.
 
 The worker must refresh before the previous window expires. On an error,
 loss of a label, changed projected message, disconnect or lapse, the authority
-discards its snapshot and approvals. One timer per published selection
-runs independently of private file reads. Each refresh replaces its timer.
-A late response cannot reopen it.
+discards its snapshot and approvals. Before the first provider request,
+the host registers the selection for withdrawal and starts its timer.
+The timer runs independently of private file reads. During refresh, the
+old deadline holds until the replacement has been verified.
+
+Each verification runs on its own virtual thread. Withdrawal, disconnect,
+expiry and shutdown cancel the task and interrupt a blocked read. The host
+checks again before publishing. Even a worker that ignores interruption
+cannot restore access. A request already sent can still reach the provider.
 A fresh authority has a new authorization ID and needs a fresh decision.
 Changes after the last completed scan can remain unseen until the next
 refresh or expiry. Closing the mailbox clears all its published snapshots,
@@ -399,7 +412,7 @@ reference only. A fresh check of the same IDs cannot revive an old path.
 These checks use simulated consent and synthetic provider responses. The
 ordinary desktop and terminal still expose only rehearsal. Before live use,
 provide a trusted connector that verifies actual provider permissions,
-interrupt in-flight network reads on cancellation and handle purge of any
+test cancellation through its production transport and handle purge of any
 durable provider data. The private export file has its own retention policy.
 
 Use the same account chooser for independent grants. Separate

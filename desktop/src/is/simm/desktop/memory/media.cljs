@@ -1,7 +1,8 @@
 (ns is.simm.desktop.memory.media
   "Files that the browser itself can show or play: PDFs, pictures, video and
    sound. The bytes come through the signed-in session. The element gets a
-   temporary address of them that only this page knows."
+   temporary address of them that only this page knows. Large video and sound
+   stays on the server, which gives the player one part after another."
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.transfer :as transfer]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -24,13 +25,17 @@
 ;; the element is on the page.
 (defonce ^:private shown (atom {}))
 
-(defn show! [^js node {:keys [path] :as document}]
+(defn plays? [path] (contains? #{:video :audio} (kind path)))
+
+(defn show!
+  "Give the element a file, or the Blob `blob` of a large one."
+  [^js node {:keys [path] :as document} & [blob]]
   (doseq [[^js old url] @shown :when (or (= old node) (not (.-isConnected old)))]
     (js/URL.revokeObjectURL url)
     (swap! shown dissoc old))
   (when (.-isConnected node)
     ;; Whatever the bytes are, the type keeps them from running as a page.
-    (let [url (js/URL.createObjectURL (js/Blob. #js [(transfer/buffer document)] #js {:type (mime path)}))]
+    (let [url (js/URL.createObjectURL (js/Blob. #js [(or blob (transfer/buffer document))] #js {:type (mime path)}))]
       (swap! shown assoc node url)
       (set! (.-src node) (cond-> url (= :pdf (kind path)) (str "#navpanes=0&view=FitH"))))))
 

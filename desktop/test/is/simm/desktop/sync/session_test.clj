@@ -666,6 +666,7 @@
     (is (nil? (target "m" {:request-thread "root"} {} nil)))
     (is (nil? (target "m" {:mine? false} {} nil)))
     (is (nil? (target "m" {:status :stopping} {} nil)))
+    (is (nil? (target "m" {:context {:workflow {:path "Plan.clj"}}} {} nil)))
     (is (nil? (target "m" {} {:reply "friend"} nil)))
     (is (nil? (target "m" {} {} {:id "b"})))))
 

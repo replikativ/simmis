@@ -329,6 +329,7 @@
 .file-browser, .file-editor, .file-tree, .room-source { display: grid; gap: 8px; min-width: 0; align-content: start; }
 .file-browser { padding-block: 12px; border-block: 1px solid var(--mono-border, #8884); }
 .file-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.file-erasure { margin-top: 12px; }
 .file-panes { display: grid; grid-template-columns: minmax(110px, 28%) minmax(0,1fr); gap: 18px; }
 .file-listing { grid-template-columns: minmax(0,560px); }
 .file-tree { gap: 0; font-size: 13px; }

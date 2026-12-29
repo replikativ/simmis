@@ -314,9 +314,31 @@
     (when-let [note (routes/pricing catalog room-model)] (el/p {} note))
     (el/p {} "Rooms that exist keep their model. In a room without one, agents cannot answer until its owner chooses.")))
 
+(defn- erasures
+  "What people asked to erase for good."
+  [{:keys [erasures waiting]} dispatch!]
+  (when-let [open (seq (remove #(= :refused (:status %)) erasures))]
+    (let [decide! (fn [{:keys [id]} decision] (dispatch! [:act {:op :decide-erasure :erasure id :decision decision}]))]
+      (el/section {:aria-label "Files to erase for good"}
+        (el/h3 {} "Files to erase for good")
+        (el/p {} "Erasing cannot be undone and reaches every version of the file, but not your backups.")
+        (mapv (fn [{:keys [id by path size title at status] :as row}]
+                (ui/row id
+                  (el/div {} (el/strong {} path)
+                    (el/p {} (str (max 1 (js/Math.round (/ size 1048576))) " MB in " title " · asked by " by " on " (.toLocaleDateString (js/Date. at)))))
+                  (el/span {:class "file-toolbar"}
+                    (el/button {:class "desk-action" :disabled (boolean waiting) :aria-label (str "Erase " path " for good")
+                                :on-click #(when (js/confirm (str "Erase " path " for good? This cannot be undone.")) (decide! row "approved"))}
+                      (if (= :approved status) "Erase again" "Erase for good"))
+                    (when (= :asked status)
+                      (el/button {:class "desk-action" :disabled (boolean waiting) :aria-label (str "Keep " path)
+                                  :on-click #(decide! row "refused")} "Keep")))))
+              open)))))
+
 (defn- organization [{:keys [people me invitation waiting credit] :as state} dispatch!]
   (el/div {:class "access-list"}
     (when invitation (invitation-link people invitation dispatch!))
+    (erasures state dispatch!)
     (mapv (partial account me waiting dispatch!) people)
     (el/h3 {} "Add a person")
     (el/form {:class "file-toolbar" :key (str "add-" (count people))
@@ -405,6 +427,26 @@
           (mapv (fn [[days label]] (el/element :option {:key (str days) :value (str days) :selected (= 90 days)} label))
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
+
+(defn- google-access [{:keys [google selection] :as source} reply dispatch!]
+  (let [change! #(dispatch! [:google-connection (assoc (select-keys source [:selection :revision]) :action %)])]
+    (el/div {}
+      (if-let [until (:until google)]
+        (el/p {:class "team-note"} (str "Google checks available until " (.toLocaleTimeString (js/Date. until))
+                                        ". Each check requires your paired terminal."))
+        (el/p {:class "team-note"}
+          "Google grants mailbox-wide read access. Simmis checks your identity and primary address. Checking selected messages and mailbox changes requires a separate terminal confirmation. Access lasts up to 15 minutes. Nothing is sent or shared."))
+      (cond
+        (:until google) nil
+        (and (:pending google) (:url reply) (= selection (:selection reply)))
+        (el/a {:href (:url reply) :target "_blank" :rel "noopener noreferrer"} "Continue to Google")
+        :else
+        (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                    :on-click #(change! :connect)}
+          (if (:pending google) "Restart Google sign-in" "Enable Google checks")))
+      (when (or (:pending google) (:until google))
+        (el/button {:class "thread-action" :on-click #(change! :remove)}
+          (if (:pending google) "Cancel Google sign-in" "End Google access in Simmis"))))))
 
 (defn- github-connections [connections {:keys [pending changed error]} dispatch!]
   (let [form (fn [{:keys [id name revision]}]
@@ -528,7 +570,8 @@
                       (if connected? "Disconnect mail" "Connect mail"))
                     (when connected?
                       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
-                        "Open Memory")))) offers)
+                        "Open Memory"))
+                    (when (:google source) (google-access source (:mail-reply state) dispatch!)))) offers)
           (when (get-in state [:mail-reply :error])
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))
       (when-let [connections (:github personal)]

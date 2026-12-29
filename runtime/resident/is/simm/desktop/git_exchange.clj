@@ -21,6 +21,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.office :as office]
@@ -133,18 +134,18 @@
                                                 (some #(when (= content (get-in % [:tree path :content])) (:db %)) views))))
       merged)))
 
-(defn- merged-schema
-  "The schema with what both sides did to it, as text. Nil if one side has it so."
-  [child commits]
+(defn- combined
+  "The text of a file with what both sides did to it, which `combine` makes of the
+   three texts, or `:conflict` if it cannot. Nil if one side has it so."
+  [child commits path combine]
   (let [views (map #(if % (repo/source-view child %) {:tree {}}) commits)
-        entries (map (comp :content #(get % managed/path) :tree) views)]
+        entries (map (comp :content #(get % path) :tree) views)]
     (when (and (apply distinct? entries) (every? some? (rest entries)))
-      (let [read-it (fn [{:keys [db]} content]
-                      (when content (managed/submitted-definition (files/decode (content/read-by-id (atom db) content)))))]
-        (or (some-> (try (apply managed/merged (map read-it views entries))
-                         (catch clojure.lang.ExceptionInfo _))
-                    managed/source-text)
-            :conflict)))))
+      (let [read-it (fn [{:keys [db]} content] (when content (files/decode (content/read-by-id (atom db) content))))]
+        (or (try (apply combine (map read-it views entries)) (catch clojure.lang.ExceptionInfo _)) :conflict)))))
+
+(defn- merged-schema [& texts]
+  (some-> (apply managed/merged (map #(some-> % managed/submitted-definition) texts)) managed/source-text))
 
 (defn merge!
   "Merge the commit `theirs` into the branch of `child`. `:commit?` makes a merge
@@ -157,17 +158,22 @@
       (if (and (= base ours) (not commit?))
         (repo/fast-forward! child theirs)
         (let [{:keys [conflicts] :as plan} (plan child base ours theirs)
-              schema (when-not (some #{managed/path} paths) (merged-schema child [base ours theirs]))
-              open (cond-> (apply dissoc conflicts managed/path paths)
-                     (if schema (= :conflict schema) (contains? (apply dissoc conflicts paths) managed/path))
-                     (assoc managed/path :conflict))]
+              conflicts (apply dissoc conflicts paths)
+              texts (into {} (for [[path combine]
+                                   (cond-> []
+                                     ;; Lines that merge can still contradict each other.
+                                     (not (some #{managed/path} paths)) (conj [managed/path merged-schema])
+                                     (contains? conflicts large/attributes-path) (conj [large/attributes-path large/merged-attributes]))
+                                   :let [text (combined child [base ours theirs] path combine)] :when text]
+                               [path text]))
+              open (into (apply dissoc conflicts (keys texts)) (filter (comp #{:conflict} val)) texts)]
           (check (empty? open) :conflict {:paths (vec (sort (keys open)))})
           (check (not-any? :moved (:open (repo/prepare-merge! child plan {:message message :keep-conflicts? true}))) :conflict)
           (when (seq paths)
             (repo/restore-paths! child paths {:source (case side :ours ours :theirs theirs) :staged? true :worktree? true}))
-          (when schema
-            (repo/write! child managed/path (.getBytes ^String schema "UTF-8"))
-            (repo/stage! child [managed/path]))
+          (doseq [[path text] texts]
+            (repo/write! child path (.getBytes ^String text "UTF-8"))
+            (repo/stage! child [path]))
           (repo/commit! child {:message message :author author}))))))
 
 (defn- receive!

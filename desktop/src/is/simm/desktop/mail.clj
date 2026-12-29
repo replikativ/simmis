@@ -44,9 +44,14 @@
     (assoc (select-keys source [:address :folder :provider :account])
            :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
-(defn settings [{:keys [mail organization]} actor]
+(defn settings [{:keys [mail organization gmail-connector]} actor]
   (when-let [sources (get-in mail [:sources actor])]
-    (mapv (partial offer @organization actor) sources)))
+    (mapv (fn [source]
+            (let [item (offer @organization actor source)]
+              (if-let [status (and (:connected? item) (= "gmail" (:provider item))
+                                   (when-let [status (:status gmail-connector)] (status actor (:id source))))]
+                (assoc item :google status)
+                item))) sources)))
 
 (defn- source [mail actor selection]
   (some #(when (= selection (str (:id %))) %) (get-in mail [:sources actor])))
@@ -58,8 +63,9 @@
   "Project only connected offers into the owner's desktop directory. Keep
    addresses out of the file catalog consumed by Git, MCP and room agents."
   [offers]
-  (for [{:keys [selection generation address folder provider account connected?]} offers :when connected?]
+  (for [{:keys [selection generation address folder provider account connected? google]} offers :when connected?]
     {:id selection :generation generation :title (str address " · " (if account "Account copy" folder))
+     :verify-gmail? (boolean (:until google))
      :account? (true? account)
      :capabilities [:conversations :search :attachments] :provider provider
      :permission "read" :read-only? true :private? true}))
@@ -154,6 +160,10 @@
                      :observed observed :partial partial? :audience audience
                      :readers readers :messages messages}})))))
 
+(defn withdraw! [mail actor selection]
+  (doseq [[withdraw! source] @(:withdrawals mail) :when (= [actor selection] source)]
+    (withdraw!)))
+
 (defn change! [{:keys [mail organization] :as host} actor {:keys [selection revision connect]}]
   (let [prior (current host actor selection)]
     (if (and prior (boolean? connect) (= revision (:revision prior)) (not= connect (:connected? prior)))
@@ -161,9 +171,7 @@
         (org/change! organization (parse-uuid actor)
                      {:op :select-mail :command (random-uuid) :source (parse-uuid selection)
                       :connect connect :revision (some-> revision parse-uuid)})
-        (when-not connect
-          (doseq [[withdraw! source] @(:withdrawals mail) :when (= [actor selection] source)]
-            (withdraw!)))
+        (when-not connect (withdraw! mail actor selection))
         (swap! (:cache mail) dissoc [actor selection])
         ((:wake! mail) actor)
         {:changed true})

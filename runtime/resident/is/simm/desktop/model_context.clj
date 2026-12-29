@@ -171,7 +171,7 @@
 (defn review-basis [turn]
   (some-> (:revision-plan turn) (select-keys [:tip :status])))
 
-(defn- project [{:keys [state read-source discover] :as host}
+(defn- conversation [{:keys [state read-source discover] :as host}
                 {:keys [prompt handle text citation continue-from model] :as turn}]
   (let [s @state
         turns (:turns s)
@@ -298,6 +298,29 @@
           (seq history) (recur (subvec history 1) quotes)
           (seq quotes) (recur history (subvec quotes (max 1 (quot (count quotes) 8))))
           :else (check false :limit))))))
+
+(defn- project [{:keys [discover] :as host} {:keys [agent workflow revision-plan model-spec] :as turn}]
+  (if-not workflow
+    (conversation host turn)
+    (let [authority (discovery/authority (discover agent))
+          memory (:memory revision-plan)
+          task (merge (select-keys model-spec [:provider :model])
+                      {:folder (str "/memories/" memory) :text (:text turn)})
+          basis (select-keys turn [:agent :assignment-version :route :review :workflow
+                                   :max-microdollars :evaluation])]
+      (check (discovery/may-propose? authority memory) :denied)
+      {:messages [task]
+       :plan {:memory-authority authority
+              :context {:workflow workflow
+                        :digest (str (hasch/uuid [basis (review-basis turn) authority task]))}}})))
+
+(defn workflow-agent [{:keys [endpoint workflow]} bytes]
+  (check (and bytes (= (:source-id workflow) (str (hasch/uuid bytes)))) :stale)
+  (roster/make-agent
+   (roster/make-roster)
+   {:id endpoint :tools #{} :sandbox #{:foerster/inference}
+    :program {:kind :sci :entrypoint 'workflow/run :timeout-ms (:timeout-ms workflow)
+              :source (String. ^bytes bytes "UTF-8")}}))
 
 (defn prepare [host turn]
   (let [plan (:plan (project host turn))]

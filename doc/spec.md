@@ -98,14 +98,19 @@ added there.
   both read it. `organization_test/agent-authority-follows-both-people` On their next Run, agents
   reach the file Memories their room can reach. See E8 for conversations. A Run keeps its
   original ceiling for every path, including those outside the prompt.
-  Withdrawal or replacement closes that path.
+  Withdrawal or replacement closes that path. An agent can read all or part of a large file by
+  its path at a published revision. Its rights are checked again before returning the bytes.
+  `run_tools_test/an-agent-reads-selected-large-file-bytes`
   `run_proposals_test/an-authorized-attachment-beyond-the-prompt-can-be-proposed`
   `discovery_test/a-runs-rights-have-a-ceiling-even-outside-the-prompt` `asking_test/an-agent-reaches-what-its-room-gets-later`
 * **R6** A room or a Memory is handed over only to somebody who can read it already. Private rooms are
   never shared. `organization_test/private-rooms-are-never-shared`
 * **R7** A link names a place and gives no access. `layout_test/shared-links-never-follow-a-new-grant`
 * **R8** A hidden file is hidden in every version, for everybody, and leaves on no way.
-  `hidden_test/hidden-everywhere-until-shown`
+  Git LFS stops serving a Memory while it has hidden files.
+  `hidden_test/hidden-everywhere-until-shown`,
+  `git_server_test/hidden-files-leave-by-no-clone`,
+  `git_server_test/large-files-belong-to-one-shared-repository`
 * **R9** What agents keep and what a room records of them can quote every Memory that they used. The
   records are open to who may read all of those, and to the owner for the time that the room was theirs. When
   a room changes hands, its agents start with a fresh workspace.
@@ -243,6 +248,14 @@ file would be exported from, so every part of the tree has a place in the text:
   `organization_test/commands-are-retried-safely-and-audited`
 * **C10** Undo is a new change on top. History is never rewritten.
   `arrange_test/files-are-deleted-and-brought-back`
+* **C11** A file of more than 16 MiB is kept beside the history, which has a Git LFS pointer to it. It
+  is read by the rights to the pointer, checked again for every part of a video. Uploading replaces nothing
+  that was saved meanwhile. `large_test/a-large-file-is-beside-the-history`,
+  `server_test/large-files-and-tickets`, `git_server_test/large-files-with-git-lfs`
+* **C12** A large file is erased for good when the owner of its Memory or room asks and an admin approves. Its bytes
+  are then gone from every version, and the history says that it was erased. Nobody else, no assistant and no
+  single step does it, and the admin sees only what the request says.
+  `erasure_test/a-large-file-is-erased-for-good`
 
 ## Conversation
 
@@ -269,9 +282,18 @@ file would be exported from, so every part of the tree has a place in the text:
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
+  The paired owner may enable temporary Google checks on one connected
+  Gmail Memory. Bind the one-use sign-in to the browser, active Simmis
+  session and connection revision. Check the exact read-only grant, account
+  key and verified primary address before accepting it. Keep the access
+  token in memory for at most 15 minutes, bounded by provider expiry and
+  the initiating session. Ending Google access leaves the private copy
+  connected. Disconnecting the copy also ends Google access.
   Before a controlled Gmail read, the owner separately confirms the exact
   private preview, intended room and fixed readers, access to mailbox-wide
   change metadata, freshness and retention limits. Rehearsal grants nothing.
+  A desktop check uses one confirmation for one comparison and discards
+  the verified text and cursor afterwards. The browser gets only the outcome.
   Reading the provider grants no room access. Only the same verified text
   can be offered for the room decision. A changed connector grant or roster
   ends access. Recheck before and after every provider request.
@@ -279,13 +301,17 @@ file would be exported from, so every part of the tree has a place in the text:
   history between checks, starting before the first read. Leaving the approved
   scope even briefly ends the authorization. Unrelated mail does not change
   the room view. A gap in history, failed or late verification, changed
-  selection or disconnect also ends that authorization. An idle selection
-  expires even if a private file read is blocked. Closing the mailbox
-  discards verified text and approvals, even during a refresh. A later
-  successful check, including after restart, needs a new authorization and
-  room decision.
+  selection or disconnect also ends that authorization. Start the deadline
+  before the first request. Expiry, withdrawal and mailbox shutdown interrupt
+  the ongoing verification and discard verified text and approvals. Late
+  results cannot restore access. An idle selection expires even if a private
+  file read is blocked. A later successful check, including after restart,
+  needs a new authorization and room decision.
   `mail_import_test/gmail-verifies-the-exact-selection`, `mail_import_test/gmail-history-follows-the-selection`,
+  `server_test/google-access-is-bound-to-the-connected-account`,
+  `server_test/google-check-through-a-private-preview`,
   `server_test/gmail-reads-need-a-separate-decision`,
+  `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
   `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
   **Planned** A room can attach a live conversation
@@ -321,6 +347,10 @@ file would be exported from, so every part of the tree has a place in the text:
   After acceptance, readers can
   fetch the merged history from the shared Git repository. The review branches stay private.
   `git_server_test/an-agents-branch`
+  Git LFS files belong to one shared repository. Readers may download them and
+  people who may propose may upload them. Uploading a file creates no proposal.
+  Reviewers may also download those files through the private review repository. It never writes to that store.
+  `git_server_test/large-files-belong-to-one-shared-repository`
 * **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the
   room that it came with, and everybody in a room that has it attached to write. They may
   also accept what they proposed themselves. `organization_test/sharing-a-memory-through-a-room`
@@ -445,7 +475,14 @@ the others follow. An organization is such a room together with the rooms that f
   on that revision across restarts. Only a settled, repeatable batch can proceed
   to the independent checker. The model's measurements cannot award a pass.
   `review_host_test/a-generated-experiment-resumes-with-an-independent-check`
+  The owner may run the exact program in a draft as the coordinator. The preview
+  binds its source, draft tip, request, timeout, authority and family spending
+  limit. Dvergr executes it in a disposable workspace. Only a new draft version
+  can proceed to measurement. Reopening a review never repeats the program.
+  `review_host_test/a-reviewed-program-can-run-its-own-team`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
+  A program with fixed inputs can be stopped. It takes no mid-Run instructions.
+  `session_test/steer-only-the-assignment-in-this-thread`
   In the request thread, the asker can explicitly add guidance while the Run is active.
   Posting to the thread remains a separate action.
   With Dvergr live messaging, accepted guidance also wakes a coordinator waiting for helpers. The waiting
@@ -596,7 +633,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. Controlled Gmail reads also require `controlled-mail/authorize-gmail!` (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together (E8). **Planned** Show approved sources in rooms (E8–E9). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

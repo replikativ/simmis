@@ -15,12 +15,14 @@
 (def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs :set-room-memory})
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
-  (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
+  (into people-ops #{:ask-erasure :decide-erasure :create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
+(def by-hand-ops "What a person does in the browser, and no program in their name." #{:decide-erasure})
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :save-draft :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
+(def max-large-bytes "Of a file that is kept beside the history." (* 2 1024 1024 1024))
 (def max-base64 (* 4 (quot (+ max-bytes 2) 3)))
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def ^:private in-proposal
@@ -34,6 +36,9 @@
 
 (def model-fields {:thread id-field :review id-field :evaluation id-field :stack {:type "boolean"} :repair {:type "integer" :minimum 1 :maximum 2}
                    :max-microdollars {:type "integer" :minimum 1 :maximum 1000000000000}
+                   :workflow (object {:path (assoc text-field :maxLength 512) :source-id id-field
+                                      :timeout-ms {:type "integer" :minimum 1 :maximum 600000}}
+                                     [:path :source-id :timeout-ms])
                    :activation id-field :messages text-field
                    :agent id-field :route text-field :direct id-field
                    :text text-field :message id-field :handoff id-field :continue-from id-field :citation text-field})
@@ -161,6 +166,12 @@
                       :of {:type "string" :enum ["code" "programs"]}} [:command]]
    :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. With any_site owners may let them reach every public site; without the argument that stays as it is. Allow programs only if you trust everyone here." :manage-people
                     {:command id-field :enabled {:type "boolean"} :any_site {:type "boolean"}} [:command :enabled]]
+   :ask-erasure ["Ask an admin to erase a large file of a Memory for good, in all versions and wherever the Memory has the same content. For who owns the Memory or its room. The admin sees who asks, the name and size of the file and the name of the Memory." :signed-in
+                 (assoc file-fields :command id-field :room id-field :path text-field :revision text-field)
+                 [:command :memory :generation :path :revision]]
+   :decide-erasure ["Decide a request to erase a large file for good. An admin says approved, which cannot be undone, or refused. Who may ask can say withdrawn." :signed-in
+                    {:command id-field :erasure id-field :decision {:type "string" :enum ["approved" "refused" "withdrawn"]}}
+                    [:command :erasure :decision]]
    :git-status ["Read Git import availability or a Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
    :git-sync ["Preview a configured pull or push. For an empty Memory without a remote, mode github previews an https://github.com/owner/repo URL in repository and an optional branch. Public by default. To use a personal connection supply its credential (id) and credential-version (revision) from git-status, never a token. Set keep to true for later reviewed pulls. Read git-status for progress or pass its connection to disconnect. Apply or discard only the reviewed token. Push exports reachable history." :admin
@@ -221,7 +232,7 @@
                                   :items (object {:path text-field :destination text-field} [:path])}
                           :path text-field :revision text-field :command id-field :basis text-field)
                    [:memory :generation :kind :command :basis]]
-   :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement. For an XLSX supply edits instead, done in order. Each names a sheet and one change: cell (B2 or a range) with formula, number, text, logical or clear and optionally style; insert or delete rows (3:4) or columns (B:C); size with pixels; merge, unmerge, freeze, filter with column and values, sort with by; chart with data, title and at; add, rename, remove or position for sheets. With create-only the edits make a new workbook that begins with Sheet1." :admin
+   :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. People can upload larger ones in the browser or with Git LFS. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement. For an XLSX supply edits instead, done in order. Each names a sheet and one change: cell (B2 or a range) with formula, number, text, logical or clear and optionally style; insert or delete rows (3:4) or columns (B:C); size with pixels; merge, unmerge, freeze, filter with column and values, sort with by; chart with data, title and at; add, rename, remove or position for sheets. With create-only the edits make a new workbook that begins with Sheet1." :admin
                (assoc (merge file-fields in-proposal) :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 262144 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
                                            :text (assoc text-field :maxLength 8192)
@@ -295,12 +306,12 @@
    :recover ["Resume your recorded room creation (without room) or local addressed post after interruption." :signed-in
              {:command id-field} [:command]]
    :receipt ["Check your own command after an interruption. A recorded ask-model also returns its Run ID without starting work. Omit room for changes to rooms, Memories and people." :signed-in {:command id-field} [:command]]
-   :ask-model ["For a revision, the owner can set max-microdollars to limit the whole Run including helpers. Omit helper-reserve and repair with this limit. With thread, supply a public thread root ID to focus a new Run on that conversation. For a draft revision, the owner can pass an evaluation id from proposal.evaluations to measure that exact file after the Run. Omit stack and repair. With review, the id of a proposal made in this room, supply text and agent to request its next version. Set stack=true for a separate proposal that builds on it. Only the owner can set repair to 1 or 2 on a text request without stack to authorize that many additional paid Runs if the Memory enables automatic repair. Omit route for a direct text request using the effective room or assignment model. Specify route for a one-off dispatch. Supply text OR message (your contextual invitation). For manual wiki synthesis instead supply activation, messages (one to six space-separated own post IDs), and the assignment’s current route. Optional handoff quotes another assignment’s published reply from this room. Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Ordinary assignments can query all room data including past messages and Run traces. The provider can receive query results. The owner pays. Other people can only start agents whose ask setting is room, with text, optionally thread or the review of a proposal of their own, and the agent's own model. If they do not decide about a Memory, what the agent changes there is their draft. Only the owner may include helper-reserve, additional microdollars to hold at admission for concurrent hires within existing limits. Set unaddressed when the message names nobody, so that the agent may stay silent." :ask
+   :ask-model ["With workflow the owner executes a reviewed draft program in Dvergr SCI. Require review, max-microdollars and context-digest. The program may hire helpers. For a revision, the owner can set max-microdollars to limit the whole Run including helpers. Omit helper-reserve and repair with this limit. With thread, supply a public thread root ID to focus a new Run on that conversation. For a draft revision, the owner can pass an evaluation id from proposal.evaluations to measure that exact file after the Run. Omit stack and repair. With review, the id of a proposal made in this room, supply text and agent to request its next version. Set stack=true for a separate proposal that builds on it. Only the owner can set repair to 1 or 2 on a text request without stack to authorize that many additional paid Runs if the Memory enables automatic repair. Omit route for a direct text request using the effective room or assignment model. Specify route for a one-off dispatch. Supply text OR message (your contextual invitation). For manual wiki synthesis instead supply activation, messages (one to six space-separated own post IDs), and the assignment’s current route. Optional handoff quotes another assignment’s published reply from this room. Optional continue-from sends up to eight prior complete turns, citation sends the exact native Memory file at a simmis:memory URI. Ordinary assignments can query all room data including past messages and Run traces. The provider can receive query results. The owner pays. Other people can only start agents whose ask setting is room, with text, optionally thread or the review of a proposal of their own, and the agent's own model. If they do not decide about a Memory, what the agent changes there is their draft. Only the owner may include helper-reserve, additional microdollars to hold at admission for concurrent hires within existing limits. Set unaddressed when the message names nobody, so that the agent may stay silent." :ask
                (assoc model-fields :command id-field :context-digest id-field :unaddressed {:type "boolean"}
                       :helper-reserve {:type "integer" :minimum 1 :maximum 1000000000000}) [:command :agent]]
    :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives titles, ids, rights and counts." :admin
                     {:agent id-field} [:agent]]
-   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. For a revision, check context.review-basis for the tip and status. Pass context.digest as context-digest to pin the request." :ask
+   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. For a revision, check context.review-basis for the tip and status. Pass context.digest as context-digest to pin the request. For workflow, inspect the draft source first and supply its path, source-id (hasch UUID of bytes) and timeout-ms." :ask
                    (assoc model-fields :unaddressed {:type "boolean"}) [:agent]]
    :steer-model ["Add a message to a running task. This wakes a coordinator waiting for helpers. The agent reads it before its next model step, with any others added since the last one. If it has just written its answer, it takes one more step and posts one complete answer. A message stays unread if the Run stops, fails or has no steps or credit left. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
                  {:command id-field :run id-field :text text-field} [:command :run :text]]

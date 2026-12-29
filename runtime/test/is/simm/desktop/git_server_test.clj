@@ -8,8 +8,10 @@
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.operations :as ops]
             [is.simm.schema.managed :as managed]
@@ -77,6 +79,74 @@
                                     (when-not (= :book-report op) {:command (c/id)}) args)))
 (defn- entry! [host actor lines]
   (book! host actor :post-entry {:date "2026-12-01" :note "Fair" :lines lines}))
+
+(defn- large-request [handler token path method body headers]
+  (let [{:keys [status body headers]}
+        (handler {:uri path :request-method method :origin "https://simmis.example"
+                  :headers (assoc headers "authorization" (str "Bearer " token))
+                  :body (when body (java.io.ByteArrayInputStream. (.getBytes ^String body "UTF-8")))})]
+    [status (when body (slurp body)) headers]))
+
+(deftest large-files-belong-to-one-shared-repository
+  (c/with-rooms {:peers ["Bob"]}
+    (fn [{owner :owner [bob] :peers :keys [open]}]
+      (let [memory (c/id)
+            path (str (git-server/address {:id memory}) "/info/lfs/objects/")
+            oid "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            object (str path oid)
+            review (str/replace path ".git/" "-review.git/")
+            upload (str "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"" oid "\",\"size\":3}]}")
+            attach (fn [host permission]
+                     (c/do! host owner :link-memory {:destination c/room :memory memory
+                                                     :mode "attach" :permission permission}))]
+        (open
+          (fn [host]
+            (c/do! host owner :create-memory {:command memory :title "Videos"})
+            (attach host "read")
+            (let [request (partial large-request (git-server/handler host))
+                  token (token! host bob)
+                  put! #(first (request token object :put % {"content-length" "3"}))]
+              (is (= 401 (first (request "unknown" object :get nil {}))))
+              (is (= 403 (first (request token (str path "batch") :post upload {}))))
+              (is (= 403 (put! "abc")))
+              (attach host "propose")
+              (let [[status result] (request token (str path "batch") :post upload {})]
+                (is (= 200 status))
+                (is (str/includes? result (str "https://simmis.example" object))))
+              (is (= 413 (first (request token object :put "" {"content-length" (str (inc contract/max-large-bytes))}))))
+              (is (= 422 (put! "xyz")))
+              (is (= 404 (first (request token object :get nil {}))))
+              (is (= 200 (put! "abc")))
+              (is (empty? (proposals host owner)) "Uploading bytes alone publishes no branch")
+              (attach host "read"))))
+        (open
+          (fn [host]
+            (let [request (partial large-request (git-server/handler host))
+                  token (token! host bob)
+                  reviewer (token! host owner)
+                  conn ((:file-conn host) memory)
+                  get-file #(first (request token object :get nil {}))]
+              (is (= [200 "abc"] (take 2 (request token object :get nil {}))))
+              (is (= [206 "bc"] (take 2 (request token object :get nil {"range" "bytes=1-"}))))
+              (is (= [200 nil] (take 2 (request token object :head nil {}))))
+              (is (= 404 (first (request reviewer (str (git-server/address {:id c/memory}) "/info/lfs/objects/" oid)
+                                         :get nil {}))) "another Memory has its own store")
+              (testing "reviewers may fetch shared bytes but never upload through the review address"
+                (let [batch (str review "batch") file (str review oid)
+                      download (str/replace upload "upload" "download")
+                      [status result] (request reviewer batch :post download {})]
+                  (is (= 200 status))
+                  (is (str/includes? result (str "https://simmis.example" file)))
+                  (is (= [206 "bc"] (take 2 (request reviewer file :get nil {"range" "bytes=1-"}))))
+                  (is (= 404 (first (request token file :get nil {}))))
+                  (is (= 403 (first (request reviewer batch :post upload {}))))
+                  (is (= 403 (first (request reviewer file :put "abc" {"content-length" "3"}))))))
+              (save! host owner memory "Note.md" "Private")
+              (is (:receipt (arrange/write! conn owner {:op :arrange-files :kind "hide" :command (c/id)
+                                                        :basis (files/head conn) :files [{:path "Note.md"}]})))
+              (is (= 403 (get-file)))
+              (is (= 403 (first (request reviewer (str review oid) :get nil {}))))
+              (is (= 403 (first (request token (str path "batch") :post upload {})))))))))))
 
 (deftest two-people-with-git-alone
   (c/with-rooms {:owner-name "Ada" :peers ["Bob"]}
@@ -568,6 +638,46 @@
                    (is (:receipt (arrange owner "show")))
                    (git! laptops "Bob" "clone" "-q" bob-url "bob")
                    (is (str/includes? (git! laptops "Bob" "-C" "bob" "log" "-p") "zebra"))))))))))))
+
+;; `exchange!` names https://simmis.example to clients, so this one says where it is.
+(deftest large-files-with-git-lfs
+  (if-not (zero? (:exit (try (shell/sh "git" "lfs" "version") (catch java.io.IOException _ {:exit 1}))))
+    (println "Skipped, as Git LFS is not installed here: large-files-with-git-lfs")
+    (c/with-rooms {:owner-name "Ada"}
+      (fn [{owner :owner :keys [open root]}]
+        (let [memory c/memory laptops (io/file root "laptops") a (io/file laptops "ada")
+              video (apply str (repeat 300000 "large "))]
+          (.mkdirs laptops)
+          (open
+           (fn [host]
+             (save! host owner memory "Plan.md" "# Plan\n")
+             (let [conn ((:file-conn host) memory) token (token! host owner) port* (atom nil) handler (git-server/handler host)]
+               (with-http (fn [request] (handler (assoc request :origin (str "http://127.0.0.1:" @port*))))
+                 (fn [port]
+                   (reset! port* port)
+                   (let [address (url port host owner memory token)
+                         file (large/put! conn (java.io.ByteArrayInputStream. (.getBytes video)) (count video))]
+                     (files/save! conn owner (with-meta {:command (c/id) :basis (files/head conn) :path "Calls/One [a].webm"} {::files/large file}))
+                     (git! laptops "Ada" "lfs" "install" "--skip-repo")
+                     (git! laptops "Ada" "clone" "-q" address "ada")
+                     (is (= video (slurp (io/file a "Calls/One [a].webm"))) "a clone has the file itself")
+                     (git! a "Ada" "config" "include.path" (str (io/file laptops ".gitconfig")))
+                     (git! a "Ada" "checkout" "-q" "-b" "second")
+                     (git! a "Ada" "lfs" "track" "Two.webm")
+                     (commit! a "Ada" "A second call" {"Two.webm" (str video "2")})
+                     (git! a "Ada" "push" "-q" "origin" "second")
+                     (let [{:keys [memory id tip]} (first (proposals host owner))
+                           read! #(:document (ops/invoke! host owner :read-proposal {:memory memory :proposal id :path "Two.webm" :side "after"}))]
+                       (is (= {:size (inc (count video))} (select-keys (:large (read!)) [:size :state])))
+                       (is (nil? (:base64 (read!))))
+                       (is (:receipt (decide host owner {:memory memory :id id :tip tip} "accepted"))))
+                     (is (= (inc (count video)) (:size (files/document conn {:path "Two.webm"}))))
+                     (testing "a hidden one is not given out"
+                       (is (:receipt (ops/invoke! host owner :arrange-files
+                                       {:room c/room :memory memory :generation 1 :kind "hide" :command (c/id)
+                                        :basis (files/head conn) :files [{:path "Two.webm"}]})))
+                       (is (= 403 (:status (handler {:request-method :get :uri (str (git-server/address {:id memory :title "x"}) "/info/lfs/objects/" (:oid file))
+                                                     :headers {"authorization" (str "Basic " (.encodeToString (java.util.Base64/getEncoder) (.getBytes (str "me:" token))))}}))))))))))))))))
 
 (deftest a-playtest-pins-the-pair-until-the-proposal-is-decided
   (c/with-rooms {:peers ["Ben"]}

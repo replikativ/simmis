@@ -24,6 +24,7 @@
             [geschichte.workspace :as gw]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.memory-mount :as memory-mount]
             [org.replikativ.spindel.core :as sp]
             [org.replikativ.spindel.yggdrasil :as ygg]
@@ -280,6 +281,12 @@
       (refuse memory :propose))
     (copy! (files/head conn) #(repo/commit-files! conn % {:message "Resume a proposal" :author "simmis"}))
     (files/head conn)))
+
+(defn seeded-file
+  "Read a file from the same immutable revision as the Run's starting tree."
+  [w {:keys [memory revision]} path]
+  (let [conn (snapshot (:ctx (ws/room-of w)) (system-id memory))]
+    (hidden/read-at conn (parse-uuid revision) path)))
 
 (defn written
   "The files that a Run has written since `revision`: bytes by path, nil where it

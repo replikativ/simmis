@@ -498,13 +498,16 @@
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (assoc plan :revision
                             (memory-fs/seed! w (:file-conn host) memory (partial (:copy-proposal! host) memory review tip))))
-              prompt (context/prompt host w system (:memory-authority turn))
+              workflow (:workflow turn)
+              definition (if workflow
+                           (context/workflow-agent turn (memory-fs/seeded-file w seed (:path workflow)))
+                           (context/agent-def turn (context/prompt host w system (:memory-authority turn))))
               _ (hiring!)
               handle (sp/with-world (:ctx control)
                        ;; One journaled identity for admission, the Run and its wallet.
                        (program/hire-prepared-in!
-                        control control (context/agent-def turn prompt) endpoint
-                        {:task (context/task-text (butlast conversation) (last conversation))
+                        control control definition endpoint
+                        {:task (if workflow system (context/task-text (butlast conversation) (last conversation)))
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
                         nil nil {:id id :allocation (allowance/draw-policy control)
                                  :guidance-ready? (:guidance-ready? @(:active (:models host)))
@@ -725,6 +728,11 @@
                                    :route (or route (:route a))))
                   request)
         request (if-let [thread (get-in request [:revision-plan :thread])] (assoc request :parent thread) request)
+        _ (when-let [{:keys [path]} (:workflow request)]
+            (let [{:keys [status paths]} (:revision-plan request)]
+              (check (and owner? (:max-microdollars request) (= :draft status)
+                          (not (:stack request)) (some #{path} paths)
+                          (or (= :model-context (:op request)) (:context-digest request))) :invalid)))
         request (if (or (:thread request) (:review request) (:route request)) request
                   (assoc request :route (:route a) :direct (or direct (:session a))))
         {:keys [route direct handoff text]} request]
@@ -800,6 +808,7 @@
         (let [turn (get-in @state [:turns run])
               notes (:guidance turn)]
           (check (and (= run (:run active)) (= actor (:actor turn)) (= :running (:status turn))) :stale)
+          (check (not (:workflow turn)) :invalid)
           (check (< (count notes) 16) :limit)
           (journal/record! host fold (assoc request :intent request))
           ;; Journal first. Dvergr reads the actual guidance through next-step!.

@@ -146,6 +146,32 @@
           (is (not (contains? (paths owner nil) "Hours.md")))
           (is (= #{:customer :supplier :staff :boat :crew} (set (objects (main types))))))))))
 
+(deftest a-large-file-in-a-draft
+  (with-draft
+    (fn [{:keys [host owner ben look main paths row decide!]}]
+      (let [raw (byte-array 3000 (byte 7))
+            upload! (fn [actor path & [proposal]]
+                      (ops/upload! host actor (cond-> {:room c/room :memory c/memory :generation 1 :command (c/id) :path path :create-only true
+                                                       :basis (:revision (look actor (when-not (= "new" proposal) proposal)))}
+                                                proposal (assoc :proposal proposal))
+                                   (java.io.ByteArrayInputStream. raw) (count raw) (constantly true)))
+            draft (get-in (upload! owner "Calls/One.webm" "new") [:receipt :proposal])
+            large #(get-in (look owner draft {:path %}) [:document :large])]
+        (is (= [3000 nil] ((juxt :size :state) (large "Calls/One.webm"))))
+        (is (= :missing (:error (look owner nil {:path "Calls/One.webm"}))))
+        (is (= 2 (get-in (upload! owner "Calls/Two.webm" draft) [:receipt :version])))
+        (is (= :denied (:error (upload! ben "Calls/Mine.webm" draft))))
+        (testing "a browser gets it as from the Memory"
+          (is (some? (:store (ops/fetch host owner {:room c/room :memory c/memory :generation 1 :proposal draft :path "Calls/One.webm"}))))
+          (is (nil? (ops/fetch host ben {:room c/room :memory c/memory :generation 1 :proposal draft :path "Calls/One.webm"}))))
+        (testing "another one in the Memory is no conflict, as Git clients are told about both"
+          (is (:receipt (upload! owner "Calls/Three.webm")))
+          (is (nil? (:conflicts (look owner draft))))
+          (is (every? (paths owner draft) ["Calls/One.webm" "Calls/Two.webm" "Calls/Three.webm"]))
+          (is (:receipt (decide! owner (row owner draft) "proposed")))
+          (is (:receipt (decide! owner (row owner draft) "accepted")))
+          (is (= 3 (count (re-seq #"filter=lfs" (main ".gitattributes"))))))))))
+
 (deftest who-may-not-change-a-proposal-builds-on-it
   (with-draft
     (fn [{:keys [host owner ben look text write! row]}]

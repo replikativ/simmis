@@ -6,6 +6,7 @@
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.schema.managed :as managed]
@@ -151,7 +152,12 @@
         parent (or (some-> (first parents) :geschichte.commit/id str) "empty")
         [before after now] (map #(entries snapshot %) [parent revision basis])
         differ (fn [a b] (into #{} (filter #(not= (:content (a %)) (:content (b %)))) (concat (keys a) (keys b))))
-        paths (differ before after)]
+        ;; The lines for large files follow from the files.
+        attributes #(files/source snapshot large/attributes-path %)
+        paths (let [all (differ before after)]
+                (cond-> all (and (next all) (all large/attributes-path) (after large/attributes-path)
+                                 (large/only-lines-differ? (attributes parent) (attributes revision)))
+                  (disj large/attributes-path)))]
     (check (not-any? (differ after now) paths) :changed-since)
     (set-to snapshot parent paths)))
 

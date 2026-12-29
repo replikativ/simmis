@@ -3,9 +3,12 @@
             [is.simm.desktop.ui.icons :as icons]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn read-file! [file save! fail!]
+(defn read-file!
+  "The command that saves a file. One that is too large to be sent with it goes along
+   in its metadata, for `upload!` of the transport."
+  [file save! fail!]
   (if (> (.-size file) 16777216)
-    (fail! :file-limit)
+    (save! (with-meta {:op :save-file :path (.-name file) :create-only true :size (.-size file)} {:file file}))
     (let [reader (js/FileReader.)]
       (set! (.-onerror reader) #(fail! :invalid-file))
       (set! (.-onload reader)
@@ -19,23 +22,27 @@
    outside app state. Stop on an unknown outcome. A refused file is the end of
    a single upload. Among several it is skipped and named at the end."
   [{:keys [files basis folder paths target]} read-head! save! active? progress! finish!]
-  (letfn [(done [skipped issue]
+  (letfn [(place [name] (str (when (and folder (not= folder "/")) (str folder "/")) name))
+          (done [skipped issue]
             (when (seq skipped)
               (js/alert (str "Not uploaded, because of their content, name or size, or because they already exist:\n\n"
                              (str/join "\n" (take 20 skipped))
                              (when (> (count skipped) 20) (str "\n… and " (- (count skipped) 20) " more")))))
             (finish! issue))
-          (step [i revision proposal skipped]
-            (let [[name file] (get files i)]
+          ;; A new large file goes onto what others saved meanwhile, which nobody here has
+          ;; seen. So files that replace others come before it.
+          (order [files] (vec (sort-by #(not (contains? paths (place (first %)))) files)))
+          (step [ordered i revision proposal skipped]
+            (let [[name file] (get ordered i)]
               (cond
                 (or (not file) (not (active?))) (done skipped nil)
                 (nil? revision) (done skipped :unavailable)
                 :else
-                (let [path (str (when (and folder (not= folder "/")) (str folder "/")) name)
+                (let [path (place name)
                       replace? (contains? paths path)
                       skip! (fn [issue]
                               (if (next files)
-                                (step (inc i) revision proposal (conj skipped path))
+                                (step ordered (inc i) revision proposal (conj skipped path))
                                 (finish! issue)))]
                   (if (and replace? (not (js/confirm (str "Replace " path " with a new revision?"))))
                     (done skipped nil)
@@ -50,14 +57,14 @@
                                    (fn [{:keys [error receipt]}]
                                      (cond
                                        ;; The first file can begin a draft, which gets the others too.
-                                       (nil? error) (step (inc i) (:revision receipt) (:proposal receipt) skipped)
+                                       (nil? error) (step ordered (inc i) (:revision receipt) (:proposal receipt) skipped)
                                        (#{:invalid :limit :conflict} error) (skip! nil)
                                        :else (done skipped nil))))
                             (done skipped nil)))
                         skip!)))))))]
-    (if basis (step 0 basis nil [])
+    (if basis (step (order files) 0 basis nil [])
         (read-head! (assoc target :op :files :folder "/")
-                    (fn [{:keys [revision error]}] (if error (finish! error) (step 0 revision nil [])))))))
+                    (fn [{:keys [revision error]}] (if error (finish! error) (step (order files) 0 revision nil [])))))))
 
 (defn pasted
   "Files on the clipboard as [path file] pairs, such as a screenshot, or nil.
@@ -173,7 +180,7 @@
 (defn upload [label disabled? save!]
   (el/span {:class "file-upload"}
     (el/button {:class "thread-action" :disabled (boolean disabled?)
-                :title "Up to 16 MiB per file · Word and Excel 4 MiB"
+                :title "Up to 2 GiB per file · Word and Excel 4 MiB"
                 :on-click #(.click (.querySelector (.. % -currentTarget -parentElement) "input"))}
       (icons/icon :upload) label)
     (el/element :input {:type "file" :hidden true :multiple true :aria-label label
@@ -187,20 +194,24 @@
   (.-buffer (js/Uint8Array.from (js/atob base64) #(.charCodeAt % 0))))
 
 (defn copies!
-  "Read files of one Memory as [name file] pairs, ready to upload to another."
-  [{:keys [copies] :as ref} read! done!]
+  "Read files of one Memory as [name file] pairs, ready to upload to another. `blob!`
+   gets a large one."
+  [{:keys [copies] :as ref} read! blob! done!]
   (if (> (count copies) 200)
     (js/alert (str "These are " (count copies) " files. Copy at most 200 at once."))
     (let [source (source ref)]
       ((fn step [i files]
          (if-let [[label path] (get copies i)]
-           (read! (assoc source :path path)
-                  #(when % (step (inc i) (conj files [label (js/File. #js [(buffer %)] label)]))))
+           (let [target (assoc source :path path)
+                 add! #(step (inc i) (conj files [label (js/File. #js [%] label)]))]
+             (read! target #(cond (:large %) (blob! target add!) % (add! (buffer %)))))
            (done! files)))
        0 []))))
 
-(defn download! [{:keys [path base64]}]
+(defn download!
+  "Have the browser save a file, or what is at `address`."
+  [{:keys [path base64]} & [address]]
   (let [a (.createElement js/document "a")]
     (set! (.-download a) (last (str/split path #"/")))
-    (set! (.-href a) (str "data:application/octet-stream;base64," base64))
+    (set! (.-href a) (or address (str "data:application/octet-stream;base64," base64)))
     (.click a)))

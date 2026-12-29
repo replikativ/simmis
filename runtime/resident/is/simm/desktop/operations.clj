@@ -58,6 +58,7 @@
             [is.simm.desktop.steps :as steps]
             [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.issues :as issues]
+            [is.simm.desktop.large :as large]
             [is.simm.schema.managed :as managed]
             [is.simm.desktop.screens :as screens]
             [is.simm.memory :as memory]
@@ -388,12 +389,20 @@
   (cond-> (update row :room str)
     (organization/can? db person :read [:room room]) (assoc :title (organization/title db room))))
 
+(defn- asked-to-erase
+  "A request as `person` sees it. Whoever only decides learns what the request says, and
+   nothing by which to tell the file or its Memory from others."
+  [db person {:keys [memory] :as request}]
+  (cond-> (-> request (update :id str) (update :memory str) (dissoc :decided-by))
+    (not (organization/can? db person :hide [:memory memory])) (dissoc :memory :oid)))
+
 (defn- settings [{:keys [organization template routes git-sync]} actor]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+                              :erasures (mapv (partial asked-to-erase db id) (organization/erasures db id))
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
@@ -829,7 +838,7 @@
     :files (if path
              (do (require! (nil? (or folder search after_path)) :invalid)
                  (select-keys (files/document conn {:path path :revision revision}) [:path :revision :text :links]))
-             (files/listing (files/tree conn revision) {:folder folder :search search :after-path after_path}))
+             (files/listing conn (files/tree conn revision) {:folder folder :search search :after-path after_path}))
     :knowledge (do (require! (nil? (or folder search after_path)) :invalid)
                    (files/knowledge conn (select-keys input [:path :identity :alias :revision :query])))))
 
@@ -878,6 +887,17 @@
                            (memory/admit catalog scope room [memory :main] (if (and (= op :action) (:text input)) :propose :read)))
                          basis]))]
                 (case op
+                  :large-bytes
+                  (let [_ (require! run :denied)
+                        conn ((:file-conn host) memory)
+                        visibility (hidden/version conn)
+                        raw (files/large-bytes conn input)]
+                    ;; Read outside the fence. Rights or hidden files may have changed meanwhile.
+                    (locking (:fence host)
+                      (let [{:keys [catalog scope]} (authority/run-scope host control-id run-id)]
+                        (memory/recheck! catalog scope grant)
+                        (require! (= visibility (hidden/version conn)) :stale)))
+                    raw)
                   :action
                   (let [found (memory-read ((:file-conn host) memory) op input)]
                     (cond-> found
@@ -1144,6 +1164,35 @@
             now (organization/attached-level @organization (access/id destination) (access/id memory))]
         (boolean (and now (<= (order (directory/levels (or permission "read"))) (order now)))))))
 
+(defn finish-erasures!
+  "Erase what admins approved, or only `request`. What fails stays approved, and is tried
+   again when the server starts or an admin approves it again. Not in the fence, as
+   this waits for uploads."
+  ([host] (run! (partial finish-erasures! host) (map :id (organization/erasures @(:organization host)))))
+  ([{:keys [organization file-conn notify!]} request]
+   (when-let [{:keys [memory oid decided-by]} (some #(when (and (= request (:id %)) (= :approved (:status %))) %)
+                                                    (organization/erasures @organization))]
+     (try (large/erase! (file-conn (str memory)) oid (str decided-by))
+          (organization/erased! organization request)
+          (catch Exception e
+            (log/error ::erasure-failed "An approved file is not erased yet"
+                       {:request request :reason (or (organization/reason e) (class e))}))
+          (finally (notify!))))))
+
+(defn- in-background! [f] (future (f)))
+
+(declare invoke!)
+
+(defn- large-file
+  "What `args` name in a Memory that `actor` can read, for a request to erase it."
+  [host actor args known?]
+  (let [{:keys [error document]} (invoke! host actor :files (assoc (select-keys args [:room :memory :generation :path :revision]) :download true))
+        {:keys [oid size state]} (:large document)]
+    (require! (nil? error) error)
+    (require! oid :invalid)
+    (require! (or known? (nil? state)) (or state :missing))
+    {:oid oid :size size}))
+
 (defn- organize!
   "Change people, rooms or Memories. The organization authorizes and records
    the command. Opening a room takes a while, so do that after leaving the
@@ -1160,8 +1209,9 @@
             ;; whether owners may choose any site is for the organization to say
             (require! (or (not= op :set-network) (= "any" (:reach args)) (some #{(:reach args)} (programs/networks @organization))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
-            (let [cmd (assoc args :op op)
-                  known? (organization/receipt? @organization (access/id (:command args)))
+            (let [known? (organization/receipt? @organization (access/id (:command args)))
+                  cmd (cond-> (assoc args :op op)
+                        (= op :ask-erasure) (merge (large-file host actor args known?)))
                   token (when (and (#{:add-person :invite :create-token} op) (not known?)) (organization/secret))]
               ;; A Run keeps the mounts that it began with. Let it finish before
               ;; giving the room more to reach.
@@ -1180,6 +1230,7 @@
       (try
         (case op
           :create-room (open-room! host id)
+          :decide-erasure (in-background! #(finish-erasures! host id))
           :add-person (open-room! host (organization/home @organization id))
           :set-room-memory (run! limit-memory! (if-let [room (:room args)]
                                                  (keep (:lookup host) [room])
@@ -1208,8 +1259,6 @@
         (notify!))
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
-
-(declare invoke!)
 
 (defn- do-allowed!
   "Do what a Run asked for, as far as the owner allowed it before. What is
@@ -1381,6 +1430,64 @@
       (recover! host actor op args)
       {:error :invalid})
     :else (invoke-room! host actor op args)))
+
+(defn- draft-revision
+  "The revision that `actor` sees of the draft or proposal that `cmd` names, or the `:error`."
+  [host actor cmd]
+  (invoke! host actor :files (assoc (select-keys cmd [:room :memory :generation :proposal]) :folder "/")))
+
+(defn may-upload?
+  "`{}` if `actor` can save a file of this size with `cmd` now, or else the `:error`. Says
+   it before all of the file is sent. One that they already saved is sent again, as
+   only that shows whether it is the same."
+  [{:keys [fence file-conn] :as host} actor {:keys [memory basis path create-only proposal] :as cmd} size]
+  (try
+    (let [{:keys [error recorded]} (locking fence (invoke! host actor :file-receipt (select-keys cmd [:room :memory :generation :command])))
+          error (or error (when proposal
+                            (locking fence (may-draft! host actor cmd))
+                            (:error (draft-revision host actor cmd))))
+          conn (when-not error (file-conn memory))]
+      (cond
+        error {:error error}
+        ;; A new file replaces nothing that somebody else saved. A draft is looked at when it changes.
+        (not (or recorded create-only proposal (= basis (files/head conn)))) {:error :stale}
+        :else (do (files/large-path! path) (large/room! conn size) {})))
+    (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))
+
+(defn upload!
+  "Save a large file with the command `:save-file` without its contents, which are the
+   `size` bytes of `in`. They arrive outside the fence, so everything is checked again
+   once they are there, and that they are `still?` signed in. Then a new file goes onto what others saved in the meantime. What
+   is refused stays in the store until it is erased."
+  [{:keys [fence file-conn] :as host} actor {:keys [memory create-only proposal] :as cmd} in size still?]
+  (let [{:keys [error]} (may-upload? host actor cmd size)]
+    (if error
+      {:error error}
+      (try
+        (let [conn (file-conn memory) file (large/put! conn in size)
+              save! (fn [head]
+                      (if (still?)
+                        (invoke! host actor :save-file (cond-> (vary-meta cmd assoc ::files/large file) create-only (assoc :basis head)))
+                        {:error :denied}))]
+          (if proposal
+            ;; A draft enters the fence by itself.
+            (save! (:revision (draft-revision host actor cmd)))
+            (locking fence (save! (files/head conn)))))
+        (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))))
+
+(defn fetch
+  "A file as a browser gets it by itself: its `:path` with its `:base64` or, of a large
+   one, its `:oid` and the `:store` that has it. `target` is that of `:files` or, with a
+   `:side`, of `:read-proposal`. Nil if `actor` may not read it or it is not here."
+  [{:keys [fence file-conn] :as host} actor {:keys [proposal side memory] :as target}]
+  (let [{:keys [document]} (cond
+                             side (invoke! host actor :read-proposal target)
+                             proposal (invoke! host actor :files (assoc target :download true))
+                             :else (locking fence (invoke! host actor :files (assoc target :download true))))
+        {:keys [oid state]} (:large document)]
+    (cond (nil? document) nil
+          (nil? oid) document
+          (nil? state) {:path (:path document) :oid oid :store (large/store (file-conn memory) false)})))
 
 (defn drive-wiki!
   "Drive one bounded batch from the room clock. No model IO inside either

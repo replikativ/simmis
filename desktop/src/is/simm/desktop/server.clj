@@ -9,11 +9,13 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [dvergr.model.providers :as providers]
+            [geschichte.lfs.http :as lfs-http]
             [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.github-credentials :as credentials]
+            [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -322,27 +324,74 @@
 
 (def ^:private ticket-ms 60000)
 
-(defn- ticket!
-  "Let the browser itself fetch one file once, as when it is dragged to the
-   desktop. It cannot send the session along, so the page names a secret."
-  [{:keys [tickets]} token {:keys [ticket file]}]
-  (let [now (System/currentTimeMillis)]
-    (if (and (string? ticket) (parse-uuid ticket) (map? file))
-      (do (swap! tickets (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
-                                        ticket {:token token :file file :until (+ now ticket-ms)})))
-          {})
-      {:error :invalid})))
+(def ^:private playable
+  {"mp4" "video/mp4" "m4v" "video/mp4" "mov" "video/mp4" "webm" "video/webm" "ogv" "video/ogg"
+   "mp3" "audio/mpeg" "m4a" "audio/mp4" "aac" "audio/aac" "ogg" "audio/ogg" "oga" "audio/ogg" "opus" "audio/ogg"
+   "wav" "audio/wav" "flac" "audio/flac"})
 
-(defn- take-file! [{:keys [tickets fence] :as host} ^HttpExchange exchange ticket]
-  (let [{:keys [token file until]} (get (first (swap-vals! tickets dissoc ticket)) ticket)
-        document (when (and until (< (System/currentTimeMillis) until))
-                   (locking fence
-                     (when-let [{:keys [actor]} (active host token)]
-                       (:document (ops/invoke! host actor :files (assoc file :download true))))))]
-    (if-let [base64 (:base64 document)]
-      (do (.set (.getResponseHeaders exchange) "Content-Disposition" "attachment")
-          (respond! exchange 200 "application/octet-stream" (.decode (java.util.Base64/getDecoder) ^String base64)))
+(defn- ticket!
+  "Let the browser itself fetch one `:file` once, as when it is dragged to the desktop,
+   or `:play` it, which takes many requests, or send one with the command `:upload`. It
+   cannot send the session along, so the page names a secret."
+  [{:keys [tickets] :as host} token {:keys [ticket file play upload size]}]
+  (let [now (System/currentTimeMillis)
+        given (cond (map? file) {:file (dissoc file :op) :play? (boolean play)}
+                    (map? upload) {:upload (dissoc upload :op) :size size})]
+    (if-not (and (string? ticket) (parse-uuid ticket) given)
+      {:error :invalid}
+      (let [{:keys [error]} (when upload (ops/may-upload? host (:actor (active host token)) (:upload given) size))]
+        (if error
+          {:error error}
+          (do (swap! tickets (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
+                                            ticket (assoc given :token token :until (+ now ticket-ms)))))
+              {}))))))
+
+(def ^:private play-ms "How long the address of a video holds after it was last used." 21600000)
+
+(defn- once! "The ticket if it is there to use for `k`, and good for nothing afterwards." [{:keys [tickets]} ticket k]
+  (let [found (get (first (swap-vals! tickets (fn [m] (cond-> m (and (contains? (get m ticket) k) (not (:play? (get m ticket)))) (dissoc ticket))))) ticket)]
+    (when (and (contains? found k) (not (:play? found)) (< (System/currentTimeMillis) (:until found))) found)))
+
+(defn- send-large!
+  "Answer with a large file, or the part that the request asks for."
+  [^HttpExchange exchange {:keys [store oid]} headers]
+  (let [answer (lfs-http/handle {:store (constantly store)} (str "objects/" oid) (git-server/ring-request exchange))]
+    (git-server/answer! exchange (update answer :headers merge (when (#{200 206} (:status answer)) headers)))))
+
+(defn- play-file!
+  "Video and sound for the player of the page, which asks for one part after another.
+   Each time the person has to be signed in and able to read the file still."
+  [{:keys [tickets] :as host} ^HttpExchange exchange ticket]
+  (let [now (System/currentTimeMillis)
+        {:keys [token file until play?]} (get @tickets ticket)
+        found (when (and play? (< now until))
+                (when-let [{:keys [actor]} (active host token)] (ops/fetch host actor file)))
+        mime (when-let [[_ extension] (re-find #"\.(\w+)$" (str (:path found)))] (playable (str/lower-case extension)))]
+    (if (and (:store found) mime)
+      (do (swap! tickets (fn [m] (cond-> m (get m ticket) (assoc-in [ticket :until] (+ now play-ms)))))
+          (send-large! exchange found {"Content-Type" mime "Cache-Control" "no-store"}))
       (reply! exchange 404 {}))))
+
+(defn- receive-file! [{:keys [uploads] :as host} ^HttpExchange exchange ticket]
+  (let [{:keys [token upload size]} (once! host ticket :upload)
+        actor (when upload (:actor (active host token)))]
+    (cond
+      (nil? actor) (reply! exchange 404 {})
+      (not= (str size) (.getFirst (.getRequestHeaders exchange) "Content-Length")) (reply! exchange 400 {:error :invalid})
+      (not (.tryAcquire ^java.util.concurrent.Semaphore uploads)) (reply! exchange 200 {:error :busy})
+      :else (try (reply! exchange 200 (ops/upload! host actor upload (.getRequestBody exchange) size
+                                                         #(= actor (:actor (active host token)))))
+                 (finally (.release ^java.util.concurrent.Semaphore uploads))))))
+
+(defn- take-file! [host ^HttpExchange exchange ticket]
+  (let [{:keys [token file]} (once! host ticket :file)
+        {:keys [base64 store] :as found} (when file
+                                           (when-let [{:keys [actor]} (active host token)] (ops/fetch host actor file)))]
+    (cond
+      base64 (do (.set (.getResponseHeaders exchange) "Content-Disposition" "attachment")
+                 (respond! exchange 200 "application/octet-stream" (.decode (java.util.Base64/getDecoder) ^String base64)))
+      store (send-large! exchange found {"Content-Disposition" "attachment"})
+      :else (reply! exchange 404 {}))))
 
 (defn- reviewed! [{:keys [fence reviewers] :as host} token actor uri data]
   (let [grant? (= uri "/mcp-client")
@@ -354,6 +403,28 @@
     (if (and grant? (not (contains? reviewers actor)))
       (locking fence (if-let [plan (prepare)] (finish plan) {:error :denied}))
       (review/decide! host actor prepare finish))))
+
+(defn- google-change! [{:keys [origin gmail-connector] :as host} ^HttpExchange exchange token actor data]
+  (try
+    (if (and gmail-connector (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
+      (let [{:keys [cookie] :as result}
+            ((:change! gmail-connector) actor #(= actor (:actor (active host token))) data)]
+        (when cookie
+          (.set (.getResponseHeaders exchange) "Set-Cookie"
+                (str "__Host-simmis-google=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
+        (dissoc result :cookie))
+      {:error :denied})
+    (catch Exception _ {:error :denied})))
+
+(defn- google-callback! [connector ^HttpExchange exchange]
+  (let [cookie (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
+                        (re-find #"(?:^|; *)__Host-simmis-google=([0-9a-f-]{36})(?:;|$)") second)
+        ok? ((:finish! connector) cookie (.getRawQuery (.getRequestURI exchange)))]
+    (doto (.getResponseHeaders exchange)
+      (.set "Referrer-Policy" "no-referrer")
+      (.set "Content-Security-Policy" "default-src 'none'")
+      (.set "Location" (if ok? "/google/connected" "/google/failed")))
+    (respond! exchange 303 "text/plain" (byte-array 0))))
 
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
@@ -376,6 +447,7 @@
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
                 "/mcp-client" (client/change! host actor data)
+                "/google/connect" (google-change! host exchange token actor data)
                 "/mail-connection" (mail/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
@@ -421,6 +493,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (= uri "/google/verify")
+      (respond (controlled-mail/check-once! host signed-in #(= signed-in (:actor (active host token))) data))
       (or (= uri "/mail-review") (and (= uri "/mcp-client") (= "grant" (:action data))))
       (respond (reviewed! host token signed-in uri data))
       (= uri "/logout")
@@ -428,7 +502,8 @@
             (when (and (remember? host exchange) (some? (browser-key exchange))
                        (= (browser-key exchange) (:browser (get @sessions token))))
               (remember! exchange "" 0))
-            (swap! sessions dissoc token))
+            (swap! sessions dissoc token)
+            (when-let [sweep! (get-in host [:gmail-connector :sweep!])] (sweep!)))
           (channel/invalidate! (stream-of host signed-in))
           (reply! exchange 200 {}))
       (= uri "/password")
@@ -552,6 +627,15 @@
         (respond! exchange ((:hear! host) uri #(json/read-value (.readNBytes (.getRequestBody exchange) 65536) json/keyword-keys-object-mapper))
                   "text/plain" (byte-array 0))
         (nil? origin) (reply! exchange 403 {})
+        (and (= method "GET") (:gmail-connector host) (= origin (:origin host))
+             (= uri "/google/callback"))
+        (google-callback! (:gmail-connector host) exchange)
+        (and (= method "GET") (:gmail-connector host) (#{"/google/connected" "/google/failed"} uri))
+        (respond! exchange 200 "text/plain; charset=utf-8"
+                  (.getBytes (if (= uri "/google/connected")
+                               "Google access confirmed. Close this tab and return to your private Memory."
+                               "Google access failed or expired. Return to Settings and try again.")
+                             StandardCharsets/UTF_8))
         ;; Git sends no Origin. A browser does with every push, and must not make
         ;; one with a password that it remembered.
         (str/starts-with? uri (str git-server/prefix "/"))
@@ -560,6 +644,12 @@
           (git-server/exchange! (:git-handler host) exchange origin))
         (and (= method "GET") (str/starts-with? uri "/file/"))
         (take-file! host exchange (subs uri 6))
+        (and (= method "GET") (str/starts-with? uri "/play/"))
+        (play-file! host exchange (subs uri 6))
+        (and (= method "POST") (str/starts-with? uri "/upload/")
+             (= origin (.getFirst headers "Origin"))
+             (= "application/octet-stream" (.getFirst headers "Content-Type")))
+        (receive-file! host exchange (subs uri 8))
         (= method "GET")
         (if-let [[mime path] (asset uri)]
           (let [file (io/file path)]
@@ -624,7 +714,7 @@
 
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (assoc host :reviewing (atom #{}) :clients (atom {}) :tickets (atom {}) :git-handler (git-server/handler host))
+    (let [host (assoc host :reviewing (atom #{}) :clients (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)
@@ -634,7 +724,8 @@
                                       (inc (.getPort (.getAddress server))))
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
-          host (assoc host :live live)]
+          host (cond-> (assoc host :live live)
+                 (:google host) (assoc :gmail-connector (google/service host (:google host))))]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
       (.setExecutor server executor)
       (.createContext server "/" (reify HttpHandler (handle [_ request] (handle! host request))))
@@ -771,7 +862,9 @@
                                                   #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing
-                                 {:reviewers reviewers :mail mailbox :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
+                                 {:reviewers reviewers :mail mailbox
+                                  :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
+                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams} metrics-token)})
