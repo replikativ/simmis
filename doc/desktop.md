@@ -67,6 +67,12 @@ Double-click a tab to close it. You are asked first if a file in it has unsaved
 text. Pin a tab to keep it available. Open room context to inspect participants,
 activity, credit and attached Memories. Use the sliders icon for settings.
 
+## Telegram
+
+In **Settings → Connections → Telegram**, an admin can select a room they
+own and [pair a Telegram group](conversation-memories.md#connect-a-telegram-group-in-settings).
+Choose Mirror to open the group first. **Internal chat** stays local.
+
 ## Access and sharing
 
 A room can have several Memories and a Memory can serve several rooms.
@@ -395,6 +401,8 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |
 | `SIMMIS_GMAIL_OAUTH_FILE` | Optional private OAuth client file for a paired owner to [check selected Gmail messages](mail.md#check-a-selection-with-google). Requires `SIMMIS_URL` and the mail dependencies. |
+| `SIMMIS_TELEGRAM_KEY_FILE` | Optional host key for the [standing group](conversation-memories.md#host-and-recovery). |
+| `SIMMIS_TELEGRAM_REPLY_AGENT` | Optional trusted local helper for explicitly submitted reply drafts. |
 | `SIMMIS_TELEGRAM` | Optional [read-only Telegram group](conversation-memories.md#read-a-live-telegram-group) for one paired room owner. |
 | `SIMMIS_MAIL_SOURCES` | Optional EDN map from person IDs to vectors of [private mail selections](mail.md#offer-the-copy-to-its-owner). |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |

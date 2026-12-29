@@ -25,6 +25,39 @@ async function run() {
     const modes = page.getByLabel('Display in this room');
     const field = page.getByLabel('Telegram message', {exact:true});
     const local = page.getByLabel('Team message', {exact:true});
+    if (process.argv[3] === 'mirror') {
+      await button('Settings').first().click();
+      await page.getByLabel('Telegram room').selectOption({label:'Founders'});
+      await page.getByLabel('Telegram retention').selectOption('1');
+      await page.getByLabel('Allow local voice transcription').check();
+      await page.getByLabel('Allow the local reply agent').check();
+      await page.getByLabel('Telegram bot token').fill('3377:fixture_only_123456');
+      page.once('dialog', dialog => dialog.accept());
+      await button('Connect Telegram').click();
+      await button('Attach group').waitFor();
+      assert.equal(await modes.inputValue(), 'mirror');
+      await button('Attach group').click();
+      await visible('Coffee tomorrow?');
+      await page.getByText(/Invite participants/).click();
+      assert.match(await page.locator('code.telegram-command').innerText(), /^\/join@FoundersBot /);
+      await page.getByText(/Invite participants/).click();
+      await button('Reply in Telegram').click();
+      await field.fill('Maybe');
+      await button('Review Telegram message').click();
+      await visible('Maybe');
+      await button('Edit draft').click();
+      await field.fill('Sure');
+      await button('Review Telegram message').click();
+      await visible('Sure');
+      await button('Send to Telegram').click();
+      await page.getByText(/Sent from Simmis/).waitFor();
+      await button('Internal chat').click();
+      await local.waitFor();
+      assert.equal(await field.count(), 0);
+      assert.equal(await page.locator('.external-message').count(), 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv[3] === 'pair') {
       page.once('dialog', dialog => dialog.accept());
       await button('Pair Telegram').click();

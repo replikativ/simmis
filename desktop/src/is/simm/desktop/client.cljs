@@ -345,6 +345,15 @@
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
+                :telegram
+                (let [session (:token @link)]
+                  (swap! state assoc-in [:enquiries :telegram-reply] {:pending true})
+                  ((:source! transport) session x
+                   (fn [reply]
+                     (when (= session (:token @link))
+                       (swap! state assoc-in [:enquiries :telegram-reply] (select-keys reply [:error]))
+                       (when (:room reply)
+                         (dispatch! [:layout :open (layout/pane :room (:room reply))]))))))
                 :conversation-source
                 (let [session (:token @link)
                       editor [:enquiries :editors x]
@@ -356,7 +365,7 @@
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state update-in editor
                               #(cond-> (assoc % :source-status (merge (dissoc pending :pending) result))
-                                 (:simulated result) (dissoc :source-reply)))))))
+                                 (or (:simulated result) (:sent result) (:changed result)) (dissoc :source-reply)))))))
                 :rehearse-reply
                 (let [session (:token @link)
                       location [:enquiries :editors x :reply-status]

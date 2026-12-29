@@ -9,6 +9,15 @@ root=$(realpath "$root")
 chmod 700 "$root"
 exec 9>"$root/instance.lock"
 flock -n 9 || { echo "This desktop profile is already running." >&2; exit 1; }
+# Local Telegram setup needs no operator token. Keep its key apart from the profile.
+if [[ -z ${SIMMIS_CREDENTIAL_KEY_FILE:-}${SIMMIS_TELEGRAM_KEY_FILE:-}${SIMMIS_TELEGRAM:-} ]]; then
+  keys="${XDG_CONFIG_HOME:-$HOME/.config}/simmis"
+  mkdir -p "$keys"
+  export SIMMIS_TELEGRAM_KEY_FILE="$keys/telegram.key"
+  if [[ ! -e $SIMMIS_TELEGRAM_KEY_FILE ]]; then
+    (set -o noclobber; openssl rand 32 > "$SIMMIS_TELEGRAM_KEY_FILE")
+  fi
+fi
 # The first start creates this admin. Everyone else is invited from the desktop.
 if [[ ! -f "$root/account.edn" ]]; then
   email=${SIMMIS_ADMIN_EMAIL:-admin@example.invalid} name=${SIMMIS_ADMIN_NAME:-Admin}

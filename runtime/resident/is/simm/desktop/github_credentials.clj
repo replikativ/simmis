@@ -1,13 +1,12 @@
 (ns is.simm.desktop.github-credentials
   "The desktop host holds the key. Only its Git transport opens credentials."
   (:require [clojure.string :as str]
+            [is.simm.desktop.sealed :as sealed]
             [is.simm.desktop.organization :as org])
   (:import [java.nio.charset StandardCharsets]
            [java.nio.file Files Path]
-           [java.security SecureRandom]
            [java.util Base64]
-           [javax.crypto Cipher]
-           [javax.crypto.spec GCMParameterSpec SecretKeySpec]))
+           [javax.crypto.spec SecretKeySpec]))
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -29,16 +28,8 @@
 
 (defn- utf8 [^String value] (.getBytes value StandardCharsets/UTF_8))
 
-(defn- cipher [mode key nonce db actor id revision]
-  (doto (Cipher/getInstance "AES/GCM/NoPadding")
-    (.init (int mode) ^java.security.Key key (GCMParameterSpec. 128 ^bytes nonce))
-    (.updateAAD (utf8 (str "github/v1/" (org/id db) "/" actor "/" (org/epoch db actor) "/" id "/" revision)))))
-
-(defn- seal [key db actor id revision token]
-  (let [nonce (byte-array 12)
-        _ (.nextBytes (SecureRandom.) nonce)
-        encrypted (.doFinal (cipher Cipher/ENCRYPT_MODE key nonce db actor id revision) (utf8 token))]
-    (.encodeToString (Base64/getEncoder) (byte-array (concat nonce encrypted)))))
+(defn- scope [db actor id revision]
+  (str "github/v1/" (org/id db) "/" actor "/" (org/epoch db actor) "/" id "/" revision))
 
 (defn change!
   "Session-only credential entry, like password changes. Never pass the form
@@ -61,7 +52,7 @@
       (org/change! organization person
         (cond-> {:op (if remove :remove-github :save-github) :command command
                  :connection existing :revision prior}
-          (not remove) (assoc :name name :sealed (seal key @organization person (or existing command) command token))))
+          (not remove) (assoc :name name :sealed (sealed/seal key (scope @organization person (or existing command) command) token))))
       (notify!)
       {:changed true})
     (catch Exception e {:error (or (org/reason e) :unavailable)})))
@@ -79,9 +70,6 @@
         person (parse-uuid actor)
         row (org/github-connection db person (parse-uuid id))]
     (check (and credential-key row (= revision (str (:simmis.github/revision row)))) :denied)
-    (let [raw (.decode (Base64/getDecoder) ^String (:simmis.github/sealed row))
-          nonce (java.util.Arrays/copyOf raw 12)
-          cipher (cipher Cipher/DECRYPT_MODE credential-key nonce db person id revision)
-          token (.doFinal cipher raw 12 (- (alength raw) 12))
+    (let [token (sealed/open-bytes credential-key (scope db person id revision) (:simmis.github/sealed row))
           auth (.encodeToString (Base64/getEncoder) (byte-array (concat (utf8 "x-access-token:") token)))]
       (assoc-in request [:headers "Authorization"] (str "Basic " auth)))))

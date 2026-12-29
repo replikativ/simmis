@@ -11,6 +11,7 @@
             [dvergr.system.db :as system]
             [dvergr.channels.telegram :as bot]
             [is.simm.desktop.telegram-connection :as telegram-connection]
+            [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
@@ -81,12 +82,13 @@
                                                 #(some-> (get @streams %) channel/invalidate!))]
                 (when-let [running (:test-host extra)]
                   (reset! running (assoc host :mail mailbox :controlled-mail (:controlled-mail extra))))
-                (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
+                (doseq [exercise (remove nil? [f (:again extra)])]
+                  (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))
                                       :external (if-let [setup (:external-setup extra)] (setup conn) (:external extra))
                                       :leases (atom {}) :limiter (accounts/limiter)
                                       :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
-                               0 (fn [port] (f (partial request! port) port))))))
+                               0 (fn [port] (exercise (partial request! port) port)))))))
           (finally (d/release conn) (d/delete-database config))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
@@ -1727,8 +1729,173 @@
 (defn- await-group [view pred]
   (loop [left 80]
     (let [v (view)]
-      (if (or (pred v) (zero? left)) v
-          (do (Thread/sleep 40) (recur (dec left)))))))
+      ;; A concurrent update can return :changed without a group projection.
+      ;; Absence must never pass a withdrawal check or count as an empty group.
+      (cond
+        (and v (pred v)) v
+        (zero? left) (throw (ex-info "Timed out waiting for Telegram group state" {}))
+        :else (do (Thread/sleep 40) (recur (dec left)))))))
+
+(deftest a-standing-telegram-mirror
+  (let [root (.toFile (Files/createTempDirectory "group-test" (make-array FileAttribute 0)))
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        room (str (random-uuid))
+        token "3377:fixture_only_123456"
+        queue (java.util.concurrent.LinkedBlockingQueue.)
+        now (atom (System/currentTimeMillis))
+        external (atom nil)
+        calls (atom []) sent (atom []) suggested (atom [])
+        connected (atom false) initialized (atom false) offline (atom false)
+        state #(deref (:state @external))
+        message (fn [id text] {:update_id id :message {:message_id id :date (quot @now 1000)
+                                                        :from {:id 88 :is_bot false :first_name "Sam"}
+                                                        :chat {:id -99 :title "Founders group" :type "supergroup"}
+                                                        :text text}})
+        api (fn [_ method params]
+              (swap! calls conj method)
+              (case method
+                "getMe" {:id 3377 :username "FoundersBot" :is_bot true :can_read_all_group_messages true}
+                "getWebhookInfo" {:url ""}
+                "getChatMember" (if @offline (throw (ex-info "Offline" {})) {:status "member"})
+                "getChatAdministrators" [{:status "administrator" :user {:id 88}}]
+                "sendMessage" (do (swap! sent conj params)
+                                  (when (= (:text params) "Uncertain") (throw (ex-info "Timeout" {})))
+                                  {:message_id (+ 100 (count @sent)) :chat {:id -99}})
+                "getUpdates"
+                (let [{:keys [phase challenge share-code]} (state)]
+                  (cond
+                    (and (= :waiting phase) (compare-and-set! connected false true))
+                    [(message 1 (str "/pair@FoundersBot " challenge))]
+                    (and (= :bound phase) (compare-and-set! initialized false true))
+                    [(message 2 "Before opting in")
+                     (message 3 (str "/join@FoundersBot " share-code))
+                     (assoc-in (message 4 "Bystander") [:message :from :id] 47)
+                     (assoc-in (message 5 "Forwarded") [:message :forward_origin] {})
+                     (message 6 "Coffee tomorrow?")]
+                    :else (or (.poll queue 100 java.util.concurrent.TimeUnit/MILLISECONDS) [])))
+                (throw (ex-info "Unexpected provider method" {}))))
+        login #(-> (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}) :token)
+        view (fn [post owner] (:external (post "/observe" owner {:rooms [room]})))
+        scope #(select-keys % [:room :version :memory :generation])
+        again
+        (fn [post _]
+          (let [owner (login post)
+                read! #(view post owner)
+                status #(get-in (post "/observe" owner {}) [:settings :personal :telegram])
+                paused (await-group status #(= :paused (:phase %)))
+                _ (is (= :paused (:phase paused)))
+                _ (is (nil? (read!)))
+                _ (reset! offline false)
+                _ (is (:changed (post "/conversation-source" owner {:action :resume
+                                                                    :path (select-keys paused [:room :version])})))
+                seen (await-group read! :messages)
+                call! #(post "/conversation-source" owner (assoc % :path (scope (read!))))
+                rows #(mapv :text (:messages %))]
+            (is (= :mirror (:mode seen)))
+            (is (= 1 (:joined seen)))
+            (is (= ["Coffee tomorrow?" "Sure"] (rows seen)))
+            (is (= 1 (count @sent)))
+            (is (= 6 (get-in (first @sent) [:reply_parameters :message_id])))
+            (is (= -99 (:chat_id (first @sent))))
+            (is (= :denied (:error (call! {:action :suggest :reply (get-in seen [:messages 0 :id])}))))
+            (let [code (:code seen)
+                  voice #(assoc-in (message % nil) [:message :voice] {:duration 2 :file_size 15 :file_id "sound"})]
+              (.put queue [(message 6 "Redelivered") (voice 7) (message 8 (str "/voice@FoundersBot " code))
+                           (voice 9) (message 10 (str "/draft@FoundersBot " code " Pick a time"))]))
+            (let [v (await-group read! #(= 4 (count (:messages %))))
+                  id (get-in v [:messages 3 :id])]
+              (is (= ["Coffee tomorrow?" "Sure" "A voice note" "Pick a time"] (rows v)))
+              (is (true? (:changed (call! {:action :suggest :reply id}))))
+              (is (= ["Pick a time"] @suggested))
+              (is (= "How about ten?" (get-in (read!) [:draft :text])))
+              (let [draft (get-in (read!) [:draft :id])]
+                (.put queue [{:update_id 11 :edited_message (:message (message 10 "Changed"))}])
+                (is (nil? (get-in (await-group read! #(= "Changed" (last (rows %)))) [:draft :id])))
+                (is (= :denied (:error (call! {:action :send :draft draft}))))))
+            (testing "withdrawal during encoding discards the old view before it can reach the reader"
+              (let [encode @#'server/encode
+                    reply (with-redefs [server/encode
+                                        (fn [exchange value]
+                                          (let [out (encode exchange value)]
+                                            (when (= 1 (get-in value [:external :joined]))
+                                              (.put queue [(message 12 "/forget@FoundersBot")
+                                                           (message 13 "After withdrawal")])
+                                              (await-group state #(= #{} (:members %))))
+                                            out))]
+                            (post "/observe" owner {:rooms [room]}))]
+                (is (= :changed (:error reply)))
+                (is (nil? (:external reply)))
+                (is (= ["Sure"] (rows (await-group read! #(= 0 (:joined %))))))))
+            (is (:changed (call! {:action :review :text "First"})))
+            (let [draft (get-in (read!) [:draft :id])]
+              (is (:changed (call! {:action :edit :draft draft})))
+              (is (= :denied (:error (call! {:action :send :draft draft}))))
+              (is (= :denied (:error (call! {:action :send :draft (get-in (read!) [:draft :id])}))))
+              (is (:changed (call! {:action :review :draft (get-in (read!) [:draft :id]) :text "Uncertain"}))))
+            (let [intent {:action :send :draft (get-in (read!) [:draft :id])}]
+              (is (= :unknown (:error (call! intent))))
+              (is (= :denied (:error (call! intent))))
+              (is (= 2 (count @sent)))
+              (is (= :unknown (:outcome (read!))))
+              (is (= :denied (:error (call! {:action :resolve :attempt "stale"}))))
+              (is (:changed (call! {:action :resolve :attempt (:attempt (read!))}))))
+            (swap! now + 3600001)
+            (is (empty? (:messages (read!))))
+            (is (:changed (post "/conversation-source" owner {:action :disconnect
+                                                              :path (select-keys (read!) [:room :version])})))
+            (is (nil? (read!)))
+            (is (not (.exists (io/file root "telegram.sealed"))))))]
+    (try
+      (with-redefs [bot/api-call api]
+        (with-server
+          (fn [post port]
+            (let [owner (login post)
+                  read! #(view post owner)
+                  request {:action :connect :token token :room room :hours 1 :voice? true :assistant? true}
+                  call! #(post "/conversation-source" owner %)]
+              (is (= room (get-in (post "/command" owner {:op :create-room :command room :title "Founders"}) [:receipt :id])))
+              (let [invite (post "/command" owner {:op :add-person :command (str (random-uuid))
+                                                    :name "Kim" :email "kim@example.invalid"})
+                    kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))]
+                (is (string? kim))
+                (is (:receipt (post "/command" owner {:op :add-member :command (str (random-uuid)) :room room
+                                                      :person (get-in invite [:receipt :id])})))
+                (is (= :invalid (:error (post "/conversation-source" kim request)))))
+              (is (= :invalid (:error (call! (assoc request :room (str (random-uuid)))))))
+              (is (empty? @calls))
+              (is (= [room] (mapv :id (get-in (post "/observe" owner {}) [:settings :personal :telegram :rooms]))))
+              (if (Boolean/getBoolean "simmis.test.room-mail")
+                (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "mirror")]
+                  (is (zero? exit) err))
+                (do
+                  (is (:changed (call! request)))
+                  (let [matched (await-group read! #(= :matched (:phase %)))]
+                    (is (:memory (call! {:action :attach :mode :mirror :path (scope matched)}))))
+                  (let [s (await-group read! #(seq (:messages %)))]
+                    (is (:changed (call! {:action :review :reply (get-in s [:messages 0 :id])
+                                          :path (scope s) :text "Sure"})))
+                    (is (:sent (call! {:action :send :path (scope s) :draft (get-in (read!) [:draft :id])}))))))
+              (is (= ["Coffee tomorrow?" "Sure"] (mapv :text (:messages (read!)))))
+              (let [kim (:token (post "/login" nil {:email "kim@example.invalid" :password "second member"}))
+                    shared (view post kim)]
+                (is (= ["Coffee tomorrow?" "Sure"] (mapv :text (:messages shared))))
+                (is (not-any? #(contains? shared %) [:code :draft :token :admin]))
+                (is (= :denied (:error (post "/conversation-source" kim {:action :review :text "No" :path (scope shared)})))))
+              (is (not (str/includes? (pr-str (post "/observe" owner {:rooms [room]})) token)))
+              (let [saved (slurp (io/file root "telegram.sealed"))]
+                (is (not (str/includes? saved token)))
+                (is (not (str/includes? saved "Coffee tomorrow?"))))
+              (post "/logout" owner {})
+              (is (= :bound (:phase (state))))
+              (reset! offline true)))
+          {:again again
+           :telegram-agent (fn [text] (swap! suggested conj text) "How about ten?")
+           :telegram-audio (fn [_ _] (byte-array 15))
+           :transcribe-file (fn [_] {:chunks [{:text "A voice note"}]})
+           :external-setup (fn [conn]
+                             (reset! external (assoc (telegram-store/store root key (organization/id @conn))
+                                                     :now #(deref now))))}))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (deftest live-telegram-is-a-temporary-directed-reader
   (let [file (java.io.File/createTempFile "telegram" ".txt")
@@ -1812,11 +1979,11 @@
                   (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "live")]
                     (is (zero? exit) err)))
                 (.put queue [(edit 11 "Withdrawn")])
-                (is (empty? (:messages (await-group view #(empty? (:messages %))))))
+                (is (= [] (:messages (await-group view #(= [] (:messages %))))))
                 (.put queue [(message 12 (str prefix "Again"))])
                 (is (= ["Again"] (mapv :text (:messages (await-group view #(seq (:messages %)))))))
                 (.put queue [(message 13 "/forget@FoundersBot")])
-                (is (empty? (:messages (await-group view #(empty? (:messages %))))))
+                (is (= [] (:messages (await-group view #(= [] (:messages %))))))
                 (.put queue [(message 14 (str prefix "Last"))
                              {:update_id 15 :my_chat_member {:chat {:id -99} :new_chat_member {:status "left"}}}])
                 (is (= :ready (:phase (await-group view #(= :ready (:phase %))))))
