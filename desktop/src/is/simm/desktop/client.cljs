@@ -377,12 +377,15 @@
                    (fn [{:keys [error accepted]}]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (when (or accepted error) {:message (:message y) :accepted accepted :error error}))))))
-                (:review-mail :verify-gmail)
+                (:review-mail :verify-gmail :share-gmail)
                 (let [session (:token @link)
                       location [:enquiries :editors x :review]
                       pending {:head (:head y) :pending true :id (random-uuid)}]
                   (swap! state assoc-in location pending)
-                  ((if (= op :verify-gmail) (:verify-gmail! transport) (:review-mail! transport)) session y
+                  ((case op
+                     :verify-gmail (:verify-gmail! transport)
+                     :share-gmail (:share-gmail! transport)
+                     (:review-mail! transport)) session y
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))

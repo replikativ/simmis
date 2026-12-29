@@ -27,8 +27,10 @@
           (.setReadTimeout 20000)
           (.setRequestProperty "Authorization" (str "Bearer " token)))
         (let [status (.getResponseCode connection)]
-          (check (= 200 status) (if (and (= 404 status) (= "/gmail/v1/users/me/history" path))
-                                  :expired-history :unavailable)))
+          (check (= 200 status) (cond
+                                  (#{401 403} status) :grant-denied
+                                  (and (= 404 status) (= "/gmail/v1/users/me/history" path)) :expired-history
+                                  :else :unavailable)))
         (with-open [stream (.getInputStream connection)]
           (let [body (.readNBytes stream (inc (int limit)))]
             (check (<= (alength body) limit) :limit)

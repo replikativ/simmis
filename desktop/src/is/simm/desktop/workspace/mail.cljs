@@ -135,7 +135,7 @@
               "Remove from room"))
           (mapv (fn [i message] (letter (assoc message :id i) nil)) (range) messages))))))
 
-(defn- confirmation [{:keys [pending reviewed verified error]} review! verify!]
+(defn- confirmation [{:keys [pending reviewed verified shared error]} review! verify! share!]
   (el/div {}
     (el/p {:class "team-note"} "Start your paired terminal reviewer first. Rehearsing uses only your private copy.")
     (el/button {:class "thread-action" :disabled (boolean pending) :on-click review!}
@@ -143,25 +143,31 @@
     (when verify!
       (el/button {:class "thread-action" :disabled (boolean pending) :on-click verify!}
         "Check selection with Google"))
+    (when share!
+      (el/div {}
+        (el/p {} "Test mail only. Confirm the Google check, then confirm sharing in your terminal. Simmis repeats checks every 30 seconds while shared. Readers can copy the text. Room comments remain after access ends.")
+        (el/button {:class "desk-action" :disabled (boolean pending) :on-click share!}
+          "Review sharing with this room")))
     (el/p {:role "status"}
       (cond
+        shared "Sharing was approved. Check Conversations for current access or remove the selection there."
         pending "Waiting for confirmation or checking the selection…"
         verified "The selection matched Gmail at the time of the check. Nothing was shared."
         (= :unverified error) "Could not verify the selection. Check your copy and Google access."
         reviewed "Rehearsal complete. Nothing was shared."
         (= :declined error) "Review declined."
-        (= :unavailable error) "Reviewer unavailable. Check your terminal and try again."
+        (= :unavailable error) "Check your terminal. If you approved sharing, check Conversations before trying again."
         error "Review cancelled. Check the current preview and try again."))))
 
 (defn- review [destinations {:keys [room scope] :as preview}
-               {:keys [readers messages audience can-review?]} preview! status review! verify!]
+               {:keys [readers messages audience can-review?]} preview! status review! verify! share!]
   (let [target (some #(when (= room (:id %)) %) destinations)]
     (el/div {:class "mail-review"}
       (el/h3 {} (case scope
                   :account "Private preview · Account copy"
                   :folder "Private preview · Folder copy"
                   "Private preview"))
-      (el/p {} "Only you can see this preview. Sharing is not enabled.")
+      (el/p {} "Only you can see this preview.")
       (if (and target (seq readers))
         (el/div {:class "mail-audience"}
           (el/strong {} (str "Who would see this in " (:title target) " today"))
@@ -179,7 +185,8 @@
               "Only these people. A membership change would close access for everyone until a new review."))
           (when (false? can-review?)
             (el/p {:class "team-note"} "Review covers up to 50 messages. Choose one message or a shorter thread."))
-          (when can-review? (confirmation status review! (when (= :fixed audience) verify!)))
+          (when can-review? (confirmation status review! (when (= :fixed audience) verify!)
+                                          (when (= :fixed audience) share!)))
           (el/button {:class "thread-action" :on-click #(preview! (dissoc preview :room :audience))}
             "Choose another room"))
         (if (seq destinations)
@@ -194,7 +201,7 @@
       (el/p {} (str (count messages) (if (= 1 (count messages)) " message" " messages")
                     " from this copy. Earlier correspondence quoted in the text is included."))
       (el/p {:class "team-note"}
-        "No attachments, edits or future messages. Nothing is saved in the room.")
+        "The preview excludes attachments, edits and future messages.")
       (mapv (fn [i message] (letter (assoc message :id i) nil)) (range) messages))))
 
 (defn label [{:keys [address folder provider account]}]
@@ -248,7 +255,9 @@
                           (when (= (:head result) (:head review-status)) review-status)
                           #(dispatch! [:review-mail pane {:request request :head (:head result)}])
                           (when (:verify-gmail? conversation-memory)
-                            #(dispatch! [:verify-gmail pane {:request request :head (:head result)}])))
+                            #(dispatch! [:verify-gmail pane {:request request :head (:head result)}]))
+                          (when (and thread (:share-gmail? conversation-memory))
+                            #(dispatch! [:share-gmail pane {:request request :head (:head result)}])))
           thread (el/div {}
                    (when (> (count messages) 1)
                      (el/button {:class "thread-action" :on-click #(preview! {:whole-thread? true})}

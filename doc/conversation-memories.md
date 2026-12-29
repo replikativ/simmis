@@ -1,6 +1,6 @@
 # Mail and room conversations
 
-[E7–E9 and E11–E14 in the specification](spec.md#conversation) cover room threads,
+[E7–E9 and E11–E16 in the specification](spec.md#conversation) cover room threads,
 controlled mail access, the [Telegram rehearsal](#try-a-simulated-group),
 [temporary reading](#read-a-live-telegram-group) and [standing Telegram groups](#connect-a-telegram-group-in-room-settings). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
@@ -17,7 +17,7 @@ selection. The display controls where people see it.
   requires its own authority.
 * **Mail** starts with a private Memory per connected label, account copy
   or folder. Refresh changes that copy. Only a separately reviewed selection
-  can enter the controlled room test. The private mailbox stays private.
+  can enter the Gmail room pilot. The private mailbox stays private.
 * **Slack** uses the same displays for [one temporary public channel](#read-a-public-slack-channel).
   Its selection is read-only in every display.
 
@@ -134,8 +134,8 @@ The test makes an actual organization attachment for the selection and
 observes it as a second signed-in person. The [browser test](../desktop/test/room-mail.cjs)
 uses two independent sessions. Kim and Ada discuss the same selection in Sales.
 When Ada removes it, Kim loses the open text, list entry and link back to the
-source. Their room thread remains. The normal desktop offers
-no share action. A rehearsal or private Google check cannot attach mail.
+source. Their room thread remains. The [Gmail pilot](mail.md#share-a-gmail-selection)
+adds an explicit sharing action for host-enabled test mail. A rehearsal or private Google check cannot attach mail.
 
 **Controlled display.** The latest Conversations page shows **Shared mail**
 above native room threads. One row represents one reviewed selection.
@@ -152,7 +152,8 @@ them only for a visible room window. The host rechecks both after encoding.
 The browser keeps the response apart from normal workspace data, clears it
 when leaving the view and sets a timer for the earliest freshness or access
 deadline. Detach uses the existing room command. The synthetic authority
-is installed only in tests.
+is installed only in tests. The Gmail pilot resolves an independent live
+authority for each selection.
 
 1. The source authority supplies a bounded immutable snapshot for the exact owner
    and private source. Its verified subject and authorization are opaque IDs.
@@ -174,7 +175,7 @@ is installed only in tests.
 4. Expiry stops reads and schedules removal of the in-memory approval. Losing
    that approval on restart closes access. The opaque organization attachment
    alone gives no access. Source-side purge, durable withdrawal across outages,
-   and provider policy review remain prerequisites for live sharing.
+   and provider policy review remain prerequisites for production sharing.
 
 ### Scope and audience are independent
 
@@ -377,11 +378,19 @@ the derived key goes into the copy and the host configuration. This assumes
 a trusted operator and local file. The file cannot prove current access.
 
 The [desktop pilot](mail.md#check-a-selection-with-google) supplies a
-short-lived online grant for one existing Gmail Memory. For room previews it offers
-only the first decision below, for **one** comparison. The terminal distinguishes
+short-lived online grant for one existing Gmail Memory. The private check offers
+**one** comparison. The terminal distinguishes
 this check from both rehearsal and repeated verification. The desktop
 discards the verifier immediately after the result. It cannot install a
 room attachment. Checking the provider does not update the private file.
+
+With `:share true`, `controlled-mail/share!` pairs two terminal decisions
+for a fixed audience. It rechecks the private preview at both decisions.
+Google verification precedes disclosure. Only an approved attachment
+can refresh. Each attachment tracks its own selection, verification time
+and cursor until removal or loss of authority. Mailbox-wide Google
+withdrawal closes all dependent selections. Each check runs outside
+the host lock. The room never receives the provider IDs or attachments.
 
 For the controlled host test the owner makes two decisions through
 [trusted review](../desktop/src/is/simm/desktop/trusted_review.clj).
@@ -446,9 +455,9 @@ refresh or expiry. Closing the mailbox clears all its published snapshots,
 cursors and approvals. Reopening the organization restores the opaque room
 reference only. A fresh check of the same IDs cannot revive an old path.
 These checks use simulated consent and synthetic provider responses. The
-ordinary desktop and terminal support rehearsal and an optional one-time
-private Google check. Before live sharing, test cancellation through the
-production transport and handle purge of any durable provider data. The private export file has its own retention policy.
+[transport test](../desktop/test/is/simm/desktop/server_test.clj) interrupts
+the actual HTTP reader during a stalled loopback response. Keep production
+sharing disabled pending provider review and durable data purge controls. The private export file has its own retention policy.
 
 Use the same account chooser for independent grants. Separate
 [mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)
@@ -950,7 +959,7 @@ is required.
 | 2. Private accounts | Connect each offered folder as a private read-only Memory. Use independent tabs and the existing browser subscription. | Overlapping IDs from two accounts stay distinct. Disconnect one during response encoding. The other remains usable. No room or tool can discover either. |
 | 3a. Publication | Prove bounded publication, deletion and recovery with Briefkasten and host fixtures. Begin with Gmail for Workspace. Run IMAP identity tests independently. | Simulate missing blobs, an index crash, UID reset, label loss and expired cursor. Require a complete authorized snapshot or no result across restart. |
 | 3b. Private preview | Preview a message, thread, folder or account copy with fixed or standing readers. | Test a membership change during response encoding. Exercise a retained selection with a simulated grant only. |
-| 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
+| 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use the paired reviewer with synthetic mail until provider policy review is complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
 | 5a. Group rehearsal | Attach one simulated Telegram group (E11). | Switch all three displays on one attachment. Revoke during a read. Confirm no room post, agent request or provider write from incoming text. |
@@ -960,11 +969,12 @@ is required.
 | 6. Deliver mail | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
-and E9 for discussion and delivery. E9 covers local discussion in the controlled
-test, simulated private replies and the optional private delivery pilot.
+and E9 for discussion and delivery. E9 covers local discussion of a verified
+selection, simulated private replies and the optional private delivery pilot.
 E11 exercises Chat interleaving with a simulated group. E12 adds a temporary
 read-only group. E13 adds a standing group and reviewed Telegram replies.
-Publishing live mail to rooms and sending from shared drafts remain planned.
+The Gmail pilot covers fixed selections from a test mailbox. Production
+sharing and sending from shared drafts remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a
