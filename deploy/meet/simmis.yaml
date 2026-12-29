@@ -2,6 +2,6 @@
 services:
   simmis:
     environment:
-      SIMMIS_TRANSCRIPTS_DIR: ${MEET_TRANSCRIPTION:+/transcripts}
-      SIMMIS_RECORDINGS_DIR: ${MEET_RECORDING:+/recordings}
+      SIMMIS_TRANSCRIPTS_DIR: ${SIMMIS_TRANSCRIPTS_DIR-/transcripts}
+      SIMMIS_RECORDINGS_DIR: ${SIMMIS_RECORDINGS_DIR-}
     volumes: ["./deploy/meet/transcripts:/transcripts:ro", "./deploy/meet/recordings:/recordings"]

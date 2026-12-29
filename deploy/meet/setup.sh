@@ -7,7 +7,7 @@ case "${1:-}" in https://?*) ;; *) sed -n 2,3p "$0" >&2; exit 2 ;; esac
 [ -n "${2:-}" ] || { sed -n 2,3p "$0" >&2; exit 2; }
 case "${4:-https://none}" in https://?*) ;; *) sed -n 2,3p "$0" >&2; exit 2 ;; esac
 [ ! -e .env ] || { echo "There is an .env already. Change it by hand, or remove it for new secrets." >&2; exit 1; }
-with() { case ",${profiles}," in *",$1,"*) echo 1 ;; esac; }
+with() { case ",${profiles}," in *",$1,"*) echo "${2:-1}" ;; esac; }
 profiles=${3:-}
 umask 077
 secret() { openssl rand -hex 32; }
@@ -30,8 +30,8 @@ cat >simmis.env <<END
 SIMMIS_JITSI_URL=${1%/}
 SIMMIS_JITSI_APP_ID=simmis
 SIMMIS_JITSI_JWT_SECRET=$invitations
-MEET_TRANSCRIPTION=$(with transcription)
-MEET_RECORDING=$(with recording)
+SIMMIS_TRANSCRIPTS_DIR=$(with transcription /transcripts)
+SIMMIS_RECORDINGS_DIR=$(with recording /recordings)
 END
 # The transcriber cannot send a header, so its secret is in the address
 cat >transcriber.properties <<END

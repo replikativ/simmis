@@ -432,6 +432,7 @@ async function roomCall(page) {
   // The recording ends for everyone, and the video comes into the room's Memory
   await button('Restore call').click();
   await button('Stop recording for everyone').click();
+  await page.getByText(/Still recording · turned off by/).waitFor();
   await film(false);
   await page.getByText(/Not recorded · turned off by/).waitFor();
   await page.getByText('Writing down · shared with room',{exact:true}).or(page.getByText('Waiting for the transcriber',{exact:true})).waitFor();
@@ -494,6 +495,13 @@ async function roomCall(page) {
   for (const event of ['joined','video']) assert.match(await tell(event),/:ok true/);
   await page.getByText(/This call is recorded, with pictures and sound/).waitFor();
   assert.ok(await page.getByLabel('Record video').isChecked());
+  // Somebody ends it, which takes a moment
+  await tell('video-off');
+  await page.getByText(/Still recording · turned off by/).waitFor();
+  await page.getByText(/This call is recorded, with pictures and sound/).waitFor();
+  await tell('video-ended');
+  await page.getByText(/Not recorded · turned off by/).waitFor();
+  assert.equal(await page.getByText(/This call is recorded/).count(),0);
   await tell('left');
   await button('Leave call').click();
   await page.locator('.room-call iframe').waitFor({state:'detached'});

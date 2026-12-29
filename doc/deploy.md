@@ -228,8 +228,8 @@ it is over, Simmis moves the video into the Memory of the room. For this it also
 - **What is left there:** nothing, once the video is in the Memory. If the computer stops during a recording, its
   incomplete file stays. Delete it yourself.
 
-For calls that you have already, write these lines into `deploy/meet/.env`, each password from `openssl rand -hex 32`, and the two that
-begin with `MEET_TRANSCRIPTION` and `MEET_RECORDING` also into the `.env` of Simmis. Then `mkdir recordings`,
+For calls that you have already, write these lines into `deploy/meet/.env`, each password from `openssl rand -hex 32`, and
+`SIMMIS_RECORDINGS_DIR=/recordings` into the `.env` of Simmis. Then `mkdir recordings`,
 `chmod 777 recordings` and start both again:
 
 ```sh

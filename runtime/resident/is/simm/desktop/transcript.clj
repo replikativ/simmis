@@ -110,12 +110,22 @@
                          "\n" (when (seq names) (str "Participants · " (apply str (take 240 names)) "\n")) body))
                   (range) parts)}))
 
-(defn page
-  "The posts of one meeting as one Markdown file."
+(def ^:private page-bytes "Fewer than a text file can have, for its heading." 200000)
+
+(defn pages
+  "The posts of one meeting as Markdown files, of which a very long one needs several."
   [parts]
   (let [[title who & _] (str/split-lines (first parts))
         named? (str/starts-with? (or who "") "Participants · ")
         said (mapcat #(remove (fn [line] (re-find #"^(Meeting|Participants) · " line)) (str/split-lines %)) parts)]
-    (str "# " (str/replace title #" · \d+/\d+$" "") "\n\n" (when named? (str who "\n\n"))
+    (->> said
          ;; What was said is no Markdown.
-         (str/join "\n\n" (map #(str/replace % #"([\\`*_\[\]<>#|])" "\\\\$1") said)) "\n")))
+         (map #(str/replace % #"([\\`*_\[\]<>#|])" "\\\\$1"))
+         (reduce (fn [[pages page size] line]
+                   (let [n (+ 2 (alength (.getBytes ^String line "UTF-8")))]
+                     (if (and (seq page) (< page-bytes (+ size n)))
+                       [(conj pages page) [line] n]
+                       [pages (conj page line) (+ size n)])))
+                 [[] [] 0])
+         ((fn [[pages page]] (conj pages page)))
+         (mapv #(str "# " (str/replace title #" · \d+/\d+$" "") "\n\n" (when named? (str who "\n\n")) (str/join "\n\n" %) "\n")))))

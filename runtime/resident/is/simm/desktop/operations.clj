@@ -88,21 +88,23 @@
                                 :checklist {:command command :fields (str/split text #" ")})
       :wiki-skip (assoc-in s [:activities (:activation row) :plan :cursor] (:cursor row))
       (:set-monitor :monitor-tick :observation-result) (automation/project s row)
-      :call-event (let [{:keys [call event at participant transcript path]} row]
+      :call-event (let [{:keys [call event at participant transcript path begun]} row]
                     (case event
                       :joined (-> s (assoc :live-call call)
                                   (update-in [:calls call :start] #(or % at))
                                   (update-in [:calls call :participants] (fnil conj #{}) participant))
                       :captions (assoc-in s [:calls call :captioned?] true)
                       ;; Somebody in the call does not want it written down, or wants it again.
-                      :off (assoc-in s [:calls call :off] participant)
-                      :on (update-in s [:calls call] dissoc :off)
+                      :off (update-in s [:calls call] #(-> % (assoc :off participant) (update :wished disj :transcript)))
+                      :on (update-in s [:calls call] #(-> % (dissoc :off) (update :wished (fnil conj #{}) :transcript)))
                       ;; The same for its video, of which there can be several when it was stopped in between.
-                      :video (update-in s [:calls call] #(-> % (assoc :video? true) (dissoc :video-busy?)))
-                      :video-busy (assoc-in s [:calls call :video-busy?] true)
-                      :video-off (assoc-in s [:calls call :video-off] participant)
-                      :video-on (update-in s [:calls call] dissoc :video-off :video-busy?)
-                      :recorded (update-in s [:calls call :recordings] (fnil conj []) path)
+                      ;; Whoever wants it to end is heard at once. It goes on until Jitsi says that it ended.
+                      :video (update-in s [:calls call] #(-> % (assoc :video? true :filming? true) (dissoc :video-busy?)))
+                      :video-ended (update-in s [:calls call] dissoc :filming?)
+                      :video-busy (update-in s [:calls call] #(-> % (assoc :video-busy? true) (dissoc :filming?)))
+                      :video-off (update-in s [:calls call] #(-> % (assoc :video-off participant) (update :wished disj :video)))
+                      :video-on (update-in s [:calls call] #(-> % (dissoc :video-off :video-busy?) (update :wished (fnil conj #{}) :video)))
+                      :recorded (update-in s [:calls call :recordings] #(vec (sort-by :begun (conj % {:path path :begun begun}))))
                       ;; What is said comes in. The words are not in the journal.
                       :heard (update-in s [:calls call] assoc :captioned? true :heard? true)
                       :finished (-> s (dissoc :live-call) (assoc-in [:calls call :end] at))
@@ -372,12 +374,14 @@
                         (call-event! desk live :captions {}))
             :transcript-off (when (and live (not (get-in s [:calls live :off])))
                               (call-event! desk live :off {:participant (get (:people desk) actor)}))
-            :transcript-on (when (get-in s [:calls live :off]) (call-event! desk live :on {}))
-            (:video :video-busy) (when (and live (not (get-in s [:calls live ({:video :video? :video-busy :video-busy?} event)])))
+            :transcript-on (when (and live (not (get-in s [:calls live :wished :transcript]))) (call-event! desk live :on {}))
+            (:video :video-busy) (when (and live (not (get-in s [:calls live ({:video :filming? :video-busy :video-busy?} event)])))
                                    (call-event! desk live event {}))
+            :video-ended (when (get-in s [:calls live :filming?]) (call-event! desk live :video-ended {}))
             :video-off (when (and live (not (get-in s [:calls live :video-off])))
                          (call-event! desk live :video-off {:participant (get (:people desk) actor)}))
-            :video-on (when (some (get-in s [:calls live]) [:video-off :video-busy?]) (call-event! desk live :video-on {}))
+            :video-on (when (and live (or (get-in s [:calls live :video-busy?]) (not (get-in s [:calls live :wished :video]))))
+                        (call-event! desk live :video-on {}))
             :finished (when live (call-event! desk live :finished {}))))))))
 
 (defn- conference-room
@@ -433,16 +437,19 @@
   "The finished video of a call, from the trusted recorder: `file` was begun `at`. It
    goes beside the history of the room's Memory, however small it is, so that it can be erased."
   [{:keys [fence file-conn] :as host} conference-id {:keys [conference at ^java.io.File file]}]
-  (let [desk (locking fence (conference-room host conference-id conference))
-        large (with-open [in (java.io.FileInputStream. file)]
-                (large/put! (file-conn (:native-id desk)) in (.length file)))]
+  (let [id (hasch/uuid [::recording conference at])
+        conn (file-conn (:native-id (locking fence (conference-room host conference-id conference))))
+        ;; It can be there from a delivery that was interrupted
+        large (when-not (files/receipt conn "calls" (str id))
+                (with-open [in (java.io.FileInputStream. file)]
+                  (large/put! conn in (.length file))))]
     (locking fence
       (let [desk (conference-room host conference-id conference)]
         (locking (:state desk)
-          (when-let [path (call-file! host desk (hasch/uuid [::recording conference at]) at {:file ["recording" ".mp4"] :large large})]
+          (let [path (call-file! host desk id at {:file ["recording" ".mp4"] :large large})]
             (when-let [call (call-at desk at)]
-              (when-not (some #{path} (get-in @(:state desk) [:calls call :recordings]))
-                (call-event! desk call :recorded {:path path})))))))))
+              (when-not (some #(= at (:begun %)) (get-in @(:state desk) [:calls call :recordings]))
+                (call-event! desk call :recorded {:path path :begun at})))))))))
 
 (defn receive-meeting!
   "Trusted completed-conference delivery only. No desktop command can
@@ -461,8 +468,8 @@
           (when (and call (not= first-id (get-in @(:state desk) [:calls call :transcript])))
             (call-event! desk call :transcript {:transcript first-id})
             (when-let [root (:screens host)] (screens/clear! root (:room-id desk) call)))
-          (call-file! host desk (hasch/uuid [::meeting-file conference start]) at
-                      {:file ["transcript" ".md"] :text (transcript/page parts)})
+          (doseq [[n text] (map-indexed vector (transcript/pages parts))]
+            (call-file! host desk (hasch/uuid [::meeting-file conference start n]) at {:file ["transcript" ".md"] :text text}))
           posts)))))
 
 (declare review-index)
@@ -523,9 +530,11 @@
                                :video-off (get-in s [:calls (:live-call s) :video-off])
                                :video-busy? (get-in s [:calls (:live-call s) :video-busy?])
                                ;; For who joins later, whatever the room does by default
-                               :call-goes-on (let [{:keys [captioned? off video? video-off]} (get-in s [:calls (:live-call s)])]
-                                               {:transcript (boolean (and captioned? (not off))) :video (boolean (and video? (not video-off)))})
-                                               :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
+                               :call-goes-on (let [{:keys [captioned? off filming?]} (get-in s [:calls (:live-call s)])]
+                                               {:transcript (boolean (and captioned? (not off))) :video (boolean filming?)})
+                               ;; What somebody in the call asked for, so that a browser that can start it does
+                               :call-wished (get-in s [:calls (:live-call s) :wished] #{})
+                               :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))
                                :network (when owner? (organization/network @(:organization desk) (access/id id))))))]

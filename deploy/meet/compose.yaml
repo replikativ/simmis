@@ -15,8 +15,8 @@ x-names: &names
   ENABLE_AUTH: "1"
   ENABLE_GUESTS: "0"
   AUTH_TYPE: jwt
-  # Only with the profiles transcription and recording. Setup.sh sets both.
-  ENABLE_TRANSCRIPTIONS: "${MEET_TRANSCRIPTION:-}"
+  # Only with the profiles transcription and recording. Without recording, any profile means transcription
+  ENABLE_TRANSCRIPTIONS: "${MEET_TRANSCRIPTION-${COMPOSE_PROFILES:+1}}"
   ENABLE_RECORDING: "${MEET_RECORDING:-}"
 services:
   web:

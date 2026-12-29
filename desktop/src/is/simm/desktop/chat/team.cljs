@@ -147,7 +147,7 @@
                               :else "")))
     (if (seq recordings)
       (el/span {}
-        (mapv (fn [n path]
+        (mapv (fn [n {:keys [path]}]
                 (el/button {:key path :class "thread-action" :on-click #(open-file! path)}
                   (if (next recordings) (str "Watch part " (inc n)) "Watch recording")))
               (range) recordings))

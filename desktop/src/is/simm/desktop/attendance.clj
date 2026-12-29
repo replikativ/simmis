@@ -8,7 +8,7 @@
 
 ;; What somebody in a call can tell about it, and what the room hears of that
 (def ^:private told {"heartbeat" nil "captions" :captions "transcript-off" :transcript-off "transcript-on" :transcript-on
-                    "video" :video "video-off" :video-off "video-on" :video-on "video-busy" :video-busy "video-failed" nil})
+                    "video" :video "video-ended" :video-ended "video-off" :video-off "video-on" :video-on "video-busy" :video-busy "video-failed" nil})
 (def ^:private asks {"transcript-ask" :transcript "video-ask" :video})
 
 ;; Only an invitation issued to this session can report its own attendance.

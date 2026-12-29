@@ -72,8 +72,10 @@
   "What the room decided about writing its calls down, or recording their video."
   [info kind]
   (case kind
-    :transcript {:here? (:captions? info) :runs? (:transcript (:call-goes-on info)) :default? (:offer-captions? info) :off (:call-off info)}
-    :video {:here? (:records-calls? info) :runs? (:video (:call-goes-on info)) :default? (:offer-video? info) :off (:video-off info) :busy? (:video-busy? info)}))
+    :transcript {:here? (:captions? info) :runs? (:transcript (:call-goes-on info)) :default? (:offer-captions? info) :off (:call-off info)
+                 :wished? (contains? (:call-wished info) :transcript)}
+    :video {:here? (:records-calls? info) :runs? (:video (:call-goes-on info)) :default? (:offer-video? info) :off (:video-off info) :busy? (:video-busy? info)
+            :wished? (contains? (:call-wished info) :video)}))
 
 (defn- stopped? [{:keys [off busy?]}] (boolean (or off busy?)))
 
@@ -102,7 +104,7 @@
         ;; Of each kind: whether this person wants it, whether they chose that themselves or said no
         ;; before joining, whether it is stopped for everyone and whether it runs. Only who unticks the box decides for the others. A room
         ;; that does without by default does not. What goes on already is ticked, so that nobody joins unaware.
-        offered? (fn [{:keys [here? default? runs?]}] (boolean (and here? (or default? runs?))))
+        offered? (fn [{:keys [here? default? runs? wished?]}] (boolean (and here? (or default? runs? wished?))))
         now (atom (into {} (for [kind kinds :let [{:keys [here?] :as facts} (about info kind)]]
                              [kind {:here? here? :wanted? (offered? facts) :chosen? false :refused? false
                                     :stopped? (stopped? facts) :running? false}])))
@@ -128,7 +130,8 @@
         ran! (fn [kind on?]
                (put! kind {:running? on?})
                (show! kind {:status (if on? :running :off)})
-               (cond (and on? (:stopped? (@now kind))) (command! kind false)
+               (when (and (= kind :video) (not on?)) (signal! "video-ended"))
+               (cond (and on? (:stopped? (@now kind))) (do (when (= kind :video) (signal! "video")) (command! kind false))
                      on? (do (signal! ({:transcript "captions" :video "video"} kind)) (ask! kind))
                      ;; It was turned off and on again, and this was the one that left
                      :else (ask! kind)))
@@ -138,8 +141,11 @@
                     (when (compare-and-set! joined? false true)
                       (patch! {:joined? true})
                       (signal! "joined" (fn [_]
-                                          (doseq [kind kinds :let [{:keys [refused? stopped?]} (@now kind)]]
-                                            (if (and refused? (not stopped?)) (signal! (str (name kind) "-off")) (ask! kind))))))
+                                          (doseq [kind kinds :let [{:keys [refused? stopped? chosen? wanted?]} (@now kind)]]
+                                            (cond stopped? nil
+                                                  refused? (signal! (str (name kind) "-off"))
+                                                  :else (do (when (and chosen? wanted?) (signal! (str (name kind) "-on")))
+                                                            (ask! kind)))))))
                     ("video-conference-left" "video-ready-to-close")
                     (swap! state dissoc :meeting)
                     "transcribing-status-changed" (ran! :transcript (boolean (.-on data)))
@@ -147,7 +153,8 @@
                     ;; Jitsi also sends this when the transcriber comes or goes, for a mode other than file
                     (when (= "file" (.-mode data))
                       (if-let [error (.-error data)]
-                        (do (put! :video {:running? false})
+                        (do (when (:running? (@now :video)) (signal! "video-ended"))
+                            (put! :video {:running? false})
                             (show! :video {:status :off})
                             (signal! (if (#{"busy" "resource-constraint" "service-unavailable"} error) "video-busy" "video-failed")))
                         (when (not= (boolean (.-on data)) (:running? (@now :video)))
@@ -183,8 +190,9 @@
              ;; In the call
              :turn! (fn [kind on?]
                       (put! kind {:wanted? on?})
-                      (if (and on? (not (:stopped? (@now kind)))) (ask! kind)
-                          (signal! (str (name kind) (if on? "-on" "-off")))))
+                      ;; The others hear of it too. Only some browsers can start a recording.
+                      (signal! (str (name kind) (if on? "-on" "-off")))
+                      (when on? (ask! kind)))
              :decided! (fn [info]
                          (when-not @joined?
                            (doseq [kind kinds
@@ -200,7 +208,12 @@
                              (cond after (do (show! kind {:status (if (:running? (@now kind)) :running :off)})
                                              (when (:off facts) (command! kind false)))
                                    ;; Somebody wants it again
-                                   :else (do (put! kind {:wanted? true}) (ask! kind))))))
+                                   :else (do (put! kind {:wanted? true}) (ask! kind)))))
+                         (when @joined?
+                           (doseq [kind kinds
+                                   :when (and (:wished? (about info kind)) (not (:wanted? (@now kind))) (not (:stopped? (@now kind))))]
+                             (put! kind {:wanted? true})
+                             (ask! kind))))
              :dispose! (fn []
                          (.removeEventListener js/window "message" listener)
                          (js/clearInterval heartbeat)
@@ -240,13 +253,15 @@
 (defn- choice
   "Whether the call is written down or recorded, and the way out."
   [kind info {:keys [joined? choose! turn!] :as meeting}]
-  (let [{:keys [here? off busy?]} (about info kind)
+  (let [{:keys [here? off busy? runs?]} (about info kind)
         {:keys [wanted? status]} (kind meeting)
         {:keys [running requesting none stop again] :as text} (words kind)]
     (when here?
       (cond
         ;; What is said is refused at once. A video goes on until Jitsi confirms its end
-        (and (or off busy?) (or (= kind :transcript) (not= status :running)))
+        (and off (= kind :video) (or runs? (= status :running)))
+        (el/span {:class "call-choice"} (el/span {:role "status"} (str "Still recording · turned off by " off)))
+        (or off busy?)
         (el/span {:class "call-choice"}
           (el/span {:role "status"} (str none (if off (str " · turned off by " off) " · the recorder is busy or not running")))
           (when joined? (el/button {:class "thread-action" :on-click #(turn! kind true)} (if off again "Try to record again"))))
@@ -280,7 +295,8 @@
           ;; Always there. If the frame changed its place on the page, the call would start again.
           (el/div {:class "call-notices"}
             (mapv (fn [kind]
-                    (when (and src (not joined?) (not small?) (:wanted? (kind meeting)) (not (stopped? (about info kind))))
+                    (when (and src (not joined?) (not small?) (or (:runs? (about info kind))
+                                       (and (:wanted? (kind meeting)) (not (stopped? (about info kind))))))
                       (el/p {:key kind :class "call-notice"} (str (:notice (words kind)) " " (who-gets info kind)))))
                   kinds))
           (cond
