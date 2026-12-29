@@ -204,6 +204,7 @@
       {:source (assoc (select-keys copy [:subject :authorization :scope :connection :generation
                                         :max-age-ms :expires-at :purge-by])
                       :memory (str folder) :owner owner)
+       :valid-until (min expires-at (+ verified-at max-age-ms))
        :messages messages})))
 
 (defn- prepare [{:keys [organization controlled-mail]} owner folder room thread choice]
@@ -248,7 +249,8 @@
           ;; A Gmail authority expires all its approvals with its snapshot.
           (when-not (:candidate-ids controlled-mail)
             (.schedule ^ScheduledExecutorService (:deadlines mail) ^Runnable forget! remaining TimeUnit/MILLISECONDS))
-          (swap! approvals assoc id (select-keys plan [:manifest :audience]))
+          (swap! approvals assoc id (assoc (select-keys plan [:manifest :audience]) :generation (:generation basis)))
+          (run! #((:wake! mail) (str %)) readers)
           {:room (str room) :memory (str id) :generation (:generation basis) :conversations? true})))))
 
 (defn confirm!
@@ -272,14 +274,14 @@
     (check (and id (= memory (str id)) (= room (str (:room audience))) manifest))
     (let [basis (org/conversation-path db person id audience)]
       (check (= generation (:generation basis)))
-      (let [{:keys [source messages]} (authorized-copy db service owner (parse-uuid (get-in manifest [:source :memory])))
+      (let [{:keys [source messages valid-until]} (authorized-copy db service owner (parse-uuid (get-in manifest [:source :memory])))
             ids (set (:ids manifest))
             rows (into [] (comp (filter #(ids (:id %))) (map fmt/text-message)) messages)
             visible (selection/reviewed-messages manifest (assoc source :thread (get-in manifest [:source :thread])) rows)
             head (str (hasch/uuid [basis (:version manifest)]))]
         ;; Even a cached response depends on current consent and exact content.
         (if (= head previous) {:unchanged? true}
-            {:head head :messages visible :expires-at (:expires-at source)})))))
+            {:head head :messages visible :valid-until valid-until :expires-at (:expires-at source)})))))
 
 (defn observations
   "Only explicit room paths, never the file rail. Recompute the bounded
@@ -292,3 +294,57 @@
                      :when (and (string? pane) (map? request) (:conversations? request) (:room request))]
                  [pane (try (read-selection db controlled-mail person request (get heads pane))
                             (catch Exception _ {:error :denied}))])))))
+
+(defn- room-page
+  "Only the latest Conversations window requests a list. Its ordering is
+   independent of native post positions. Check each path before projecting
+   even a subject. Never expose provider IDs or the original mailbox."
+  [db service person {:keys [room selection] :as request}]
+  (when (and (true? (:conversations request)) (string? room)
+             (= (set (keys request)) (if (contains? request :selection)
+                                       #{:room :conversations :selection} #{:room :conversations})))
+    (let [approved @(:approvals service)
+          read! (fn [path]
+                  (try
+                    (check (and (map? path) (= #{:memory :generation} (set (keys path)))))
+                    (let [item (read-selection db service person (assoc path :room room :conversations? true) nil)]
+                      (assoc item :selection path
+                             :owner? (= person (get-in approved [(parse-uuid (:memory path)) :audience :owner]))))
+                    (catch Exception _ nil)))]
+      (if (contains? request :selection)
+        (when-let [item (read! selection)]
+          (select-keys item [:messages :owner? :valid-until]))
+        (let [items (->> approved
+                         (filter (fn [[_ {:keys [audience]}]] (= room (str (:room audience)))))
+                         (sort-by (comp :generation val) >)
+                         (keep (fn [[id {:keys [generation]}]]
+                                 (when-let [{:keys [messages valid-until selection]}
+                                            (read! {:memory (str id) :generation generation})]
+                                   (let [latest (apply max-key :date messages)]
+                                     (assoc (select-keys latest [:subject :from :date])
+                                            :count (count messages) :selection selection :valid-until valid-until)))))
+                         (take 31) vec)]
+          (when (seq items)
+            {:rows (mapv #(dissoc % :valid-until) (take 30 items))
+             :more? (> (count items) 30)
+             :valid-until (apply min (map :valid-until items))}))))))
+
+(defn room-pages
+  "Part of the response version. Recompute under the fence after encoding,
+   including changes to an approval that do not write the organization."
+  [{:keys [organization controlled-mail]} actor {:keys [windows]}]
+  (when (and controlled-mail (map? windows))
+    (let [db @organization
+          person (parse-uuid actor)]
+      (into {} (for [[pane request] (take 3 windows)
+                     :when (and (string? pane) (map? request))
+                     :let [page (room-page db controlled-mail person request)]
+                     :when page]
+                 [pane page])))))
+
+(defn visible-pages [service pages]
+  (when (seq pages)
+    (let [remaining (- (apply min (map :valid-until (vals pages))) ((:now service)))]
+      (when (pos? remaining)
+        {:remaining-ms remaining
+         :panes (update-vals pages #(dissoc % :valid-until))}))))
