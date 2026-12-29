@@ -226,8 +226,9 @@
          (filterv #(>= (:from %) body-start) sections))))))
 
 (defn edit-bar
-  "What can be done with the text of an open file. `actions` come before Save."
-  [{:keys [draft document waiting discard! store! keep!]} actions & [run]]
+  "What can be done with the text of an open file. `actions` come before Save.
+   Without `store!` it can only be saved in a draft, if `save-in-draft` offers that."
+  [{:keys [draft document waiting discard! store! keep! save-in-draft]} actions & [run]]
   (let [dirty? (session/changed? draft)
         moved? (session/moved? draft document)]
     (el/div {:class "edit-state"}
@@ -237,7 +238,8 @@
         actions
         (when (and dirty? (not moved?))
           (el/button {:disabled (boolean waiting) :on-click discard!} "Discard changes"))
-        (when draft
+        (when (and dirty? save-in-draft) (save-in-draft draft))
+        (when (and draft store!)
           (el/button {:disabled (boolean (or waiting moved? (not dirty?))) :title "Ctrl/⌘ + S" :on-click store!} "Save"))
         run)
       (when moved?
@@ -249,8 +251,9 @@
 (defn code-file
   "A source file as one editor. Ctrl+Enter runs what it shows, or the selected
    part, saved or not. Ctrl+S saves it. `shown` takes the place of the text:
-   what comes out of it, for files that show something."
-  [{:keys [pane workspace directory waiting editor files cell-runs actions]} dispatch! draft executable? save! & [shown]]
+   what comes out of it, for files that show something. Without `save!` it can
+   only be saved in a draft."
+  [{:keys [pane workspace directory waiting editor files cell-runs actions save-in-draft]} dispatch! draft executable? save! & [shown]]
   (let [{:keys [id path text saved basis selection]} draft
         document (:document files)
         dirty? (session/changed? draft)
@@ -271,14 +274,16 @@
                                            {:op :evaluate :path path :basis basis :unit (:id unit)}) pane])
                    (when (and (some #{"simmis_repl"} actions) (<= (count source) code-limit))
                      (dispatch! [:run-draft pane {:cell id :code source}])))))
-        store! (fn [source]
-                 (when-not (or waiting moved? (= source saved))
-                   (let [next (assoc draft :text source :was (:text document))]
-                     (edit! next)
-                     (save! next))))]
+        store! (when save!
+                 (fn [source]
+                   (when-not (or waiting moved? (= source saved))
+                     (let [next (assoc draft :text source :was (:text document))]
+                       (edit! next)
+                       (save! next)))))]
     (el/div {:class "code-file"}
       (when (or dirty? (not shown))
-        (edit-bar {:draft draft :document document :waiting waiting :discard! discard! :store! #(store! text)
+        (edit-bar {:draft draft :document document :waiting waiting :discard! discard! :store! (when store! #(store! text))
+                   :save-in-draft save-in-draft
                    :keep! #(edit! (assoc draft :saved (:text document) :basis (:revision files)))}
                   nil
                   (when executable?

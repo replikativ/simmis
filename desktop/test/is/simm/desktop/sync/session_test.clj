@@ -298,7 +298,7 @@
     (is (= {:op :recover :room "studio" :command "1"} (ask :post)))
     (is (= {:op :receipt :command "1"} (ask :transfer)))
     (is (= {:op :receipt :room "studio" :command "1"} (ask :ask-model)))
-    (is (nil? (ask :decide-proposal)) "the next look at the proposal shows what became of it")
+    (is (= [nil nil] (map ask [:decide-proposal :save-draft])) "the next look at the proposal shows what became of it")
     (doseq [op [:repl :save-file :post :transfer :ask-model] :let [lookup (ask op)]]
       (is (= lookup (session/interrupted lookup)) (name op)))))
 
@@ -598,6 +598,24 @@
     (is (not (session/unsaved? (finish q) pane)))
     (is (session/unsaved? (finish (assoc-in q [:editors pane :draft :text] "more")) pane))
     (is (session/unsaved? (session/finish-command q cmd {:error :stale} false) pane))))
+
+(deftest saving-in-a-draft-keeps-what-was-typed-since
+  (let [pane (layout/pane :room "studio")
+        cmd {:op :save-draft :command "save"}
+        submitted {:draft {:text "new" :saved "old"}}
+        q {:editors {pane submitted} :waiting cmd :origin pane :submitted-editor submitted}
+        saved {:receipt {:memory "m" :proposal "d" :title "Hours" :version 1}}
+        after #(get-in (session/finish-command %1 cmd %2 false) [:editors pane])]
+    (is (= {:submitted {:memory "m" :proposal "d" :title "Hours"}} (after q saved)))
+    (is (= "more" (get-in (after (assoc-in q [:editors pane :draft :text] "more") saved) [:draft :text])))
+    (is (= submitted (after q {:error :conflict})))
+    (is (= :drafted (:issue (session/finish-command q cmd {:error :conflict} false))))))
+
+(deftest a-draft-waits-for-nobody
+  (let [draft {:id "d" :status :draft :decide? true :room "studio" :thread "t"}]
+    (is (= [] (session/awaiting [draft])))
+    (is (= draft (session/thread-proposal {:proposals [(assoc draft :id "old" :status :discarded) draft]} "studio" "t")))
+    (is (= [true true false false] (map #(session/pending? {:status %}) [:draft :open :discarded :accepted])))))
 
 (deftest proposals-that-can-be-checked
   (let [checkable? #(session/checkable? {:status %1 :changes (map (partial hash-map :path) %2)})]

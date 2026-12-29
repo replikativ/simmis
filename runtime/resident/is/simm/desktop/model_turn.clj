@@ -643,7 +643,7 @@
    another one on it."
   [{:keys [proposal]} {:keys [review stack]}]
   (let [{:keys [id memory status tip paths space thread-id started? check-failure]} (proposal review)]
-    (check (and (= :open status) (= :review space)) :stale)
+    (check (and (#{:draft :open} status) (= :review space)) :stale)
     {:review id :stack (boolean stack) :memory memory :tip tip :paths paths
      :thread thread-id :started? started? :check-failure check-failure}))
 

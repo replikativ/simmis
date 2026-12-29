@@ -17,7 +17,7 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
-(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :edit-proposal :decide-proposal})
+(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :save-draft :edit-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
@@ -134,14 +134,19 @@
                    {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
                      :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}
                      :effects {:type "boolean"} :tree {:type "boolean"} :findings {:type "boolean"}} [:memory :proposal]]
-   :edit-proposal ["Edit an existing text file at the exact version and tip of an open proposal. Use mode version to advance its current head, or child to open a dependent proposal. This never writes main." :signed-in
+   :edit-proposal ["Edit an existing text file at the exact version and tip of a draft or an open proposal. Use mode version to advance its current head, or child to open a dependent proposal. This never writes main." :signed-in
                    {:command id-field :memory id-field :proposal id-field :version {:type "integer" :minimum 1}
                     :tip (assoc text-field :maxLength 40) :mode {:type "string" :enum ["version" "child"]}
                     :path (assoc text-field :maxLength 512) :text {:type "string" :maxLength 262144}}
                    [:command :memory :proposal :version :tip :mode :path :text]]
-   :decide-proposal ["Accept, reject or withdraw a proposal. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or for withdrawing to be its author." :signed-in
+   :save-draft ["Save an edited text file in a draft, which is a proposal that nobody is asked to decide yet. Its author and those who can decide can read it, and the Memory stays as it is. Supply path, the complete text and as basis the revision of the Memory that you edited. Without proposal this begins a draft, which title can name. With the id of a draft it adds to that one. The room is where people discuss it. Propose it with decide-proposal." :signed-in
+                (assoc file-fields :command id-field :room text-field :basis id-field :path (assoc text-field :maxLength 512)
+                       :text {:type "string" :maxLength 262144} :proposal id-field :title (assoc text-field :maxLength 200))
+                [:command :memory :basis :path :text]]
+   :decide-proposal ["Accept, reject or withdraw a proposal, or propose or discard a draft. Accepting merges its commits into main. Supply as tip the commit you reviewed. Needs write access to the Memory, or to be the author for everything but accepting and rejecting. A title renames a draft that you propose." :signed-in
                      {:command id-field :memory id-field :proposal id-field :tip (assoc text-field :maxLength 40)
-                      :decision {:type "string" :enum ["accepted" "rejected" "withdrawn"]}}
+                      :decision {:type "string" :enum ["accepted" "rejected" "withdrawn" "proposed" "discarded"]}
+                      :title (assoc text-field :maxLength 200)}
                      [:command :memory :proposal :tip :decision]]
    :change-credit ["Add to the credit the organization's allowances are paid from, or take away unused credit with a negative amount. In microdollars at provider list price." :manage-people
                    {:command id-field :microdollars {:type "integer" :minimum -1000000000000 :maximum 1000000000000}}

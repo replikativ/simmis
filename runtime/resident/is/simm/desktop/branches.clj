@@ -47,7 +47,8 @@
          [:simmis.proposal/text :db.type/string]
          [:simmis.proposal/author :db.type/string]
          [:simmis.proposal/opened :db.type/instant]
-         [:simmis.proposal/status :db.type/keyword :db/index true] ; :open :accepted :rejected :withdrawn
+         [:simmis.proposal/status :db.type/keyword :db/index true] ; :draft :discarded, once proposed :open :accepted :rejected :withdrawn
+         [:simmis.proposal/drafted :db.type/long] ; how many versions it had as a draft
          [:simmis.proposal/decided :db.type/instant]
          [:simmis.proposal/decided-by :db.type/string]
          [:simmis.proposal/revision :db.type/string] ; the commit that accepted it
@@ -153,6 +154,10 @@
 (defn- versions [proposal] (vec (sort-by :simmis.version/number (:simmis.proposal/versions proposal))))
 (defn- tip [proposal] (:simmis.version/oid (peek (versions proposal))))
 (defn- open? [proposal] (= :open (:simmis.proposal/status proposal)))
+(defn- draft? [proposal] (= :draft (:simmis.proposal/status proposal)))
+(defn- pending? "Whether it can still change." [proposal] (or (open? proposal) (draft? proposal)))
+(defn- unproposed? "Whether nobody was ever asked to decide about it." [proposal]
+  (contains? #{:draft :discarded} (:simmis.proposal/status proposal)))
 
 (defn- new-commits
   "The commits that `oid` adds to `main`, oldest first."
@@ -221,6 +226,7 @@
         id (:simmis.proposal/id prior)
         put! (fn [status data] (d/transact conn [(merge {:simmis.proposal/id id :simmis.proposal/status status
                                                          :simmis.proposal/decided (java.util.Date.)} data)]))
+        gone (if (and prior (draft? prior)) :discarded :withdrawn)
         saved (when (and prior (open? prior)) (d/entity @live [:file-save/id id]))
         accepted (when (:file-save/revision saved) saved)]
     (cond
@@ -230,15 +236,15 @@
                            :simmis.proposal/revision (str (:file-save/revision accepted))})
           (recur repository branch oid actor given))
       (nil? oid)
-      (when (and prior (open? prior))
-        (put! :withdrawn (when actor {:simmis.proposal/decided-by actor}))
+      (when (and prior (pending? prior))
+        (put! gone (when actor {:simmis.proposal/decided-by actor}))
         {:event :withdrawn :id id})
-      (= oid (some-> prior tip)) (when (open? prior) {:event :current :id id})
+      (= oid (some-> prior tip)) (when (pending? prior) {:event :current :id id})
       (merged? repository oid)
-      (when (and prior (open? prior))
-        (put! :withdrawn (when actor {:simmis.proposal/decided-by actor}))
+      (when (and prior (pending? prior))
+        (put! gone (when actor {:simmis.proposal/decided-by actor}))
         {:event :withdrawn :id id})
-      (and prior (open? prior))
+      (and prior (pending? prior))
       (let [{:keys [title text]} (describe nil branch given)]
         (d/transact conn [(cond-> {:simmis.proposal/id id
                                    :simmis.proposal/versions [(version-tx conn oid actor (inc (count (versions prior))) given)]}
@@ -246,12 +252,12 @@
                             (:text given) (assoc :simmis.proposal/text text))])
         {:event :updated :id id})
       :else
-      (let [{:keys [id agent room thread parent]} given
+      (let [{:keys [id agent room thread parent status]} given
             id (or id (random-uuid))
             {:keys [title text]} (describe (new-commits repository oid) branch given)]
         (d/transact conn [(present {:simmis.proposal/id id :simmis.proposal/branch branch :simmis.proposal/title title
                                     :simmis.proposal/text text :simmis.proposal/opened (java.util.Date.)
-                                    :simmis.proposal/status :open :simmis.proposal/versions [(version-tx conn oid actor 1 given)]
+                                    :simmis.proposal/status (or status :open) :simmis.proposal/versions [(version-tx conn oid actor 1 given)]
                                     :simmis.proposal/author actor :simmis.proposal/agent agent :simmis.proposal/room room
                                     :simmis.proposal/thread thread :simmis.proposal/parent parent})])
         {:event :opened :id id}))))
@@ -261,7 +267,7 @@
    record a proposal."
   [{:keys [conn] :as repository}]
   (let [refs (heads conn)
-        open (d/q '[:find [?b ...] :where [?p :simmis.proposal/status :open] [?p :simmis.proposal/branch ?b]] @conn)]
+        open (d/q '[:find [?b ...] :in $ [?s ...] :where [?p :simmis.proposal/status ?s] [?p :simmis.proposal/branch ?b]] @conn [:draft :open])]
     (doseq [branch (into (set open) (keys refs))] (settle! repository branch (refs branch) nil nil))))
 
 (defn- repository!
@@ -292,12 +298,12 @@
   (some-> (get @entries [memory space]) :repository deref))
 
 (defn- summary [proposal]
-  (let [{:simmis.proposal/keys [id branch title author opened status decided decided-by revision agent room thread parent]} proposal
+  (let [{:simmis.proposal/keys [id branch title author opened status drafted decided decided-by revision agent room thread parent]} proposal
         db (d/entity-db proposal)
         secret (into #{} (map first) (hidden/pairs db))
         all (versions proposal)
         runs (into [] (keep :simmis.version/run) all)]
-    (cond-> (present {:id (str id) :branch branch :title (hidden/mask db title) :author author :opened (inst-ms opened) :status status
+    (cond-> (present {:id (str id) :branch branch :title (hidden/mask db title) :author author :opened (inst-ms opened) :status status :drafted drafted
                       :tip (tip proposal) :version (count all) :updated (inst-ms (:simmis.version/at (peek all)))
                       :agent agent :room room :thread thread :parent (some-> parent str) :runs (not-empty runs)
                       :paths (not-empty (vec (sort (remove secret (some (comp seq :simmis.version/paths) (rseq all))))))})
@@ -306,20 +312,21 @@
       revision (assoc :revision revision))))
 
 (defn listing
-  "The open proposals of a Memory and the last decided ones, newest first, each
+  "The drafts and open proposals of a Memory and the last decided ones, newest first, each
    with its `:space`. Never waits, so what a push or decision in progress changes
    may be missing."
   [service memory]
-  (let [rows (->> (for [space (keys spaces)
+  (let [pending? (comp #{:draft :open} :status)
+        rows (->> (for [space (keys spaces)
                         :let [{:keys [conn live]} (opened service memory space)] :when conn
                         :let [db @conn]
                         p (d/q '[:find [?p ...] :where [?p :simmis.proposal/id]] db)]
                     ;; Whether it can be merged depends on what the Memory has now.
                     (let [row (assoc (summary (d/entity db p)) :space space)]
-                      (cond-> row (= :open (:status row)) (assoc :main (files/head live)))))
+                      (cond-> row (pending? row) (assoc :main (files/head live)))))
                   (sort-by (comp - :updated)))]
-    (into (filterv #(= :open (:status %)) rows)
-          (take 24 (sort-by (comp - :decided) (remove #(= :open (:status %)) rows))))))
+    (into (filterv pending? rows)
+          (take 24 (sort-by (comp - :decided) (remove pending? rows))))))
 
 (defn- proposal-at [{:keys [conn]} id]
   (when-let [id (some-> id str parse-uuid)]
@@ -462,7 +469,7 @@
       (let [row (find! repository proposal)
             shown (some #(when (= version (:simmis.version/number %)) %) (versions row))
             oid (:simmis.version/oid shown)]
-        (check (and (open? row) oid (= oid tip)) :stale)
+        (check (and (pending? row) oid (= oid tip)) :stale)
         (let [commit (:geschichte.commit/id (commit-of conn oid))]
           (check commit :missing)
           (mapv #(hidden/read-at conn commit %) paths))))))
@@ -498,7 +505,7 @@
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))
           (:simmis.version/reports shown) (assoc :reports (reports shown))
-          (open? proposal) (assoc :merge (trial (assoc-in repository [:checker :preview?] true) (tip proposal))))))))
+          (pending? proposal) (assoc :merge (trial (assoc-in repository [:checker :preview?] true) (tip proposal))))))))
 
 (defn compared
   "What a version of a proposal changes, see `git-exchange/compared`."
@@ -518,12 +525,38 @@
 
 ;; Changing them
 
+(defn- take-in!
+  "Merge what changed in the Memory. `lenient?` leaves out what conflicts, for
+   the page of a draft to say so."
+  [child onto lenient? author]
+  (try (exchange/merge! child onto {:message "Take in what changed in the Memory" :author author})
+       (catch clojure.lang.ExceptionInfo e
+         (when-not (and lenient? (= :conflict (:reason (ex-data e)))) (throw e)))))
+
+(defn- commit-edit!
+  "Commit `files` as somebody edited them on the commit `basis`, and merge them
+   with what the branch has changed in them since."
+  [child basis files options]
+  (let [read-from (fn [commit] #(repo/read-at child commit (key %)))
+        head (read-from (:geschichte.commit/id (main child)))
+        same? (fn [a b] (every? #(java.util.Arrays/equals ^bytes (a %) ^bytes (b %)) files))]
+    (cond
+      (same? val head) nil
+      (same? (read-from basis) head) (repo/commit-files! child files options)
+      :else (do (repo/create-ref! child "edited" (repo/commit-by-id child basis))
+                (repo/checkout! child "edited" {:force? true})
+                (let [edited (:geschichte.commit/id (repo/commit-files! child files options))]
+                  (repo/checkout! child "aside" {:force? true})
+                  (exchange/merge! child edited options)
+                  (main child))))))
+
 (defn- with-commit!
   "Commit `files`, bytes or nil by path, on top of the commit `from`, nil for
    none, and of the Memory's commit `onto`, if `from` does not have it yet.
+   With `basis` they were edited on that commit, see `commit-edit!`.
    Call publish! with the exact commit and a borrowed source store while its
    workspace is live. Nil if the files change nothing."
-  [{:keys [conn] main-objects :objects} from onto files {:keys [message author]} publish!]
+  [{:keys [conn] main-objects :objects} from onto files {:keys [message author basis]} publish!]
   (checkout/with-workspace! conn
     (fn [child]
       (if from
@@ -531,10 +564,11 @@
         ;; Two histories without a common commit could never be merged.
         (check (nil? (main child)) :stale))
       (when (and from onto)
-        (exchange/merge! child onto {:message "Take in what changed in the Memory" :author author}))
-      (when-let [commit (let [before (:geschichte.commit/id (main child))]
-                          (some-> (repo/commit-files! child files {:message message :author author :discard-changes? true})
-                                  (assoc ::before before)))]
+        (take-in! child onto (some? basis) author))
+      (when-let [commit (let [before (:geschichte.commit/id (main child))
+                              options {:message message :author author :discard-changes? true}]
+                          (some-> (if basis (commit-edit! child basis files options) (repo/commit-files! child files options))
+                                  (->> :geschichte.commit/id (hash-map ::before before :geschichte.commit/id))))]
         (with-open [objects (exchange/open-objects child)]
           (project/persist-missing! child objects (:geschichte.commit/id commit))
           (publish! {:oid (oid-of child (:geschichte.commit/id commit))
@@ -557,9 +591,10 @@
       (assoc (summary (find! repository id)) :event event))))
 
 (defn- check-submission!
-  "Run the Memory's policy under the repository lock, outside the host fence."
-  [{:keys [conn] :as repository} {:keys [id tip] :as recorded}]
-  (when-let [before (:geschichte.commit/id (main conn))]
+  "Run the Memory's policy under the repository lock, outside the host fence. A
+   draft waits with that until it is proposed."
+  [{:keys [conn] :as repository} {:keys [id tip status] :as recorded}]
+  (when-let [before (when-not (= :draft status) (:geschichte.commit/id (main conn)))]
     (when (repo/read-at conn before checks/settings)
       (record-checks! repository id before :trial (trial repository tip))))
   recorded)
@@ -578,7 +613,7 @@
         (check (and shown (= oid (:simmis.version/oid shown))) :stale)
         (if-let [existing (and child? (proposal-at repository id))]
           (assoc (summary existing) :event :current)
-          (let [_ (check (open? prior) :decided)
+          (let [_ (check (pending? prior) :decided)
                 _ (check (or child? (= oid (tip prior))) :stale)
                 from (commit-of conn oid)
                 bytes (files/write-bytes path text)
@@ -586,13 +621,54 @@
                 message (str "Edit " path)
                 branch (if child? (free-branch conn (str "edit/" id)) (:simmis.proposal/branch prior))
                 given (when child? {:id id :parent parent :room (:simmis.proposal/room prior)
-                                    :title (shorten message 100)})
-                made (with-commit! repository from nil {path bytes}
-                       {:message message :author (files/author conn actor)}
+                                    :status (:simmis.proposal/status prior) :title (shorten message 100)})
+                draft? (and (not child?) (draft? prior))
+                made (with-commit! repository from (when draft? (:geschichte.commit/id (main conn))) {path bytes}
+                       {:message message :author (files/author conn actor) :basis (when draft? (:geschichte.commit/id from))}
                        (fn [commit]
                          (fence! #(record-version! repository actor branch (when-not child? oid) commit given))))]
             (check made :invalid)
             (check-submission! repository made)))))))
+
+(defn save-draft!
+  "Commit `files`, as somebody edited them on the commit `basis` of the Memory, to
+   the draft `proposal`, or begin one with them that has the id `command`. A draft
+   takes in what changed in the Memory unless that conflicts with it. Repeating a
+   call finds what it did. `fence!` is as for `accept!`."
+  [service memory actor {:keys [command proposal basis files title message room]} fence!]
+  (call service memory {:create? true :space :review}
+    (fn [{:keys [conn] :as repository}]
+      (let [prior (if proposal (find! repository proposal) (proposal-at repository command))]
+        (if (and prior (not proposal))
+          (assoc (summary prior) :event :current)
+          (let [_ (check (or (nil? prior) (draft? prior)) :decided)
+                basis (parse-uuid basis)
+                old (some-> prior tip)
+                branch (if prior (:simmis.proposal/branch prior) (free-branch conn (str "edits/" (files/slug title))))
+                given (when-not prior {:id (parse-uuid command) :title title :room room :status :draft})]
+            (or (with-commit! repository (if prior (commit-of conn old) (repo/commit-by-id conn basis))
+                  (when prior (:geschichte.commit/id (main conn))) files
+                  {:message message :author (files/author conn actor) :basis basis}
+                  (fn [commit] (fence! #(record-version! repository actor branch old commit given))))
+                (do (check prior :invalid)
+                    (assoc (summary prior) :event :current)))))))))
+
+(defn open-draft!
+  "Propose a draft, with a new `title` if there is one: ask those who decide, and
+   run the checks that the Memory requires. `fence!` is as for `accept!`."
+  [service memory id oid title fence!]
+  (call service memory {:space (space-of service memory id)}
+    (fn [{:keys [conn] :as repository}]
+      (let [proposal (find! repository id)]
+        (check (= oid (tip proposal)) :stale)
+        (if (and (open? proposal) (:simmis.proposal/drafted proposal))
+          (summary proposal)
+          (do (check (draft? proposal) :decided)
+              (fence! #(d/transact conn [(present {:simmis.proposal/id (parse-uuid id) :simmis.proposal/status :open
+                                                   :simmis.proposal/opened (java.util.Date.)
+                                                   :simmis.proposal/title (some-> title str/trim not-empty (shorten 200))
+                                                   :simmis.proposal/drafted (long (count (versions proposal)))})]))
+              (check-submission! repository (summary (find! repository id)))))))))
 
 (defn propose!
   "Commit `files`, bytes or nil by path, to a branch of the review repository.
@@ -601,6 +677,7 @@
    they were made on. With `:proposal`, they are its next version as
    long as `from` is still its last one. If it was decided or somebody pushed to
    it meanwhile, they become a proposal of their own, so that nothing is lost.
+   What comes from a draft stays a draft, since only a person proposes that.
    `:branch` names a new branch. `actor` proposes it, by the `:agent` with this
    handle if there is one. `:ran` are programs that ran for it, see `checks`.
    `settle!` takes more. Repeating a call with the same
@@ -617,12 +694,13 @@
                         (not= "empty" revision) (repo/commit-by-id conn (parse-uuid revision)))
             _ (check (or start (= "empty" revision)) :missing)
             prior (some->> proposal (proposal-at repository))
-            continue? (and prior (open? prior) (= oid (tip prior)))
+            continue? (and prior (pending? prior) (= oid (tip prior)))
+            draft? (some-> (or prior (proposal-at repository (:parent given))) unproposed?)
             branch (if continue? (:simmis.proposal/branch prior) (free-branch conn branch))]
         (when-let [made (with-commit! repository start (when-not (= "empty" onto) (some-> onto parse-uuid))
                           files {:message message :author author}
                           #(record-version! repository actor branch (when continue? (tip prior))
-                                            % (cond-> given continue? (dissoc :title :text))))]
+                                            % (cond-> given continue? (dissoc :title :text) draft? (assoc :status :draft))))]
           (check-submission! repository made)))))))
 
 (defn pushed!
@@ -653,7 +731,7 @@
     (or (nil? proposal) (= actor (:simmis.proposal/author proposal)))))
 
 (defn close!
-  "Reject an open proposal, or withdraw it. Its commits stay for reading.
+  "Reject an open proposal or withdraw it, or discard a draft. Its commits stay for reading.
    `fence!` is as for `accept!`."
   [service memory actor id oid status fence!]
   (call service memory {:space (space-of service memory id)}
@@ -661,7 +739,8 @@
       (let [proposal (find! repository id)]
         (if (and (= status (:simmis.proposal/status proposal)) (= actor (:simmis.proposal/decided-by proposal)))
           (summary proposal)
-          (do (check (open? proposal) :decided)
+          (do (check (or (not (draft? proposal)) (= :discarded status)) :draft)
+              (check (and (pending? proposal) (or (draft? proposal) (not= :discarded status))) :decided)
               (check (= oid (tip proposal)) :stale)
               (fence! #(d/transact conn [{:simmis.proposal/id (parse-uuid id) :simmis.proposal/status status
                                           :simmis.proposal/decided-by actor :simmis.proposal/decided (java.util.Date.)}]))

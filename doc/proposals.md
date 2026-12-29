@@ -1,9 +1,32 @@
 # Proposals
 
 A proposal is a branch of a Memory that waits for somebody to accept it. People
-push branches with [Git](git.md) or choose **Propose edit** on a page. When an
+push branches with [Git](git.md) or propose a [draft](#drafts). When an
 agent has changed files in a Memory, its Run ends with a commit on a branch,
 such as `mira/opening-hours`. All of them look the same in **Proposals**.
+
+## Drafts
+
+Edit a page or another text file and choose **Save in a draft**. The Memory stays as it is, and
+nobody is asked to decide yet. If you have drafts in this Memory already, choose
+one to add the page to it, or **New draft**. Whoever may only propose changes to
+a Memory has this instead of **Save**.
+
+A draft is read by the same people as the proposal that it can become: you and
+those who can change the Memory. The room hears nothing until somebody writes
+in the draft's thread. There you can ask an agent to continue it. It
+makes the next version, and the draft stays a draft.
+
+Open the draft from the message after saving, or in **Proposals** under **Drafts**.
+**Edit file** changes a file in it further. Each time you save, the draft takes in
+what changed in the Memory meanwhile, unless both changed the same lines. Then
+the page of the draft says where.
+
+* **Propose** asks for a decision, under the title that you give it. Checks
+  that the Memory requires run now.
+* **Discard** closes the draft. It can still be read.
+
+Records, tables, forms and new files can not be saved in a draft yet.
 
 ## Open a file on a branch
 
@@ -69,8 +92,8 @@ Simmis asks you to look at that first. If the Memory changed in other places,
 nothing has to be done. If both changed the same lines, the page says where.
 Then ask the agent for a new version, or merge `main` into the branch yourself.
 
-Whoever may change the Memory may decide. Proposals of agents and from **Propose
-edit** can only be read by them and by the person who made or asked for it.
+Whoever may change the Memory may decide. Proposals of agents and those that
+began as drafts can only be read by them and by the person who made or asked for it.
 Branches that people pushed can be read by everyone who can read the Memory.
 
 ## Discuss and ask for changes

@@ -16,6 +16,7 @@
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.comparison :as comparison]
             [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.draft :as draft]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
@@ -95,6 +96,8 @@
 
 ;; In the room of the Memory
 
+(defn- pending? "Whether a proposal can still change." [{:keys [status]}] (contains? #{:draft :open} status))
+
 (defn- room-of
   "The open room that a Memory came with."
   [host memory]
@@ -126,19 +129,24 @@
 (defn- root!
   "The id of the message under which people discuss a proposal. Posts it first
    if it has a thread of its own."
-  [control {:keys [title branch] :as proposal}]
+  [control {:keys [title branch status] :as proposal}]
   (let [root (thread proposal)]
     (when-not (speaker/lookup-message control root)
       (require! (nil? (:thread proposal)) :stale)
-      (speaker/ensure-post! control (assoc (post proposal root (str "Proposal · " title "\n\nBranch `" branch "`")) :id root)))
+      (speaker/ensure-post! control (assoc (post proposal root (str (if (= :draft status) "Draft · " "Proposal · ") title "\n\nBranch `" branch "`")) :id root)))
     root))
 
 (defn- tell-room!
-  "Say in the room of a proposal what happened to it. Call under the fence."
-  [host memory {:keys [id] :as proposal} step text]
+  "Say in the room of a proposal what happened to it. Call under the fence. The
+   room hears nothing about a draft, or only its end if people discuss it there."
+  [host memory {:keys [id status] :as proposal} step text]
   (when-let [{:keys [control]} (desk-of host memory proposal)]
-    (let [root (root! control proposal)]
-      (speaker/ensure-post! control (assoc (post proposal root text) :id (hasch/uuid [::step id step]) :in-reply-to root)))))
+    (when (case status
+            :draft false
+            :discarded (some? (speaker/lookup-message control (thread proposal)))
+            true)
+      (let [root (root! control proposal)]
+        (speaker/ensure-post! control (assoc (post proposal root text) :id (hasch/uuid [::step id step]) :in-reply-to root))))))
 
 (defn- pushed! [{:keys [fence notify!] :as host} origin memory repository actor {:keys [updates push-options]}]
   (let [made (branches/pushed! repository actor updates push-options)]
@@ -289,7 +297,7 @@
                    (let [people (principals!)
                          row (branches/row branches memory (:proposal pin))]
                      (require! (and row (seq people) (every? #(may-read? host % memory row) people)) :denied)
-                     (require! (= :open (:status row)) :stale))))
+                     (require! (pending? row) :stale))))
         cache (atom nil)]
     (fn []
       (check!)
@@ -352,26 +360,28 @@
     (vec (for [{:keys [id title]} (:memories (organization/directory db (access/id actor)))
                :let [memory (str id) decide? (access/memory-can? host actor :decide memory)]
                row (branches/listing branches memory) :when (may-read? host actor memory row)]
-           (assoc (placed host actor (named host (assoc row :memory memory))) :memory-title title :decide? decide?)))))
+           (assoc (placed host actor (named host (assoc row :memory memory)))
+                  :memory-title title :decide? decide? :mine? (= actor (:author row)))))))
 
 (defn- compared
   "The changes of a proposal for people. `main` has what the Memory has now,
    while that matters."
-  [conn {:keys [status changes]}]
+  [conn {:keys [changes] :as proposal}]
   (let [main (atom @conn)
+        pending? (pending? proposal)
         head (files/head main)]
     (mapv (fn [{:keys [path before after] :as change}]
             (if-not (contains? change :before)
               change
-              (let [now (when (= :open status) (files/source main path head))
-                    state (cond (not= :open status) {:state :base}
+              (let [now (when pending? (files/source main path head))
+                    state (cond (not pending?) {:state :base}
                                 (= now before) {:state :base}
                                 (= now after) {:state :submitted}
                                 (nil? now) {:state :absent}
                                 :else {:state :changed :text now})]
                 (cond-> (assoc change :comparison (comparison/review-file (partial files/source main)
                                                                           {:files {path state} :revision head} change))
-                  (= :open status) (assoc :main state)))))
+                  pending? (assoc :main state)))))
           changes)))
 
 (defn- wiki-impact
@@ -393,13 +403,13 @@
 (defn- people-and-agents
   "Who can work on a proposal: the last posts of its thread, and the agents that
    `actor` may ask for another version."
-  [{:keys [state models] :as desk} actor thread {:keys [space status]}]
+  [{:keys [state models] :as desk} actor thread {:keys [space] :as row}]
   (cond-> {}
     thread
     (assoc :thread thread
            :discussion (mapv #(select-keys % [:id :author :text :time])
                              (:chat (conversation/window desk {:thread thread :actor actor :limit 6}))))
-    (and models (= [:review :open] [space status]) (access/can? desk actor :admin))
+    (and models (= :review space) (pending? row) (access/can? desk actor :admin))
     (assoc :agents (let [s @state routes (remove #{"rehearsal"} (:routes models))]
                      (vec (for [{:keys [id handle active] :as a} (agents/visible s) :when active
                                 :let [route (:route (agents/effective s a))]
@@ -436,7 +446,7 @@
       (let [found (branches/detail (with-checker host memory) memory proposal request)
             _ (require! found :missing)
             conn (file-conn memory)
-            impact (when (= :open (:status found)) (wiki-impact conn (:changes found)))
+            impact (when (pending? found) (wiki-impact conn (:changes found)))
             found (cond-> (assoc found :changes (compared conn found)) (seq impact) (assoc :wiki-impact impact))]
         (locking fence
           (may!)
@@ -487,21 +497,46 @@
       (notify!))
     {:receipt {:command command :memory memory :proposal id :version version :tip tip}}))
 
+(defn save-draft!
+  "Save an edited page in a draft, a new one unless `proposal` names it. The room
+   hears nothing. `authorize!` checks the room that the page is open in."
+  [{:keys [fence branches file-conn organization notify!] :as host} actor
+   {:keys [command memory proposal room] :as request} authorize!]
+  (let [may! (fn []
+               (authorize!)
+               (require! (and (access/memory-can? host actor :read memory) (access/memory-can? host actor :propose memory)) :denied)
+               (when proposal
+                 (let [row (branches/row branches memory proposal)]
+                   (require! (and row (may-read? host actor memory row)
+                                  (or (= actor (:author row)) (access/memory-can? host actor :decide memory))) :denied))))
+        _ (may!)
+        _ (organization/serve-git! organization (access/id memory))
+        {:keys [id title version tip]}
+        (branches/save-draft! branches memory actor
+                              (merge (draft/change (file-conn memory) request)
+                                     {:command command :proposal proposal :room room})
+                              (fn [publish!] (locking fence (may!) (publish!))))]
+    (notify!)
+    {:receipt {:command command :memory memory :proposal id :title title :version version :tip tip}}))
+
 (defn decide!
-  "Accept, reject or withdraw exactly the version that the person has seen."
-  [{:keys [fence branches notify!] :as host} actor {:keys [command memory proposal tip decision]}]
+  "Accept, reject or withdraw exactly the version that the person has seen, or
+   propose or discard a draft."
+  [{:keys [fence branches notify!] :as host} actor {:keys [command memory proposal tip decision title]}]
   (require! (access/memory-can? host actor :read memory) :denied)
-  (let [{:keys [title branch author agent] :as found} (branches/row branches memory proposal)
+  (let [{:keys [branch author agent] :as found} (branches/row branches memory proposal)
         _ (require! found :missing)
         may! (fn []
                (require! (or (access/memory-can? host actor :decide memory)
-                             (and (= "withdrawn" decision) (= actor author)
+                             (and (#{"proposed" "discarded" "withdrawn"} decision) (= actor author)
                                   (access/memory-can? host actor :propose memory))) :denied))
         fence! (fn [publish!] (locking fence (may!) (publish!)))
         _ (may!)
-        result (if (= "accepted" decision)
+        result (case decision
+                 "proposed" (branches/open-draft! (with-checker host memory) memory proposal tip title fence!)
+                 "accepted"
                  (branches/accept! (with-checker host memory) memory actor proposal tip
-                                   (str title "\n\nMerges the branch " branch
+                                   (str (:title found) "\n\nMerges the branch " branch
                                         (when author (str " by " (when agent (str agent " for ")) (person host author))) ".")
                                    fence!)
                  (branches/close! branches memory actor proposal tip (keyword decision) fence!))]

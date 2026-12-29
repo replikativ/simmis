@@ -59,7 +59,7 @@ git fetch && git merge origin/main
 
 ## Continue what an agent made
 
-Agents commit their changes to branches too, and so does **Propose edit** in
+Agents commit their changes to branches too, and so do [drafts](proposals.md#drafts) in
 Simmis. These branches are in a second repository of the Memory, which only its
 reviewers can read. Its address ends in `-review.git`. The page of a proposal
 shows the commands:

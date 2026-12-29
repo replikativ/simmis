@@ -1282,6 +1282,16 @@
         :simulation-job (simulation-job! host actor args)
         :read-proposal (git-server/read! host actor args)
         :edit-proposal (git-server/edit! host actor args)
+        :save-draft
+        (let [room (:room args)
+              {:keys [catalog]} (directory-view host actor)]
+          (git-server/save-draft! host actor
+                                  ;; Those who decide can not enter somebody's private room.
+                                  (cond-> args (get-in catalog [:rooms room :personal?]) (dissoc :room))
+                                  #(when room
+                                     (let [{:keys [catalog scope]} (directory-view host actor)
+                                           grant (memory/admit catalog scope room [(:memory args) :main] :propose)]
+                                       (require! (= (:generation args) (:generation grant)) :stale)))))
         :decide-proposal (git-server/decide! host actor args)
         (:wiki-note :propose-file) (suggest! host actor op args)))
     (catch Exception e

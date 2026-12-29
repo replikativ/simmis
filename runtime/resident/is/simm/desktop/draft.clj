@@ -1,6 +1,6 @@
 (ns is.simm.desktop.draft
-  "What a person's edit would change in a Memory, as a proposal. Nothing here
-   writes to it."
+  "What a person's edit would change in a Memory, for a draft or a proposal.
+   Nothing here writes to it."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.wiki :as wiki]
@@ -42,6 +42,17 @@
     (let [original (do (ordinary! path) (note conn basis path))]
       (check (and original (not= text original)) :invalid)
       (edit conn actor request text (str "Edit " path)))))
+
+(defn change
+  "One edited text file as `branches/save-draft!` takes it. The Memory can have
+   changed since `basis`. A new draft is named after the page unless `title` says."
+  [conn {:keys [basis path text title]}]
+  (check (and (parse-uuid basis) (not (managed/reserved? path))) :invalid)
+  (let [original (note conn basis path)]
+    (check (and original (not= original text)) :invalid)
+    {:basis basis :files {path (files/write-bytes path text)} :message (str "Edit " path)
+     :title (or (some-> title str/trim not-empty) (when (kg/markdown? path) (heading text))
+                (str/replace path #"^.*/|\.[^./]+$" ""))}))
 
 (defn new-note
   "A page for something that somebody said."

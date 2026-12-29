@@ -8,7 +8,7 @@
   "What has to happen before this is accepted, in the order in which one can do
    it. Nil if it is decided. The agreement is missing until then.
 
-   `:status`   `:open` until it is decided.
+   `:status`   `:open` until it is decided, and `:draft` before it is proposed.
    `:seen`     The version that this person looked at, and `:tip`, the last one.
    `:parent`   The `:title` and `:status` of the proposal that it builds on.
    `:merge`    What trying it gave: a `:state`, with `:reason`, `:paths` and
@@ -16,7 +16,7 @@
    `:final?`   Whether the checks that wait for the acceptance have run too.
    `:agrees?`  Whether this person may agree, and `:people` who else may."
   [{:keys [status seen tip parent merge final? agrees? people]}]
-  (when (= :open status)
+  (when (#{:draft :open} status)
     (let [{:keys [state reason paths results]} merge
           failed (into [] (comp (filter :required)
                                 (remove #(or (= :passed (:status %)) (and (not final?) (= :pending (:status %)))))
@@ -29,6 +29,7 @@
         (= :merged state) (conj {:need :commits})
         (or (seq failed) (= [:refused :checks] [state reason])) (conj {:need :checks :checks failed})
         (and (= :refused state) (not= :checks reason)) (conj {:need :contents :reason reason :paths paths})
+        (= :draft status) (conj {:need :proposal})
         true (conj (cond-> {:need :agreement :yours? (boolean agrees?)}
                      (seq people) (assoc :people (vec people))))))))
 
@@ -41,6 +42,7 @@
               :agreement (when-not yours? :denied)
               :version :stale
               :commits :merged
+              :proposal :draft
               :contents reason
               need))
           found)

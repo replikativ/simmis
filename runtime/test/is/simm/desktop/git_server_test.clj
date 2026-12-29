@@ -632,6 +632,84 @@
              (is (= :parent (:error (decide host owner (assoc receipt :id (:proposal receipt)) "accepted"))))
              (is (= "published" (source host memory path))))))))))
 
+(deftest a-draft-is-quiet-until-a-person-proposes-it
+  (c/with-rooms {:owner-name "Ada" :peers ["Ben"]}
+    (fn [{:keys [open owner] [ben] :peers}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               head #(files/head conn)
+               page "Hours.md"
+               text (fn [& lines] (str/join "\n\n" (cons "# Opening hours" lines)))
+               _ (save! host owner memory page (text "Monday 9 to 5" "Tuesday 9 to 5" "Closed on Sunday"))
+               _ (save! host owner memory "Prices.md" "# Prices")
+               begun (head)
+               save-draft (fn [actor request]
+                            (ops/invoke! host actor :save-draft (merge {:command (c/id) :room c/room :memory memory :generation 1
+                                                                        :basis begun :path page} request)))
+               saturday {:command (c/id) :text (text "Monday 9 to 5" "Tuesday 9 to 5" "Closed on Sunday" "Saturday 10 to 2")}
+               {draft :proposal :as receipt} (:receipt (save-draft owner saturday))
+               row #(some (fn [r] (when (= draft (:id r)) r)) (proposals host %))
+               read! #(proposal! host owner (row owner))
+               proposed #(:after (some (fn [c] (when (= % (:path c)) c)) (:changes (read!))))
+               said #(count (:chat (ops/invoke! host owner :workspace {:room c/room})))
+               quiet (said)
+               stays-draft? #(= [:draft %] ((juxt :status :version) (row owner)))]
+           (testing "saving again after a lost answer begins no second draft"
+             (is (= receipt (:receipt (save-draft owner saturday))))
+             (is (= 1 (count (proposals host owner)))))
+           (testing "it is named after its page and read by those who could read the proposal"
+             (is (= ["Opening hours" :draft true] ((juxt :title :status :mine?) (row owner))))
+             (is (nil? (row ben)))
+             (is (= :denied (:error (ops/invoke! host ben :read-proposal {:memory memory :proposal draft}))))
+             (is (= :denied (:error (save-draft ben {:proposal draft :text "Mine"})))))
+           (testing "only a changed text file can be saved in one"
+             (is (= :invalid (:error (save-draft owner {:text (files/source conn page begun)}))))
+             (is (= :invalid (:error (save-draft owner {:path "Missing.md" :text "New"}))))
+             (is (= :invalid (:error (save-draft owner {:path "Schema/managed.edn" :text "{}"}))))
+             (is (= :invalid (:error (save-draft owner {:basis (:base (row owner)) :path "Missing.md" :text "New"})))))
+           (testing "other pages and later changes of the same page join it"
+             (is (= 2 (get-in (save-draft owner {:proposal draft :path "Prices.md" :text "# Prices\n\nTea 3"}) [:receipt :version])))
+             (is (= 3 (get-in (save-draft owner {:proposal draft :text (text "Monday 8 to 5" "Tuesday 9 to 5" "Closed on Sunday")}) [:receipt :version])))
+             (is (= (text "Monday 8 to 5" "Tuesday 9 to 5" "Closed on Sunday" "Saturday 10 to 2") (proposed page)))
+             (is (= "# Prices\n\nTea 3" (proposed "Prices.md"))))
+           (testing "the same lines are not overwritten"
+             (is (= :conflict (:error (save-draft owner {:proposal draft :text (text "Monday 7 to 5" "Tuesday 9 to 5" "Closed on Sunday")}))))
+             (is (stays-draft? 3)))
+           (testing "saving takes in what the Memory has meanwhile"
+             (save! host owner memory "Staff.md" "# Staff")
+             (let [{:keys [tip version]} (row owner)]
+               (is (= 4 (get-in (ops/invoke! host owner :edit-proposal
+                                             {:command (c/id) :memory memory :proposal draft :version version :tip tip :mode "version"
+                                              :path "Prices.md" :text "# Prices\n\nTea 4"}) [:receipt :version]))))
+             (is (= (head) (:base (row owner))))
+             (is (= #{page "Prices.md"} (set (map :path (:changes (read!)))))))
+           (testing "nobody is asked to decide, and the room hears nothing"
+             (is (= quiet (said)))
+             (is (= [:proposal :agreement] (mapv :need (:missing (read!)))))
+             (doseq [decision ["accepted" "rejected" "withdrawn"]]
+               (is (= :draft (:error (decide host owner (row owner) decision)))))
+             (is (= (files/source conn page begun) (source host memory page))))
+           (testing "somebody proposes it, and it can be accepted"
+             (is (= :denied (:error (decide host ben (row owner) "proposed"))))
+             (is (= :stale (:error (decide host owner (assoc (row owner) :tip (:tip receipt)) "proposed"))))
+             (let [ask {:command (c/id) :memory memory :proposal draft :tip (:tip (row owner)) :decision "proposed" :title "Open on Saturday"}]
+               (is (:receipt (ops/invoke! host owner :decide-proposal ask)))
+               (is (:receipt (ops/invoke! host owner :decide-proposal ask)) "after a lost answer"))
+             (is (= ["Open on Saturday" :open 4 4] ((juxt :title :status :version :drafted) (row owner))))
+             (is (< quiet (said)))
+             (is (= :decided (:error (save-draft owner {:proposal draft :text (text "Late")}))))
+             (is (= :decided (:error (decide host owner (row owner) "discarded"))))
+             (is (:receipt (decide host owner (row owner) "accepted")))
+             (is (str/includes? (source host memory page) "Saturday 10 to 2")))
+           (testing "a discarded draft can still be read, and the room hears nothing"
+             (let [quiet (said)
+                   {:keys [proposal]} (:receipt (save-draft owner {:basis (head) :path "Prices.md" :text "# Prices\n\nFree"}))
+                   it #(proposal! host owner {:memory memory :id proposal})]
+               (is (:receipt (decide host owner (assoc (it) :memory memory) "discarded")))
+               (is (= [:discarded "# Prices\n\nFree"] [(:status (it)) (:after (first (:changes (it))))]))
+               (is (= quiet (said)))))))))))
+
 (deftest required-tests-of-the-merge
   (c/with-rooms {:owner-name "Ada"}
     (fn [{owner :owner :keys [open]}]
