@@ -234,8 +234,10 @@ file would be exported from, so every part of the tree has a place in the text:
   `draft_pages_test/a-draft-has-the-pages-and-forms-of-the-memory`,
   `draft_pages_test/who-may-not-change-a-proposal-builds-on-it`, `session_test/pages-in-a-draft-read-and-write-in-it`.
   Where the Memory changed the same lines, they show those of the proposal and name the file. It can be
-  accepted only after somebody has settled that. Types that both added are combined.
-  `draft_pages_test/a-draft-shows-the-memory-as-it-is-now`, `draft_pages_test/what-others-did-to-the-same-files`
+  accepted only after somebody has settled that. Types that both added are combined, and so are the
+  lines that tell Git of large files.
+  `draft_pages_test/a-draft-shows-the-memory-as-it-is-now`, `draft_pages_test/what-others-did-to-the-same-files`,
+  `draft_pages_test/a-large-file-in-a-draft`
   **Planned:** actions, saved tables and cells in a draft.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
