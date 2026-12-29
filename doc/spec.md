@@ -608,6 +608,11 @@ is called a simulation in Simmis becomes a use of these.
   Each version of an open proposal has its own playtest. Players and agents must
   still be able to read the proposal and the Memory in the room. Both files come
   from the same recorded commit. Deciding the proposal closes access at the next check.
+  Scenes can smooth motion between public ticks on one live copy. Playback never
+  changes the model or confirms inputs. Pausing, looking back or changing copies
+  shows the selected frame immediately.
+  `desktop/test/scene-motion.cjs`
+  `camera_test/a-camera-sample-settles-buffered-motion`
   `live_test/rooms-and-rules-have-simulations-of-their-own`
   `git_server_test/a-playtest-pins-the-pair-until-the-proposal-is-decided`
   `world_tools_test/observing-a-copy-reads-only-its-public-view`

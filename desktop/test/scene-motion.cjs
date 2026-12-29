@@ -1,0 +1,100 @@
+// Exercise the scene kit with a controlled clock, without a renderer or wall-time sleeps.
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const code = require('esbuild').buildSync({
+  entryPoints: [require.resolve('../scene-kit.js')],
+  bundle: true, write: false, format: 'iife', globalName: 'kit'
+}).outputFiles[0].text;
+
+function viewer(options) {
+  let time = 0, receive, look;
+  const context = {AbortController, performance: {now: () => time}, addEventListener(type, f) {
+    if (type === 'simmis:look') look = f;
+  }};
+  vm.runInNewContext(code, context, {filename: 'scene-kit.js'});
+  const sample = context.kit.follow({onFrame(f) { receive = f; }}, options);
+  return {
+    send(at, tick, extra) {
+      time = at;
+      const frame = {branch: 0, hz: 10, running: true, live: true, tick, ...extra};
+      receive(frame);
+      return frame;
+    },
+    tick(at) {
+      time = at;
+      const {before, now, part} = sample();
+      assert.equal(before.branch, now.branch);
+      assert.ok(part >= 0 && part <= 1);
+      return before.tick + (now.tick - before.tick) * part;
+    },
+    sample, look
+  };
+}
+
+for (const bufferTicks of [0, 1.5, 6]) {
+  assert.throws(() => viewer({bufferTicks}), /buffer/);
+}
+
+{
+  const v = viewer();
+  assert.equal(v.sample(), null);
+  v.send(0, 0);
+  const poses = [];
+  for (let i = 1; i <= 10; i++) {
+    v.send(i * 100, i);
+    for (let j = 0; j < 3; j++) poses.push(v.tick(i * 100 + j * 100 / 3));
+  }
+  poses.forEach((tick, i) => assert.ok(Math.abs(tick - i / 3) < 1e-8));
+  assert.equal(v.tick(1500), 10);
+  // A reconnect after a long silence may advance by just one tick.
+  v.send(1800, 11);
+  assert.equal(v.tick(1800), 11);
+}
+
+{
+  const v = viewer({bufferTicks: 2});
+  v.send(0, 0);
+  v.send(100, 1);
+  v.send(200, 2);
+  // Missing tick 3. At 4, play from 2 to 4 over two ticks.
+  v.send(400, 4);
+  assert.equal(v.tick(450), 2.5);
+  const duplicate = v.send(460, 4, {viewers: ['someone']});
+  assert.equal(v.sample().now, duplicate);
+  assert.equal(v.tick(500), 3);
+  v.look();
+  assert.equal(v.tick(500), 4);
+}
+
+{
+  const v = viewer({bufferTicks: 2});
+  let previous = 0;
+  for (let i = 0; i < 120; i++) {
+    const t = i * 100 + [0, 35, 5, 55][i % 4];
+    if (i % 17 !== 16) v.send(t, i);
+    const tick = v.tick(t);
+    assert.ok(previous <= tick && tick <= i && i - tick < 3);
+    previous = tick;
+  }
+  // A burst of individually adjacent frames must also bound retained history.
+  for (let i = 120; i <= 200; i++) v.send(12000, i);
+  assert.ok(v.tick(12000) >= 193);
+}
+
+for (const [tick, extra] of [
+  [9], [16], [11, {branch: 1}], [11, {running: false}], [11, {live: false}],
+  [11, {hz: 20}], [11, {state: 'seek'}]
+]) {
+  const v = viewer({continuous: (a, b) => a.state === b.state});
+  v.send(0, 9);
+  v.send(100, 10);
+  assert.equal(v.tick(150), 9.5);
+  const frame = v.send(170, tick, extra);
+  assert.equal(v.sample().before, frame);
+  assert.equal(v.sample().now, frame);
+  if (extra?.running === false || extra?.live === false) {
+    const resumed = v.send(250, tick + 1);
+    assert.equal(v.sample().before, resumed);
+  }
+}
+console.log('S3 scene playback, timing, copy boundaries and camera samples passed');

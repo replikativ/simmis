@@ -23,6 +23,33 @@ simulation. It moves while somebody watches. For an example copy
 | Menu | Goes to the original or one of up to 50 copies, by people or agents. Each moves only while somebody looks at it. |
 | **Keep**, name and **Delete** | Appear in a copy. A copy that nobody opens for 30 days is deleted, unless somebody keeps it. Deleting takes it away from everybody at once and cannot be undone. |
 
+## Smooth motion between steps
+
+The browser can draw several times per simulation step. Keep your own camera
+and controls on the browser clock. Use `follow` from `simmis/scene` to draw moving
+objects between known positions. It waits one tick by default. Two ticks allow
+for a missed update at the cost of another step of delay. At ten steps a second
+that makes 200 ms in all. When updates stop, the scene holds the last known pose.
+
+If the model has its own timeline, tell the scene when it jumps. For example,
+a train can return to the depot while the simulation clock keeps advancing.
+
+```js
+const sample = follow(world, {
+  bufferTicks: 2,
+  continuous: (a, b) => a.state.trip === b.state.trip
+});
+each(() => {
+  const f = sample();
+  if (!f) return;
+  const start = f.before.state.distance;
+  train.position.x = start + (f.now.state.distance - start) * f.part;
+});
+```
+
+Keep decisions, readings and input confirmations on the frames received by
+`world.onFrame`. The in-between poses exist only in the drawing.
+
 ## What is kept
 
 A simulation goes on where it was, also after the server restarts. Everything that

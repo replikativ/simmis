@@ -90,13 +90,57 @@ export function label(text, {size = 3, color = '#1f2a30', back = '#ffffffe6'} = 
   return sprite;
 }
 
-// Between two ticks things move on. Gives the last two frames and how far we are.
-export function follow(world) {
-  let before = null, now = null, at = 0, length = 100;
+// Play snapshots in tick time. The model and its input acknowledgements
+// always use the latest frame. Only the poses drawn by the scene lag behind.
+export function follow(world, {bufferTicks = 1, continuous = () => true} = {}) {
+  if (!Number.isInteger(bufferTicks) || bufferTicks < 1 || bufferTicks > 5) {
+    throw new RangeError('Choose a buffer of 1 to 5 ticks');
+  }
+  const frames = [];
+  let cursor, at, received, rate = 1;
+  function advance(time, last) {
+    // Hold at the last known tick through an outage. Never predict an action.
+    cursor = Math.min(last.tick, cursor + (time - at) * last.hz * rate / 1000);
+    at = time;
+    while (frames.length > 1 && frames[1].tick <= cursor) frames.shift();
+  }
+  function reset(frame, time) {
+    frames.length = 0;
+    frames.push(frame);
+    cursor = frame.tick - bufferTicks;
+    at = time;
+    rate = 1;
+  }
   world.onFrame(frame => {
-    const t = performance.now(), jump = !now || frame.branch !== now.branch || Math.abs(frame.tick - now.tick) > 5;
-    before = jump ? frame : now;
-    now = frame; at = t; length = 1000 / frame.hz;
+    const time = performance.now(), last = frames.at(-1);
+    const stalled = last && (time - received) * last.hz > 5000;
+    received = time;
+    if (!last || stalled || frame.branch !== last.branch || frame.hz !== last.hz ||
+        frame.live === false || last.live === false || frame.running === false || last.running === false ||
+        frame.tick < last.tick || frame.tick - last.tick > 5 || !continuous(last, frame)) {
+      reset(frame, time);
+      return;
+    }
+    advance(time, last);
+    if (frame.tick === last.tick) {
+      frames[frames.length - 1] = frame;
+      return;
+    }
+    const excess = frame.tick - cursor - bufferTicks;
+    if (excess > 5) return reset(frame, time);
+    // Recover the requested delay gradually, without rewinding on a late packet.
+    rate = 1 + Math.max(-0.1, Math.min(0.1, excess * 0.1));
+    frames.push(frame);
   });
-  return () => now && {before, now, part: Math.min(1, (performance.now() - at) / length)};
+  // An agent's picture is evidence about the requested tick.
+  addEventListener('simmis:look', () => {
+    if (frames.length) reset(frames.at(-1), performance.now());
+  }, {capture: true});
+  return () => {
+    if (!frames.length) return null;
+    advance(performance.now(), frames.at(-1));
+    const [before, now] = frames;
+    if (!now || cursor <= before.tick) return {before, now: before, part: 1};
+    return {before, now, part: (cursor - before.tick) / (now.tick - before.tick)};
+  };
 }
