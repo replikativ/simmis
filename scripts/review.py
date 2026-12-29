@@ -27,6 +27,19 @@ def show(tty, review):
         field("Exact path", review["path"])
         field("Duration in minutes", review["minutes"])
         return "Enter the reference from your own room-mcp.py grant terminal", review["reference"]
+    if review["action"] == "telegram-read-v1":
+        if (review["audience"] != "fixed" or review["storage"] != "memory-only"
+                or review["provider"] != "Telegram" or review["mode"] not in ("separate", "interleaved", "mirror")):
+            raise ValueError()
+        print("Show new Telegram /share messages and edits to these readers. No outbound messages.", file=tty)
+        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id", "mode"):
+            field(name, review[name])
+        for reader in review["readers"]:
+            field("Current reader", reader)
+        field("Expires", time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(review["expires"] / 1000)))
+        print("Keep up to 100 messages in memory only. Coverage and deletion notices can be incomplete.", file=tty)
+        print("Tell participants who can read their text, how long, and how to withdraw before sharing.", file=tty)
+        return "Type READ to attach this group", "READ"
     verify = review["action"] == "gmail-check-once-v1"
     if verify:
         if (review["audience"] != "fixed" or review["shares"] is not False

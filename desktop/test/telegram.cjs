@@ -25,6 +25,28 @@ async function run() {
     const modes = page.getByLabel('Display in this room');
     const field = page.getByLabel('Telegram message', {exact:true});
     const local = page.getByLabel('Team message', {exact:true});
+    if (process.argv[3] === 'pair') {
+      page.once('dialog', dialog => dialog.accept());
+      await button('Pair Telegram').click();
+      assert.match(await page.locator('.telegram-command').innerText(), /^\/pair@FoundersBot /);
+      await button('Cancel pairing').click();
+      await button('Pair Telegram').waitFor();
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv[3] === 'live') {
+      await visible('Wednesday');
+      assert.equal(await field.count(), 0);
+      assert.equal(await button('Reply in Telegram').count(), 0);
+      await page.getByText('How to share', {exact:true}).click();
+      await page.getByText(/Readers until .*Ada, Kim/).waitFor();
+      assert.match(await page.locator('.telegram-command').innerText(), /^\/share@FoundersBot /);
+      await button('Internal chat').click();
+      await local.waitFor();
+      assert.equal(await page.locator('.external-message').count(), 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv[3] === 'attach') {
       assert.equal(await modes.inputValue(), 'separate');
       await modes.selectOption('interleaved');

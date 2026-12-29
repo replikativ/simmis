@@ -395,6 +395,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |
 | `SIMMIS_GMAIL_OAUTH_FILE` | Optional private OAuth client file for a paired owner to [check selected Gmail messages](mail.md#check-a-selection-with-google). Requires `SIMMIS_URL` and the mail dependencies. |
+| `SIMMIS_TELEGRAM` | Optional [read-only Telegram group](conversation-memories.md#read-a-live-telegram-group) for one paired room owner. |
 | `SIMMIS_MAIL_SOURCES` | Optional EDN map from person IDs to vectors of [private mail selections](mail.md#offer-the-copy-to-its-owner). |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 | `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
