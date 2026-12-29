@@ -132,3 +132,24 @@ In clojure_eval, outside the simulation rules, create a PNG and keep its recipe 
 Call (art/sheet tile-width tile-height columns tiles). Each tile is [unique-name vector-of-shapes]. Use short string names with letters, digits, _ or -. Shape coordinates are local top-left pixels. Colours use #RRGGBB or #RRGGBBAA. Rectangles and ovals take x y width height, polygons take alternating x y pairs, lines take x1 y1 x2 y2 thickness. Use up to 64 tiles, 4096 shapes total and 1048576 sheet pixels, up to 2048 per side including four pixels of replicated border per edge. Large tiles allow fewer shapes. Return the metadata, never the bytes. Declare // @asset trim.png in Bus.scene.js. The :regions map gives each [x y width height] in the sheet. :sha256 identifies the PNG.
 
 With stage, try simmis_world with views as a JSON string such as [[5,2,0],[0,2,5],[-5,2,0],[0,2,-5]], at as "[0,1,0]" and no from. Two to six camera positions share one picture, in row order, at the same moment. HTML overlays still cover the whole picture. Use question to inspect it in one model call. Use from for full detail from a single angle.
+
+## Compose pictures from bytes
+
+Use these functions in clojure_eval. They take bytes from any permitted source and have no file or network access of their own. This example puts two square pictures side by side and marks a detail. Give each input a local name so the recipe stays readable.
+
+```clojure
+(require '[simmis.art :as art] '[babashka.fs :as fs])
+(let [paths {"photo" "Reference.png" "draft" "Draft.png"}
+      sources (into {} (map (fn [[k path]] [k (fs/read-all-bytes path)]) paths))
+      recipe [800 400 [[:image "photo" nil [0 0 400 400]]
+                       [:image "draft" nil [400 0 400 400]]
+                       [:line "#ffcc00" 500 320 650 320 3]]]
+      result (apply art/compose (conj recipe sources))]
+  (fs/write-bytes "Review.png" (:png result))
+  (spit "Review.edn" (pr-str {:paths paths :recipe recipe :result (dissoc result :png)}))
+  (dissoc result :png))
+```
+
+Use (art/inspect raw) for the decoded size, MIME type, byte count and SHA-256. An image layer is [:image name crop destination]. Both rectangles are [x y width height] in pixels. Use nil to take the entire source. A crop must be inside it. Drawing stretches the crop to the destination, clipped at the canvas or tile edge. Keep aspect ratios for comparisons. Layers paint in order. Use the same sources map as the fifth argument to art/sheet for padded textures. Results include measurements under :sources for all supplied inputs. Pass only what you use.
+
+Supply up to 16 PNG, JPEG or simple WebP stills (VP8 or VP8L), 4 MiB each, 8 MiB and 8388608 decoded pixels together, up to 8192 per side. Orientations are raw pixel order. The canvas has the sheet's output and work limits without its padding. Save only what you may retain. Keep source page, direct URL, retrieval date, permitted uses and any generation settings beside the recipe. Distinguish observations, synthetic images and held-out evidence. A digest alone proves none of these. For visual review ask vision/describe about the saved PNG using your Run's vision model when available.

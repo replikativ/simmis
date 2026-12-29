@@ -349,6 +349,15 @@ proposal. The [agent guide](../runtime/resident/is/simm/desktop/worlds.md#make-a
 has a runnable example. The function has no access to files. The Run saves the
 PNG through its existing workspace and the scene declares it like other media.
 
+Use [the same image layers](../runtime/resident/is/simm/desktop/worlds.md#compose-pictures-from-bytes)
+for a texture, a crop or a comparison. `simmis.art/inspect` measures supplied
+bytes. `simmis.art/compose` draws a canvas without padding. Both the canvas
+and the sheet take a map of source names to bytes, so the drawing recipe
+can be saved separately and reused with new inputs. Keep originals if
+permitted. Compare their hashes before rerunning the recipe. The recipe
+records how to draw the picture. People still need to check the sources,
+permissions and camera alignment before drawing conclusions.
+
 For a draft that uses `stage`, pass `views` to `simmis_world` instead of
 `from`. For example, use `"[[6,2,0],[0,2,6],[-6,2,0],[0,2,-6]]"` with
 `at` set to `"[0,1,0]"`. The kit draws two to six views from left to right,
