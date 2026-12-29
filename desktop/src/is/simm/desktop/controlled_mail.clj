@@ -43,7 +43,7 @@
               ;; A previous timer must never remove a newer verification.
               (locking fence
                 (when (= start (:verified-at @state)) (close!))))
-            (publish! [start rows]
+            (publish! [start rows cursor]
               (locking fence
                 (let [t (now)]
                   (if (and (active? t) (valid? t start)
@@ -53,25 +53,29 @@
                       (.schedule ^ScheduledExecutorService (:worker mail)
                                  ^Runnable #(expire! start)
                                  (min (- expires-at t) (- max-age-ms (- t start))) TimeUnit/MILLISECONDS)
-                      (reset! state (assoc grant :verified-at start :messages rows))
+                      (reset! state (assoc grant :verified-at start :messages rows :cursor cursor))
                       true)
                     (do (close!) false)))))
             (refresh! [verify]
               ;; Waiting on a slow provider must never block a disconnect.
               (check (not (Thread/holdsLock fence)))
               (locking writer
-                (when-let [start (locking fence (let [t (now)] (when (active? t) t)))]
+                (when-let [[start previous] (locking fence
+                                              (let [t (now)] (when (active? t) [t (:cursor @state)])))]
                   (try
-                    (let [rows (verify (select-keys offer [:provider :address :folder :account :google-account]) ids)]
-                      (check (and (vector? rows) (= (count ids) (count rows))))
-                      (publish! start (mapv #(select-keys % [:id :thread :from :to :date :subject :text :partial]) rows)))
+                    (let [source (select-keys offer [:provider :address :folder :account :google-account])
+                          {:keys [messages cursor]} (verify source ids previous)]
+                      (check (and (string? cursor) (seq cursor)
+                                  (vector? messages) (= (count ids) (count messages))))
+                      (publish! start (mapv #(select-keys % [:id :thread :from :to :date :subject :text :partial])
+                                            messages) cursor))
                     (catch Exception _ (locking fence (close!)) false)))))]
       {:now now :approvals approvals :refresh! refresh!
        :candidate-ids ids :label (select-keys offer [:provider :address :folder :account])
        :withdraw! (fn [actor id] (when (and (= owner actor) (= folder id)) (locking fence (close!))))
        :current (fn [actor id]
                   (when (and (= owner actor) (= folder id))
-                    (locking fence (when (and (active? (now)) (map? @state)) @state))))})))
+                    (locking fence (when (and (active? (now)) (map? @state)) (dissoc @state :cursor)))))})))
 
 (defn- authorized-copy
   "current is a nonblocking lookup of an immutable, verified snapshot. The

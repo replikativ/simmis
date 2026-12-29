@@ -525,11 +525,14 @@
         clock (atom 100000)
         limits {:now #(deref clock) :max-age-ms 30000 :expires-at 500000 :purge-by 510000}
         rows [(first (:messages sample-mail))]
-        verify (fn [source ids]
+        cursors (atom [])
+        reply {:messages rows :cursor "101"}
+        verify (fn [source ids previous]
                  (is (not (Thread/holdsLock (:fence base))))
                  (is (= (dissoc offer :file) source))
                  (is (= ["b"] ids))
-                 rows)]
+                 (swap! cursors conj previous)
+                 reply)]
     (with-open [service (mail/service base {(str owner) [offer]} identity)]
       (with-redefs [organization/mail-connection (fn [_ _ _] @connection)]
         (let [folder (get-in service [:sources (str owner) 0 :id])
@@ -545,6 +548,8 @@
           (let [before (current first-source)]
             (swap! clock + 20000)
             (is ((:refresh! first-source) verify))
+            (is (= [nil "101"] @cursors))
+            (is (not (contains? (current first-source) :cursor)))
             (swap! clock + 15000)
             (is (= (:authorization before) (:authorization (current first-source))))
             (is (< (:verified-at before) (:verified-at (current first-source))))
@@ -557,8 +562,9 @@
               (is ((:refresh! fresh) verify))
               (is (not= (:authorization before) (:authorization (current fresh))))))
           (doseq [lost [(fn [& _] (throw (ex-info "source unavailable" {})))
-                        (constantly []) (constantly (assoc-in rows [0 :thread] "moved"))
-                        (constantly (assoc-in rows [0 :text] "edit"))]]
+                        (constantly {:messages rows}) (constantly (assoc reply :messages []))
+                        (constantly (assoc-in reply [:messages 0 :thread] "moved"))
+                        (constantly (assoc-in reply [:messages 0 :text] "edit"))]]
             (let [source (open)]
               (is ((:refresh! source) verify))
               (is (false? ((:refresh! source) lost)))
@@ -571,14 +577,14 @@
                   pending (future ((:refresh! source) (fn [& _] (deliver entered true) (deref resume 5000 nil))))]
               (is (= true (deref entered 5000 false)))
               ((:withdraw! source) owner folder)
-              (deliver resume rows)
+              (deliver resume reply)
               (is (false? (deref pending 5000 :timeout)))
               (is (nil? (current source)))))
           (testing "a late reply cannot follow a replacement connection"
             (let [source (open)]
               (is (false? ((:refresh! source) (fn [& _]
                                                 (swap! connection assoc :revision (random-uuid) :generation 3)
-                                                rows))))
+                                                reply))))
               (is (nil? (current source))))))))))
 
 (deftest controlled-mail-through-one-room

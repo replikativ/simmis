@@ -18,7 +18,8 @@
 (defn- identity-reply [path]
   (case path
     "/v1/userinfo" userinfo
-    "/gmail/v1/users/me/profile" {:emailAddress address}))
+    "/gmail/v1/users/me/profile" {:emailAddress address :historyId "10"}
+    "/gmail/v1/users/me/history" {:historyId "10"}))
 
 (def account-key (google/gmail-account (fn [path _ _] (json/write-value-as-bytes (identity-reply path))) address))
 
@@ -69,7 +70,7 @@
         change (atom nil)
         fetch (fn [path params _]
                 (json/write-value-as-bytes
-                 (if (#{"/v1/userinfo" "/gmail/v1/users/me/profile"} path)
+                 (if (#{"/v1/userinfo" "/gmail/v1/users/me/profile" "/gmail/v1/users/me/history"} path)
                    (identity-reply path)
                    (let [id (last (str/split path #"/"))
                          calls (swap! calls conj [id (:format params)])]
@@ -77,8 +78,8 @@
                             (when (= "raw" (:format params))
                               {:internalDate "123" :raw (.encodeToString (Base64/getUrlEncoder) raw)})
                             (get @change (count calls)))))))
-        verify #(mi/verify-gmail fetch source ["a" "b"])]
-    (let [rows (verify)]
+        verify #(mi/verify-gmail fetch source ["a" "b"] nil)]
+    (let [rows (:messages (verify))]
       (is (= ["a" "b"] (mapv :id rows)))
       (is (= ["Hello" "Hello"] (mapv :text rows)))
       (is (not-any? :attachments rows))
@@ -92,12 +93,77 @@
     (reset! change {1 {:labelIds ["DRAFT"]}})
     (reset! calls [])
     (is (thrown? clojure.lang.ExceptionInfo
-                 (mi/verify-gmail fetch (-> source (dissoc :folder) (assoc :account true)) ["a"])))
+                 (mi/verify-gmail fetch (-> source (dissoc :folder) (assoc :account true)) ["a"] nil)))
     (is (= [["a" "minimal"]] @calls))
     (reset! calls [])
-    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch source ["a" "a"])))
-    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch (assoc source :google-account (str (random-uuid))) ["a"])))
+    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch source ["a" "a"] nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch (assoc source :google-account (str (random-uuid))) ["a"] nil)))
     (is (empty? @calls))))
+
+(deftest gmail-history-follows-the-selection
+  (let [source {:provider "gmail" :address address :folder "INBOX" :google-account account-key}
+        account (-> source (dissoc :folder) (assoc :account true))
+        pages (atom {})
+        calls (atom [])
+        profile (atom "100")
+        fetch (fn [path params _]
+                (json/write-value-as-bytes
+                 (case path
+                   "/v1/userinfo" userinfo
+                   "/gmail/v1/users/me/profile" {:emailAddress address :historyId @profile}
+                   "/gmail/v1/users/me/messages/a"
+                   (do (reset! profile "134")
+                       {:id "a" :threadId "pair" :labelIds ["INBOX"] :internalDate "123"
+                        :raw (.encodeToString (Base64/getUrlEncoder) raw)})
+                   "/gmail/v1/users/me/history"
+                   (do (swap! calls conj [(:startHistoryId params) (:pageToken params)])
+                       (is (not (contains? params :labelId)))
+                       (or (get @pages (:pageToken params)) (google/check false :unavailable))))))
+        verify #(mi/verify-gmail fetch %1 ["a"] %2)
+        selected {:id "a"}
+        change (fn [label] {:message selected :labelIds [label]})
+        first-page {:historyId "134" :nextPageToken "more"
+                    :history [{:id "107" :messagesDeleted [{:message {:id "other"}}]}]}
+        last-page {:historyId "134" :history [{:id "134" :messages [selected]
+                                               :labelsRemoved [(change "UNREAD")]}]}]
+    (reset! pages {nil first-page "more" last-page})
+    (is (= "134" (:cursor (verify source nil))))
+    (is (= [["100" nil] ["100" "more"]] @calls))
+    (reset! calls [])
+    (reset! pages {nil {:historyId "134"}})
+    (is (= "134" (:cursor (verify source "134"))))
+    (is (= [["134" nil]] @calls))
+    ;; The message currently has INBOX on every read, even after a round trip.
+    (reset! pages {nil first-page "more" {:historyId "134"
+                                          :history [{:id "112" :labelsRemoved [(change "INBOX")]}
+                                                    {:id "134" :labelsAdded [(change "INBOX")]}]}})
+    (is (thrown? clojure.lang.ExceptionInfo (verify source "100")))
+    (is (= "134" (:cursor (verify account "100"))))
+    (doseq [label ["DRAFT" "SPAM" "TRASH"]]
+      (reset! pages {nil {:historyId "134" :history [{:id "121" :labelsAdded [(change label)]}
+                                                     {:id "134" :labelsRemoved [(change label)]}]}})
+      (is (thrown? clojure.lang.ExceptionInfo (verify account "100"))))
+    (doseq [record [{:messagesDeleted [{:message selected}]} {:messagesAdded [{:message selected}]}
+                    {:messages [selected]} {:labelsRemoved [{:message selected}]}
+                    {:messagesDeleted [{}]} {:labelsAdded "bad"}]]
+      (reset! pages {nil {:historyId "134" :history [(assoc record :id "127")]}})
+      (is (thrown? clojure.lang.ExceptionInfo (verify source "100"))))
+    (doseq [bad [{} {nil first-page} {nil first-page "more" (assoc last-page :nextPageToken "more")}
+                 {nil {:historyId "134" :nextPageToken ""}} {nil {:historyId "133"}}
+                 {nil (assoc first-page :historyId "140") "more" last-page}
+                 {nil {:historyId "134" :history nil}} {nil (dissoc last-page :historyId)}
+                 {nil first-page "more" (assoc-in last-page [:history 0 :id] "107")}
+                 {nil (assoc-in last-page [:history 0 :id] "145")}]]
+      (reset! pages bad)
+      (is (thrown? clojure.lang.ExceptionInfo (verify source "100"))))
+    (reset! calls [])
+    (reset! pages (into {} (for [i (range 17)]
+                             [(when (pos? i) (str i)) {:historyId "134" :nextPageToken (str (inc i))}])))
+    (is (thrown? clojure.lang.ExceptionInfo (verify source "100")))
+    (is (= 16 (count @calls)))
+    (reset! pages {nil last-page})
+    (doseq [cursor ["135" "0" "-1" "01" 100 "bad"]]
+      (is (thrown? clojure.lang.ExceptionInfo (verify source cursor))))))
 
 (deftest gmail-reads-only-the-selected-label
   (let [fetch (fn [path params _]
