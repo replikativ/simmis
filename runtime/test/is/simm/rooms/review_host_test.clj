@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
             [dvergr.room.resident :as resident]
+            [is.simm.desktop.batches :as batches]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.operations :as ops]
@@ -133,3 +134,76 @@
          (is (empty? @checks))
          (is (empty? (:turns @(:state (:host opts)))))
          (finally (review/close! s)))))))
+
+(def experiment {:max-microdollars 60000 :generation 1 :seed 27 :workers 1 :seconds 1 :repetitions 3})
+
+(deftest a-generated-experiment-resumes-with-an-independent-check
+  (journal
+   (fn [store]
+     (fixture
+      (fn [open req]
+        (open
+         (fn [host call]
+           (let [service (batches/service nil)
+                 conn ((:file-conn host) c/memory)
+                 path "Shop.model.clj"
+                 source "(defn init [{:keys [random]}] {:n (int (* 8 (random :orders)))})
+                         (defn step [s _ _] s)
+                         (defn view [{:keys [n]}] {:metrics {:orders n :a (min n 2) :b n :pass 1}})"
+                 save! #(files/save! conn (:owner host) {:command (uuid) :basis (files/head conn)
+                                                         :path % :text "Initial"})
+                 _ (save! "Shop.scene.js")
+                 _ (save! path)
+                 draft (get-in (call :save-draft {:command (uuid) :memory c/memory
+                                                  :basis (files/head conn) :path path :text "Draft"})
+                               [:receipt :proposal])
+                 asks (atom []) checks (atom [])
+                 busy? (atom true)
+                 interrupted? (atom true)
+                 opts {:invoke! (fn [actor op args]
+                                  (when (or (= :ask-model op) (= "start" (:batch args)))
+                                    (swap! asks conj op))
+                                  (let [reply (if (and (= "start" (:batch args)) (compare-and-set! busy? true false))
+                                                {:error :busy}
+                                                (ops/invoke! (assoc host :batches service) actor op args))]
+                                    ;; Show an interruption until the owner releases the observer.
+                                    (if (and (:job reply) @interrupted?)
+                                      (update reply :job assoc :status :interrupted :settled? false)
+                                      reply)))
+                       :actor (:owner host) :room (:room-id host) :storage store
+                       :experiment experiment :evaluation :outside :cases 1
+                       :check (fn [bytes] (swap! checks conj (String. ^bytes bytes "UTF-8")) 0)}
+                 request (assoc (dissoc req :command) :review draft :max-microdollars 60000)
+                 assignment (merge (select-keys req [:agent :route :text])
+                                   {:proposal draft :memory c/memory :path path
+                                    :context (:context (call :model-context request))})
+                 visit (fn [f] (let [s (review/open! opts)] (try (f s) (finally (review/close! s)))))]
+             (try
+               (is (thrown? Exception (review/open! (assoc-in opts [:experiment :repetitions] 0))))
+               (with-model (fn [{:keys [step]}]
+                             (case step
+                               0 (tool-call "read_file" {:path path} 0)
+                               1 (tool-call "write_file" {:path path :content source} 0)
+                               "Done"))
+                 (is (:receipt (visit #(review/start! % assignment))))
+                 (join! host))
+               (is (thrown? Exception (review/open! (assoc-in opts [:experiment :seed] 28))))
+               (is (= :batch-ready (:phase (visit review/advance!))))
+               (is (= :batch-busy (:phase (visit #(review/follow! % (constantly false))))))
+               (is (empty? @checks))
+               (let [stopped (visit review/advance!)
+                     first-job (:job stopped)
+                     _ (is (= :batch-stopped (:phase stopped)))
+                     _ (is (= :batch-stopped (:phase (visit #(review/follow! % (constantly false))))))
+                     _ (is (empty? @checks))
+                     _ (reset! interrupted? false)
+                     left (atom 100)
+                     state (visit #(review/follow! % (fn [] (Thread/sleep 50) (pos? (swap! left dec)))))]
+                 (is (some? (:batch_id first-job)))
+                 (is (= (:batch_id first-job) (get-in state [:job :batch_id])))
+                 (is (= [true 3 1.0] ((juxt :repeatable? :done #(get-in % [:means "pass"])) (:job state))))
+                 (is (= :mismatch (:phase state)) "the draft's perfect self-score has no authority")
+                 (is (= state (visit review/advance!)))
+                 (is (= [source] @checks))
+                 (is (= [:ask-model :simulation-job :simulation-job] @asks)))
+               (finally (batches/close! service)))))))))))

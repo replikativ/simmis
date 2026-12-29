@@ -471,7 +471,9 @@
   "Between two model calls: fetch more credit if needed and return what the
    person has added meanwhile."
   [{:keys [models state notify!] :as host} run step]
-  (allowance/refill! host (get-in @state [:turns run :model-spec :model]))
+  (let [turn (get-in @state [:turns run])]
+    (when-not (:max-microdollars turn)
+      (allowance/refill! host (get-in turn [:model-spec :model]))))
   (locking state
     (let [turn (get-in @state [:turns run])
           notes (seq (remove :step (:guidance turn)))]
@@ -709,6 +711,8 @@
                   request)
         _ (when (:evaluation request)
             (check (and owner? (:review request) (not (:stack request)) (not (:repair request))) :invalid))
+        _ (when (:max-microdollars request)
+            (check (and owner? (:review request) (not (some request [:repair :helper-reserve]))) :invalid))
         _ (when (:repair request)
             (check (and owner? (= actor (access/owner host)) text
                         (not (some request [:stack :activation :messages :message :handoff :direct :continue-from :citation])))
@@ -778,7 +782,8 @@
                 {balance :available :keys [unfunded]} (allowance/funds host)
                 _ (check (nil? unfunded) unfunded)
                 plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
-                row (assoc plan :run (str id) :room-owner (access/owner host) :budget-at-start balance :intent request
+                limit (:max-microdollars request)
+                row (assoc plan :run (str id) :room-owner (access/owner host) :budget-at-start (min balance (or limit balance)) :intent request
                            :trigger (or message (when (:wiki-cursor plan)
                                                   (:id (peek (get-in plan [:maintenance :posts]))))
                                         (str (hasch/uuid [::request id])))
@@ -786,7 +791,9 @@
                            :started (System/currentTimeMillis))]
             (when (:review row)
               ((:discuss! host) (:review row)))
-            (allowance/open! host (get-in plan [:model-spec :model]) (get cmd :helper-reserve 0))
+            (if limit
+              (allowance/open-limited! host limit)
+              (allowance/open! host (get-in plan [:model-spec :model]) (get cmd :helper-reserve 0)))
             (launch! host (try (journal/record! host fold row)
                                (catch Throwable e (allowance/try-settle! host) (throw e))))))
         :steer-model

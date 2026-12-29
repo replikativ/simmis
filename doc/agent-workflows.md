@@ -351,8 +351,8 @@ simulation step grants no new spending authority.
 ### Measure one agent revision from a private journal
 
 The [evaluation adapter](../runtime/resident/is/simm/rooms/review_host.clj)
-runs the same review program with a private journal and two read-only
-operations. Use it from a trusted Simmis host. Give each exercise a fresh
+runs the same review program with a private journal.
+Use it from a trusted Simmis host. Give each exercise a fresh
 workflow UUID. Keep that ID and the Datahike store across restarts.
 
 The host approves a draft, the exact context preview and a checker. The
@@ -401,6 +401,54 @@ version again after scoring. A change yields `:stale`. A valid count yields
 separately. The recorded result describes only that revision and those
 cases. The program cannot promote a draft or accept a proposal. Keep its
 private state behind the same access checks as the Run.
+
+### Let the agent design an experiment
+
+Start with a draft of `Shop.model.clj` and a matching `Shop.scene.js` in
+the same Memory. Ask the coordinator to use the model's seeded `random`
+in `init` to generate a case, compare two policies on the same case and
+return numeric `:metrics` in `view`. For example, a shop could compare
+two reorder rules by counting unfilled orders. Give the model a way to
+take a specified case in `step` so the host can check both policies on
+independent inputs. Agree on units and tie breaking before the Run.
+
+Use the private journal above with these additional settings. The owner
+chooses the limits and supplies the checker. The draft provides the code.
+
+```clojure
+(def experiment {:generation generation :seed 27 :seconds 1
+                 :repetitions 24 :workers 2 :max-microdollars 16000000})
+(def request {:review (:id draft) :agent agent :route route :text instruction
+              :max-microdollars (:max-microdollars experiment)})
+(def context (:context (ops/invoke! host owner :model-context
+                                    (assoc request :room room))))
+;; Inspect the context before starting. Keep the options and workflow ID.
+(def exercise (review/open! (assoc options :experiment experiment)))
+(review/start! exercise
+  {:memory memory :proposal (:id draft) :path "Shop.model.clj"
+   :agent agent :route route :text instruction :context context})
+```
+
+The owner can also give `max-microdollars` to `model-context` and
+`ask-model` for a revision without a batch. This covers the coordinator
+and helpers together at Simmis accounting prices. Available credit and
+the room budget still apply. Leave out `helper-reserve` and `repair`.
+The limit must cover the reservation for a call before it can run.
+
+Use `advance!` after reopening, or drive `follow!` with bounded waits
+that also wake periodically for batch progress. At `:batch-ready` the next
+advance requests the usual verified batch on the exact successor. If workers
+are busy, `:batch-busy` pauses observation until you advance again. During
+`:sampling` the observer checks the recorded batch ID. At `:batch-stopped`
+inspect the attempt. An authorized person can explicitly resume an eligible
+attempt through `simulation-job`. Advancing the journal only checks its
+status. A repeatability failure blocks scoring.
+
+Inspect `:job` for measurements and `:score` for the independent result.
+The checker still receives only the pinned model bytes. Keep it deterministic
+and safe to repeat. A match establishes only what the checker tested.
+The model runs in the simulation interpreter. Agent hires belong to the
+authoring Run and require its permissions and funds.
 
 ## Two execution modes, independent of how calls are paid for
 

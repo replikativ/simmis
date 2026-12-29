@@ -28,7 +28,7 @@
 
 ;; A measured result is separate from a reviewer's acknowledgement and verdict.
 ;; One approved assignment per workflow. The host can dispatch only after
-;; committing the claim. Further inputs only inspect the Run and its output.
+;; committing the claim. The optional simulation uses the approved settings.
 (sp/task
   (loop [cursor inbox state initial]
     (when-let [[event tail] (sp/await cursor)]
@@ -42,7 +42,13 @@
               [(assoc state :phase :claimed :command (str id) :basis basis) :claimed]
 
               (and (#{:claimed :running} phase) (= :advance op))
-              (let [seen (room/perform :observe-run (select-keys state [:command :basis :run]))]
+              (let [seen (room/perform :observe-run (select-keys state [:command :basis :run]))
+                    next (if (and (:experiment state) (= :checking (:phase seen)))
+                           :batch-ready (:phase seen))]
+                [(assoc (merge state seen) :phase next) next])
+
+              (and (#{:batch-ready :batch-busy :sampling :batch-stopped} phase) (= :advance op))
+              (let [seen (room/perform :sample (select-keys state [:command :basis :run :output :job]))]
                 [(merge state seen) (:phase seen)])
 
               (and (= :checking phase) (= :advance op))

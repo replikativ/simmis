@@ -399,6 +399,10 @@ the others follow. An organization is such a room together with the rooms that f
   signal a refresh. `runs_test/helper-events-invalidate-only-the-active-family`
   The owner may request an additional opening hold for simultaneous hires. Existing credit
   and room limits still apply. `run_money_test/concurrent-helpers-can-have-a-larger-opening-hold`
+  For a revision the owner may instead limit the entire Run, including its helpers.
+  This limit binds the preview. The room holds up to that amount once, without
+  refills or automatic repair.
+  `draft_evaluation_test/a-limited-revision-cannot-refill-between-calls`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
   They can ask for the next version of a proposal only if it is their own.
   `asking_test/the-owner-decides-who-may-ask`
@@ -426,6 +430,12 @@ the others follow. An organization is such a room together with the rooms that f
   `draft_evaluation_test/a-measured-revision-through-mcp-survives-restart`,
   `draft_evaluation_test/a-model-comes-with-a-repeatability-check`,
   `draft_evaluation_test/a-coordinator-programs-an-experiment-inside-a-run`
+  In a private exercise the owner may approve a limited revision and a verified
+  simulation batch together. The agent can program the generator, competing
+  policies and measurements in the model. The journal follows the same batch
+  on that revision across restarts. Only a settled, repeatable batch can proceed
+  to the independent checker. The model's measurements cannot award a pass.
+  `review_host_test/a-generated-experiment-resumes-with-an-independent-check`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
   In the request thread, the asker can explicitly add guidance while the Run is active.
   Posting to the thread remains a separate action.
