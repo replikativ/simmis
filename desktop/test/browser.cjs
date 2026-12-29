@@ -2260,7 +2260,8 @@ async function team(context, page, button, restored) {
       const source = peer.locator('.source-editor .cm-content');
       await source.click();
       await source.press(key);
-      await peer.keyboard.insertText(text);
+      // Unlike a person, insertText loses a line of the page when the text begins with a line break.
+      await peer.keyboard.type(text);
       assert.equal(await peer.getByRole('button',{name:'Save',exact:true}).count(),0);
     };
     const proposeDraft = async title => {
@@ -2337,6 +2338,7 @@ async function team(context, page, button, restored) {
     await page.locator('.nav-item.active').getByText('Proposals',{exact:true}).waitFor();
     const versions=reviewPane.locator('.review-versions');
     await versions.locator('.patch-add').getByText(/A peer suggestion/).waitFor();
+    assert.equal(await versions.locator('.patch-remove').count(),0,'both edits joined and nothing of the page is lost');
     for (const mode of ['Split','Blocks','Three-way','Source','Unified']) {
       await versions.getByRole('button',{name:mode,exact:true}).click();
       await versions.getByRole('button',{name:mode,pressed:true}).waitFor();

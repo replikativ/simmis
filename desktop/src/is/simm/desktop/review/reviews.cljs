@@ -474,7 +474,7 @@
         decide! (fn [decision more]
                   (dispatch! [:act (merge {:op :decide-proposal :memory memory :proposal id :tip tip :decision decision} more) pane]))]
     (when (and propose? (or mine? decide?))
-      (el/form {:class "file-toolbar" :key (str id title)
+      (el/form {:class "file-toolbar propose-draft" :key (str id title)
                 :on-submit (fn [e]
                              (.preventDefault e)
                              (when-not waiting

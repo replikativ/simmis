@@ -968,6 +968,7 @@
 .review-comments strong { margin-right: 6px; }
 .review-feedback textarea { width: 100%; box-sizing: border-box; padding: 10px; font: inherit; resize: vertical; }
 .review-feedback select { width: auto; max-width: 100%; }
+.propose-draft input { flex:1 1 14rem; min-width:0; box-sizing:border-box; padding:7px 10px; font:inherit; }
 
 .room-desktop .thread-summary {
   display: inline-flex; align-items: center; max-width: 100%; gap: 4px;
