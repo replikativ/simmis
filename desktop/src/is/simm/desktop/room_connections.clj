@@ -5,11 +5,14 @@
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.slack :as slack]
             [is.simm.desktop.telegram-connection :as telegram]
-            [is.simm.desktop.telegram-delivery :as delivery]))
+            [is.simm.desktop.telegram-delivery :as delivery])
+  (:import [java.util.concurrent ExecutorService]))
 
 (defn- start-reader [host executor external]
-  (:external ((if (= "Slack" (:provider external)) slack/start! telegram/start!)
-              (assoc host :external (dissoc external :resume)) executor (:resume external))))
+  (let [slot (assoc host :external (dissoc external :resume))]
+    (:external (if (= "Slack" (:provider external))
+                 (slack/start! slot executor)
+                 (telegram/start! slot (:resume external))))))
 
 (defn- room-id [external]
   (str (:room external)))
@@ -19,34 +22,55 @@
     (or (:bot external) (:bot (:resume external))
         (some-> external :polling deref) (:bot @(:state external)))))
 
-(defn start! [{:keys [telegram-stores channels] :as host} executor]
+(defn start! [{:keys [telegram-stores channels] :as host} ^ExecutorService executor]
   (let [saved (:saved telegram-stores)
-        locked? (boolean (some :locked? saved))
+        locked (into #{} (comp (filter :locked?) (map room-id)) saved)
         sources (concat channels (remove :locked? saved))
         registry (atom {})
         host (-> host (dissoc :channels :telegram-stores)
-                 (assoc :connections registry :locked? locked?
+                 (assoc :connections registry :locked-rooms locked :connections-stopped (atom false)
                         :new-store (:create telegram-stores) :executor executor))]
     (doseq [ids [(map room-id sources) (keep telegram-bot sources)
                  (map (juxt :workspace :channel) (filter :channel sources))]]
       (when (not= (count ids) (count (set ids)))
         (throw (ex-info "Each connection needs its own room and dedicated bot or Slack channel" {}))))
     (reset! registry (into {} (map (juxt room-id #(start-reader host executor %))) sources))
+    ;; One timer per host. An empty slot never takes the admission lock.
+    (when (or (:new-store host) (some :worker (vals @registry)))
+      (.submit executor ^Runnable
+               (fn []
+                 (try
+                   (loop []
+                     (Thread/sleep 2000)
+                     (doseq [external (vals @registry)
+                             :when (and (:worker external) (not= :empty (:phase @(:state external))))]
+                       (try (telegram/sweep! (assoc host :external external))
+                            (catch InterruptedException e (throw e))
+                            (catch Exception _
+                              ;; A failed snapshot write must not stop cleanup for the other rooms.
+                              (binding [*out* *err*] (println "Telegram cleanup failed. Check the profile storage.")))))
+                     (recur))
+                   (catch InterruptedException _ nil)))))
     host))
 
-(defn stop! [host]
-  (doseq [external (vals @(:connections host))]
-    (when-let [stopping (:stopping external)] (reset! stopping true))))
+(defn stop! [{:keys [connections fence connections-stopped]}]
+  (let [threads (locking fence
+                  (reset! connections-stopped true)
+                  (doseq [external (vals @connections)]
+                    (when-let [stopping (:stopping external)] (reset! stopping true)))
+                  (into [] (keep #(some-> % :worker deref)) (vals @connections)))]
+    (doseq [^Thread thread threads] (.interrupt thread))
+    (doseq [^Thread thread threads] (.join thread))))
 
 (defn- selected [host room]
   (when (string? room)
     (get @(:connections host) room)))
 
-(defn- ensure-room! [{:keys [organization fence connections new-store locked? executor] :as host} actor room active?]
+(defn- ensure-room! [{:keys [organization fence connections new-store locked-rooms executor] :as host} actor room active?]
   (locking fence
     (when-let [id (and (string? room) (parse-uuid room))]
       (let [person (parse-uuid actor)]
-        (when (and (= (str id) room) new-store (not locked?) (active?)
+        (when (and (= (str id) room) new-store (not (locked-rooms room)) (active?)
                    (org/can? @organization person :manage-people :organization)
                    (try (org/room-audience @organization person id)
                         (catch clojure.lang.ExceptionInfo _ nil)))
@@ -55,21 +79,22 @@
                 (swap! connections assoc room external)
                 external)))))))
 
-(defn change! [{:keys [fence] :as host} actor {:keys [action room path] :as data} active?]
-  (if-let [external (if (= action :connect)
-                      (ensure-room! host actor room active?)
-                      (selected host (:room path)))]
-    (let [host (assoc host :external external)]
-      (case action
-        (:connect :pair :cancel :resume :disconnect)
-        ((if (= "Slack" (:provider external)) slack/change! telegram/change!) host actor data active?)
-        (:send :review :edit :discard :suggest :resolve) (delivery/change! host actor data active?)
-        :attach (source/attach! host actor data active?)
-        (locking fence
-          (if (active?) (source/change! host actor data) {:error :denied}))))
-    {:error (if (= :connect action) :invalid :denied)}))
+(defn change! [{:keys [fence] :as host} actor {:keys [action room path] :as data} signed-in?]
+  (let [active? #(and (not @(:connections-stopped host)) (signed-in?))]
+    (if-let [external (if (= action :connect)
+                        (ensure-room! host actor room active?)
+                        (selected host (:room path)))]
+      (let [host (assoc host :external external)]
+        (case action
+          (:connect :pair :cancel :resume :disconnect)
+          ((if (= "Slack" (:provider external)) slack/change! telegram/change!) host actor data active?)
+          (:send :review :edit :discard :suggest :resolve) (delivery/change! host actor data active?)
+          :attach (source/attach! host actor data active?)
+          (locking fence
+            (if (active?) (source/change! host actor data) {:error :denied}))))
+      {:error (if (= :connect action) :invalid :denied)})))
 
-(defn settings [{:keys [new-store locked? organization] :as host} actor directory]
+(defn settings [{:keys [new-store locked-rooms organization] :as host} actor directory]
   (let [manager? (and new-store (org/can? @organization (parse-uuid actor) :manage-people :organization))]
     (not-empty
      (into {}
@@ -79,7 +104,7 @@
                        setup? (and manager? manage-room? (not personal?))
                        setting (cond
                                  (= "Slack" (:provider external)) (slack/settings slot actor)
-                                 (and setup? locked? (not (:path (some-> external :state deref)))) {:phase :locked}
+                                 (and setup? (locked-rooms id) (nil? external)) {:phase :locked}
                                  (and (:managed? external) (or setup? (:audience @(:state external))))
                                  (telegram/settings slot actor directory)
                                  (and setup? (nil? external)) (telegram/available host))]

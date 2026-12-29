@@ -33,7 +33,9 @@
             (cond-> (assoc state :layout next-layout)
               (get-in state [:enquiries :external])
               (update-in [:enquiries :external]
-                         #(not-empty (select-keys % (map panes/room (panes/showing next-layout)))))
+                         #(not-empty (select-keys % (for [tab (panes/showing next-layout)
+                                                          :when (and (= :room (panes/kind tab)) (not (panes/resource tab)))]
+                                                      (panes/room tab)))))
               (get-in state [:enquiries :room-mail])
               (update-in [:enquiries :room-mail] select-keys (map panes/route (panes/showing next-layout))))
             removed)))

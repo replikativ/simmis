@@ -2153,6 +2153,7 @@
         key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
         rooms (repeatedly 3 #(str (random-uuid)))
         [a b c] rooms
+        damaged (str (random-uuid))
         bots {a 101 b 202}
         queues (zipmap (vals bots) (repeatedly #(java.util.concurrent.LinkedBlockingQueue.)))
         api (fn [token method _]
@@ -2175,6 +2176,7 @@
         ready? #(and (= ["First"] (texts (get % a))) (= ["Second"] (texts (get % b)))
                      (= "Slack" (get-in % [c :provider])))]
     (try
+      (spit (io/file root (str "telegram-" damaged ".sealed")) "unreadable")
       (with-redefs [bot/api-call api]
         (with-server
           (fn [post _]
@@ -2183,8 +2185,10 @@
                   call! #(post "/conversation-source" owner %)
                   connect! #(call! {:action :connect :room %1 :token (str %2 ":fixture_only_123456")
                                     :hours 24 :voice? false :assistant? false})]
-              (doseq [room rooms]
+              (doseq [room (conj (vec rooms) damaged)]
                 (is (:receipt (post "/command" owner {:op :create-room :command room :title (str "Team " room)}))))
+              (is (= :locked (get-in (post "/observe" owner {}) [:settings :connections damaged :phase])))
+              (is (= :invalid (:error (connect! damaged 303))))
               (is (:changed (connect! a (bots a))))
               (is (= :changed (:error (connect! b (bots a)))))
               (is (:changed (connect! b (bots b))))

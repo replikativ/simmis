@@ -756,6 +756,8 @@
                :enquiries {:directory [{:id "founders"}] :external {"founders" group}}}
         visible #(get-in (session/render-items nil %) [0 :data :external])]
     (is (= group (visible state)))
+    (is (nil? (get-in (session/change-layout state layout/step [:open (layout/settings-tab room)])
+                      [:enquiries :external])))
     (let [other (layout/pane :room "other")
           slack {:room "other" :messages [{:text "Channel text"}]}
           both (-> state

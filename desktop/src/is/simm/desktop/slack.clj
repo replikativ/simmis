@@ -158,7 +158,7 @@
                     (catch clojure.lang.ExceptionInfo _ nil)))
       {:provider "Slack" :room (str room) :handle handle :phase phase :version version :reason reason})))
 
-(defn start! [host ^ExecutorService executor _]
+(defn start! [host ^ExecutorService executor]
   (let [stop (atom false)
         busy (atom false)
         host (assoc-in host [:external :stopping] stop)]

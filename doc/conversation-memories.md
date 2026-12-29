@@ -646,6 +646,10 @@ on the default local launcher. Use a different bot for each room. An operator
 can reserve a room for a temporary Telegram reader or a public Slack channel.
 You can still connect groups in the other rooms.
 
+If you already connected a group with the single-connection desktop,
+disconnect it there before upgrading. The new desktop reads only per-room
+snapshots. Pair the bot again in its room after upgrading.
+
 #### Pair the group
 
 1. In [BotFather](https://t.me/BotFather) create a dedicated bot. Disable

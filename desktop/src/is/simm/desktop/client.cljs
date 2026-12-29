@@ -182,10 +182,10 @@
                                     (swap! link assoc :membership-revision (:membership-revision result))))
                            (swap! state #(-> % (assoc :status :online :notice nil :updated? (and (some? (:build result)) (not= page-build (:build result))))
                                            (call/reconcile (:directory result))
+                                           (assoc-in [:enquiries :external] (get-in result [:external :rooms]))
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
                                                                      :room-mail (get-in result [:room-mail :panes])
-                                                                     :external (get-in result [:external :rooms])
                                                                      :proposals (:proposals result)
                                                                      :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))

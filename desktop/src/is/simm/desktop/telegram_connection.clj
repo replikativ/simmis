@@ -7,8 +7,7 @@
             [is.simm.desktop.bot-token :as bot-token]
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]
-            [is.simm.desktop.telegram :as telegram])
-  (:import [java.util.concurrent ExecutorService]))
+            [is.simm.desktop.telegram :as telegram]))
 
 (defn- ready [reason]
   {:phase :ready :reason reason :version (str (random-uuid))})
@@ -219,7 +218,7 @@
             {:error :denied})
           :else {:error :denied})))))
 
-(defn- sweep! [{:keys [external fence organization notify!] :as host}]
+(defn sweep! [{:keys [external fence organization notify!] :as host}]
   (locking fence
     (let [{:keys [state now]} external
           {:keys [lease phase path] :as s} @state]
@@ -237,7 +236,7 @@
               (do ((:write! external) clean) (reset! state clean)))
             (notify!)))))))
 
-(defn start! [{:keys [fence] :as host} ^ExecutorService executor saved]
+(defn start! [{:keys [fence] :as host} saved]
   (if-not (get-in host [:external :live?])
     host
     (let [worker (atom nil) stopping (atom false)
@@ -249,18 +248,4 @@
                    (manager? @(:organization host) (get-in s [:audience :owner])))
             (launch! host s)
             (write! nil))))
-      (.submit executor
-               ^Runnable
-               (fn []
-                 (try
-                   (loop []
-                     (Thread/sleep 2000)
-                     (sweep! host)
-                     (recur))
-                   (catch InterruptedException _ nil)
-                   (finally
-                     (reset! stopping true)
-                     (when-let [^Thread thread @worker]
-                       (.interrupt thread)
-                       (.join thread))))))
       host)))
