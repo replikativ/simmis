@@ -1,0 +1,157 @@
+(ns is.simm.desktop.draft-evaluation-test
+  (:require [clojure.test :refer [deftest is]]
+            [is.simm.desktop.company :as c]
+            [is.simm.desktop.draft-evaluation :as evaluation]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.mcp :as mcp]
+            [is.simm.desktop.scripted :refer [fixture join! tool-call uuid with-model]]
+            [jsonista.core :as json]))
+
+(defn- draft! [host call path]
+  (let [conn ((:file-conn host) c/memory)]
+    (files/save! conn (:owner host) {:command (uuid) :basis (files/head conn) :path path :text "Initial"})
+    (get-in (call :save-draft {:command (uuid) :memory c/memory :basis (files/head conn)
+                               :path path :text "Draft"}) [:receipt :proposal])))
+
+(defn- editor [path text]
+  (fn [{:keys [step]}]
+    (case step
+      0 (tool-call "read_file" {:path path} 0)
+      1 (tool-call "write_file" {:path path :content text} 0)
+      "Done")))
+
+(defn- client [host]
+  (let [session (mcp/session host (:owner host))
+        rpc #(mcp/handle! session {:jsonrpc "2.0" :id 1 :method %1 :params %2})]
+    (rpc "initialize" {:protocolVersion "2025-06-18" :capabilities {}
+                       :clientInfo {:name "test" :version "1"}})
+    (mcp/handle! session {:jsonrpc "2.0" :method "notifications/initialized"})
+    (fn [tool args]
+      (let [reply (rpc "tools/call" {:name (str "simmis_" (name tool)) :arguments args})]
+        (is (false? (get-in reply [:result :isError])))
+        (json/read-value (get-in reply [:result :content 0 :text]) json/keyword-keys-object-mapper)))))
+
+(deftest a-check-is-specific-to-the-reference-and-draft
+  (let [draft {:id "draft" :version 1 :tip "head" :status :draft :memory c/memory :paths ["Plan.md"]}
+        checks (fn [answer] {[c/room c/memory "Plan.md"] [(evaluation/text-check "Plan" {:equals answer})]})
+        registry (checks "yes")
+        offer (first (evaluation/choices registry c/room draft))
+        turn {:run "r" :status :completed :revision-plan {:evaluation offer}}]
+    (is (= :interrupted (:phase (evaluation/progress turn nil))))
+    (is (empty? (evaluation/choices registry c/room (assoc draft :status :open))))
+    (is (empty? (evaluation/choices registry c/room (assoc draft :changes [{:path "Plan.md" :change :removed}]))))
+    (is (thrown? Exception (evaluation/resolve! (checks "no") c/room draft (:id offer))))
+    (is (thrown? Exception (evaluation/resolve! registry c/room (assoc draft :tip "other") (:id offer))))
+    (is (thrown? Exception ((:check (evaluation/resolve! registry c/room draft (:id offer))) (byte-array [-1]))))))
+
+(deftest a-measured-revision-through-mcp-survives-restart
+  (fixture
+   (fn [open req]
+     (let [saved (atom nil) path "Plan.md"]
+       (open
+        (fn [host _]
+          (let [room (:room-id host)
+                started (promise)
+                release (promise)
+                checker (update (evaluation/text-check "Check handoff" {:equals "Expected"})
+                                :check (fn [check]
+                                         (fn [bytes]
+                                           (deliver started true)
+                                           (deref release 30000 false)
+                                           (check bytes))))
+                configured (assoc host :draft-checks {[room c/memory path] [checker]})
+                call (c/as configured (:owner host))
+                client! (client configured)
+                id (draft! host call path)
+                target {:memory c/memory :proposal id}
+                offer (get-in (client! :read-proposal target) [:proposal :evaluations 0])
+                params (assoc req :review id :evaluation (:id offer))
+                preview (dissoc params :command)]
+            (is (= ["Check handoff" path 1] ((juxt :label :path :cases) offer)))
+            (is (= #{:id :label :path :cases} (set (keys offer))))
+            (is (nil? (get-in ((c/as host (:owner host)) :read-proposal target) [:proposal :evaluations])))
+            (is (= :stale (:error ((c/as host (:owner host)) :ask-model params))))
+            (is (= :invalid (:error (call :ask-model (assoc params :stack true)))))
+            (is (= :invalid (:error (call :ask-model (assoc params :repair 1)))))
+            (is (empty? (:turns @(:state host))))
+            (with-model (editor path "Expected")
+              (let [digest #(get-in (call :model-context %) [:context :digest])
+                    pin (digest preview)
+                    request (assoc params :room room :context-digest pin)
+                    _ (is (and pin (not= pin (digest (dissoc preview :evaluation)))))
+                    receipt (:receipt (client! :ask-model request))
+                    run (:run receipt)]
+                (is (string? run))
+                (try
+                  (is (= true (deref started 30000 false)))
+                  (is (= :checking (get-in (call :model-run {:run run}) [:run :measurement :phase])))
+                  (is (= :stale (:error (call :stop-model {:run run :command (uuid)}))))
+                  (finally (deliver release true)))
+                (join! host)
+                (let [score (get-in (call :model-run {:run run}) [:run :measurement])]
+                  (is (= [:matched 1 2] [(:phase score) (get-in score [:score :passed]) (get-in score [:output :version])]))
+                  (is (= "matched" (get-in (client! :model-run {:room room :run run}) [:run :measurement :phase])))
+                  (is (= score (get-in (call :workspace {}) [:models :runs 0 :measurement])))
+                  (is (= receipt (:receipt (client! :ask-model request))))
+                  (is (= :stale (:error (call :ask-model (assoc params :command (uuid))))))
+                  (is (= 1 (count (:turns @(:state host)))))
+                  (reset! saved [run score])))))))
+       (open
+        (fn [host call]
+          (let [[run score] @saved
+                conn ((:file-conn host) c/memory)]
+            (is (= score (get-in (call :model-run {:run run}) [:run :measurement])))
+            (is (:receipt (call :arrange-files {:room c/room :memory c/memory :generation 1
+                                                :kind "hide" :command (uuid) :basis (files/head conn)
+                                                :files [{:path path}]})))
+            (is (nil? (get-in (call :model-run {:run run}) [:run :measurement])))
+            (is (nil? (get-in (call :workspace {}) [:models :runs 0 :measurement]))))))))))
+
+(deftest a-model-comes-with-a-repeatability-check
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host call]
+        (let [path "Town.model.clj" draft (draft! host call path)
+              offer (get-in (call :read-proposal {:memory c/memory :proposal draft}) [:proposal :evaluations 0])
+              request (assoc req :review draft :evaluation (:id offer))
+              code "(defn init [_] 1) (defn step [s _ _] (inc s)) (defn view [s] {:metrics {:total s}})"]
+          (is (= path (:path offer)))
+          (with-model (editor path code)
+            (let [run (get-in (call :ask-model request) [:receipt :run])]
+              (is run)
+              (join! host)
+              (is (= :matched (get-in (call :model-run {:run run}) [:run :measurement :phase])))
+              (is (= :draft (get-in (call :read-proposal {:memory c/memory :proposal draft}) [:proposal :status])))))))))))
+
+(deftest a-coordinator-programs-an-experiment-inside-a-run
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host call]
+        (let [program
+              "(do
+                 (require '[dvergr.agent :as agent])
+                 (let [team (agent/make-agent (agent/roster)
+                              {:id :carrier :tools #{} :sandbox #{}
+                               :program {:kind :sci :entrypoint 'carrier/main :timeout-ms 30000
+                                         :source \"(ns carrier) (defn main [task] (min 2 (:orders task)))\"}})
+                       cases (mapv (fn [n]
+                                     (agent/environment
+                                      {:id (keyword \"delivery\" (str \"case-\" n)) :task {:orders n}
+                                       :verifier {:id :checks/expect :version 1}
+                                       :expect {:equals n}
+                                       :world {:isolation :ctx :settlement :discard}})) [1 3])
+                       experiment (agent/experiment
+                                   {:id :delivery/test
+                                    :dataset (agent/dataset {:id :delivery/orders :environments cases})
+                                    :candidates [(agent/lookup team :carrier)] :repetitions 1})
+                       result @(agent/run-experiment! team experiment {:parallelism 2})]
+                   [(:status result) (sort (map :reward (get-in result [:scorecard :scorecard/entries])))]))"
+              seen (atom nil)]
+          (with-model (fn [{:keys [step results]}]
+                        (if (zero? step) (tool-call "clojure_eval" {:code program} 0)
+                            (do (reset! seen results) "Done")))
+            (is (:receipt (call :ask-model request)))
+            (join! host 120000)
+            (is (re-find #"\[:completed \(0\.0 1\.0\)\]" (str @seen)) (str @seen)))))))))

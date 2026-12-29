@@ -273,7 +273,82 @@ A provider's successful HTTP response proves neither acknowledgement nor approva
 The example models one review per workflow. It does not adjudicate competing
 reviewers, process access revocation or automatically retire an active Run.
 
-### Measure one agent revision
+### Choose a check for the next draft
+
+On the latest draft, the room owner can choose a file and check alongside
+the revision agent, then use **Request changes**. **No check** is the
+default. See **Activity → Runs** for the version and number of cases that
+matched. The draft stays open. For a changed `.model.clj` file, replay
+starts twice from seed 7 with no inputs for one simulated second in fresh
+interpreters. Agreement covers the study declaration, state sequence and
+metrics on this one trajectory. A constant model can pass. To assess
+predictions, use observations withheld from the builder.
+
+The same operations are available through MCP and the host REPL. With
+`call` bound to the owner's operations, first read `:read-proposal` with
+`:memory` and `:proposal`. Pick one entry from `[:proposal :evaluations]`
+by its path and label. The offered ID pins the draft and checker together.
+
+```clojure
+(def request {:room room :review proposal :agent agent
+              :text instruction :evaluation (:id choice)})
+(def preview (:context (call :model-context request)))
+;; Inspect the preview before sending. Keep this command for recovery.
+(def command (str (random-uuid)))
+(def reply (call :ask-model (assoc request :command command
+                                  :context-digest (:digest preview))))
+(def run (get-in reply [:receipt :run]))
+(get-in (call :model-run {:room room :run run}) [:run :measurement])
+```
+
+Use the same command with `:receipt` after a lost response. A selected
+check excludes stacking and automatic repair. The Run's journal records
+the choice and the result. A shutdown between them can leave the check
+interrupted. Reading the Run starts neither a check nor another hire.
+
+For additional checks, pass a registry to the instance. A coordinator can
+propose an expectation as data in a Memory. The host controls which
+expectations are offered and on which paths.
+
+```clojure
+(require '[is.simm.desktop.draft-evaluation :as evaluation])
+{:draft-checks
+ {[room memory "Outcome.txt"]
+  [(evaluation/text-check "Delivery decision" {:equals "dispatch"})
+   {:label "Held-out stops" :cases 12
+    :basis [checker-revision input-revision seed]
+    :check count-passing-stops}]}}
+```
+
+Use distinct labels. Change the basis whenever the implementation, data
+or settings change. Use opaque version IDs for confidential references.
+The choice ID is a content hash. Reserve `text-check` for public examples.
+Supply a bounded, local function from bytes to a count. It runs outside
+the room lock on the worker finishing the Run. An expensive simulation or
+paid judge needs its own admitted work and evidence.
+
+### A coordinator can design a different experiment
+
+Inside a Simmis Run, a coordinator can use `clojure_eval` to build a
+Dvergr roster, generate environments with tasks and `:checks/expect`
+judges, make a dataset and call `agent/run-experiment!`. The
+[integration test](../runtime/test/is/simm/desktop/draft_evaluation_test.clj)
+uses a scripted coordinator and a sandboxed carrier program with capacity
+two. Two parallel cases ask for one and three deliveries. The coordinator
+gets one success and one miss. Both child worlds are discarded. Generate
+IDs that survive EDN round trips, such as `:delivery/case-1`. Check the
+scorecard for every expected case. A completed job can have incomplete
+evidence.
+
+The inner experiment can guide another edit. Keep its task generator,
+candidate and judge revisions with the proposal. To make an independent
+claim, freeze the candidate before running separately controlled cases.
+Each further agent call needs the caller's available tools, authority and
+budget. Keep effectful calls in managed Runs. To replay a model that uses
+their answers, record the answers as versioned inputs. Replaying a
+simulation step grants no new spending authority.
+
+### Measure one agent revision from a private journal
 
 The [evaluation adapter](../runtime/resident/is/simm/rooms/review_host.clj)
 runs the same review program with a private journal and two read-only
@@ -288,10 +363,11 @@ data. For a model, use the simulation interpreter. Never load an agent's
 source into the host REPL.
 
 ```clojure
-(require '[is.simm.rooms.review-host :as review])
+(require '[is.simm.rooms.review-host :as review]
+         '[is.simm.desktop.operations :as ops])
 (def exercise
   (review/open!
-    {:host host :room room :actor owner
+    {:invoke! (partial ops/invoke! host) :room room :actor owner
      :storage {:conn private-conn :workflow workflow-id}
      :evaluation {:checker checker-id :inputs inputs-id :seed seed}
      :cases 12 :check count-passing-cases}))

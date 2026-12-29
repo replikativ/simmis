@@ -282,7 +282,10 @@
                                                            ;; Without who is in the room and what is open there.
                                                            ;; A change of those must not refuse a waiting request.
                                                            (conj (into [(assoc system :content base)] pairs) (request nil))
-                                                           (if revision [authority revision] authority)
+                                                           (cond
+                                                             (:evaluation turn) [authority revision (:evaluation turn)]
+                                                             revision [authority revision]
+                                                             :else authority)
                                                            posts (:compact turn)
                                                            history (:proof file)
                                                            refs (:tools budget)])))}

@@ -118,6 +118,7 @@
                                  (partial mapv #(if (:step %) % (assoc % :step (:step row)))))
       :stop-model (-> s (assoc-in [:receipts command] row)
                       (assoc-in [:turns run :status] :stopping))
+      :model-evaluated (assoc-in s [:turns run :measurement] result)
       :model-result
       (let [pending (:pending-route s)
             ;; The assignment revision also fences workspace access. Advance it
@@ -573,6 +574,13 @@
                   :agent agent :route route :review proposal :repair repair
                   :text "Automatic repair requested by the owner. Fix the failing required checks and rerun the relevant tests."})))))
 
+(defn- record-measurement! [{:keys [state measure! notify!] :as host} {:keys [run] :as turn}]
+  (notify!)
+  (let [result (try (measure! turn)
+                    (catch Exception _ {:phase :check-failed}))]
+    (locking state
+      (journal/record! host fold {:op :model-evaluated :run run :result result}))))
+
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
     (reset! active {:run run :stop? stop? :guidance-ready? (atom false) :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
@@ -581,17 +589,20 @@
              (let [outcome (try (family/during! (:control host) run notify! #(perform! host turn stop?))
                                 (catch Throwable _ {:status :interrupted :usage-incomplete? true}))]
                (metrics/inc! :simmis_runs_total {:status (:status outcome)})
-               (locking state
-                 (when (= :interrupted (:status outcome)) (reset! (:blocked? models) true))
-                 (try
+               (try
+                 (locking state
+                   (when (= :interrupted (:status outcome)) (reset! (:blocked? models) true))
                    (result! host run outcome)
-                   (when (get-in @state [:turns run :settled?]) (allowance/try-settle! host))
-                   (catch Throwable failure
-                     ;; A lost settlement or publication acknowledgement needs
-                     ;; recovery under the next desk owner before another hire.
-                     (reset! (:blocked? models) true)
-                     (throw failure))
-                   (finally
+                   (when (get-in @state [:turns run :settled?]) (allowance/try-settle! host)))
+                 ;; The worker owns the check through shutdown. Its read operations
+                 ;; enter the room through the usual fence, outside the state lock.
+                 (when (:evaluation turn) (record-measurement! host turn))
+                 (catch Throwable failure
+                   ;; A lost journal acknowledgement requires recovery before another hire.
+                   (reset! (:blocked? models) true)
+                   (throw failure))
+                 (finally
+                   (locking state
                      (when (changed-hands? host turn) (start-afresh! host))
                      (reset! active nil) (notify!))))
                ;; Outside the lock of the room, as it commits to a Memory.
@@ -651,11 +662,12 @@
 (defn- revision-plan
   "The version of a proposal from which a Run starts, to revise it or to build
    another one on it."
-  [{:keys [proposal]} {:keys [review stack]}]
-  (let [{:keys [id memory status tip paths space thread-id started? check-failure]} (proposal review)]
+  [{:keys [proposal draft-check]} {:keys [review stack evaluation]}]
+  (let [{:keys [id memory status tip paths space thread-id started? check-failure version] :as row} (proposal review)]
     (check (and (#{:draft :open} status) (= :review space)) :stale)
-    {:review id :stack (boolean stack) :memory memory :tip tip :status status :paths paths
-     :thread thread-id :started? started? :check-failure check-failure}))
+    (cond-> {:review id :stack (boolean stack) :memory memory :tip tip :status status :paths paths
+             :thread thread-id :started? started? :check-failure check-failure}
+      evaluation (assoc :version version :evaluation (draft-check row evaluation)))))
 
 (defn- plain-request?
   "What people other than the owner can ask for: their own words to the agent
@@ -695,6 +707,8 @@
                                                          :continue-from :citation :review]))) :invalid)
                     (assoc request :parent thread :route (or route (:route a))))
                   request)
+        _ (when (:evaluation request)
+            (check (and owner? (:review request) (not (:stack request)) (not (:repair request))) :invalid))
         _ (when (:repair request)
             (check (and owner? (= actor (access/owner host)) text
                         (not (some request [:stack :activation :messages :message :handoff :direct :continue-from :citation])))
@@ -785,7 +799,7 @@
           (reset! (:guidance-ready? active) true))
         :stop-model
         (do (check (or (access/can? host actor :admin) (= actor (get-in @state [:turns run :actor]))) :denied)
-            (check (= run (:run active)) :stale)
+            (check (and (= run (:run active)) (#{:running :stopping} (get-in @state [:turns run :status]))) :stale)
             (journal/record! host fold (assoc request :intent request))
             (cancel! control active))))
     (notify!)

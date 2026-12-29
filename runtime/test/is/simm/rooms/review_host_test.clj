@@ -4,6 +4,7 @@
             [dvergr.room.resident :as resident]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.operations :as ops]
             [is.simm.desktop.scripted :refer [fixture join! tool-call uuid with-model]]
             [is.simm.rooms.review-host :as review]))
 
@@ -40,7 +41,8 @@
                                       {:proposal draft :memory c/memory :path path
                                        :context (:context (call :model-context request))})
                     checks (atom [])
-                    opts {:host host :actor (:owner host) :room (:room-id host) :storage store
+                    opts {:host host :invoke! (partial ops/invoke! host)
+                          :actor (:owner host) :room (:room-id host) :storage store
                           :evaluation :fixture-v1 :cases 1
                           :check (fn [bytes]
                                    (let [s (String. ^bytes bytes "UTF-8")]

@@ -2,11 +2,10 @@
   "Run one approved draft exercise. Only start! can issue an ask-model.
    The caller owns the private journal, the versioned checker and its inputs."
   (:require [dvergr.room.resident :as resident]
-            [is.simm.desktop.operations :as ops]
             [is.simm.rooms.host :as rooms]))
 
-(defn- call [{:keys [host actor room]} op args]
-  (let [reply (ops/invoke! host actor op (cond-> args (not= op :read-proposal) (assoc :room room)))]
+(defn- call [{:keys [invoke! actor room]} op args]
+  (let [reply (invoke! actor op (cond-> args (not= op :read-proposal) (assoc :room room)))]
     (when-let [error (:error reply)]
       (throw (ex-info "Room operation refused" {:op op :reason error})))
     reply))
@@ -67,18 +66,20 @@
          (catch Exception e
            {key (if (= :denied (:reason (ex-data e))) :denied failure)}))))
 
+(defn- program [{:keys [cases evaluation] :as env}]
+  (let [handlers {:observe-run {:invoke (guarded (partial observe-run env) :phase :unavailable)}
+                  :check-draft {:invoke (guarded (partial check-draft env) :error :check-failed)}}]
+    (assoc (rooms/resident :review (rooms/source :review) handlers nil)
+           :initial {:phase :ready :evaluation evaluation :cases cases} :timeout-ms 120000)))
+
 (defn open!
   "Bind one trusted checker to a private Dvergr journal. The evaluation ID
    must identify the checker, settings and reference data together."
   [{:keys [room actor storage evaluation cases check] :as env}]
-  (when-not (and (:conn storage) (uuid? (:workflow storage)) room actor evaluation
+  (when-not (and (fn? (:invoke! env)) (:conn storage) (uuid? (:workflow storage)) room actor evaluation
                  (pos-int? cases) (fn? check))
     (throw (ex-info "Missing evaluation basis" {})))
-  (let [handlers {:observe-run {:invoke (guarded (partial observe-run env) :phase :unavailable)}
-                  :check-draft {:invoke (guarded (partial check-draft env) :error :check-failed)}}
-        opts (assoc (rooms/resident :review (rooms/source :review) handlers nil)
-                    :initial {:phase :ready :evaluation evaluation :cases cases}
-                    :revision [room actor evaluation cases] :storage storage :timeout-ms 120000)]
+  (let [opts (assoc (program env) :revision [room actor evaluation cases] :storage storage)]
     (assoc env :session (resident/open! opts))))
 
 (defn close! [{:keys [session]}] (resident/close! session))
@@ -119,3 +120,12 @@
         :running (if (await-change!) (recur) state)
         :checking (recur)
         state))))
+
+(defn measure!
+  "For a Run already admitted by Simmis, its room journal owns both the
+   claim and the result. Evaluate the recorded request without another hire."
+  [env claim]
+  (let [opts (update (program env) :initial merge claim {:phase :claimed})
+        exercise (assoc env :session (resident/open! opts))]
+    (try (select-keys (follow! exercise (constantly false)) [:phase :output :score])
+         (finally (close! exercise)))))

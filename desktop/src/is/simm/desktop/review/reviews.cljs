@@ -436,15 +436,26 @@
                       (let [data (js/FormData. (.-currentTarget e))
                             text (.get data "feedback")
                             agent (some #(when (= (choice %) (.get data "assignment")) %) agents)
-                            action (some-> e .-submitter .-value)]
+                            action (some-> e .-submitter .-value)
+                            evaluation (not-empty (.get data "evaluation"))]
                         (when (and (not waiting) (not (str/blank? text)))
                           (if (= action "comment")
                             (dispatch! [:act (assoc base :op :post :text text) pane])
                             (when (and can-run? agent (#{"revise" "stack"} action))
                               (dispatch! [:act (cond-> (assoc base :op :ask-model :agent (:id agent) :route (:route agent)
                                                              :text text :stack (= action "stack"))
+                                                 evaluation (assoc :evaluation evaluation)
                                                  (and (= action "revise") (.has data "repair")) (assoc :repair (get-in proposal [:merge :attempts]))) pane]))))))}
-            (when-let [limit (and can-run? manage-agents? (get-in proposal [:merge :attempts]))]
+            (when (and can-run? (seq (:evaluations proposal)))
+              (el/element :label {}
+                "Check the next draft after Request changes "
+                (el/element :select {:name "evaluation" :aria-label "Check the next draft"}
+                  (el/element :option {:value ""} "No check")
+                  (mapv (fn [{:keys [id label path]}]
+                          (el/element :option {:key id :value id} (str path " · " label)))
+                        (:evaluations proposal)))
+                (el/element :small {} " Result in Activity → Runs. The draft stays open.")))
+            (when-let [limit (and can-run? manage-agents? (not (seq (:evaluations proposal))) (get-in proposal [:merge :attempts]))]
               (el/element :label {}
                 (el/element :input {:name "repair" :type "checkbox"})
                 (str " Allow up to " limit " additional paid " (if (= 1 limit) "Run" "Runs")
