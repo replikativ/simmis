@@ -387,3 +387,46 @@
     (is (nil? (read-selection :member source)))
     (is (nil? (read-selection :member work)))
     (refused :stale (run! :member :select-mail :source work :connect false :revision work-revision))))
+
+(deftest an-audience-review-ends-even-when-the-same-people-return
+  (let [audience #(org/room-audience @*conn* (ids :owner) room)
+        original (audience)
+        recheck #(org/recheck-audience! @*conn* (ids :member) room %)
+        current #(org/room-version @*conn* (ids :member) room)]
+    (is (= #{(ids :owner) (ids :member)} (:readers original)))
+    (doseq [actor [:admin :member :outsider]]
+      (refused :denied (org/room-audience @*conn* (ids actor) room)))
+    (refused :private (org/room-audience @*conn* (ids :owner) (home :owner)))
+    (run! :owner :add-member :room room :person (ids :member))
+    (run! :admin :set-status :person (ids :admin2) :status :suspended)
+    (run! :admin :set-status :person (ids :admin2) :status :active)
+    (is (= original (audience)))
+    (is (recheck original))
+    (refused :denied (org/recheck-audience! @*conn* (ids :admin) room original))
+    (refused :denied (org/recheck-audience! @*conn* (ids :owner) (home :owner) original))
+    (let [before (current)]
+      (run! :owner :add-member :room room :person (ids :admin2))
+      (is (contains? (:readers (audience)) (ids :admin2)))
+      (refused :denied (org/recheck-audience! @*conn* (ids :admin2) room original))
+      (refused :stale (recheck original))
+      (run! :admin2 :remove-member :room room :person (ids :admin2))
+      (is (= before (current)))
+      (is (= (:readers original) (:readers (audience))))
+      (is (< (:roster original) (:roster (audience))))
+      (refused :stale (recheck original)))
+    (doseq [[person status restored] [[:member :suspended :active]
+                                      [:suspended :active :suspended]]]
+      (let [before (audience)]
+        (run! :admin :set-status :person (ids person) :status status)
+        (is (not= (:readers before) (:readers (audience))))
+        (run! :admin :set-status :person (ids person) :status restored)
+        (is (= (:readers before) (:readers (audience))))
+        (refused :stale (recheck before))))
+    (let [before (audience)]
+      (run! :owner :transfer :resource [:room room] :person (ids :member))
+      (refused :denied (audience))
+      (run! :member :transfer :resource [:room room] :person (ids :owner))
+      (is (= (:readers before) (:readers (audience))))
+      (is (not= (:ownership before) (:ownership (audience))))
+      (refused :stale (recheck before))
+      (is (recheck (audience))))))

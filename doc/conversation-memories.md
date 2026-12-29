@@ -222,8 +222,12 @@ Bind the confirmation to the subject, scope, audience, immutable request and
 expiry, consumed once at the responsible writer. Keep these actions off until
 that check exists. Ordinary room membership remains independent. Changing the
 roster invalidates the shared selection for the whole room before the new member
-can read it. Bind a monotonic roster revision covering joins, removals, suspension
-and restoration. Pin owner revisions for both the room and the Memory. A transfer
+can read it. The host can capture `organization/room-audience` from the same
+database value used for admission. It binds the room, its owner's tenure, the
+membership counter and every member's account epoch. Show only the active
+readers for review. Keep the basis on the host. Call `organization/recheck-audience!`
+for the reader and exact room before disclosure. Also pin the source
+Memory's own ownership revision and the exact attachment. A transfer
 can leave a third reader's own membership unchanged. Reversing a transfer or
 restoring the same roster never revives an approval. Start a new selection.
 An ordinary local comment remains visible under room history rules, including to later readers. Say so in the

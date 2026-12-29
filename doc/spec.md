@@ -87,6 +87,10 @@ added there.
   the simulation on that connection cannot follow the viewer into the new one.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
   `live_test/a-reconnect-retires-the-previous-connection`
+  A review of a room's audience expires when membership, a member's account
+  status or room ownership changes, even if the change is reversed. This
+  check grants no access to a Memory.
+  `organization_test/an-audience-review-ends-even-when-the-same-people-return`
 * **R5** An agent reads a Memory only if the person that it works for and the owner of its room may
   both read it. `organization_test/agent-authority-follows-both-people` On their next Run, agents
   reach the file Memories their room can reach. See E8 for conversations. A Run keeps its
