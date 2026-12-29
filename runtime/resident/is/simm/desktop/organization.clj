@@ -50,6 +50,8 @@
          ;; Attachments made in a room so far. It outlives them, so a detached
          ;; and reattached Memory never gets an earlier generation back.
          [:simmis.room/attached :db.type/long]
+         ;; A temporary join and departure can leave the same set of people.
+         [:simmis.room/roster :db.type/long]
          [:simmis.grant/generation :db.type/long]
          [:simmis.party/status :db.type/keyword]     ; :active | :suspended
          [:simmis.party/handle :db.type/string :db.unique/identity] ; without the @
@@ -587,13 +589,19 @@
             :room {:room/id id :room/name (text title 120)}
             :memory {:system/id id :system/name (text title 120)})]}))
 
+(defn- roster+ [db id]
+  [:db/add [:room/id id] :simmis.room/roster (inc (:simmis.room/roster (room db id) 0))])
+
 (defmethod change :add-member [db actor {:keys [person] id :room}]
   (check (can? db actor :manage [:room id]) :denied)
   ;; A private assistants room is never shared, not even by its owner.
   (check (not (home? db id)) :private)
   (check (active? db person) :invalid)
   (check (joined? db person) :not-joined)
-  {:result id :tx [[:db/add [:room/id id] :room/parties [:party/id person]]]})
+  {:result id :tx (if (member? (room db id) person)
+                    []
+                    [[:db/add [:room/id id] :room/parties [:party/id person]]
+                     (roster+ db id)])})
 
 (defmethod change :remove-member [db actor {:keys [person] id :room}]
   ;; The owner removes anyone else. Anyone may leave.
@@ -602,6 +610,7 @@
   (check (not (owns? (room db id) :room/owner person)) :owner)
   (check (member? (room db id) person) :invalid)
   {:result id :tx [[:db/retract [:room/id id] :room/parties [:party/id person]]
+                   (roster+ db id)
                    (membership+ db id person)]})
 
 (defn- attachment [db room-id memory-id]
@@ -844,6 +853,32 @@
          (mapv (fn [p] {:id (:party/id p) :name (:party/display-name p) :handle (:simmis.party/handle p)
                         :owner? (owns? r :room/owner (:party/id p))}))
          (sort-by (juxt :name :id)) vec)))
+
+(defn room-audience
+  "Host-only basis for a room owner's review. Compare again before disclosure.
+   This names the active readers and detects even reversed changes. It confers
+   no access to a source, and must never be accepted from the client."
+  [db owner room-id]
+  (check (can? db owner :manage [:room room-id]) :denied)
+  (check (not (home? db room-id)) :private)
+  (let [r (room db room-id)
+        people (members r)]
+    {:organization (id db) :room room-id :owner owner
+     :ownership (ownership db (:system/id (:simmis.room/memory r)))
+     :roster (:simmis.room/roster r 0)
+     ;; A suspended member could be restored and suspended again in between.
+     :epochs (into {} (map (fn [person] [person (epoch db person)])) people)
+     :readers (into #{} (filter #(active? db %)) people)}))
+
+(defn recheck-audience!
+  "Check the intended reader and exact room against a host-retained review.
+   The caller must also admit the source path and check its current version."
+  [db reader room-id reviewed]
+  (check (and (= room-id (:room reviewed))
+              (can? db reader :read [:room room-id])
+              (contains? (:readers reviewed) reader)) :denied)
+  (check (= reviewed (room-audience db (:owner reviewed) room-id)) :stale)
+  true)
 
 (defn open!
   "The organization of the current Dvergr home."
