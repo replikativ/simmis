@@ -15,8 +15,7 @@
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.rooms :as rooms]
-            [is.simm.desktop.worlds :as worlds]
-            [replikativ.logging :as log]))
+            [is.simm.desktop.worlds :as worlds]))
 
 (defn- add-assistant! [host {:keys [id owner home?]} desk]
   (when (and home? (zero? (:agent-version @(:state desk))))
@@ -91,8 +90,7 @@
             (fn [registry]
               (let [host (merge base registry)]
                 (doseq [room (organization/rooms @organization)] (ops/open-room! host (:id room)))
-                (try (ops/finish-erasures! host)
-                     (catch Exception e (log/error ::erasure-failed "An approved file is not erased yet" {:error (ex-message e)})))
+                (ops/finish-erasures! host)
                 (ops/with-memory-tools host
                   (fn []
                     (reset! runtime host)

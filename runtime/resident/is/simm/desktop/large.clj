@@ -95,11 +95,11 @@
 
 (defn erase!
   "Remove a file for good, wherever this Memory has it. Its pointers stay. Waits for
-   uploads that are going on. Harmless if it is erased already."
+   uploads that are going on. Harmless if it is erased already. Throws unless the store
+   then has the note that it was."
   [conn oid by]
-  (when-let [opened (store conn false)]
-    (store/erase! opened oid {:by by})
-    (changed! conn)))
+  (check (:erased (some-> (store conn false) (store/erase! oid {:by by}))) :missing)
+  (changed! conn))
 
 (defn put!
   "Store the `size` bytes of `in`. Returns what `pointer-bytes` takes."

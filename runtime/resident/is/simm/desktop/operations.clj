@@ -387,13 +387,20 @@
   (cond-> (update row :room str)
     (organization/can? db person :read [:room room]) (assoc :title (organization/title db room))))
 
+(defn- asked-to-erase
+  "A request as `person` sees it. Whoever only decides learns what the request says, and
+   nothing by which to tell the file or its Memory from others."
+  [db person {:keys [memory] :as request}]
+  (cond-> (-> request (update :id str) (update :memory str) (dissoc :decided-by))
+    (not (organization/can? db person :hide [:memory memory])) (dissoc :memory :oid)))
+
 (defn- settings [{:keys [organization template routes git-sync]} actor]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
-                              :erasures (mapv #(-> % (update :id str) (update :memory str) (dissoc :decided-by)) (organization/erasures db id))
+                              :erasures (mapv (partial asked-to-erase db id) (organization/erasures db id))
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
@@ -1134,12 +1141,21 @@
         (boolean (and now (<= (order (directory/levels (or permission "read"))) (order now)))))))
 
 (defn finish-erasures!
-  "Erase what admins approved. An interrupted one is finished when the server starts
-   or somebody approves it again. Not in the fence, as this waits for uploads."
-  [{:keys [organization file-conn]}]
-  (doseq [{:keys [id memory oid decided-by status]} (organization/erasures @organization) :when (= :approved status)]
-    (large/erase! (file-conn (str memory)) oid (str decided-by))
-    (organization/erased! organization id)))
+  "Erase what admins approved, or only `request`. What fails stays approved, and is tried
+   again when the server starts or an admin approves it again. Not in the fence, as
+   this waits for uploads."
+  ([host] (run! (partial finish-erasures! host) (map :id (organization/erasures @(:organization host)))))
+  ([{:keys [organization file-conn notify!]} request]
+   (when-let [{:keys [memory oid decided-by]} (some #(when (and (= request (:id %)) (= :approved (:status %))) %)
+                                                    (organization/erasures @organization))]
+     (try (large/erase! (file-conn (str memory)) oid (str decided-by))
+          (organization/erased! organization request)
+          (catch Exception e
+            (log/error ::erasure-failed "An approved file is not erased yet"
+                       {:request request :reason (or (organization/reason e) (class e))}))
+          (finally (notify!))))))
+
+(defn- in-background! [f] (future (f)))
 
 (declare invoke!)
 
@@ -1190,7 +1206,7 @@
       (try
         (case op
           :create-room (open-room! host id)
-          :decide-erasure (finish-erasures! host)
+          :decide-erasure (in-background! #(finish-erasures! host id))
           :add-person (open-room! host (organization/home @organization id))
           :set-room-memory (run! limit-memory! (if-let [room (:room args)]
                                                  (keep (:lookup host) [room])
@@ -1291,11 +1307,11 @@
             reply))))))
 
 (defn slow?
-  "Whether a command reads or merges whole trees, commits to a branch or waits for uploads. Call it
+  "Whether a command reads or merges whole trees, or commits to a branch. Call it
    outside the fence, which it enters by itself to check what the person may do
    and to publish."
   [op]
-  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file :decide-erasure} op)))
+  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
 
 (defn- suggest!
   "Make a person's edit a proposal. The room checks it, then it is committed to a

@@ -12,7 +12,8 @@
   (:import [java.io ByteArrayInputStream]))
 
 (deftest a-large-file-is-erased-for-good
-  (c/with-company {:prepare c/team}
+  (with-redefs [ops/in-background! #(%)]
+   (c/with-company {:prepare c/team}
     (fn [{:keys [admin sam kim room open]}]
       (open
        (fn [host]
@@ -20,8 +21,8 @@
                conn ((:file-conn host) id)
                scope {:room room :memory id :generation generation}
                raw (.getBytes "a call that somebody wants gone")
-               upload! (fn [path] (ops/upload! host sam (merge scope {:command (c/id) :basis (files/head conn) :path path :create-only true})
-                                               (ByteArrayInputStream. raw) (alength raw) (constantly true)))
+               upload! (fn [path & [other]] (let [raw (or other raw)] (ops/upload! host sam (merge scope {:command (c/id) :basis (files/head conn) :path path :create-only true})
+                                               (ByteArrayInputStream. raw) (alength raw) (constantly true))))
                _ (is (:receipt (upload! "Calls/Private.webm")))
                _ (is (:receipt (upload! "Copy.webm")))
                before (files/head conn)
@@ -38,6 +39,7 @@
              (testing "who sees it"
                (is (= [["Calls/Private.webm" (alength raw) "Sam" "Launch" :asked]] (map (juxt :path :size :by :title :status) (mine admin))))
                (is (= [first-one] (map :id (mine sam))))
+               (is (= [2 0] (map #(count (select-keys (first (mine %)) [:memory :oid])) [sam admin])) "an admin cannot tell which")
                (is (empty? (mine kim))))
              (testing "who decides"
                (is (= :denied (decide sam first-one "approved")))
@@ -53,21 +55,31 @@
                  (do! host sam :decide-erasure {:erasure again :decision "withdrawn"})
                  (is (empty? (mine admin)))
                  (is (= :missing (decide admin again "approved")))))
-             (testing "a crash after the approval loses nothing"
-               (let [last-one (request) state (files/state conn) command {:command (c/id) :erasure last-one :decision "approved"}]
-                 (with-redefs [large/erase! (fn [& _] (throw (ex-info "Stopped" {})))]
-                   (is (:error (ops/invoke! host admin :decide-erasure command))))
-                 (is (= [:approved] (map :status (mine admin))))
+             (testing "a failure after the approval loses nothing and holds up no other"
+               (upload! "Other.webm" (.getBytes "another call"))
+               (let [state (files/state conn)
+                     other (get-in (do! host sam :ask-erasure (assoc ask :path "Other.webm" :revision (files/head conn))) [:receipt :id])
+                     last-one (request) erase! large/erase!
+                     oid (fn [id] (some #(when (= id (:id %)) (:oid %)) (mine sam)))
+                     left #(set (map (juxt :id :status) (mine admin)))]
+                 (with-redefs [large/store (constantly nil)]
+                   (doseq [id [other last-one]] (do! host admin :decide-erasure {:erasure id :decision "approved"})))
+                 (is (= #{[other :approved] [last-one :approved]} (left)) "decided, though the store is not there")
                  (is (= :decided (decide sam last-one "withdrawn")))
-                 (is (:receipt (ops/invoke! host admin :decide-erasure command)) "the same command finishes it")
+                 (with-redefs [large/erase! (let [failing (oid other)] (fn [conn oid by] (if (= oid failing) (throw (ex-info "Stopped" {})) (erase! conn oid by))))]
+                   (ops/finish-erasures! host))
+                 (is (= #{[other :approved]} (left)) "as at the next start")
+                 (do! host admin :decide-erasure {:erasure other :decision "approved"})
                  (is (not= state (files/state conn)) "open pages look again")))
              (testing "gone in every version and under every name, and said so"
                (is (empty? (mine admin)))
                (is (= :erased (:state (look sam)) (:state (look kim))))
                (is (nil? (ops/fetch host sam ask)))
                (is (= :erased (get-in (files/document conn {:path "Copy.webm"}) [:large :state])))
-               (is (= :erased (:error (upload! "Again.webm"))))
+               (let [head (files/head conn)]
+                 (is (= :erased (:error (upload! "Again.webm"))))
+                 (is (= head (files/head conn))))
                (is (= :erased (refused host sam :ask-erasure ask)))
-               (is (= before (files/head conn)) "the history is as it was"))
+               (is (= before (:revision (files/document conn {:path "Copy.webm" :revision before}))) "the history is as it was"))
              (testing "the log of the organization has no name of the file"
-               (is (not (str/includes? (pr-str (datahike.api/q '[:find [?r ...] :where [_ :simmis.audit/request ?r]] @(:organization host))) "Private.webm")))))))))))
+               (is (not (str/includes? (pr-str (datahike.api/q '[:find [?r ...] :where [_ :simmis.audit/request ?r]] @(:organization host))) "Private.webm"))))))))))))
