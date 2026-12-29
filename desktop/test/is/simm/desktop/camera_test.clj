@@ -42,6 +42,29 @@
       (is (empty? (:problems r)))
       (is (= "20 model/gltf-binary 0-255-128 true" (:html-text r))))))
 
+(deftest a-camera-can-draw-a-region-of-one-sheet
+  (when (camera/available?)
+    (let [sheet (java.awt.image.BufferedImage. 16 32 java.awt.image.BufferedImage/TYPE_INT_RGB)
+          out (java.io.ByteArrayOutputStream.)
+          _ (doseq [y (range 32) x (range 16)]
+              (.setRGB sheet x y (if (< y 16) 0xffff00 0x0000ff)))
+          _ (ImageIO/write sheet "png" out)
+          media {:assets {:items [["tiles.png" "image/png" (.encodeToString (java.util.Base64/getEncoder) (.toByteArray out))]]}}
+          draw (fn [y]
+                 (take!
+                  (str "import {stage,texture,atlas} from 'simmis/scene';"
+                       "export default async function(world){"
+                       " const {scene,THREE}=stage({size:4,sky:'#000000',from:[0,0,1]});"
+                       " const sheet=atlas(await texture(world,'tiles.png'));"
+                       " const map=sheet.region(0," y ",16,16);"
+                       " scene.add(new THREE.Mesh(new THREE.PlaneGeometry(3,3),new THREE.MeshBasicMaterial({map})));}")
+                  media))
+          top (draw 0) bottom (draw 16)]
+      (is (empty? (:problems top)))
+      (is (empty? (:problems bottom)))
+      (is (> (yellow top) 1000))
+      (is (zero? (yellow bottom))))))
+
 (deftest a-camera-sample-settles-buffered-motion
   (when (camera/available?)
     (let [code (str "import {follow} from 'simmis/scene';\n"
@@ -86,6 +109,20 @@
                                                "  new Image().src = url;"))]
       (is (some? png))
       (is (some #(re-find #"load.*resource" %) problems)))))
+
+(deftest several-angles-of-one-frame
+  (when (camera/available?)
+    (let [code (str "import {stage} from 'simmis/scene';"
+                    "export default function(){const {scene,THREE:{Mesh,BoxGeometry,MeshBasicMaterial}}=stage({size:4});"
+                    "const paints=[0xff0000,0x00ff00,0x0000ff,0xffff00,0xff00ff,0x00ffff];"
+                    "scene.add(new Mesh(new BoxGeometry(2,2,2),paints.map(color=>new MeshBasicMaterial({color,toneMapped:false}))));}")
+          views [[5 0 0] [-5 0 0] [0 5 0] [0 -5 0] [0 0 5] [0 0 -5]]
+          {:keys [png problems]} (take! code {:views views :at [0 0 0]})
+          image (ImageIO/read (ByteArrayInputStream. png))]
+      (is (empty? problems))
+      (is (= [0xff0000 0x00ff00 0x0000ff 0xffff00 0xff00ff 0x00ffff]
+             (for [y [160 480] x [170 512 853]]
+               (bit-and 0xffffff (.getRGB image x y))))))))
 
 (deftest there-is-a-camera-where-one-is-needed
   (when (System/getenv "SIMMIS_NEEDS_CAMERA") (is (camera/available?))))

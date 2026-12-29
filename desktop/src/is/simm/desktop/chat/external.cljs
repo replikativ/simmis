@@ -90,7 +90,7 @@
                                hours (.get data "hours")]
                            (when (js/confirm "Start polling this dedicated bot? This consumes updates in ALL its chats, including ignored ones. No group is attached until you approve it.")
                              (.reset node)
-                             (dispatch! [:telegram (merge {:action :connect :room room
+                             (dispatch! [:room-connection (merge {:action :connect :room room
                                                            :token (str/trim (.get data "token"))
                                                            :voice? (.has data "voice") :assistant? (.has data "assistant")}
                                                           (if (= "keep" hours) {:keep? true} {:hours (js/Number hours)}))]))))}
@@ -107,7 +107,7 @@
     (el/input {:type "password" :name "token" :placeholder "BotFather token" :aria-label "Telegram bot token"
                :autocomplete "off" :maxlength 145 :required true})
     (el/button {:type "submit" :disabled (boolean pending)} (if pending "Checking bot…" "Connect Telegram"))
-    (el/p {:class "team-note"} "One group for this server. The connection survives logout and restart. Messages are stored encrypted on the server.")))
+    (el/p {:class "team-note"} "One group for this room. The connection survives logout and restart. Messages are stored encrypted on the server.")))
 
 (defn- kept-settings
   "The owner of a kept history. Stopping the bot and erasing what it received are two decisions."
@@ -147,15 +147,28 @@
                                (request! {:action :erase}))} "Erase history"))))
 
 (defn settings
-  "The Telegram group of this room, for everybody in it. Only its owner changes it."
-  [{:keys [telegram telegram-reply]} {:keys [id manage-room? personal?]} dispatch!]
-  (let [{:keys [phase by room owner? handle version reason keep?]} telegram
-        {:keys [pending error]} telegram-reply
+  "Provider settings for this room. Only its owner changes them."
+  [{:keys [connection connection-reply]} {:keys [id manage-room? personal?]} dispatch!]
+  (let [{:keys [phase by room owner? handle version reason keep?]} connection
+        {:keys [pending error]} connection-reply
         here? (and (some? room) (= room id))
         may? (and manage-room? (not personal?))
-        send! #(dispatch! [:telegram (assoc % :path {:room room :version version})])
+        send! #(dispatch! [:room-connection (assoc % :path {:room room :version version})])
         request! #(send! {:action %})]
-    (when (and telegram (or here? may?))
+    (cond
+      (= "Slack" (:provider connection))
+      (el/section {:class "telegram-settings"}
+        (el/h3 {} "Slack")
+        (el/p {} (str handle " · Read only"))
+        (case phase
+          :ready (el/button {:class "desk-action" :disabled (boolean pending)
+                             :on-click #(request! :pair)} "Connect Slack")
+          :matched (el/p {} "Review the channel in Chat or cancel pairing.")
+          :bound (el/p {} "Connected. Choose Detach in Chat to end access.")
+          nil)
+        (when (or error (= reason :failed)) (el/p {:role "alert"} "Check the Slack bot and channel membership.")))
+
+      (and connection (or here? may?))
       (el/section {:class "telegram-settings"}
         (el/h3 {} "Telegram")
         (cond
@@ -163,7 +176,7 @@
           (el/div {}
             (el/strong {} handle)
             (el/span {} (str (case phase :paused (if keep? " · Not connected · Set up" " · Paused") :bound " · Connected" (if keep? " · Connecting · Set up" " · Pairing")) " by " by))
-            (when (and owner? keep?) (kept-settings telegram pending send!))
+            (when (and owner? keep?) (kept-settings connection pending send!))
             (when (and owner? (not keep?))
               (el/div {}
                 (when (= phase :paused)
@@ -174,14 +187,14 @@
                                                                (request! :disconnect))} "Disconnect Telegram"))))
           (= phase :locked)
           (el/p {:role "alert"} "The saved Telegram connection could not be opened. Restore its original host key and restart Simmis.")
-          by (el/p {} (str "This server can have one Telegram group. " by " connected it in another room."))
-          :else (connect-form telegram id pending dispatch!))
+          :else (connect-form connection id pending dispatch!))
         (when (and may? (or error (= reason :failed)))
           (el/p {:role "alert"}
             (case error
               :privacy "Disable Group Privacy with BotFather and re-add the bot to the group."
               :webhook "Use a dedicated bot without a webhook."
               :invalid "Check the bot token and retention."
+              :changed "Use a dedicated bot for this room and check that the room membership is current."
               :denied "Reload this page and try again."
               "Telegram is unavailable. Check the token, bot configuration and other pollers.")))))))
 
@@ -240,12 +253,7 @@
         slack? (= "Slack" provider)]
     (cond
       (and slack? (= :ready phase))
-      (el/div {:class "external-controls"}
-        (el/button {:class "thread-action" :disabled (boolean pending)
-                    :on-click #(request! state dispatch! {:action :pair})} "Connect Slack")
-        (when (or error (= reason :failed))
-          (el/span {:role "alert"} "Slack unavailable. Check the bot and public channel membership."))
-        (when (= reason :ended) (el/span {:role "status"} "Slack access ended.")))
+      (when reason (el/span {:role "status"} "Slack access ended. Reconnect in Room settings."))
 
       (and live? (= :ready phase))
       (el/div {:class "external-controls"}

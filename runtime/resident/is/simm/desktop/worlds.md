@@ -105,9 +105,30 @@ From `world`:
 - `world.here([x, z])` tells the others where you point, which they get as `at` in `viewers`. `world.me` has your `id` and `name`.
 
 From `simmis/scene`:
+- For several materials on one image, use `const sheet = atlas(await texture(world, 'tiles.png'))`. Read `sheet.width` and `sheet.height`. Use `sheet.region(x, y, width, height)` as a texture or `sheet.uv(x, y)` for a mesh vertex. Coordinates start at the top left in pixels. Regions share the image and have independent transforms. Leave padding between tiles for filtering.
 - `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, skyLight, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
 - `label(text, {size, color, back})` is a sign that always faces the viewer. `sign.write(text)` changes it.
 - `follow(world)` returns a function to call on each draw. Until the first frame it returns `null`. Then it gives `{before, now, part}` around the display time. Match the same object in both frames and move it by the fraction `part`. Both frames can be the same. Keep input acknowledgements and measurements on `world.onFrame`.
 - `follow(world, {bufferTicks: 2, continuous: (a, b) => a.state.route === b.state.route})` allows for a late frame and snaps to a changed route. Choose 1 to 5 ticks of delay (default 1). The test is optional. Return false for a seek, loop or other jump in your model. Pausing, looking back, changing copies and taking a camera sample already snap to the selected tick.
 
 Use one `InstancedMesh` for many equal things. Give people something to do in the world and show what it changes.
+
+## Make a texture sheet
+
+In clojure_eval, outside the simulation rules, create a PNG and keep its recipe and measurements beside the scene. Use a writable Memory path in your draft.
+
+```clojure
+(require '[simmis.art :as art] '[babashka.fs :as fs])
+(def tiles [["glass" [[:rect "#244654" 0 0 64 64]
+                      [:poly "#cbeafa66" 0 0 36 0 0 52]]]
+            ["light" [[:oval "#ffa641" 4 4 56 56]
+                      [:line "#fff4db" 18 27 43 27 3]]]])
+(let [result (art/sheet 64 64 2 tiles)]
+  (fs/create-dirs "Bus.assets")
+  (fs/write-bytes "Bus.assets/trim.png" (:png result))
+  (spit "Trim.edn" (pr-str {:recipe [64 64 2 tiles] :result (dissoc result :png)})))
+```
+
+Call (art/sheet tile-width tile-height columns tiles). Each tile is [unique-name vector-of-shapes]. Use short string names with letters, digits, _ or -. Shape coordinates are local top-left pixels. Colours use #RRGGBB or #RRGGBBAA. Rectangles and ovals take x y width height, polygons take alternating x y pairs, lines take x1 y1 x2 y2 thickness. Use up to 64 tiles, 4096 shapes total and 1048576 sheet pixels, up to 2048 per side including four pixels of replicated border per edge. Large tiles allow fewer shapes. Return the metadata, never the bytes. Declare // @asset trim.png in Bus.scene.js. The :regions map gives each [x y width height] in the sheet. :sha256 identifies the PNG.
+
+With stage, try simmis_world with views as a JSON string such as [[5,2,0],[0,2,5],[-5,2,0],[0,2,-5]], at as "[0,1,0]" and no from. Two to six camera positions share one picture, in row order, at the same moment. HTML overlays still cover the whole picture. Use question to inspect it in one model call. Use from for full detail from a single angle.

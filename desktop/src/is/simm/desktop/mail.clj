@@ -41,7 +41,7 @@
 
 (defn- offer [db actor {:keys [id] :as source}]
   (let [{:keys [revision connected? generation]} (org/mail-connection db (parse-uuid actor) id)]
-    (assoc (select-keys source [:address :folder :provider :account])
+    (assoc (select-keys source [:address :folder :provider :account :window])
            :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
 (defn settings [{:keys [mail organization gmail-connector mail-sync delivery]} actor]
@@ -142,7 +142,8 @@
               (contains? request :preview)
               (let [result (preview @(:organization host) actor offer snapshot request previous)]
                 (cond-> result
-                  (and (:readers result) (contains? (:reviewers host) actor)) (assoc :can-review? true)))
+                  (and (:readers result) (contains? (:reviewers host) actor))
+                  (assoc :can-review? (<= (count (:messages result)) fmt/max-messages))))
               (and snapshot (= previous (private-head entry request))) {:unchanged? true}
               :else
               (let [{:keys [messages] :as result} (page snapshot request)]
@@ -238,7 +239,7 @@
       (do
         (org/change! organization (parse-uuid actor)
                      {:op :select-mail :command (random-uuid) :source (parse-uuid selection)
-                      :connect connect :revision (some-> revision parse-uuid)})
+                      :connect connect :window (:window prior) :revision (some-> revision parse-uuid)})
         (when-not connect (withdraw! mail actor selection))
         (swap! (:cache mail) dissoc [actor selection])
         ((:wake! mail) actor)
@@ -324,6 +325,16 @@
                                  (mapcat val sources))
             :when (some #(or (:refresh %) (:sync %)) copies)]
       (check (= 1 (count copies))))
+    ;; Keep the Memory identity stable. Changing a window retires the
+    ;; connection and its schedule even if the operator later changes back.
+    (when-let [conn (:organization host)]
+      (doseq [[actor offers] sources
+              {:keys [id window]} offers
+              :let [person (parse-uuid actor)
+                    prior (when-let [db @conn] (org/mail-connection db person id))]
+              :when (and (:connected? prior) (not= window (:window prior)))]
+        (org/change! conn person {:op :select-mail :command (random-uuid) :source id
+                                  :connect false :revision (:revision prior)})))
     (when (seq sources)
       (.scheduleWithFixedDelay worker ^Runnable #(run! refresh (keys @cache)) 30 30 TimeUnit/SECONDS))
     (->Mailbox sources cache wake! #(.execute worker ^Runnable (partial refresh %))

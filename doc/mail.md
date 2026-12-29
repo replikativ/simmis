@@ -154,6 +154,30 @@ Use the [same limits and data-use precautions](#google-workspace-or-gmail)
 as for manual refresh. The scheduled reader never sends mail or publishes
 messages to a room.
 
+## Choose the size of a private copy
+
+The default is 50 messages. For a larger private copy, add `:window 150`, for example,
+alongside `:refresh true` or `:sync` on the offer in `SIMMIS_MAIL_SOURCES`.
+The value can be any integer from 50 to 200. Keep the file dedicated to this
+offer. Changing the value requires reconnecting and approving a new schedule.
+The paired terminal shows the limit. The file still has a 4 MiB budget and
+a refresh still has two minutes. Large messages or slow connections may
+require a smaller window. A room review can still cover at most 50 messages.
+Select a shorter thread or one message if necessary.
+
+A configured Gmail window reads [mailbox history](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list)
+including change metadata outside the chosen label. It lists the current
+selection in pages, fetches new bodies, and checks the current labels of
+changed messages before using cached text. It saves the history position
+in the private file alongside the copy. If the position expires or the
+history exceeds the refresh budget, it checks each cached message again.
+An incomplete or failed request leaves the old file in place. This recovery
+applies only to the private copy. A controlled room selection still closes
+when it loses history.
+
+For Briefkasten, the scheduled reader requests a larger page from the same
+local mirror. The standalone export commands still use 50 messages.
+
 ## Refresh from Gmail
 
 **Development pilot for synthetic mail.** The operator can enable this per
@@ -173,7 +197,7 @@ Leave the option out for files maintained only by the external exporter.
    latest copy. A refresh can remove older messages from the window. It
    leaves Gmail itself unchanged.
 
-The host reads up to 50 messages for the selection, including small
+The host reads up to the approved number of messages, including small
 attachments. It has two minutes after approval to publish the new file.
 Ending Google access or disconnecting before publication keeps the old
 file. If the browser loses the response, check **Last copied** before
@@ -378,7 +402,7 @@ ends access to this copy and any temporary Google grant. The operator can still 
 
 ## What the copy includes
 
-* Up to 50 messages and 4 MiB of JSON. Gmail uses the first page of
+* Up to 4 MiB of JSON and [the approved message limit](#choose-the-size-of-a-private-copy). By default Gmail uses the first page of
   [messages for the selected scope](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list).
   Briefkasten uses its date-ordered folder listing and skips deleted messages.
   It scans folder membership and keeps only the leading sort keys and requested rows.

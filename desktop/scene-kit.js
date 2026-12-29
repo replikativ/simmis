@@ -37,17 +37,41 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
   };
   addEventListener('resize', fit); fit();
   const steps = new Set(), clock = new THREE.Clock();
+  // The draft camera may ask for several perspectives of the same frame.
+  // Draw all of them before advancing the scene again.
+  let panels;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
     controls.update();
     steps.forEach(f => f(dt, clock.elapsedTime));
-    renderer.render(scene, camera);
+    if (!panels) return renderer.render(scene, camera);
+    renderer.clear();
+    renderer.setScissorTest(true);
+    for (const {x, y, w, h, eye} of panels) {
+      renderer.setViewport(x, y, w, h);
+      renderer.setScissor(x, y, w, h);
+      renderer.render(scene, eye);
+    }
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, innerWidth, innerHeight);
   });
   // For one picture: let movements come to their end without drawing them.
-  addEventListener('simmis:look', ({detail: {from, at}}) => {
+  addEventListener('simmis:look', ({detail: {from, at, views}}) => {
     for (let i = 1; i <= 60; i++) steps.forEach(f => f(0.05, clock.elapsedTime + i * 0.05));
     if (at) controls.target.set(...at);
     if (from) camera.position.set(...from);
+    if (views) {
+      const cols = Math.ceil(Math.sqrt(views.length)), rows = Math.ceil(views.length / cols);
+      const w = Math.floor(innerWidth / cols), h = Math.floor(innerHeight / rows);
+      panels = views.map((point, i) => {
+        const eye = camera.clone(false);
+        eye.position.set(...point);
+        eye.lookAt(controls.target);
+        eye.aspect = w / h;
+        eye.updateProjectionMatrix();
+        return {x: i % cols * w, y: (rows - 1 - Math.floor(i / cols)) * h, w, h, eye};
+      });
+    }
   });
   const ray = new THREE.Raycaster(), at = new THREE.Vector2();
   const hit = (event, objects) => {
@@ -79,6 +103,40 @@ export async function texture(world, name, {data = false} = {}) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+// Pixel edges on the original image start at its top left. Keep one decoded
+// source for all the materials and use the same coordinates for mesh UVs.
+export function atlas(map) {
+  const image = map?.image;
+  const width = image?.naturalWidth ?? image?.width;
+  const height = image?.naturalHeight ?? image?.height;
+  if (!map?.isTexture || ![width, height].every(n => Number.isInteger(n) && n > 0)) {
+    throw new TypeError('An atlas needs a loaded image texture.');
+  }
+  const v = y => map.flipY ? 1 - y / height : y / height;
+  function uv(x, y) {
+    if (!(Number.isFinite(x) && x >= 0 && x <= width &&
+          Number.isFinite(y) && y >= 0 && y <= height)) {
+      throw new RangeError(`Atlas point (${x}, ${y}) outside ${width} × ${height} pixels.`);
+    }
+    return [x / width, v(y)];
+  }
+  function region(x, y, w, h) {
+    if (![x, y, w, h].every(Number.isInteger) || w <= 0 || h <= 0) {
+      throw new RangeError('An atlas region needs integer coordinates and positive pixel dimensions.');
+    }
+    uv(x, y);
+    uv(x + w, y + h);
+    const part = map.clone();
+    part.offset.set(x / width, v(map.flipY ? y + h : y));
+    part.repeat.set(w / width, h / height);
+    part.rotation = 0;
+    part.center.set(0, 0);
+    part.updateMatrix();
+    return part;
+  }
+  return {width, height, uv, region};
 }
 
 // A local art direction preset. Always start from the authored dry appearance

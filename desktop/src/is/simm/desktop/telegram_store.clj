@@ -10,10 +10,10 @@
 (defn- pages
   "Messages that no longer fit into the snapshot, a hundred at a time. Each page is sealed for its place.
    What was read or found is remembered only for as long as nothing changed since the reading began."
-  [root key organization-id]
-  (let [folder (io/file root "telegram-history")
+  [root key organization-id room]
+  (let [folder (io/file root (str "telegram-history-" room))
         memo (atom {:revision 0})
-        page #(private/snapshot folder key (format "%06d.sealed" %) (str "telegram-history/v1/" organization-id "/" %))
+        page #(private/snapshot folder key (format "%06d.sealed" %) (str "telegram-history/v1/" organization-id "/" room "/" %))
         remember! (fn [revision kind k v limit]
                     (swap! memo (fn [m]
                                   (if (= revision (:revision m))
@@ -45,16 +45,34 @@
                        (io/delete-file folder))
                      (swap! memo #(hash-map :revision (inc (:revision %)))))}))
 
-(defn store [root key organization-id]
+(defn- store [root key organization-id room]
+  (let [file (str "telegram-" room ".sealed")
+        purpose (str "telegram/v1/" organization-id "/" room)
+        {:keys [read! write!]} (private/snapshot root key file purpose)
+        {:keys [erase-pages!] :as history} (pages root key organization-id room)]
+    (merge (dissoc history :erase-pages!)
+           {:managed? true :live? true :provider "Telegram" :asking ask/view
+            :now #(System/currentTimeMillis)
+            :state (atom {:phase :empty})
+            :read! #(some-> (read!) ask/restored)
+            :write! (fn [state]
+                      (when-not (:keep? state) (erase-pages!))
+                      (write! (some-> state (dissoc :active? :lease :draft :working? :online?))))})))
+
+(defn stores [root key organization-id]
   (when key
-    (let [{:keys [read! write!]} (private/snapshot root key "telegram.sealed" (str "telegram/v1/" organization-id))
-          {:keys [erase-pages!] :as pages} (pages root key organization-id)]
-      (merge (dissoc pages :erase-pages!)
-             {:managed? true :live? true :provider "Telegram" :asking ask/view
-              :now #(System/currentTimeMillis)
-              :state (atom {:phase :empty})
-              :read! #(some-> (read!) ask/restored)
-              :write! (fn [state]
-                        ;; What was left behind by a crash belongs to no snapshot.
-                        (when-not (:keep? state) (erase-pages!))
-                        (write! (some-> state (dissoc :active? :lease :draft :working? :online?))))}))))
+    (let [open #(store root key organization-id %)
+          files (or (.list (io/file root)) (throw (ex-info "Cannot list room connections" {})))]
+      {:create open
+       :saved (for [name files
+                    :let [[_ id] (re-matches #"telegram-([a-f0-9-]{36})\.sealed" name)
+                          room (some-> id parse-uuid)]
+                    :when (and room (= id (str room)))]
+                (let [slot (open room)]
+                  (try
+                    (let [s ((:read! slot))
+                          saved (get-in s [:audience :room])]
+                      (when-not (= room saved)
+                        (throw (ex-info "Wrong room" {})))
+                      (assoc slot :room saved :resume s))
+                    (catch Exception _ {:locked? true :room room}))))})))

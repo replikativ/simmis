@@ -147,8 +147,19 @@ added there.
   alone leaves an open thread readable. A changed copy requires reopening it.
   An incomplete IMAP sync cannot replace a published copy.
   A host can separately offer manual Gmail refresh for a dedicated file.
-  The paired owner confirms one replacement of that private copy with up to
-  50 messages and small attachments. Check the active session, connection
+  The paired owner confirms one replacement of that private copy, including
+  small attachments. The default limit is 50 messages. A private offer
+  can specify a window of 50 to 200 messages within the same 4 MiB.
+  Changing the window requires a new connection and schedule. Show the
+  limit before approval. A configured Gmail window requires consent to
+  read mailbox change metadata. List the current scope on each refresh.
+  Reuse unchanged bodies across pages only with continuous history or
+  individual membership checks. An expired private cursor requires fresh
+  checks. Keep room review and controlled verification limited to 50
+  messages. Missing history still ends controlled access (E8).
+  `mail_import_test/incremental-private-window`,
+  `server_test/wider-private-copy-keeps-the-room-review-limit`
+  Check the active session, connection
   and temporary Google grant (E8) before each request and at publication.
   Withdrawal before replacement preserves the old copy. Disconnect ends
   access but leaves the plaintext file on the host. Refresh grants no
@@ -426,14 +437,16 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/live-telegram-is-a-temporary-directed-reader`
 * **E13** On a host with a key, an admin who owns a nonpersonal room can
   connect one dedicated polling bot in the settings of that room. Everybody
-  in the room sees who connected it. Other admins see that the connection of
-  the server is taken, but not by which room. E12 configuration
-  takes precedence. Verify the bot, absence of a webhook, ordinary group
-  membership and the pairing administrator. The owner confirms the group,
+  in the room sees who connected it. People outside the room see no
+  connection. Each room can have one Telegram group or Slack channel.
+  Other rooms can connect independently. A bot can poll for only one room
+  on a host. An E12 or E14 configuration reserves only its designated room.
+  Verify the bot, absence of a webhook, ordinary group membership and
+  the pairing administrator. The owner confirms the group,
   bot, fixed readers, retention, features and display. A paired terminal
   also confirms. This grant continues after logout. Encrypt one replaceable
-  host snapshot outside Memories. Recheck the owner, attachment, roster and
-  bot before resuming after restart. Loss of access ends the view. A failed
+  host snapshot per connected room outside Memories. Recheck the owner,
+  attachment, roster and bot before resuming after restart. Loss of access ends the view. A failed
   receiver hides the group until verified again.
   Only opted-in senders' subsequent text and edits appear. Drop forwards,
   bot posts and unrelated groups. Forgetting erases that sender's rows
@@ -450,9 +463,12 @@ file would be exported from, so every part of the tree has a place in the text:
   dispatch. An uncertain delivery requires a separate acknowledgement and
   never retries itself. The room composer always stays internal.
   `server_test/a-standing-telegram-mirror`
+  `server_test/independent-room-connections`
+
 * **E14** A paired room owner can attach one operator-designated public
-  Slack channel for up to 30 minutes. Confirm the workspace, bot, channel,
-  room, fixed readers, display and expiry before reading history. Verify
+  Slack channel per room for up to 30 minutes. Each channel belongs to
+  one room. Confirm the workspace, bot, channel, room, fixed readers,
+  display and expiry before reading history. Verify
   the bot's identity and membership and exclude private, archived and
   shared channels. Replace a memory-only view of up to 15 recent top-level
   texts on each refresh. Use `conversation_source/admitted` in all three E11 displays.
@@ -730,6 +746,8 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  Scenes can address a region of one loaded image in pixels. A region outside
+  the image fails. The viewer and the camera use the same texture coordinates.
   Scenes can smooth motion between public ticks on one live copy. Playback never
   changes the model or confirms inputs. Pausing, looking back or changing copies
   shows the selected frame immediately.
@@ -741,7 +759,13 @@ is called a simulation in Simmis becomes a use of these.
   `world_tools_test/a-scene-declares-bounded-local-media`
   `world_tools_test/a-camera-reads-the-runs-own-media`
   `camera_test/a-scene-gets-only-its-declared-assets-before-the-first-frame`
+  `camera_test/a-camera-can-draw-a-region-of-one-sheet`
   `world_tools_test/observing-a-copy-reads-only-its-public-view`
+  A Run can draw a bounded texture sheet from data. Only its existing workspace
+  permissions let it save the bytes. A draft using `stage` can show two to six
+  angles in one picture, with one model call only when a question is asked.
+  `art_test/a-sheet-in-the-runs-interpreter`, `camera_test/several-angles-of-one-frame`,
+  `world_tools_test/several-angles-use-one-question`
 * **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
   is the same for the same seed, step and name.
@@ -833,7 +857,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. The host offers a temporary Telegram reader (E12) or a standing group (E13), whose history can be kept (E15). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own temporary Telegram reader (E12), standing group (E13, E15) or public Slack channel (E14). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). `mail_delivery/change!` controls private email submission (E9). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

@@ -77,6 +77,33 @@ from the original values, so `apply()` restores them. These are visual cues.
 For weather that affects travel times, model it in the rules and draw from
 the public state.
 
+## Sharing a texture sheet
+
+Import `atlas` and `texture` from `simmis/scene`. For example, suppose a
+512 × 256 sheet has two 240 × 240 shopfronts with eight pixels of padding
+around each one. Declare the sheet once in the scene.
+
+```js
+// @asset shops.png
+const map = await texture(world, 'shops.png');
+const sheet = atlas(map);
+const cafe = sheet.region(8, 8, 240, 240);
+const workshop = sheet.region(264, 8, 240, 240);
+const [u, v] = sheet.uv(128, 128);
+```
+
+Use either region as the map on a material with standard 0 to 1 mesh UVs.
+For a custom mesh, use the original map with coordinates from `sheet.uv`.
+Both operations take pixel positions from the top left of the original
+image. Pixel edges run from zero through `sheet.width` and `sheet.height`.
+Fractional positions are allowed for vertices. Regions use integer positions
+and positive integer sizes. Out-of-bounds inputs throw a range error.
+
+Each region sets its own texture transform and shares the decoded image.
+Start with an untransformed map. Repeat the edge colours into the padding
+to reduce bleeding from adjacent tiles when viewed from afar. Dispose of
+the maps when you finish using them.
+
 ## Smooth motion between steps
 
 The browser can draw several times per simulation step. Keep your own camera
@@ -310,3 +337,23 @@ than a second stops the world. Nothing limits the memory that rules use, so
 let only people you trust write them. A scene runs in a frame that cannot reach the
 desktop, its session or a network. Some browsers run that frame together with the
 page, where a scene that loops without end freezes the tab.
+
+## Author and inspect an asset in a Run
+
+In the agent's Clojure workspace, `simmis.art/sheet` draws an ordered vector
+of named tiles. It returns PNG bytes, the SHA-256 of those bytes, sheet dimensions
+and a map from each name to its top-left pixel rectangle. Every edge has four
+extra pixels of the edge colour for texture filtering. Shapes are clipped to
+their own tiles. Keep the recipe, measurements, attribution and PNG in the same
+proposal. The [agent guide](../runtime/resident/is/simm/desktop/worlds.md#make-a-texture-sheet)
+has a runnable example. The function has no access to files. The Run saves the
+PNG through its existing workspace and the scene declares it like other media.
+
+For a draft that uses `stage`, pass `views` to `simmis_world` instead of
+`from`. For example, use `"[[6,2,0],[0,2,6],[-6,2,0],[0,2,-6]]"` with
+`at` set to `"[0,1,0]"`. The kit draws two to six views from left to right,
+top to bottom on one canvas. All views share a target and a single update of
+the scene. HTML overlays remain full size. Custom renderers must implement
+the `views` field of the `simmis:look` event themselves. A picture can only
+give evidence of what the scene actually drew. A question asks the model
+about the combined image once. Use a single view to check fine details.

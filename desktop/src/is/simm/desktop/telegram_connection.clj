@@ -8,8 +8,7 @@
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.telegram :as telegram]
-            [is.simm.desktop.telegram-ask :as ask])
-  (:import [java.util.concurrent ExecutorService]))
+            [is.simm.desktop.telegram-ask :as ask]))
 
 (defn- ready [reason]
   {:phase :ready :reason reason :version (str (random-uuid))})
@@ -33,6 +32,9 @@
 (defn- manager? [db person]
   (org/can? db person :manage-people :organization))
 
+(defn available [host]
+  {:phase :empty :voice? (boolean (:transcribe-file host)) :assistant? (boolean (:telegram-agent host))})
+
 (defn- valid-path? [db {:keys [path audience keep?]}]
   (try
     (= (:generation path) (:generation (org/conversation-path db (:owner audience)
@@ -50,9 +52,8 @@
          (catch clojure.lang.ExceptionInfo _ nil))))
 
 (defn settings
-  "What a person sees of the one connection of this server. Its owner manages it. The readers of
-   its room see it once it is attached. Other admins see that it is taken, but not by which room."
-  [{:keys [organization external transcribe-file telegram-agent]} actor directory]
+  "Management for the room owner and connection status for its readers."
+  [{:keys [organization external] :as host} actor directory]
   (when (:managed? external)
     (let [db @organization
           person (parse-uuid actor)
@@ -64,14 +65,12 @@
                               ;; The receiver that was told to stop has not finished yet.
                               :stopping? (and (= :paused phase) (some? @(:worker external)))})]
       (cond
-        (= phase :locked) (when manager {:phase :locked})
         (nil? audience) (when (and manager (= phase :empty) (nil? @(:worker external)))
-                          {:phase phase :reason reason :voice? (boolean transcribe-file) :assistant? (boolean telegram-agent)})
+                          (assoc (available host) :reason reason))
         (and keep? path (= :paused phase) (heir db person @(:state external)))
         (merge by kept {:owner? true :stale? true :room room :handle handle :version version})
         (and (= person (:owner audience)) (org/can? db person :manage [:room (:room audience)])) (merge by kept {:owner? true :room room :handle handle :version version})
-        (and (#{:bound :paused} phase) (some #(= room (:id %)) directory)) (merge by (select-keys kept [:keep?]) {:room room :handle handle})
-        manager by))))
+        (and (#{:bound :paused} phase) (some #(= room (:id %)) directory)) (merge by (select-keys kept [:keep?]) {:room room :handle handle})))))
 
 (defn- authorized? [{:keys [external fence] :as host} lease]
   (locking fence
@@ -157,6 +156,7 @@
             (source/pause! host)
             (source/withdraw! host result)))
         (finally
+          (reset! (:polling external) nil)
           (reset! worker nil)
           (when-not (or @stopping (= :paused (:phase @state)))
             (let [reason (or (:reason @state) result)]
@@ -168,6 +168,7 @@
         selection (merge external (select-keys s [:bot :handle]) (select-keys (:audience s) [:owner :room]))
         thread (.unstarted (Thread/ofVirtual) ^Runnable #(run-bot! (assoc host :external selection) lease))]
     (reset! (:state external) (assoc s :lease lease :version (str (random-uuid)) :phase :starting))
+    (reset! (:polling external) (:bot selection))
     (reset! (:worker external) thread)
     (.start thread)
     (notify!)
@@ -198,7 +199,11 @@
             (not= "" (:url (tg/api-call token "getWebhookInfo" {}))) {:error :webhook}
             :else
             (locking fence
-              (if (and (available?) (= audience (org/room-audience @organization owner (:room audience) policy)))
+              (if (and (available?)
+                       (not-any? #(and (= "Telegram" (:provider %))
+                                       (= id (or (:bot %) (some-> % :polling deref) (:bot @(:state %)))))
+                                 (vals @(:connections host)))
+                       (= audience (org/room-audience @organization owner (:room audience) policy)))
                 (launch! host {:bot id :handle (str "@" username) :token token :hours hours :keep? (boolean keep?)
                                :voice? voice? :assistant? assistant? :terminal? (contains? reviewers actor)
                                :active? active? :audience audience :challenge (str (random-uuid))
@@ -298,7 +303,7 @@
             {:error :denied})
           :else {:error :denied})))))
 
-(defn- sweep! [{:keys [external fence organization notify!] :as host}]
+(defn sweep! [{:keys [external fence organization notify!] :as host}]
   (locking fence
     (let [{:keys [state now]} external
           {:keys [lease phase path] :as s} @state]
@@ -318,19 +323,13 @@
             (source/publish! external clean)
             (notify!)))))))
 
-(defn start! [{:keys [fence] :as host} ^ExecutorService executor]
+(defn start! [{:keys [fence] :as host} saved]
   (if-not (get-in host [:external :live?])
     host
     (let [worker (atom nil) stopping (atom false)
-          host (update host :external assoc :worker worker :stopping stopping)
-          {:keys [read! write!]} (:external host)]
-      (when-let [s (when read!
-                     (try (read!)
-                          (catch Exception _
-                            ;; A missing original key must not take other rooms
-                            ;; offline or allow overwriting their locked snapshot.
-                            (reset! (get-in host [:external :state]) {:phase :locked})
-                            nil)))]
+          host (update host :external assoc :worker worker :stopping stopping :polling (atom nil))
+          {:keys [write!]} (:external host)]
+      (when-let [s saved]
         (locking fence
           (cond
             (and (valid-path? @(:organization host) s)
@@ -339,28 +338,4 @@
             (launch! host s)
             (:keep? s) (reset! (get-in host [:external :state]) (assoc s :phase :paused :version (str (random-uuid))))
             :else (write! nil))))
-      (when (:managed? (:external host))
-        ;; Apart from the sweep, since it waits for Telegram and for the room.
-        (.submit executor
-                 ^Runnable
-                 (fn []
-                   (try
-                     (while (not @stopping)
-                       (Thread/sleep 2000)
-                       (ask/drive! host))
-                     (catch InterruptedException _ nil)))))
-      (.submit executor
-               ^Runnable
-               (fn []
-                 (try
-                   (loop []
-                     (Thread/sleep 2000)
-                     (sweep! host)
-                     (recur))
-                   (catch InterruptedException _ nil)
-                   (finally
-                     (reset! stopping true)
-                     (when-let [^Thread thread @worker]
-                       (.interrupt thread)
-                       (.join thread))))))
       host)))

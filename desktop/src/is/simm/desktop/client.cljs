@@ -182,10 +182,10 @@
                                     (swap! link assoc :membership-revision (:membership-revision result))))
                            (swap! state #(-> % (assoc :status :online :notice nil :updated? (and (some? (:build result)) (not= page-build (:build result))))
                                            (call/reconcile (:directory result))
+                                           (assoc-in [:enquiries :external] (get-in result [:external :rooms]))
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
                                                                      :room-mail (get-in result [:room-mail :panes])
-                                                                     :external (some-> (:external result) (dissoc :remaining-ms))
                                                                      :proposals (:proposals result)
                                                                      :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
@@ -346,13 +346,14 @@
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
-                :telegram
-                (let [session (:token @link)]
-                  (swap! state assoc-in [:enquiries :telegram-reply] {:pending true})
+                :room-connection
+                (let [session (:token @link)
+                      location [:enquiries :connection-replies (or (:room x) (get-in x [:path :room]))]]
+                  (swap! state assoc-in location {:pending true})
                   ((:source! transport) session x
                    (fn [reply]
                      (when (= session (:token @link))
-                       (swap! state assoc-in [:enquiries :telegram-reply] (select-keys reply [:error]))
+                       (swap! state assoc-in location (select-keys reply [:error]))
                        (when (:room reply)
                          (dispatch! [:layout :open (layout/pane :room (:room reply))]))))))
                 :conversation-source

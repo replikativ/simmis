@@ -91,7 +91,7 @@
                                            :audience basis :active? active? :until (+ start 120000)
                                            :expires (+ start 1800000)))
                       (notify!)
-                      {:changed true}))))
+                      {:changed true :room (str room)}))))
         {:error :denied})
       :cancel (locking fence
                 (if (and (allowed?) (= :matched (:phase @state)))
@@ -149,6 +149,14 @@
                               (when (= (:path binding) (:path @state)) (end! host :failed))))
                           (finally (reset! busy false))))))
         nil))))
+
+(defn settings [{:keys [external organization]} actor]
+  (let [{:keys [owner room state handle]} external
+        {:keys [phase version reason]} @state]
+    (when (and (= actor (str owner))
+               (try (org/room-audience @organization owner room)
+                    (catch clojure.lang.ExceptionInfo _ nil)))
+      {:provider "Slack" :room (str room) :handle handle :phase phase :version version :reason reason})))
 
 (defn start! [host ^ExecutorService executor]
   (let [stop (atom false)

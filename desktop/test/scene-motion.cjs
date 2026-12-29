@@ -97,6 +97,42 @@ for (const [tick, extra] of [
     assert.equal(v.sample().before, resumed);
   }
 }
+// A single image can cover several materials and a custom mesh.
+{
+  const context = {AbortController};
+  vm.runInNewContext(code, context, {filename: 'scene-kit.js'});
+  const THREE = require('three');
+  const map = new THREE.Texture({naturalWidth: 128, naturalHeight: 64, width: 32, height: 16});
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.repeat.set(3, 4);
+  map.rotation = 0.2;
+  const sheet = context.kit.atlas(map);
+  assert.deepEqual([...sheet.uv(0, 0)], [0, 1]);
+  assert.deepEqual([...sheet.uv(128, 64)], [1, 0]);
+  assert.deepEqual([...sheet.uv(32.5, 16)], [32.5 / 128, 0.75]);
+  const a = sheet.region(32, 8, 64, 16);
+  const b = sheet.region(0, 32, 128, 32);
+  assert.equal(a.source, map.source);
+  assert.equal(a.colorSpace, map.colorSpace);
+  assert.deepEqual(a.repeat.toArray(), [0.5, 0.25]);
+  assert.deepEqual(a.offset.toArray(), [0.25, 0.625]);
+  assert.deepEqual(new THREE.Vector2(0, 1).applyMatrix3(a.matrix).toArray(), [0.25, 0.875]);
+  a.offset.set(1, 1);
+  assert.deepEqual(b.offset.toArray(), [0, 0]);
+  assert.deepEqual(map.repeat.toArray(), [3, 4]);
+  assert.equal(map.rotation, 0.2);
+  for (const args of [[-1, 0, 1, 1], [64, 0, 65, 1], [0, 63, 1, 2], [0, 0, 1, 0], [1.2, 1, 1, 1]]) {
+    assert.throws(() => sheet.region(...args), /atlas/i);
+  }
+  assert.throws(() => sheet.uv(NaN, 1), /outside/);
+  assert.throws(() => context.kit.atlas(new THREE.Texture()), /loaded/);
+  const unflipped = map.clone();
+  unflipped.flipY = false;
+  const raw = context.kit.atlas(unflipped);
+  assert.deepEqual([...raw.uv(32, 8)], [0.25, 0.125]);
+  assert.deepEqual(raw.region(32, 8, 64, 16).offset.toArray(), [0.25, 0.125]);
+}
+
 // Weather always starts from the captured dry state, even after many frames.
 {
   const context = {AbortController};
@@ -124,4 +160,4 @@ for (const [tick, extra] of [
   assert.equal(stage.skyLight.intensity, 1);
   assert.equal(stage.scene.fog, original);
 }
-console.log('S3 scene playback, timing, copy boundaries, camera samples and weather passed');
+console.log('S3 scene playback, timing, copy boundaries, camera samples, texture atlases and weather passed');

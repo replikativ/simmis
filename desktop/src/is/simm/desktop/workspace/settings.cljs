@@ -476,7 +476,9 @@
           (str "Sync every 15 minutes until " (stamp until) ". "
                (when last-success (str "Last update " (stamp last-success) (when partial " (partial)") ". "))
                (when failed? "Last sync failed. Check the host credential or mirror."))
-          "Sync every 15 minutes for 7 days, even after signing out. Confirm on your paired terminal. The plaintext copy stays on the host after stopping."))
+          (str "Sync up to " (:window source 50) " messages every 15 minutes for 7 days, even after signing out. "
+               (when (and (= "gmail" (:provider source)) (:window source)) "Check mailbox history for changes. ")
+               "Confirm on your paired terminal. The plaintext copy stays on the host after stopping.")))
       (el/button {:class "thread-action"
                   :disabled (boolean (and pending (not id)))
                   :on-click #(dispatch! [:mail-sync (cond-> (select-keys source [:selection :revision])
@@ -498,7 +500,9 @@
         (when (:refresh google)
           (el/div {}
             (el/p {:class "team-note"}
-              "Refresh replaces up to 50 messages and small attachments in a private plaintext file on the host. The file stays after disconnect.")
+              (str "Refresh replaces up to " (:window source 50) " messages and small attachments in a private plaintext file on the host. "
+                   (when (:window source) "It checks mailbox history for changes. ")
+                   "The file stays after disconnect."))
             (el/button {:class "thread-action" :disabled (boolean (:pending reply))
                         :on-click #(dispatch! [:refresh-gmail target])}
               "Refresh from Gmail")))
@@ -610,21 +614,7 @@
                           "Manage attachment"))))) rooms)
           (el/p {} "No attached rooms visible."))))))
 
-(defn- telegram-use
-  "Whether the one Telegram connection of this server is taken. Only who is in its room sees which one it is."
-  [{:keys [phase by room]} directory dispatch!]
-  (el/div {}
-    (el/h3 {} "Telegram")
-    (el/p {} "One group for this server. The owner of a room connects it in Room settings, if they are an admin.")
-    (cond
-      (= phase :locked) (el/p {:role "alert"} "The saved connection could not be opened. Restore its original host key and restart Simmis.")
-      by (el/div {:class "settings-row"}
-           (el/span {} (str "Connected by " by (if room (str " in " (:title (navigation/room-info directory room))) " in a room that you are not in")))
-           (when room
-             (el/button {:class "desk-action" :on-click #(dispatch! [:layout :open (layout/settings-tab (layout/pane :room room))])} "Room settings")))
-      :else (el/p {} "Not connected."))))
-
-(defn view [{:keys [personal system telegram theme password-reply] :as state} dispatch! perspective]
+(defn view [{:keys [personal system theme password-reply] :as state} dispatch! perspective]
   (case perspective
     :settings
     (panel "Personal settings" (command-status/view state dispatch!)
@@ -688,7 +678,6 @@
       (organization state dispatch!))
     :system
     (panel "System settings" (command-status/view state dispatch!)
-      (when telegram (telegram-use telegram (:directory state) dispatch!))
       (when-let [{:keys [upstream commit digest]} (:template system)]
         (el/div {}
           (el/h3 {} "Template for new rooms")
