@@ -2654,7 +2654,7 @@
                                [(message "Ada" (str "/pair@FoundersBot " (:challenge (state))))]
                                (or (.poll queue 100 java.util.concurrent.TimeUnit/MILLISECONDS) []))))
         say! (fn [& messages] (.put queue (vec messages)))
-        settled #(and (empty? (:asks (state))) (.isEmpty queue))]
+        settled #(and (empty? (:asks (state))) (empty? (:sending (state))) (.isEmpty queue))]
     (try
       (with-redefs [bot/api-call api]
         (with-server
@@ -2776,10 +2776,21 @@
                           (answer! (assoc-in (host nil) [:external :state] state) (first (:asks @state)) "Late"))
                         (is (= [[] [] [true]] ((juxt :asks :answer-ids #(mapv :moved? (:rows %))) @state)))
                         (is (not-any? :remote (:rows @state)))))
+                    (testing "withdrawing while the answer is on its way does not lose what is uncertain"
+                      (let [state (atom (assoc s :asks [ask] :unanswered [])) h (assoc-in (host nil) [:external :state] state)
+                            crashed (atom nil)
+                            send! (fn [_ _ _]
+                                    (telegram-ask/change! h (str (:person ask)) {:action :unlink} true false)
+                                    (reset! crashed (telegram-ask/restored @state))
+                                    {:message_id 5000 :chat {:id -99}})]
+                        (with-redefs [bot/api-call send!] (@#'telegram-ask/answer! h ask "Late"))
+                        (is (= [(:id ask)] (mapv :id (:unanswered @crashed))))
+                        (is (= [[] [] 5000] ((juxt :sending :unanswered #(:remote (peek (:rows %)))) @state)))))
+                    (is (= {} (:codes (run! (assoc s :codes {(:person ask) {:code "abc" :until (dec now)}})))) "an expired code can be replaced")
                     (testing "an outcome that was not written is noted in one step"
-                      (let [closed (run! (assoc s :asks [(assoc ask :sending? true)] :unanswered []))]
+                      (let [closed (run! (assoc s :asks [] :sending [(select-keys ask [:id :at])] :unanswered []))]
                         (is (= [[] [(:id ask)]] [(:asks closed) (mapv :id (:unanswered closed))]))))))
-                (is (= [{:id "b"}] (:asks (telegram-ask/restored {:asks [{:id "a" :at 1 :sending? true} {:id "b"}]}))))
+                (is (= {:asks [{:id "b"}] :unanswered [{:id "a" :at 1}]} (telegram-ask/restored {:asks [{:id "b"}] :sending [{:id "a" :at 1}]})))
                 (when (Boolean/getBoolean "simmis.test.room-mail")
                   (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "ask")]
                     (is (zero? exit) err)))
