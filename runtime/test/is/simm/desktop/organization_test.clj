@@ -468,8 +468,7 @@
       (refused :stale (org/recheck-audience! @*conn* (ids :member) room fresh)))))
 
 (deftest selected-conversation-reference
-  ;; Simulate the separately confirmed attachment only here. In particular
-  ;; there is no command for a client to install this grant.
+  ;; Simulate consent. Use the real organization attachment and read path.
   (let [owner (ids :owner) reader (ids :member)
         folder (random-uuid)
         _ (run! :owner :select-mail :source folder :connect true)
@@ -485,26 +484,34 @@
         single (selection/manifest one)
         thread (selection/manifest both)
         audience (org/room-audience @*conn* owner room)
-        target [(str (random-uuid)) :conversations]
-        path [(str room) target]
-        {:keys [catalog scope]} (org/view @*conn* reader)
-        catalog (assoc-in catalog [:rooms (str room) :links target] {:generation 1 :ceiling #{:read}})
-        scope (assoc-in scope [:grants path] (assoc (org/room-version @*conn* reader room) :rights #{:read}))
-        basis (memory/admit catalog scope (str room) target :read)
-        read-as-member (fn [scope manifest current]
+        id (random-uuid)
+        _ (run! :owner :attach-conversation :room room :command id)
+        basis (org/conversation-path @*conn* reader id audience)
+        read-as-member (fn [manifest current]
                          (let [db @*conn*]
-                           (memory/recheck! catalog scope basis)
-                           (org/recheck-audience! db reader room audience)
+                           (org/conversation-path db reader id audience)
                            (selection/reviewed-messages manifest (source db) current)))]
+    (is (= [(str id) :conversations] (:target basis)))
+    (is (= :read (:action basis)))
+    (doseq [actor [owner reader]]
+      (let [{:keys [catalog scope]} (org/view @*conn* actor)]
+        (is (nil? (get-in catalog [:memories (str id)])))
+        (is (empty? (memory/paths catalog scope {:memory (str id)})))
+        (is (empty? (org/memory-rights @*conn* actor id)))))
+    (refused :denied (run! :member :attach-conversation :room room))
+    (refused :invalid (run! :owner :attach-conversation :room room :text "Private"))
+    (refused :private (run! :owner :attach-conversation :room (home :owner)))
+    (refused :denied (org/conversation-path @*conn* reader id (assoc audience :policy :members)))
+    (refused :denied (org/conversation-path @*conn* reader shared audience))
     (refused :changed (selection/review (source @*conn*) (assoc-in messages [1 :thread] "other")
                                         {:whole-thread? true}))
     (is (= [{:text "One"}] (:messages one)))
     (is (= [{:text "One"} {:text "Two"}] (:messages both)))
     (is (empty? (org/memory-rights @*conn* reader folder)))
-    (is (= (:messages one) (read-as-member scope single (assoc-in messages [1 :text] "Unreviewed change"))))
-    (is (= (:messages both) (read-as-member scope thread (conj messages {:id "new" :text "Later"}))))
+    (is (= (:messages one) (read-as-member single (assoc-in messages [1 :text] "Unreviewed change"))))
+    (is (= (:messages both) (read-as-member thread (conj messages {:id "new" :text "Later"}))))
     (doseq [changed [(pop messages) (conj messages (first messages)) (assoc-in messages [1 :text] "Edit")]]
-      (refused :changed (read-as-member scope thread changed)))
+      (refused :changed (read-as-member thread changed)))
     (refused :changed (selection/reviewed-messages single (assoc (source @*conn*) :thread "other") messages))
     (doseq [scope [:folder :account]]
       (let [copy (assoc (source @*conn*) :scope scope :thread nil)
@@ -514,10 +521,8 @@
         (is (= (:messages review) (selection/reviewed-messages pinned copy (conj rows {:id "later"}))))
         (refused :changed (selection/reviewed-messages pinned copy (assoc-in rows [1 :thread] "a")))
         (refused :changed (selection/review copy rows {:whole-thread? true}))))
-    (refused :denied (read-as-member (update scope :grants dissoc path) single messages))
-    (refused :stale (read-as-member (update-in scope [:grants path :revision] inc) single messages))
     (run! :owner :add-member :room room :person (ids :admin2))
-    (refused :stale (read-as-member scope thread messages))
+    (refused :stale (read-as-member thread messages))
     (let [disconnect (run! :owner :select-mail :source folder :connect false
                            :revision (:revision (org/mail-connection @*conn* owner folder)))]
       (refused :changed (selection/reviewed-messages single (source @*conn*) messages))

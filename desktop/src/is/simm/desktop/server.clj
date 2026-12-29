@@ -3,6 +3,7 @@
    in front to serve it elsewhere. Identity comes from the session, never from a
    request, and every answer is cut and checked under the host's fence."
   (:require [is.simm.desktop.camera :as camera]
+            [is.simm.desktop.controlled-mail :as controlled-mail]
             [is.simm.desktop.world-tools :as world-tools]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -261,7 +262,7 @@
         (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %))))
     reply))
 
-(defn- snapshot [host actor data cursor]
+(defn- snapshot [host actor data cursor controlled]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
                        #(mapv (fn [entry] (cond-> entry
@@ -288,6 +289,9 @@
                                          (get (:heads data) pane) (assoc :if-head (get (:heads data) pane)))]
                                [pane {:request request
                                       :data (cond
+                                              (and (:conversations? request) (contains? request :room))
+                                              (if (contains? (:rail data) pane) {:error :denied}
+                                                  (get controlled pane {:error :denied}))
                                               (:conversations? request)
                                               (mail/observe host actor request (get (:heads data) pane))
                                               (:git? request) (ops/invoke! host actor :git-status (dissoc request :git?))
@@ -356,10 +360,12 @@
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
-        version #(vector (ops/directory-version host)
-                         (when (and (= uri "/observe") (:mail host))
-                           (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))
-                         (some->> signed-in parse-uuid (organization/access-revision @organization)))
+        version #(cond-> {:directory (ops/directory-version host)
+                           :access (some->> signed-in parse-uuid (organization/access-revision @organization))}
+                   (= uri "/observe")
+                   (assoc :controlled (controlled-mail/observations host signed-in data)
+                          :private (when (:mail host)
+                                     (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))))
         cut (volatile! nil)
         run (fn [actor mcp]
               (case uri
@@ -435,7 +441,7 @@
           (locking fence
             (when-let [{:keys [actor]} (active host token)]
               (vreset! cut (version))
-              (snapshot host actor data cursor)))))
+              (snapshot host actor data cursor (:controlled @cut))))))
       (= uri "/transcribe")
       (respond
         (writing-down/write! host

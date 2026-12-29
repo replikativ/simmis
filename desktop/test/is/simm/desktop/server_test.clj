@@ -9,6 +9,7 @@
             [jsonista.core :as json]
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
+            [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
             is.simm.desktop.live-test
@@ -69,6 +70,8 @@
             (fn [host]
               (with-open [mailbox (mail/service host (when-let [sources (:mail-sources extra)] (sources conn))
                                                 #(some-> (get @streams %) channel/invalidate!))]
+                (when-let [running (:test-host extra)]
+                  (reset! running (assoc host :mail mailbox :controlled-mail (:controlled-mail extra))))
                 (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))
                                       :leases (atom {}) :limiter (accounts/limiter)
@@ -510,6 +513,146 @@
                       :hidden "unprojected" :attachments [{:name "notes.txt" :data "SGk="}]})
                    ["b" "a" "c"] ["pair" "pair" "different"] [2000 1000 1500]
                    ["Later" "Private agenda" "Unrelated"])})
+
+(deftest controlled-mail-through-one-room
+  (let [running (atom nil)
+        time (atom 100000)
+        copy (atom nil)
+        approvals (atom {})
+        folder (random-uuid)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [organization] :as host} @running
+              owner (:id (organization/account @organization "ada@example.invalid"))
+              ada (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" ada (assoc % :command (str (random-uuid))))
+              admin-invite (command {:op :add-person :role "admin" :name "Eve" :email "other@example.invalid"})
+              admin (:token (post "/join" nil {:invitation (:invitation admin-invite) :password "second admin"}))
+              invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+              kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+              room (get-in (command {:op :create-room :title "Sales"}) [:receipt :id])
+              other (get-in (command {:op :create-room :title "Other"}) [:receipt :id])
+              member #(command {:op %1 :room %2 :person (get-in invite [:receipt :id])})
+              connect! #(organization/change! organization owner
+                          {:op :select-mail :command (random-uuid) :source folder :connect %1 :revision %2})
+              connection (connect! true nil)
+              initial {:generation 1 :connection connection :subject (random-uuid) :authorization (random-uuid)
+                       :scope :folder :verified-at @time :max-age-ms 30000 :expires-at 300000 :purge-by 310000
+                       :messages (:messages sample-mail)}
+              answer (atom (constantly ""))
+              writer (assoc host :reviewing (atom #{}) :reviewers {(str owner) #(@answer %)})
+              approve #(controlled/confirm! writer owner folder (parse-uuid room) "pair" {:message "a"})
+              observe #(post "/observe" %1 {:browsers {"tab" %2} :heads {"tab" %3}})
+              data #(get-in % [:browsers "tab" :data])
+              read! #(data (observe kim % nil))
+              denied {:error :denied}]
+          (is (string? admin))
+          (is (:receipt (member :add-member room)))
+          (is (:receipt (member :add-member other)))
+          (reset! copy initial)
+          (is (= {:error :declined} (approve)))
+          (let [seen (atom nil)]
+            (reset! answer (fn [{:keys [id review]}]
+                             (reset! seen review)
+                             (swap! copy assoc-in [:messages 1 :text] "Edited")
+                             id))
+            (is (= {:error :changed} (approve)))
+            (is (= "mail-share" (:action @seen)))
+            (is (= ["Ada" "Kim"] (mapv :name (:readers @seen))))
+            (is (= ["Private agenda"] (mapv :text (:messages @seen))))
+            (is (empty? @approvals)))
+          (reset! answer :id)
+          (testing "the deadline clears even an idle selection without a further request"
+            (let [purged (promise)]
+              (add-watch approvals :expiry
+                         (fn [_ _ old new] (when (and (seq old) (empty? new)) (deliver purged true))))
+              (reset! copy (assoc initial :expires-at (inc @time)))
+              (let [expired (approve)]
+                (is (string? (:memory expired)))
+                (is (true? (deref purged 5000 false)))
+                (is (= denied (read! expired))))
+              (remove-watch approvals :expiry)))
+          (reset! copy initial)
+          (let [path (approve)
+                id (:memory path)
+                result (read! path)
+                head (:head result)
+                cached #(data (observe kim path head))
+                link {:op :link-memory :destination room :memory id}
+                file-path (dissoc path :conversations?)
+                snapshot (post "/observe" kim {})]
+            (is (= ["Private agenda"] (mapv :text (:messages result))))
+            (is (= #{:text :subject :from :to :date :partial?} (set (keys (first (:messages result))))))
+            (is (string? head))
+            (is (= {:unchanged? true} (cached)))
+            (is (not (str/includes? (pr-str snapshot) id)))
+            (is (not (str/includes? (pr-str snapshot) "Private agenda")))
+            (is (not (str/includes? (pr-str @approvals) "Private agenda")))
+            (is (= #{:room :command :op}
+                   (set (keys (edn/read-string (:simmis.audit/request
+                                                (d/entity @organization [:simmis.audit/id (parse-uuid id)])))))))
+            (is (= denied (data (observe admin path head))))
+            (is (= denied (get-in (post "/observe" kim {:rail {"tab" (assoc path :folder "/")}})
+                                  [:browsers "tab" :data])))
+            (is (:error (command {:op :attach-conversation :room room})))
+            (doseq [bad [(assoc path :room other) (assoc path :memory (str folder)) (update path :generation inc)
+                         (assoc path :thread "pair") (assoc path :query "Private") (assoc path :preview {})]]
+              (is (= denied (read! bad))))
+            (is (:error (post "/command" kim (assoc file-path :op :files :folder "/"))))
+            (is (= :denied (:error (post "/mcp-client" kim (assoc file-path :action "grant" :label "Agent" :minutes 1)))))
+            (is (:error (command (assoc link :mode "default"))))
+            (is (:error (command (assoc link :mode "attach" :permission "write"))))
+            (testing "unreviewed mail cannot affect the visible projection or head"
+              (swap! copy assoc-in [:messages 0 :text] "Hidden change")
+              (is (= result (read! path)))
+              (is (= {:unchanged? true} (cached))))
+            (testing "the source must vouch for identity, freshness, policy and the exact reviewed message"
+              (doseq [bad [nil (dissoc initial :purge-by) (dissoc initial :subject)
+                           (assoc initial :verified-at 70000) (assoc initial :verified-at 100001)
+                           (assoc initial :authorization (random-uuid)) (assoc initial :subject (random-uuid))
+                           (assoc initial :connection (random-uuid)) (assoc initial :scope :account)
+                           (assoc-in initial [:messages 1 :text] "Edited") (assoc-in initial [:messages 1 :thread] "Moved")
+                           (update initial :messages subvec 2)]]
+                (reset! copy bad)
+                (is (= denied (cached)))))
+            (reset! copy initial)
+            (testing "expiry during encoding discards the response, including a cache hit"
+              (let [encode @#'server/encode
+                    expire (fn [exchange value]
+                             (let [out (encode exchange value)]
+                               (when (data value) (reset! time 300000))
+                               out))]
+                (doseq [prior [nil head]]
+                  (reset! time 100000)
+                  (let [reply (with-redefs [server/encode expire] (observe kim path prior))]
+                    (is (= :changed (:error reply)))
+                    (is (not (:browsers reply)))))))
+            (reset! time 100000)
+            (is (:receipt (command (assoc link :mode "detach"))))
+            (is (= denied (cached)))
+            (let [new-path (approve)]
+              (is (not= path new-path))
+              (is (= denied (read! path)))
+              (is (:messages (read! new-path)))
+              (let [encode @#'server/encode
+                    reply (with-redefs [server/encode
+                                        (fn [exchange value]
+                                          (let [out (encode exchange value)]
+                                            (when (:messages (data value))
+                                              (member :remove-member room)
+                                              (member :add-member room))
+                                            out))]
+                            (observe kim new-path nil))]
+                (is (= :changed (:error reply)))
+                (is (not (:browsers reply))))
+              (is (= denied (read! new-path))))
+            (let [renewed (approve)]
+              (is (:messages (read! renewed)))
+              (connect! true (connect! false connection))
+              (is (= denied (read! renewed)))))))
+      {:test-host running
+       :controlled-mail {:now #(deref time) :approvals approvals
+                         :current (fn [_ id] (when (= folder id) @copy))}})))
 
 (deftest refresh-discards-an-invalid-or-idle-copy
   (let [file (java.io.File/createTempFile "mail-refresh" ".json")

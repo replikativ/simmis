@@ -110,18 +110,36 @@ takes one authorized copy and an explicit choice. Its host-only manifest
 binds the owner, source Memory, generation, choice, groups, ordered item IDs and
 the version of the projected fields. The browser receives the text projection
 and current reader names. The desktop discards the selection after each
-preview and uses the private folder revision for cache validation. Only
-the fixture makes a retained manifest.
+preview and uses the private folder revision for cache validation.
 
-A [fixture](../runtime/test/is/simm/desktop/organization_test.clj) simulates a
-separate read-only attachment and retains the manifest for another reader.
-A new reply cannot extend the selection. Removing, editing or regrouping
-a selected message makes that reference unavailable. The private preview follows the
-stricter folder rule in R13 and asks Ada to reopen a changed copy.
-A real attachment still needs verified source identity, freshness and
-retention rules, plus independent confirmation as described below. Importing
-an independent copy would be a separate decision. File Memories keep their
-existing grants.
+The [controlled reader](../desktop/src/is/simm/desktop/controlled_mail.clj)
+runs with a synthetic authority and reviewer in the [HTTP test](../desktop/test/is/simm/desktop/server_test.clj).
+The test makes an actual organization attachment for the selection and
+observes it as a second signed-in person. The application supplies neither
+the authority nor a way to issue this decision. A terminal rehearsal grants
+nothing. Live mail and standing readers remain disabled.
+
+1. The source authority supplies a bounded immutable snapshot for the exact owner
+   and private source. Its verified subject and authorization are opaque IDs.
+   It must rotate the authorization after withdrawal, even if access returns.
+   It supplies the connection revision and generation, scope, verification time,
+   maximum age, expiry and purge deadline. A missing or stale answer denies the
+   read. The lookup runs under the host lock and must never do network or disk I/O.
+2. The writer uses the one-use reviewer with a distinct decision for sharing.
+   It rebuilds the projection and current roster before attaching a separate
+   read-only Memory to one room. The organization keeps the actor, operation,
+   room and opaque selection ID. Source metadata stays in a host-only manifest.
+   The reader keeps no second copy of the message bodies.
+3. The exact room, selection and generation must still match. The reader checks
+   the original audience and resolves the reviewed messages again before
+   returning text or an unchanged response. A new reply cannot extend the
+   selection or change its visible revision. A removed, edited or regrouped
+   message makes the reference unavailable. The private preview retains its
+   stricter folder rule in R13.
+4. Expiry stops reads and schedules removal of the in-memory approval. Losing
+   that approval on restart closes access. The opaque organization attachment
+   alone gives no access. Source-side purge, durable withdrawal across outages,
+   account verification and provider policy review still need a real adapter.
 
 ### Scope and audience are independent
 
@@ -299,7 +317,10 @@ Only the former can enter the file catalog. The owner has no file rights on
 the latter. Keep names, source bytes and provider identifiers out of room
 discovery. An unconnected offer is visible only in personal settings.
 
-For E8, add a separate room read path keyed by `[memory :conversations]`.
+For E8, `organization/conversation-path` projects the one checked grant
+as `[memory :conversations]` for `memory/admit`. The normal file directory
+excludes these grants. Before exposing a room listing, authorize each
+selection through the reader before showing its presence or any count.
 Keep `:source` meaning the original room in today's catalog and keep
 `[memory :main]` as the only target eligible for a file default, filesystem
 mount, Git, book or proposal. Extend the grant projection and
