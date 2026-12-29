@@ -90,7 +90,8 @@
                       :scope (if (:account offer) :account :folder)}
               rows (if thread (:messages (page snapshot request)) (into [] cat (:threads snapshot)))
               {:keys [messages selection]} (selection/review source rows (dissoc preview :room :audience))
-              head (str (hasch/uuid [(:head snapshot) selection room policy readers]))]
+              head (str (hasch/uuid [(:head snapshot) selection room policy readers
+                                     (when room (org/title db room))]))]
           (if (= previous head)
             {:unchanged? true}
             (cond-> (assoc (select-keys snapshot [:observed :partial?]) :head head :messages messages)
@@ -118,9 +119,33 @@
             (cond
               (not (contains? entry :snapshot)) {:error :loading}
               (contains? request :preview)
-              (preview @(:organization host) actor offer snapshot request previous)
+              (let [result (preview @(:organization host) actor offer snapshot request previous)]
+                (cond-> result
+                  (and (:readers result) (contains? (:reviewers host) actor)) (assoc :can-review? true)))
               (and snapshot (= previous (:head snapshot))) {:unchanged? true}
               :else (page snapshot request)))))))
+
+(defn review-plan
+  "Rehearse the owner's exact preview. Pin even a standing audience to the
+   roster shown while the decision is pending. No room data or grant is written."
+  [{:keys [organization] :as host} actor {:keys [request head] :as data}]
+  (when (and (= #{:request :head} (set (keys data))) (string? head)
+             (map? request) (get-in request [:preview :room]))
+    (let [{:keys [can-review? readers messages observed partial? audience] :as result}
+          (observe host actor request nil)]
+      (when (and can-review? (= head (:head result)))
+        (let [db @organization
+              room (parse-uuid (get-in request [:preview :room]))
+              offer (current host actor (:memory request))
+              choice (:preview request)]
+          {:roster (org/room-audience db (parse-uuid actor) room)
+           :connection (:revision offer) :head head
+           :display {:action "mail-rehearsal" :room (org/title db room) :room-id (str room)
+                     :source (select-keys offer [:provider :address :folder :account])
+                     :scope (cond (:message choice) :message (:whole-thread? choice) :thread
+                                  :else (:scope choice))
+                     :observed observed :partial partial? :audience audience
+                     :readers readers :messages messages}})))))
 
 (defn change! [{:keys [mail organization] :as host} actor {:keys [selection revision connect]}]
   (let [prior (current host actor selection)]

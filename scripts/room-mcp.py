@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
 
 
@@ -28,7 +29,8 @@ def main():
     headers = {"Origin": f"http://127.0.0.1:{args.port}", "Content-Type": "application/json"}
 
     def post(path, payload):
-        conn = http.client.HTTPConnection("127.0.0.1", args.port, timeout=60)
+        timeout = 135 if path == "/mcp-client" and payload.get("action") == "grant" else 60
+        conn = http.client.HTTPConnection("127.0.0.1", args.port, timeout=timeout)
         try:
             conn.request("POST", path, json.dumps(payload), headers)
             response = conn.getresponse()
@@ -52,6 +54,7 @@ def main():
     request = {"action": args.command}
     if args.command == "grant":
         request.update({k: vars(args)[k] for k in ["label", "room", "memory", "generation", "minutes"]})
+        request["reference"] = secrets.token_hex(4)
         print(json.dumps(request, indent=2))
         if not sys.stdin.isatty() or input("Share all published text in this Memory with this client and its provider? Type SHARE: ") != "SHARE":
             sys.exit("Cancelled")
@@ -62,7 +65,9 @@ def main():
     try:
         result = post("/mcp-client", request)
         if "error" in result:
-            sys.exit("Simmis refused the request")
+            sys.exit({"unavailable": "Start the paired reviewer and try again.",
+                      "declined": "Review declined.", "changed": "Review expired or access changed."}
+                     .get(result["error"], "Simmis refused the request"))
         if args.command == "grant":
             token = result.pop("token")
             try:

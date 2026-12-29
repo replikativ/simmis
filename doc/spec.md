@@ -144,7 +144,10 @@ added there.
   membership is independent of adding future messages. Show
   sender, visible To recipients, subject, date, text including quotations and
   any incomplete-copy warning. Omit attachments. The preview saves nothing
-  in the room and grants no access. Sharing remains planned (E8).
+  in the room and grants no access. With a paired terminal (D1), the owner
+  can rehearse confirmation of that preview. A change to the copy, connection,
+  room or current readers cancels a pending decision even when following
+  membership. Sharing remains planned (E8).
   `organization_test/selected-conversation-reference`,
   `server_test/a-mail-account-copy-is-a-distinct-source`,
   `mail_import_test/gmail-account-is-an-explicit-separate-copy`,
@@ -267,7 +270,14 @@ file would be exported from, so every part of the tree has a place in the text:
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).
   The full-account MCP bridge acts as that person. A limited MCP client may only list and
   read published text in one selected Memory through one room until revoked or expired.
-  `server_test/an-assistant-reads-one-memory-until-disconnected` After acceptance, readers can
+  By default the signed-in account can issue these grants. When paired, each
+  new grant also requires the local terminal. The host shows the scope and
+  duration. It accepts one answer for this request within two minutes and
+  rechecks the session, permissions and request before issuance. A missing
+  reviewer blocks the grant. Revocation always works without the terminal.
+  `server_test/private-review-socket`, `server_test/paired-client-grant`,
+  `server_test/an-assistant-reads-one-memory-until-disconnected`
+  After acceptance, readers can
   fetch the merged history from the shared Git repository. The review branches stay private.
   `git_server_test/an-agents-branch`
 * **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the

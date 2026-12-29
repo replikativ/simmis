@@ -19,10 +19,14 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
+            [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.sync.channel :as channel]
             [replikativ.logging :as log]
             [taoensso.trove :as trove])
-  (:import [java.net URI]
+  (:import [java.net URI StandardProtocolFamily UnixDomainSocketAddress]
+           [java.nio.channels Channels ServerSocketChannel]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers]))
 
 (def ^:private client (delay (HttpClient/newHttpClient)))
@@ -66,6 +70,7 @@
               (with-open [mailbox (mail/service host (when-let [sources (:mail-sources extra)] (sources conn))
                                                 #(some-> (get @streams %) channel/invalidate!))]
                 (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
+                                      :reviewers (when-let [setup (:review-setup extra)] (setup conn))
                                       :leases (atom {}) :limiter (accounts/limiter)
                                       :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
                                0 (fn [port] (f (partial request! port) port))))))
@@ -247,6 +252,81 @@
 
 (deftest whole-numbers-of-json-can-be-stored
   (is (= [Long Long] (map class (vals (json/read-value "{\"microdollars\":64,\"megabytes\":5000000000}" server/mapper))))))
+
+(deftest private-review-socket
+  (when (= "Linux" (System/getProperty "os.name"))
+    (let [dir (Files/createTempDirectory "review-" (make-array FileAttribute 0))
+          path (.resolve dir "review.sock")
+          prompt {:id (str (random-uuid)) :review {:label "One\ntwo"}}
+          ask #(#'review/ask! path prompt)]
+      (try
+        (with-open [listener (doto (ServerSocketChannel/open StandardProtocolFamily/UNIX)
+                               (.bind (UnixDomainSocketAddress/of path)))]
+          (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwxr-xr-x"))
+          (is (nil? (ask)))
+          (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwx------"))
+          (let [peer (future
+                       (with-open [socket (.accept listener)]
+                         (let [request (json/read-value (.readAllBytes (Channels/newInputStream socket)) server/mapper)]
+                           (.write (Channels/newOutputStream socket) (.getBytes ^String (:id request) "US-ASCII"))
+                           request)))]
+            (is (= (:id prompt) (ask)))
+            (is (= prompt (deref peer 5000 :timeout)))))
+        (finally (Files/deleteIfExists path) (Files/deleteIfExists dir))))))
+
+(defn- paired [answer]
+  (fn [conn]
+    {(str (:id (organization/account @conn "ada@example.invalid"))) #(@answer %)}))
+
+(deftest paired-client-grant
+  (let [answer (atom (constantly nil))]
+    (with-server
+      (fn [post _]
+        (let [login #(:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              owner (login)
+              room (first (:directory (post "/observe" owner {})))
+              memory (first (:memories room))
+              path {:room (:id room) :memory (:id memory) :generation (:generation memory)}
+              ask #(post "/mcp-client" owner %)
+              grant (assoc path :action "grant" :label "Hermes" :minutes 15 :reference "ab01f012")
+              clients #(-> (post "/mcp-client" % {:action "list"}) :clients)
+              prior (atom nil)]
+          (is (= :denied (:error (ask (dissoc grant :reference)))))
+          (is (= :denied (:error (ask (assoc grant :confirmed true)))))
+          (is (= :unavailable (:error (ask grant))))
+          (reset! answer (fn [{:keys [id]}] (reset! prior id) ""))
+          (is (= :declined (:error (ask grant))))
+          (reset! answer (fn [_] @prior))
+          (is (= :declined (:error (ask grant))))
+          (reset! answer :id)
+          (with-redefs [review/lifetime-ms 0]
+            (is (= :changed (:error (ask grant)))))
+          (is (empty? (clients owner)))
+          (let [seen (atom nil)
+                nested (atom nil)]
+            (reset! answer (fn [prompt]
+                             (reset! seen (:review prompt))
+                             (reset! nested (ask grant))
+                             (:id prompt)))
+            (let [{:keys [token id]} (ask grant)]
+              (is (= :denied (:error @nested)))
+              (is (= {:action "mcp-read" :path path :label "Hermes" :minutes 15 :reference "ab01f012"
+                      :room (:title room) :memory (:title memory)} @seen))
+              (is (string? token))
+              (is (= [id] (mapv :id (clients owner))))
+              (is (= id (:revoked (ask {:action "revoke" :id id}))))))
+          (reset! answer (fn [{:keys [id]}] (post "/logout" owner {}) id))
+          (is (= 401 (:status (ask grant))))
+          (is (empty? (clients (login))))))
+      {:review-setup
+       (fn [conn]
+         (let [actor (str (:id (organization/account @conn "ada@example.invalid")))
+               file (str "/tmp/" (random-uuid) "/review.sock")]
+           (doseq [invalid [nil {} {actor "relative"} {(str (random-uuid)) file}
+                            {actor file (str (random-uuid)) file}]]
+             (is (thrown? clojure.lang.ExceptionInfo (review/reviewers conn invalid))))
+           (reset! answer (get (review/reviewers conn {actor file}) actor))
+           ((paired answer) conn)))})))
 
 (deftest an-assistant-reads-one-memory-until-disconnected
   (with-server
@@ -503,7 +583,7 @@
               (is (= :denied (:error (read! (assoc scope :preview {:scope :folder})))))))))
       (finally (io/delete-file file)))))
 
-(defn- check-private-preview [post owner other member-id detail]
+(defn- check-private-preview [post owner other member-id detail answer]
   (testing "private review names the current audience without giving it access"
     (let [response [:browsers "tab" :data]
           observe #(post "/observe" %1 {:browsers {"tab" %2}})
@@ -543,6 +623,26 @@
             (is (= ["Private agenda" "Later" "Unrelated"] (mapv :text (:messages standing))))
             (is (not-any? #(some % [:id :thread :attachments]) (:messages standing)))
             (is (= :denied (get-in (observe other members) (conj response :error))))
+            (testing "the terminal receives the host projection and cannot publish it"
+              (let [review {:request members :head (:head standing)}
+                    submit #(post "/mail-review" owner %)
+                    prompt (atom nil)]
+                (is (true? (:can-review? standing)))
+                (reset! answer (fn [p] (reset! prompt p) (:id p)))
+                (is (= :denied (:error (submit (assoc review :approved true)))))
+                (is (= :denied (:error (submit (assoc review :request folder)))))
+                (is (= :denied (:error (post "/mail-review" other review))))
+                (is (nil? @prompt))
+                (is (= {:status 200 :reviewed true} (submit review)))
+                (is (= (select-keys standing [:audience :readers :messages])
+                       (select-keys (:review @prompt) [:audience :readers :messages])))
+                (is (= "mail-rehearsal" (get-in @prompt [:review :action])))
+                (is (= :folder (get-in @prompt [:review :scope])))
+                (is (not (re-find #"notes.txt|SGk=|unprojected" (pr-str @prompt))))
+                (is (= :denied (get-in (observe other members) (conj response :error))))
+                (reset! answer (fn [p] (change! :remove-member) (change! :add-member) (:id p)))
+                (is (= :changed (:error (submit review))))
+                (is (= (:head standing) (:head (read-mail members))))))
             (doseq [bad [(assoc folder :query "agenda") (assoc folder :thread "pair")
                          (assoc-in folder [:preview :scope] :account)
                          (assoc-in folder [:preview :audience] :all)
@@ -574,7 +674,8 @@
               (is (= ["Ada"] (mapv :name (:readers (with-head (:head together)))))))))))))
 
 (deftest private-mail-selection
-  (let [file (java.io.File/createTempFile "private-mail" ".json")
+  (let [answer (atom nil)
+        file (java.io.File/createTempFile "private-mail" ".json")
         work (java.io.File/createTempFile "work-mail" ".json")]
     (try
       (spit file (json/write-value-as-string sample-mail))
@@ -644,7 +745,7 @@
                 (is (= ["a" "b"] (mapv :id messages)))
                 (is (= "SGk=" (get-in messages [0 :attachments 0 :data])))
                 (is (not (str/includes? (pr-str messages) "unprojected"))))
-              (check-private-preview post owner other (get-in invite [:receipt :id]) detail)
+              (check-private-preview post owner other (get-in invite [:receipt :id]) detail answer)
               (testing "a disconnect during response encoding discards the private reply"
                 (let [encode @#'server/encode
                       response (with-redefs [server/encode
@@ -663,7 +764,7 @@
               (is (:changed (select! owner (first (settings owner)) true)))
               (is (= :denied (:error (read-mail detail))))
               (is (= "Work agenda" (get-in (read-mail work-detail) [:messages 0 :text]))))))
-        (private-mail file work))
+        (assoc (private-mail file work) :review-setup (paired answer)))
       (finally (io/delete-file file) (io/delete-file work)))))
 
 (defn -main []

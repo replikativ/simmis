@@ -271,7 +271,15 @@ transaction](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authoriz
 through the [trusted interaction in the connector contract](connector-authority.md#first-delivery--an-assistant-calls-simmis).
 Bind the confirmation to the subject, scope, audience, immutable request and
 expiry, consumed once at the responsible writer. Keep these actions off until
-that check exists. Capture `organization/room-audience` from the database
+the relevant provider and retention requirements also hold.
+
+The [local terminal rehearsal](mail.md#preview-mail-for-a-room) rebuilds
+the private preview and checks the browser's selection head. While waiting,
+even a standing audience pins the current roster and member epochs. The
+only successful outcome is a private acknowledgement. There is no saved
+permission for a later publication, invitation or send.
+
+Capture `organization/room-audience` from the database
 value used for admission. Pin the room and the owner's tenure. Fixed reviews
 also bind the roster revision and all member epochs. Standing reviews bind the
 owner's epoch. Show only active readers and keep the basis on the host.
