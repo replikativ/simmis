@@ -4,6 +4,7 @@
             [dvergr.system.db :as system]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.discovery :as discovery]
+            [is.simm.desktop.conversation-selection :as selection]
             [is.simm.memory :as memory]))
 
 (def ^:dynamic *conn* nil)
@@ -430,3 +431,50 @@
       (is (not= (:ownership before) (:ownership (audience))))
       (refused :stale (recheck before))
       (is (recheck (audience))))))
+
+(deftest selected-conversation-reference
+  ;; Simulate the separately confirmed attachment only here. In particular
+  ;; there is no command for a client to install this grant.
+  (let [owner (ids :owner) reader (ids :member)
+        folder (random-uuid)
+        _ (run! :owner :select-mail :source folder :connect true)
+        source (fn [db]
+                 (let [{:keys [generation connected?]} (org/mail-connection db owner folder)]
+                   (when connected?
+                     {:owner owner :memory (str folder) :generation generation :thread "group"})))
+        messages [{:id "a" :text "One" :attachments [{:name "private"}]}
+                  {:id "b" :text "Two" :reply-to "hidden"}]
+        review #(selection/review (source @*conn*) messages %)
+        one (review {:message "a"})
+        both (review {:whole-thread? true})
+        single (selection/manifest one)
+        thread (selection/manifest both)
+        audience (org/room-audience @*conn* owner room)
+        target [(str (random-uuid)) :conversations]
+        path [(str room) target]
+        {:keys [catalog scope]} (org/view @*conn* reader)
+        catalog (assoc-in catalog [:rooms (str room) :links target] {:generation 1 :ceiling #{:read}})
+        scope (assoc-in scope [:grants path] (assoc (org/room-version @*conn* reader room) :rights #{:read}))
+        basis (memory/admit catalog scope (str room) target :read)
+        read-as-member (fn [scope manifest current]
+                         (let [db @*conn*]
+                           (memory/recheck! catalog scope basis)
+                           (org/recheck-audience! db reader room audience)
+                           (selection/reviewed-messages manifest (source db) current)))]
+    (is (= [{:text "One"}] (:messages one)))
+    (is (= [{:text "One"} {:text "Two"}] (:messages both)))
+    (is (empty? (org/memory-rights @*conn* reader folder)))
+    (is (= (:messages one) (read-as-member scope single (assoc-in messages [1 :text] "Unreviewed change"))))
+    (is (= (:messages both) (read-as-member scope thread (conj messages {:id "new" :text "Later"}))))
+    (doseq [changed [(pop messages) (conj messages (first messages)) (assoc-in messages [1 :text] "Edit")]]
+      (refused :changed (read-as-member scope thread changed)))
+    (refused :changed (selection/reviewed-messages single (assoc (source @*conn*) :thread "other") messages))
+    (refused :denied (read-as-member (update scope :grants dissoc path) single messages))
+    (refused :stale (read-as-member (update-in scope [:grants path :revision] inc) single messages))
+    (run! :owner :add-member :room room :person (ids :admin2))
+    (refused :stale (read-as-member scope thread messages))
+    (let [disconnect (run! :owner :select-mail :source folder :connect false
+                           :revision (:revision (org/mail-connection @*conn* owner folder)))]
+      (refused :changed (selection/reviewed-messages single (source @*conn*) messages))
+      (run! :owner :select-mail :source folder :connect true :revision disconnect)
+      (refused :changed (selection/reviewed-messages single (source @*conn*) messages)))))

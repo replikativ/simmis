@@ -9,7 +9,9 @@ about consent, retention, agents and delivery. The native view grants no new acc
 
 Ada connects personal and work folders under **Settings → Connections**. Each
 appears under **Memory** and opens in its own tab. Only Ada sees these copies.
-This is the private reader available today (R13).
+In this private reader (R13), Ada can preview one message or the current
+thread and check the readers of a room she owns. The preview ends there.
+Nobody else can open it.
 
 In the proposed room workflow, Sales gets a separate, explicitly shared
 selection from the support account. Ada owns that connection and Sales.
@@ -99,6 +101,26 @@ within that selection. Keep different account and authorization paths separate.
 Never join accounts on subject, Message-ID or a guessed person. Preserve an
 uncertain grouping as such. If grouping changes, keep the old evidence or show
 **Source unavailable**. Never silently move a local discussion or draft.
+
+## From private preview to a controlled reference
+
+The [selection code](../runtime/resident/is/simm/desktop/conversation_selection.clj)
+takes one authorized thread and an explicit choice. Its host-only manifest
+binds the owner, source Memory, generation, group, ordered item IDs and
+the version of the projected fields. The browser receives the text projection
+and current reader names. The desktop discards the selection after each
+preview and uses the private folder revision for cache validation. Only
+the fixture makes a retained manifest.
+
+A [fixture](../runtime/test/is/simm/desktop/organization_test.clj) simulates a
+separate read-only attachment and retains the manifest for another reader.
+A new reply cannot extend the selection. Removing or editing a selected
+message makes that reference unavailable. The private preview follows the
+stricter folder rule in R13 and asks Ada to reopen a changed copy.
+A real attachment still needs verified source identity, freshness and
+retention rules, plus independent confirmation as described below. Importing
+an independent copy would be a separate decision. File Memories keep their
+existing grants.
 
 ## Read and display
 
@@ -426,7 +448,8 @@ is required.
 | 1. Native conversations | Add a room Conversations view grouping the existing room posts by root. Use Chat, thread tabs and their current composer. | Backdate a new reply to an old root with 51 replies. Page across it once. Edits invalidate the cursor. Test deleted and inaccessible roots, Issues and proposals. Opening or refreshing starts no Run. Narrow screens preserve drafts. |
 | 2. Private accounts | Connect each offered folder as a private read-only Memory. Use independent tabs and the existing browser subscription. | Overlapping IDs from two accounts stay distinct. Disconnect one during response encoding. The other remains usable. No room or tool can discover either. |
 | 3a. Publication | Prove bounded publication, deletion and recovery with Briefkasten and host fixtures. Begin with Gmail for Workspace. Run IMAP identity tests independently. | Simulate missing blobs, an index crash, UID reset, label loss and expired cursor. Require a complete authorized snapshot or no result across restart. |
-| 3b. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
+| 3b. Private preview | Select a single message or the current thread and inspect the active audience. | Test a membership change during response encoding. Exercise a retained selection with a simulated grant only. |
+| 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private human draft, review and simulated outbox. Gate any later agent assistance independently. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
 | 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |

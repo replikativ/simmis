@@ -653,6 +653,15 @@
     (is (= {route request (layout/route other) {:conversations? true :memory "two" :generation 1}}
            (:browsers interests)))
     (is (= {:rows ["private"]} (result state)))
+    (let [choice {:room "sales" :message "a"}
+          reviewing (-> state
+                        (assoc-in [:enquiries :directory] [{:id "sales" :title "Sales" :manage-room? true :members [1]}
+                                                           {:id "other" :title "Other" :manage-room? false}
+                                                           {:id "private" :manage-room? true :personal? true}])
+                        (assoc-in [:enquiries :editors tab :preview] choice))]
+      (is (= (assoc request :preview choice) (get-in (session/interests reviewing) [:browsers route])))
+      (is (= [{:id "sales" :title "Sales"}] (-> (session/render-items [] reviewing) first :data :destinations)))
+      (is (nil? (result reviewing))))
     (is (nil? (result (assoc-in state [:enquiries :editors tab :query] "new"))))
     (is (empty? (:browsers (session/interests (assoc state :layout (layout/initial))))))
     (let [next-state (session/change-layout state layout/reconcile [] [(assoc a :generation 2) b] {})]
