@@ -582,7 +582,9 @@
                        :own (oid-of child own)
                        :paths (exchange/changed-paths child before commit)
                        :source objects
-                       :haves (filterv #(store/stored? main-objects %)
+                       ;; Following main can add packs behind this open handle.
+                       ;; object refreshes the catalog on a miss.
+                       :haves (filterv #(store/object main-objects %)
                                        (keep #(some->> % (oid-of child))
                                              [(:geschichte.commit/id from) onto (:geschichte.commit/id into)]))})))))))
 

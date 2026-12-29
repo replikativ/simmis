@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.arrange :as arrange]
+            [is.simm.desktop.branches :as branches]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
@@ -435,6 +436,26 @@
                      (is (not (:ok? (git fresh "Bob" "cat-file" "-e" @rejected)))))))))
            (is (= ["Drop the plan" :open] ((juxt :title :status) (first (proposals host owner)))) "it survives a restart")
            (is (= {:state :ready} (:merge (proposal! host owner {:memory memory :id @seen}))))))))))
+
+(deftest a-proposal-after-acceptance-sends-only-its-new-objects
+  (c/with-rooms {}
+    (fn [{:keys [owner open]}]
+      (open
+        (fn [host]
+          (save! host owner c/memory "Note.md" "One")
+          (let [conn ((:file-conn host) c/memory)
+                propose (fn [text]
+                          (git-server/propose! host owner c/memory
+                                               {:from {:revision (files/head conn)}
+                                                :branch "ada/note" :files {"Note.md" (.getBytes ^String text "UTF-8")}
+                                                :agent "ada" :room c/room :run (c/id)
+                                                :author "Ada <ada@agents.simmis.invalid>" :message text}))]
+            (is (:receipt (decide host owner (propose "Two") "accepted")))
+            ;; The open review repository has followed main. Only the new commit,
+            ;; root tree and blob should count against the next transfer's limit.
+            (with-redefs-fn {#'branches/max-objects 3}
+              #(is (= :opened (:event (propose "Three")))))
+            (is (= "Two" (source host c/memory "Note.md")))))))))
 
 (deftest checks-of-a-pushed-branch
   (c/with-rooms {:owner-name "Ada"}

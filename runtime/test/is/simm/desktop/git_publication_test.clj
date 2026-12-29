@@ -34,6 +34,28 @@
           result (receive/update-refs! objects [update])]
       (is (= [update] (:updates result)) (pr-str result)))))
 
+(deftest a-local-transfer-shares-chunks-and-counts-the-blob
+  (c/with-directory
+    (fn [root]
+      (files/with-store root c/memory
+        (fn [live]
+          (with-open [destination (exchange/open-objects live)]
+            (let [value (byte-array 65536)]
+              (.nextBytes (java.util.Random. 13) value)
+              (checkout/with-workspace! live
+                (fn [child]
+                  (repo/write! child "clip.bin" value {:chunk-threshold 32768 :chunk-min-size 2048
+                                                      :chunk-size 8192 :chunk-max-size 16384})
+                  (repo/stage-all! child)
+                  (repo/commit! child {:message "Clip" :author "Ada <ada@example.org>"})
+                  (with-open [source (exchange/open-objects child)]
+                    (let [incoming {:source source :oid (tip source)}]
+                      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"limit"
+                                            (exchange/transfer! destination incoming 2)))
+                      (is (= {:shared 1 :copied 2}
+                             (exchange/transfer! destination incoming 3)))
+                      (is (nil? (repo/head-commit live)) "transferring objects does not publish them"))))))))))))
+
 (defn- matching [db term]
   (mapv :path (:files (search/find-files db [term]))))
 
