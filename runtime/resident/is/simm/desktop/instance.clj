@@ -109,7 +109,7 @@
                   (fn []
                     (reset! runtime host)
                     (let [end! (show-memory-levels! (:desks host)) end-usage! (count-usage! organization (:desks host))]
-                      (try (serve host)
+                      (try (ops/with-experiment-supervision host serve)
                            (finally
                              (end!)
                              (end-usage!)

@@ -26,6 +26,7 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
+            [is.simm.desktop.telegram :as telegram]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.sync.channel :as channel]
             [replikativ.logging :as log]
@@ -1520,6 +1521,205 @@
               (is (= :changed (:error reply)))
               (is (nil? (:browsers reply)))
               (is (= ["Ada"] (mapv :name (:readers (with-head (:head together)))))))))))))
+
+(defn- founders [run!]
+  (let [running (atom nil)
+        clock (atom (System/currentTimeMillis))
+        answer (atom :id)
+        group {:bot 3377 :chat -991133 :admin 8899 :title "Founders group" :handle "@FoundersBot"
+               :now #(max @clock (System/currentTimeMillis)) :expires (+ @clock 1800000)}
+        external (telegram/rehearsal group)]
+    (with-server
+      (fn [post port]
+        (let [host (assoc @running :external external :reviewing (atom #{}))
+              actor (str (:id (organization/account @(:organization host) "ada@example.invalid")))
+              ada (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" ada (assoc % :command (str (random-uuid))))
+              invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+              kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+              room (get-in (command {:op :create-room :title "Founders"}) [:receipt :id])
+              member #(command {:op % :room room :person (get-in invite [:receipt :id])})
+              _ (member :add-member)
+              challenge (telegram/begin! host (parse-uuid actor) (parse-uuid room))
+              sam {:id 8899 :is_bot false :first_name "Sam"}
+              chat {:id -991133 :type "supergroup"}
+              proof {:update_id 10 :message {:chat chat :from sam :text (str "/pair " challenge)}}
+              match! #(telegram/confirm-group! host 3377 %)
+              attach! (fn [ask]
+                        (reset! answer ask)
+                        (let [offer (:external (post "/observe" ada {:rooms [room]}))]
+                          (dissoc (post "/conversation-source" ada
+                                        {:action :attach :mode :mirror :path (select-keys offer [:room :version])})
+                                  :status)))
+              event {:update_id 11 :message {:chat chat :from sam :text "Meet on Tuesday?"
+                                             :message_id 961 :message_thread_id 55 :date (quot @clock 1000)}}]
+          (run! {:post post :port port :host host :ada ada :kim kim :room room :member member :clock clock
+                 :event event :match! match! :proof proof :attach! attach! :command command})))
+      {:test-host running :external external :review-setup (paired answer)})))
+
+(deftest one-telegram-group-three-displays
+  (founders
+   (fn [{:keys [post port host ada kim room member event match! proof attach! command]}]
+     (let [receive! #(telegram/receive! host 3377 %)
+           page #(post "/observe" % {:rooms [room]})
+           view #(:external (page ada))
+           apply! #(post "/conversation-source" %1 %2)
+           path #(select-keys (view) [:room :memory :generation :version])
+           display #(assoc {:path (path) :action :display} :mode %)
+           submit #(hash-map :path (path) :action :simulate :command (str (random-uuid)) :text "Works for me" :reply %)
+           messages #(:messages (view))
+           seen (atom nil)]
+       (is (nil? (view)))
+       (is (nil? (receive! event)))
+       (is (= :denied (:error (attach! :id))))
+       (is (nil? (match! (assoc-in proof [:message :chat :id] -77))))
+       (is (nil? (match! (assoc-in proof [:message :from :id] 123))))
+       (is (nil? (match! (assoc-in proof [:message :text] "/pair guessed"))))
+       (is (match! proof))
+       (is (nil? (match! proof)))
+       (is (= :declined (:error (attach! (constantly "")))))
+       (is (:offer? (view)))
+       (is (nil? (:messages (view))))
+       (is (nil? (:external (page kim))))
+       (let [attachment (attach! (fn [{:keys [id review]}] (reset! seen review) id))]
+         (is (string? (:memory attachment)))
+         (is (= :mirror (:mode @seen)))
+         (is (= #{"Ada" "Kim"} (set (map :name (:readers @seen)))))
+         (is (= :denied (:error (attach! :id))))
+         (is (= :mirror (:mode (view))))
+         (is (nil? (:external (post "/observe" ada {}))))
+         (is (not (:owner? (:external (page kim)))))
+         (is (= :denied (:error (apply! kim (display :separate)))))
+         (is (nil? (telegram/receive! host 44 event)))
+         (doseq [other [(assoc event :update_id 10)
+                        (assoc-in event [:message :chat :id] -22)
+                        (assoc-in event [:message :from :is_bot] true)
+                        (assoc-in event [:message :business_connection_id] "other")]]
+           (is (nil? (receive! other))))
+         (is (receive! event))
+         (is (nil? (receive! event)))
+         (let [first-id (:id (first (messages)))
+               edit (fn [id text] {:update_id id :edited_message (assoc (:message event) :text text)})]
+           (is (nil? (receive! (assoc-in (edit 12 "Unknown") [:edited_message :message_id] 963))))
+           (is (nil? (receive! (assoc-in (edit 12 "Changed sender") [:edited_message :from :id] 123))))
+           (is (receive! (edit 13 "Meet on Wednesday?")))
+           (is (nil? (receive! (edit 12 "Older edit"))))
+           (is (= [first-id] (mapv :id (messages))))
+           (is (receive! {:update_id 14 :message (assoc (:message event) :reply_to_message (:message event)
+                                                        :message_id 962 :text "@guide [Open](https://example.invalid)")}))
+           (let [[a b] (messages)]
+             (is (:edited? a))
+             (is (= first-id (:reply b)))
+             (is (and (:topic a) (= (:topic a) (:topic b))))
+             (is (not (str/includes? (pr-str (view)) "-991133"))))
+           (is (empty? (get-in (page ada) [:loaded room :chat])))
+           (is (not (str/includes? (pr-str (dissoc (page ada) :external)) "Wednesday")))
+           (let [send (submit first-id)
+                 first-result (apply! kim send)]
+             (is (:simulated first-result))
+             (is (= first-result (apply! kim send)))
+             (is (= :conflict (:error (apply! kim (assoc send :text "Changed")))))
+             (is (= :conflict (:error (apply! ada send))))
+             (is (= :invalid (:error (apply! ada (assoc (submit nil) :chat -2)))))
+             (is (= :invalid (:error (apply! ada (submit "another group")))))
+             (is (= 3 (count (messages))))
+             (is (= first-id (:reply (last (messages)))))
+             (is (= (:topic (first (messages))) (:topic (last (messages)))))
+             (doseq [mode [:separate :interleaved]]
+               (is (:changed (apply! ada (display mode))))
+               (is (= mode (:mode (:external (page kim)))))
+               (is (= :denied (:error (apply! ada (submit nil))))))
+             (is (:changed (apply! ada (display :mirror))))
+             (is (= :denied (:error (apply! kim send))))
+             (is (= attachment (dissoc (path) :version)))))
+         (is (:receipt (command {:op :post :room room :text "Internal only"})))
+         (is (not (str/includes? (pr-str (view)) "Internal only")))
+         (when (Boolean/getBoolean "simmis.test.room-mail")
+           (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port))]
+             (is (zero? exit) err)))
+         (let [send (submit nil)
+               encode @#'server/encode
+               result (with-redefs [server/encode
+                                    (fn [exchange value]
+                                      (let [out (encode exchange value)]
+                                        (when (:external value)
+                                          (member :remove-member)
+                                          (member :add-member))
+                                        out))]
+                        (page ada))]
+           (is (= :changed (:error result)))
+           (is (nil? (:external result)))
+           (is (nil? (view)))
+           (is (= :denied (:error (apply! ada send))))
+           (is (nil? (receive! (assoc event :update_id 15)))))
+         (is (= "Internal only" (get-in (page ada) [:loaded room :chat 0 :text]))))))))
+
+(defn- with-telegram-offer [run!]
+  (founders
+   (fn [{:keys [host match! proof event] :as scenario}]
+     (let [state (get-in host [:external :state])]
+       (match! proof)
+       ;; Model Sam writing after approval, never as part of the room post.
+       (add-watch state ::first-message
+                  (fn [_ _ before after]
+                    (when (and (= :matched (:phase before)) (= :bound (:phase after)))
+                      (remove-watch state ::first-message)
+                      (telegram/receive! host 3377 event))))
+       (run! scenario)))))
+
+(defn try-telegram!
+  "Interactive loopback demo of the same synthetic group as the browser test."
+  []
+  (when (System/getenv "SIMMIS_LISTEN")
+    (throw (ex-info "Unset SIMMIS_LISTEN to run this local demo" {})))
+  (with-telegram-offer
+    (fn [{:keys [host port event]}]
+      (println (str "Open http://127.0.0.1:" port " and sign in as ada@example.invalid with correct horse."))
+      (println "Attach the simulated Telegram group in Founders. Type as Sam here. A blank line stops the demo.")
+      (flush)
+      (loop [n 12]
+        (let [line (read-line)]
+          (when-not (str/blank? line)
+            (when-not (telegram/receive! host 3377
+                         {:update_id n :message (assoc (:message event) :message_id (+ 950 n)
+                                                      :text line :date (quot (System/currentTimeMillis) 1000))})
+              (println "This group cannot receive that message. Check the attachment and its limits."))
+            (recur (inc n))))))))
+
+(deftest telegram-attachment-ends-with-the-grant
+  (with-telegram-offer
+    (fn [{:keys [host port post ada kim room command attach! event]}]
+      (let [view #(:external (post "/observe" % {:rooms [room]}))
+            offer (view ada)
+            request {:action :attach :mode :separate :path (select-keys offer [:room :version])}]
+        (is (:offer? offer))
+        (is (= :denied (:error (post "/conversation-source" kim request))))
+        (is (= :denied (:error (post "/conversation-source" ada (assoc request :mode :unknown)))))
+        (if (Boolean/getBoolean "simmis.test.room-mail")
+          (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "attach")]
+            (is (zero? exit) err))
+          (let [{:keys [memory]} (attach! :id)]
+            (is (= "Meet on Tuesday?" (get-in (view kim) [:messages 0 :text])))
+            (is (:receipt (command {:op :link-memory :mode "detach" :destination room :memory memory})))))
+        (is (nil? (view kim)))
+        (is (nil? (view ada)))
+        (is (nil? (telegram/receive! host 3377 (assoc event :update_id 20))))
+        (is (= :denied (:error (post "/conversation-source" ada request))))))))
+
+(deftest telegram-stops-at-source-expiry
+  (with-telegram-offer
+    (fn [{:keys [host post ada room clock attach! event]}]
+      (let [view #(:external (post "/observe" ada {:rooms [room]}))]
+        (is (:memory (attach! :id)))
+        (let [path (select-keys (view) [:room :memory :generation :version])]
+          (is (= "Meet on Tuesday?" (get-in (view) [:messages 0 :text])))
+          (reset! clock (get-in host [:external :expires]))
+          (is (nil? (view)))
+          (is (nil? (telegram/receive! host 3377 (-> event (assoc :update_id 12)
+                                                      (assoc-in [:message :message_id] 962)))))
+          (is (= :denied (:error (post "/conversation-source" ada
+                                       {:path path :action :simulate :command (str (random-uuid))
+                                        :text "Too late" :reply nil})))))))))
 
 (deftest private-replies-are-only-simulated
   (let [file (java.io.File/createTempFile "private-reply" ".json")

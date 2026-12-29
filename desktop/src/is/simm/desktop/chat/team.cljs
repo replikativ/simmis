@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.chat.activity :as activity-panel]
             [is.simm.desktop.chat.composer :as composer]
+            [is.simm.desktop.chat.external :as external]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.requests :as requests]
             [is.simm.desktop.chat.share :as share]
@@ -248,6 +249,7 @@
                                               (filter #(some #{(:run model-run)} (:runs %)) proposals))]
                                (assoc found id (remove (comp placed :id) rows))))
                            {} chat)
+        rows (external/interleaved state chat)
         unanswered (when-not root (session/unanswered (assoc workspace :chat raw-chat)))
         target (some #(when (:default? %) %) (:memories info))]
     [(el/div {:class "conversation-heading"}
@@ -259,6 +261,8 @@
                         (el/button {:aria-pressed (str (not (:conversations window))) :on-click #(show! {})} "Chat")
                         (el/button {:aria-pressed (str (boolean (:conversations window)))
                                     :on-click #(show! {:conversations true})} "Conversations")))
+          (when (:external state)
+            (external/controls state dispatch!))
           (models/active-run state))
         (if root
           (el/div {:class "conversation-tools"}
@@ -294,12 +298,14 @@
             (when (:newer workspace)
               (el/button {:class "thread-action" :on-click #(show! {:anchor (:newer workspace) :limit limit})} "Newer messages"))
             (el/button {:class "thread-action" :on-click #(show! {})} (if root "Latest replies" "Latest in room"))))
-        (if (or root (seq chat))
+        (if (or root (seq rows))
           (el/div {:class "conversation-log"}
             (when (:older workspace)
               (el/button {:class "thread-action earlier" :on-click earlier!} "Earlier messages"))
             (mapv (fn [{:keys [author author-kind call shared transcript? wiki-run own-post? wiki-review schedule-ref assignment model-run handle audience text id thread reply time parent work work-truncated? discussion proposal issue may edited deleted] asked :requests evidence :guide-activity :as message}]
-                    (let [cards (by-message id)
+                    (if-let [row (:external-row message)]
+                      (external/inline (:external state) row)
+                      (let [cards (by-message id)
                           editing! #(dispatch! [:editor pane (assoc (:editor state) :message %)])
                           change! #(do (editing! nil)
                                        (dispatch! [:act (merge {:op :change-message :room (layout/room pane) :message id} %)]))]
@@ -389,8 +395,8 @@
                           (when (and thread (not root))
                             (el/button {:class "thread-action" :title "View thread" :aria-label (if reply "View thread" "Open thread")
                                         :on-click #(reviews/open-thread! dispatch! pane thread)}
-                              (icons/icon :thread))))))))
-                  chat))
+                              (icons/icon :thread)))))))))
+                  rows))
           (el/div {:class "conversation-empty"}
             (el/strong {} "Start a conversation")
             (el/p {} (if target (str "Default memory · " (:title target))
@@ -424,13 +430,15 @@
 
 (defn view [{:keys [workspace pane composer] :as state} dispatch!]
   (el/component
-    (el/div {:class "conversation"}
-      (room-content state dispatch!)
-      (when (= :full (get-in workspace [:memory-use :heap :level])) (memory-notice workspace))
-      (cond
-        (get-in state [:window :selection]) nil
-        (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
-        (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
-        :else
-        (let [drafts (iv/get-new (sp/track composer))]
-          (composer/view (assoc state :drafts drafts) dispatch!))))))
+    (if (external/showing? state)
+      (external/view state dispatch!)
+      (el/div {:class "conversation"}
+        (room-content state dispatch!)
+        (when (= :full (get-in workspace [:memory-use :heap :level])) (memory-notice workspace))
+        (cond
+          (get-in state [:window :selection]) nil
+          (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
+          (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
+          :else
+          (let [drafts (iv/get-new (sp/track composer))]
+            (composer/view (assoc state :drafts drafts) dispatch!)))))))
