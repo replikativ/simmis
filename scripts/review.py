@@ -27,6 +27,20 @@ def show(tty, review):
         field("Exact path", review["path"])
         field("Duration in minutes", review["minutes"])
         return "Enter the reference from your own room-mcp.py grant terminal", review["reference"]
+    if review["action"] == "telegram-send-v1":
+        print("Send this message to the whole Telegram group.", file=tty)
+        for name in ("bot", "group", "chat-id", "reply", "text"):
+            field(name, review[name])
+        return "Type SEND to send once", "SEND"
+    if review["action"] == "telegram-mirror-v1":
+        if (review["audience"] != "fixed" or review["storage"] != "encrypted"
+                or review["mode"] not in ("separate", "interleaved", "mirror")):
+            raise ValueError()
+        print("Keep this group connected after logout and restart. Members opt in individually.", file=tty)
+        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id",
+                     "mode", "readers", "hours", "voice?", "assistant?"):
+            field(name, review[name])
+        return "Type CONNECT to attach this group", "CONNECT"
     if review["action"] == "telegram-read-v1":
         if (review["audience"] != "fixed" or review["storage"] != "memory-only"
                 or review["provider"] != "Telegram" or review["mode"] not in ("separate", "interleaved", "mirror")):
@@ -40,6 +54,16 @@ def show(tty, review):
         print("Keep up to 100 messages in memory only. Coverage and deletion notices can be incomplete.", file=tty)
         print("Tell participants who can read their text, how long, and how to withdraw before sharing.", file=tty)
         return "Type READ to attach this group", "READ"
+    if review["action"] == "gmail-refresh-v1":
+        if (review["storage"] != "private-plaintext-file" or review["limit"] != 50
+                or review["source"]["provider"] != "gmail"):
+            raise ValueError()
+        field("Gmail selection", review["source"])
+        if review["source"].get("account"):
+            print("Includes sent and archived mail. Excludes drafts, spam and trash.", file=tty)
+        print("Read up to 50 messages and replace the private plaintext file on this host.", file=tty)
+        print("Text and small attachments remain after disconnect until removed. No sharing or sending.", file=tty)
+        return "Type REFRESH to update this copy once", "REFRESH"
     verify = review["action"] == "gmail-check-once-v1"
     if verify:
         if (review["audience"] != "fixed" or review["shares"] is not False

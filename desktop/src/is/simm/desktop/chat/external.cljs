@@ -23,8 +23,63 @@
               (el/element :option {:key id :value (name id) :selected (= id mode)} label))
             [[:separate "Separate"] [:interleaved "Interleaved"] [:mirror "Mirror"]]))))
 
+(defn- instructions [{:keys [handle code hours readers joined voice? assistant?]}]
+  (el/element :details {:class "telegram-help"}
+    (el/element :summary {} (str "Invite participants · " joined " joined"))
+    (el/p {} "Share this notice with everyone in the Telegram group before inviting them to opt in.")
+    (el/div {:class "telegram-command"}
+      (str "Simmis will show your new messages and edits to " (str/join ", " readers)
+           " for group collaboration. Up to 100 messages, kept for " hours " hours. "
+           "To opt in, send /join" handle " " code ". "
+           "To stop and erase your messages in Simmis, send /forget" handle ". Telegram deletions may not carry over. "
+           (when voice? (str "After joining, opt in to local transcription of future voice notes with /voice" handle " " code ". "))
+           (when assistant? (str "To allow the local reply agent to read one text, send /draft" handle " " code " followed by that text. "))))
+    (el/element :code {:class "telegram-command"} (str "/join" handle " " code))))
+
+(defn- composer [{:keys [external editor] :as state} dispatch! target reply!]
+  (let [{:keys [handle title version outcome draft terminal? messages working?]} external
+        {:keys [pending error]} (:source-status editor)
+        editing? (:editing? draft)
+        reviewed (when (:id draft) draft)
+        replying (if reviewed (some #(when (= (:reply draft) (:id %)) %) messages) target)
+        disabled? (boolean pending)
+        submit! #(request! state dispatch! {:action % :draft (:id draft)})]
+    (el/div {:class "external-composer" :key (str version (:id draft) editing?)}
+      (el/strong {} (str "To everyone in " title " on Telegram via " handle))
+      (when replying (el/p {:class "team-note"} (str "Reply to " (:author replying) " · " (apply str (take 100 (:text replying))))))
+      (cond
+        working? (el/p {:role "status"} "Sending to Telegram…")
+        (= outcome :unknown)
+        (el/div {}
+          (el/p {:role "alert"} "Delivery uncertain. Check the group before sending anything else. No automatic retry.")
+          (el/button {:class "desk-action" :disabled disabled? :on-click #(request! state dispatch! {:action :resolve :attempt (:attempt external)})}
+            "I checked Telegram"))
+        (and reviewed (not editing?))
+        (el/div {}
+          (when (:suggested? draft) (el/p {} "Suggested by the reply agent. Check before sending."))
+          (el/div {:class "external-text"} (:text draft))
+          (when terminal? (el/p {} "Start the paired reviewer before sending."))
+          (el/button {:class "desk-action" :disabled disabled? :on-click #(submit! :send)} "Send to Telegram")
+          (el/button {:class "thread-action" :disabled disabled?
+                      :on-click #(submit! :edit)} "Edit draft")
+          (el/button {:class "thread-action" :disabled disabled? :on-click #(submit! :discard)} "Discard draft"))
+        :else
+        (el/form {:autocomplete "off"
+                  :on-submit (fn [e]
+                               (.preventDefault e)
+                               (request! state dispatch!
+                                         {:action :review :draft (:id draft) :reply (:id replying)
+                                          :text (.get (js/FormData. (.-currentTarget e)) "message")}))}
+          (el/textarea {:name "message" :rows 2 :required true :maxlength 4096 :aria-label "Telegram message"
+                        :ref (fn [^js node] (when (and node editing?) (set! (.-defaultValue node) (:text draft))))})
+          (el/button {:class "desk-action" :type "submit" :disabled disabled?} "Review Telegram message")
+          (when editing? (el/button {:type "button" :class "thread-action" :on-click #(submit! :discard)} "Discard draft"))
+          (when (and replying (not reviewed))
+            (el/button {:type "button" :class "thread-action" :on-click #(reply! nil)} "Cancel reply"))))
+      (when error (el/p {:role "alert"} "Check the current group and draft. The request could not be confirmed.")))))
+
 (defn controls [{:keys [external editor pane] :as state} dispatch!]
-  (let [{:keys [provider mode version title owner? memory room live? phase handle reason share-command]} external
+  (let [{:keys [provider mode version title owner? memory room live? phase handle reason share-command managed?]} external
         {:keys [pending error]} (:source-status editor)
         open? (showing? state)]
     (cond
@@ -58,11 +113,15 @@
                                        {:action :attach
                                         :mode (keyword (.get (js/FormData. (.-currentTarget e)) "mode"))}))}
         (el/span {} (str provider " · " title " via " (:handle external)
-                         (if live? " · Read only for " " · Simulation for ") (str/join ", " (:readers external))))
-        (mode-select :separate (boolean pending) nil)
+                         (cond managed? (str " · Group " (:chat external) " · Admin " (:admin external) " · Readers ") live? " · Read only for " :else " · Simulation for ") (str/join ", " (:readers external))))
+        (mode-select (if managed? :mirror :separate) (boolean pending) nil)
         (el/button {:type "submit" :class "thread-action" :disabled (boolean pending)} "Attach group")
         (when live?
-          (el/span {} "Start the terminal reviewer before attaching. Only new /share text and edits appear."))
+          (el/span {} (if managed?
+                        (str "Connect until detached, including after logout. Keep up to 100 messages for " (:hours external)
+                             " hours. Each sender must opt in. Only the owner can send after review in Mirror."
+                             (when (:terminal? external) " Start the paired reviewer before attaching."))
+                        "Start the terminal reviewer before attaching. Only new /share text and edits appear.")))
         (when live?
           (el/button {:class "thread-action" :type "button" :disabled (boolean pending)
                       :on-click #(request! state dispatch! {:action :cancel})} "Cancel pairing"))
@@ -78,6 +137,7 @@
           (mode-select mode (boolean pending)
                        #(request! state dispatch! {:action :display :mode (keyword (.. % -target -value))}))
           (el/span {} (case mode :separate "Separate" :interleaved "Interleaved" :mirror "Mirror")))
+        (when (:code external) (instructions external))
         (when share-command
           (el/element :details {}
             (el/element :summary {} "How to share")
@@ -89,16 +149,19 @@
         (when owner?
           (el/button {:class "thread-action"
                       :on-click #(when (js/confirm (str "Remove " title " from this room for everyone?"))
-                                   (dispatch! [:act {:op :link-memory :mode "detach" :destination room :memory memory}]))}
+                                   (dispatch! (if managed? [:conversation-source pane {:action :disconnect :path {:room room :version version}}]
+                                                         [:act {:op :link-memory :mode "detach" :destination room :memory memory}])))}
             "Detach"))
         (when error (el/span {:role "alert"} "The action did not complete. Check this attachment."))))))
 
-(defn- message [source {:keys [author text time edited? simulated? reply id topic]} reply!]
+(defn- message [source {:keys [author text time edited? simulated? reply id topic voice? sent?]} reply!]
   (let [parent (when reply (some #(when (= reply (:id %)) %) (:messages source)))]
     (el/div {:key id :class "external-message"}
       (el/strong {} author)
       (el/span {:class "team-note"} (str " · " (:provider source) " · " (:title source)
                                          (when simulated? " · Simulated")
+                                         (when voice? " · Voice transcript")
+                                         (when sent? " · Sent from Simmis")
                                          " · " (.toLocaleString (js/Date. time))
                                          (when edited? " · Edited")
                                          (when topic " · Topic")))
@@ -123,8 +186,8 @@
 (defn inline [source row] (message source row nil))
 
 (defn view [{:keys [external pane editor] :as state} dispatch!]
-  (let [{:keys [provider title handle mode messages version full? live?]} external
-        mirror? (and (not live?) (= mode :mirror))
+  (let [{:keys [provider title handle mode messages version full? live? managed? owner? draft]} external
+        mirror? (and (or (not live?) (and managed? owner?)) (= mode :mirror))
         {:keys [pending simulated]} (:source-status editor)
         target (some #(when (= (:source-reply editor) [version (:id %)]) %) messages)
         reply! #(dispatch! [:editor pane (assoc editor :source-reply (when % [version %]))])]
@@ -132,15 +195,24 @@
       (el/div {:class "conversation-heading"}
         (el/div {}
           (el/h2 {} (str provider " · " title))
-          (el/span {} (str (if live? "Read only" "Simulation") " · Partial history · " handle)))
+          (el/span {} (str (cond managed? "Connected" live? "Read only" :else "Simulation") " · Partial history · " handle)))
         (controls state dispatch!))
       (el/div {:class "conversation-scroll" :aria-label "Group messages" :role "log"
                :ref timeline/follow! :data-cursor "live"}
         (el/div {:class "conversation-log"}
           (if (seq messages)
-            (mapv #(message external % (when mirror? reply!)) messages)
+            (mapv (fn [row]
+                    (el/div {:key (:id row)}
+                      (message external row (when (and mirror? (nil? (:id draft))) reply!))
+                      (when (and mirror? (:suggest? row) (nil? (:id draft)))
+                        (el/button {:class "thread-action" :disabled (boolean pending)
+                                    :on-click #(when (js/confirm "Give this one message to the local reply agent to draft a response?")
+                                                 (request! state dispatch! {:action :suggest :reply (:id row)}))}
+                          "Suggest reply")))) messages)
             (el/p {} "No messages in this selection."))))
       (cond
+        (and managed? mirror?) (composer state dispatch! target reply!)
+        managed? (el/p {:class "room-notice"} "Read only · The room owner can send in Mirror.")
         live? (el/p {:class "room-notice"} (if full? "Message limit reached. New messages are hidden."
                                              "Read only · Only explicitly shared text appears here."))
         full? (el/p {:role "status"} "This simulation is full.")

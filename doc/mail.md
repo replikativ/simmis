@@ -74,6 +74,33 @@ later members would see the history. Type `REHEARSE` to finish or press
 Enter to decline. A rehearsal grants no rights, creates no reusable approval
 and sends no mail. A changed preview needs a fresh rehearsal.
 
+## Refresh from Gmail
+
+**Development pilot for synthetic mail.** The operator can enable this per
+copy. Use the [Google setup](#operator-setup-for-the-pilot) and add
+`:refresh true` to the intended Gmail entry in `SIMMIS_MAIL_SOURCES`.
+Use a dedicated path in a private directory. Stop any scheduled exporter for
+that path. Changing this setting creates a new offer, so reconnect the copy.
+Leave the option out for files maintained only by the external exporter.
+
+1. In **Settings → Connections → Mail**, connect the copy. Choose **Enable
+   Google checks**, then **Continue to Google**. Use the account that
+   supplied the original copy. Return to Settings after sign-in.
+2. Start the [paired terminal reviewer](mcp.md#pair-a-local-reviewer).
+   Choose **Refresh from Gmail**. Check the address and label or account
+   scope. Type `REFRESH` to approve one replacement or press Enter to decline.
+3. Check the count and any **partial copy** notice. **Open Memory** shows the
+   latest copy. A refresh can remove older messages from the window. It
+   leaves Gmail itself unchanged.
+
+The host reads up to 50 messages for the selection, including small
+attachments. It has two minutes after approval to publish the new file.
+Ending Google access or disconnecting before publication keeps the old
+file. If the browser loses the response, check **Last copied** before
+trying again. The plaintext file survives logout, grant expiry and
+disconnect until the operator removes it. There is no scheduled Google
+access, room sharing or sending.
+
 ## Check a selection with Google
 
 **Development pilot for synthetic mail.** This checks a preview against
@@ -266,8 +293,9 @@ Google token stops future refreshes. It does not erase a local copy. Check **Las
 its age. The desktop checks recently opened copies every 30 seconds.
 It drops each idle copy from memory after two minutes at the next check.
 A missing, invalid or mismatched copy makes that folder unavailable on refresh.
-The desktop never contacts the provider. Disconnecting only controls access to
-this copy. The operator can still read the files on the host.
+Reading the file never contacts the provider. Google sign-in, verification
+and [manual refresh](#refresh-from-gmail) are explicit actions. Disconnecting
+ends access to this copy and any temporary Google grant. The operator can still read the files on the host.
 
 ## What the copy includes
 

@@ -1276,3 +1276,9 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .workflow-review :is(select,input,textarea) { box-sizing:border-box; min-width:0; width:100%; padding:7px; font:inherit; }
 .workflow-review summary { cursor:pointer; padding-block:4px; }
 .workflow-source { user-select:text; tab-size:2; overflow:auto; }
+.telegram-settings { padding:12px 0; border-block:1px solid var(--mono-border); }
+.telegram-settings select { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); padding:5px; }
+.telegram-help { max-width:44rem; max-height:32vh; overflow:auto; white-space:normal; }
+.telegram-help summary { cursor:pointer; }
+.telegram-help .telegram-command { display:block; margin-block:6px; white-space:normal; user-select:text; }
+.external-composer .external-text { max-height:22vh; overflow:auto; margin-block:8px; }

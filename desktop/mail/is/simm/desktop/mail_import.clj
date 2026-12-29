@@ -1,5 +1,5 @@
 (ns is.simm.desktop.mail-import
-  "One-shot export from Gmail or a local Briefkasten mirror. Runs outside the desktop."
+  "Bounded exports from Gmail or a local Briefkasten mirror."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [datahike.api :as d]
@@ -223,6 +223,7 @@
 
 (defn- gmail-copy [fetch {:keys [address folder account] :as source} file]
   (let [key (google/gmail-account fetch address)
+        _ (when (:google-account source) (check (= key (:google-account source))))
         source (assoc source :google-account key)
         _ (fmt/selection! source)
         cached (previous-messages source file)
@@ -280,7 +281,7 @@
       (try (mirror @conn (blob/file-store (str directory "/blobs")) (keyword account) folder)
            (finally (d/release conn))))))
 
-(defn publish! [snapshot file]
+(defn- stage! [snapshot file commit!]
   (fmt/validate snapshot snapshot)
   (let [bytes (json/write-value-as-bytes snapshot)
         _ (check (<= (alength bytes) fmt/max-bytes))
@@ -290,24 +291,42 @@
                                   (into-array java.nio.file.attribute.FileAttribute [mode]))]
     (try
       (with-open [out (io/output-stream (.toFile tmp))] (.write out ^bytes bytes))
-      (Files/move tmp path (into-array StandardCopyOption [StandardCopyOption/ATOMIC_MOVE
-                                                         StandardCopyOption/REPLACE_EXISTING]))
+      (commit! (.toFile tmp)
+               #(Files/move tmp path (into-array StandardCopyOption [StandardCopyOption/ATOMIC_MOVE
+                                                                     StandardCopyOption/REPLACE_EXISTING])))
       (finally (Files/deleteIfExists tmp)))))
 
-(defn refresh! [provider account folder input output]
+(defn- replace-copy! [_ move!] (move!))
+
+(defn publish! [snapshot file]
+  (stage! snapshot file replace-copy!))
+
+(defn- write-copy! [output read! commit!]
   ;; Serialize read, fetch and atomic replacement. Lock a separate inode so
   ;; replacing the snapshot never releases a second writer on the new file.
   (with-open [lock-file (java.io.RandomAccessFile. (str output ".lock") "rw")
-              lock (or (.tryLock (.getChannel lock-file)) (check false))]
-    (let [snapshot (case provider
-                     "gmail" (gmail (google/gmail-reader input) account folder output)
-                     "gmail-account" (do
-                                       (check (= "--all-mail" folder))
-                                       (gmail-copy (google/gmail-reader input)
-                                                   {:address account :account true :provider "gmail"} output))
-                     "briefkasten" (briefkasten account folder input))]
-      (publish! snapshot output)
+              _lock (or (.tryLock (.getChannel lock-file)) (check false))]
+    (let [snapshot (read!)]
+      (stage! snapshot output commit!)
       (select-keys (assoc snapshot :count (count (:messages snapshot))) [:count :partial]))))
+
+(defn refresh-gmail!
+  "The desktop supplies an exact pinned source and authorizes the final rename."
+  [fetch source output commit!]
+  (fmt/selection! source)
+  (check (= "gmail" (:provider source)))
+  (write-copy! output #(gmail-copy fetch source output) commit!))
+
+(defn refresh! [provider account folder input output]
+  (write-copy! output
+               #(case provider
+                  "gmail" (gmail (google/gmail-reader input) account folder output)
+                  "gmail-account" (do
+                                    (check (= "--all-mail" folder))
+                                    (gmail-copy (google/gmail-reader input)
+                                                {:address account :account true :provider "gmail"} output))
+                  "briefkasten" (briefkasten account folder input))
+               replace-copy!))
 
 (defn -main [& [provider account folder input output & extra]]
   (try

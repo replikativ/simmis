@@ -262,6 +262,8 @@
           (plain 403 "This Memory has hidden files, which a clone would contain. Until they are erased or shown again, it can only be pushed to.")
           (not (and (str/ends-with? uri "/git-receive-pack") (may? :write)))
           (serve request nil)
+          (large/full? organization)
+          (plain 507 "The disk of the server is nearly full.")
           :else
           (with-upload slots (exchange/scratch-root ((:file-conn host) memory)) request
             (fn [body]
@@ -601,7 +603,7 @@
    proposals of this Memory. Then those who watch are told once it is there."
   [{:keys [branches fence notify!] :as host} actor memory proposal]
   (locking fence (readable-row! host actor memory proposal))
-  (when-not (branches/view-current? branches memory proposal)
+  (when-not (branches/view branches memory proposal)
     (let [there (promise)]
       (.start (Thread/ofVirtual)
               #(try (branches/view! branches memory proposal)

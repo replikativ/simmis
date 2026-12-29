@@ -1,9 +1,25 @@
 # Mail and room conversations
 
-[E7–E9 and E11–E12 in the specification](spec.md#conversation) cover room threads,
-controlled mail access, the [Telegram rehearsal](#try-a-simulated-group)
-and [live group reading](#read-a-live-telegram-group). [Open questions](spec.md#open) remain
+[E7–E9 and E11–E13 in the specification](spec.md#conversation) cover room threads,
+controlled mail access, the [Telegram rehearsal](#try-a-simulated-group),
+[temporary reading](#read-a-live-telegram-group) and [standing Telegram groups](#connect-a-telegram-group-in-settings). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
+
+## What belongs to a room
+
+A connection lets the host reach a provider. A conversation Memory names
+the selected information. An attachment gives a room a read path to one
+selection. The display controls where people see it.
+
+* **Telegram** creates a dedicated selection when the group is attached.
+  Separate, Interleaved and Mirror reuse its identity and readers. The
+  room keeps its own file Memory and internal chat. Sending through a bot
+  requires its own authority.
+* **Mail** starts with a private Memory per connected label, account copy
+  or folder. Refresh changes that copy. Only a separately reviewed selection
+  can enter the controlled room test. The private mailbox stays private.
+* **Slack** is planned. A workspace connection could supply distinct channel
+  selections. Each would need its own reader checks before choosing a display.
 
 ## One conversation, two audiences
 
@@ -361,8 +377,8 @@ the derived key goes into the copy and the host configuration. This assumes
 a trusted operator and local file. The file cannot prove current access.
 
 The [desktop pilot](mail.md#check-a-selection-with-google) supplies a
-short-lived online grant for one existing Gmail Memory. It offers just the
-first decision below, for **one** comparison. The terminal distinguishes
+short-lived online grant for one existing Gmail Memory. For room previews it offers
+only the first decision below, for **one** comparison. The terminal distinguishes
 this check from both rehearsal and repeated verification. The desktop
 discards the verifier immediately after the result. It cannot install a
 room attachment. Checking the provider does not update the private file.
@@ -443,7 +459,10 @@ real data. Record explicit consent for the specific data being disclosed. Keep
 sharing disabled wherever policy or account restrictions cannot be satisfied.
 A standing rule for future messages is a separate, deferred decision.
 
-**Private refresh (R13).** The Gmail exporter rechecks membership on the current
+**Private refresh (R13).** On a host-enabled copy the owner can
+[refresh once from Settings](mail.md#refresh-from-gmail). Terminal approval
+covers replacement of one private file. The host checks authority again
+before the atomic rename. The Gmail exporter rechecks membership on the current
 page before reusing bodies. It still makes one request per listed message.
 [Briefkasten](https://github.com/replikativ/briefkasten/pull/2) now withholds
 completion during sync and bounds the metadata pulled for the page. The
@@ -609,6 +628,113 @@ Each demo runs one in-memory group with a 30-minute access limit. It accepts up 
 edits. It has partial history, no recovery after restart and no durable
 external drafts. Changing views can discard unsent group text. Live access is disabled by default.
 
+### Connect a Telegram group in Settings
+
+For a small group, use **Mirror** to open the group first. **Internal chat**
+switches back to the Simmis room. Posting there never forwards a message.
+**Interleaved** also shows labeled group messages among local posts.
+**Separate** puts them in their own view. Only Mirror offers sending.
+
+This is an evaluation feature for one dedicated bot and one group per host.
+Start with a test group and fictional data. The person setting it up must
+administer Simmis and own an ordinary room. No room ID or terminal is needed
+on the default local launcher. If the operator configured the temporary
+`SIMMIS_TELEGRAM` reader below, remove that setting and restart first.
+
+#### Pair the group
+
+1. In [BotFather](https://t.me/BotFather) create a dedicated bot. Disable
+   [Group Privacy](https://core.telegram.org/bots/features#privacy-mode)
+   for this bot. Add it as an ordinary member of the test group. If it was
+   already a member, remove it and add it again. Leave webhooks off. The
+   bot receives group traffic, including messages Simmis ignores. Keep it
+   out of other chats. Stop any other consumer of its updates.
+2. Tell everyone what the bot can see, who will read the mirror, how to
+   withdraw, the retention period and the purpose of any optional processing.
+   Review [Telegram's bot terms](https://telegram.org/tos/bot-developers)
+   and [content licensing terms](https://telegram.org/tos/content-licensing)
+   before use. Obtain all necessary permissions. Do not use this to collect
+   training data or submit other people's material.
+3. In **Settings → Connections → Telegram**, choose the room and retention.
+   Paste the token in **Telegram bot token** and choose **Connect Telegram**.
+   The host checks the identity, privacy setting and webhook before polling.
+4. In the room, copy the displayed command. A Telegram group administrator
+   posts it as themselves within two minutes. Check the matched group ID,
+   administrator, bot and readers. Within three minutes, leave **Mirror**
+   selected and press **Attach group**. If you paired a [terminal reviewer](mcp.md#pair-a-local-reviewer),
+   start it before attaching and type `CONNECT` there.
+5. Expand **Invite participants**. Share the notice yourself, including the
+   current code, with everyone in the group. Each person who wants their
+   future text mirrored posts the displayed `/join@YourBot CODE` once.
+   After that, ordinary messages and eligible edits appear. There is no
+   backfill. Forwarded messages, anonymous senders and bots are excluded.
+   Only replies to visible messages show their parent.
+
+#### Send and withdraw
+
+The owner can choose **Reply in Telegram** or write a new message in the
+Telegram composer. Check the destination and text at **Review Telegram
+message**. **Edit draft** retires the previous decision. **Send to Telegram**
+posts once as the bot, visible to the entire Telegram group, including
+people who never joined the mirror. A paired reviewer must also confirm
+`SEND`. Drafts expire after five minutes or a restart. Check Telegram if
+delivery is uncertain. Confirm that check in Simmis before composing again.
+The server never retries a send automatically.
+
+Send `/forget@YourBot` to withdraw your local rows and opt out of future
+mirroring and transcription. Deleting on Telegram may leave a message in
+Simmis. Copies people already made and messages sent to the group cannot
+be withdrawn this way. **Detach** or **Disconnect Telegram** erases the
+host's current snapshot. A changed room audience or ownership ends access.
+Log out without disconnecting to leave the connection active. A failed
+receiver hides the group. Check the bot and choose **Reconnect** in Settings.
+
+#### Optional processing
+
+Both options start off. Offer them only where the particular processing
+is authorized. Joining alone permits neither. No Telegram message starts a
+room agent or becomes part of a room agent's history.
+
+- With the desktop's local file transcriber available, enable voice when
+  connecting. After joining, a sender can opt in with `/voice@YourBot CODE`.
+  Subsequent voice notes up to two minutes and 4 MiB can appear as labeled
+  text. Simmis keeps no audio in the mirror. Missing or failed transcriptions
+  leave a gap.
+- An operator may configure a trusted local reply helper. Enable it when
+  connecting. A sender can submit one text with `/draft@YourBot CODE TEXT`.
+  Only when the owner confirms **Suggest reply** does the helper receive
+  that one text. Its answer still needs the owner's send decision. Editing
+  or withdrawing the source retires the suggestion. There is no general
+  room agent, MCP or provider access to the mirror.
+
+#### Host and recovery
+
+The launcher keeps a 32-byte key at
+`${XDG_CONFIG_HOME:-$HOME/.config}/simmis/telegram.key` unless a credential
+key is configured. Set `SIMMIS_TELEGRAM_KEY_FILE` to use a dedicated
+external key. The general `SIMMIS_CREDENTIAL_KEY_FILE` takes precedence.
+Protect the key separately from the desktop profile and exclude the snapshot
+from backups that outlive the agreed retention. In a container the default
+configuration directory is under the server's home. Mount a separate key
+for independent storage. Losing the key makes the snapshot unreadable.
+
+The host replaces one encrypted `telegram.sealed` snapshot in the desktop
+profile. The connection, consent, most recent 100 messages and pending
+attempt status survive restart. Text ages out after one hour, one day or
+seven days from receipt. While stopped there is no cleanup. Old messages
+are filtered before display and pruned on recovery. The participant list
+is limited to 200. Telegram may omit updates during outages. Reconnecting
+checks bot identity and membership again. It never proves complete history.
+
+`SIMMIS_TELEGRAM_REPLY_AGENT` is the absolute path of an operator-trusted
+executable. It receives UTF-8 plain text on standard input, returns one
+plain text draft on standard output and has 30 seconds. It runs with an
+empty environment and the host's OS identity. This interface provides no
+process isolation. Use a trusted wrapper to enforce isolation, offline use
+and deletion. Do not give untrusted programs access to this account.
+Account sessions can act as the owner. Keep credentials separate from
+automation and pair a reviewer for independent confirmation.
+
 ### Read a live Telegram group
 
 This optional Linux desktop pilot gives one owner a **temporary read-only
@@ -700,15 +826,12 @@ ordinary discussion, third-party material and AI processing out of this pilot.
 
 The [Dvergr receiver](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/channels/telegram.clj)
 delivers updates in order. The host consumes a selected event after applying
-it to the temporary view. A future retained import needs an encrypted store,
-deletion and restart recovery, with durable publication before acknowledgement.
+it to the temporary view. The standing mirror commits a replacement snapshot before acknowledgement.
 The
 [pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/adapters/core.clj#L145)
 relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
-the routed agent. Keep both out of attached sources. Before enabling any
-delivery, test that a bot echo, edit or replay changes one item at most and
-starts no Run. Recheck the sender, remote destination and current audience at
-dispatch. Live delivery from Mirror needs a separate decision under E9.
+the routed agent. Keep both out of attached sources. The host checks the sender, destination and current readers at dispatch.
+E13 requires a separate decision for each external message.
 
 Then exercise the same choices with a Slack channel. Bind workspace and channel,
 check [history](https://docs.slack.dev/reference/methods/conversations.history/)
@@ -735,11 +858,12 @@ is required.
 | 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
 | 5a. Group rehearsal | Attach one simulated Telegram group (E11). | Switch all three displays on one attachment. Revoke during a read. Confirm no room post, agent request or provider write from incoming text. |
 | 5b. Read a live group | Offer a dedicated bot to one owner and room (E12). | Simulate Bot API calls. Verify group and administrator checks, directed text, edits, withdrawal and logout. |
-| 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
+| 5c. Standing group | Connect a group in Settings, collect individual opt-ins and review each outbound Telegram message (E13). | Exercise the browser, restart, failed revalidation, withdrawal, opt-in transcription and one-message suggestions, draft edits and uncertain delivery. |
+| 6. Deliver mail | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
 and E9 for discussion and delivery. E9 covers local discussion in the controlled
-test and private reply simulation in mail Memories. E11 exercises Chat interleaving with a simulated group. E12 adds a temporary read-only group. Retained sharing and external delivery remain planned.
+test and private reply simulation in mail Memories. E11 exercises Chat interleaving with a simulated group. E12 adds a temporary read-only group. E13 adds a standing group and reviewed Telegram replies. Live mail publication and delivery remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a

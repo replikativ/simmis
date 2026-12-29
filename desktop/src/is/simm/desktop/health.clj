@@ -7,6 +7,7 @@
             [datahike.connections :as connections]
             [datahike.metrics :as database]
             datahike.writer
+            [is.simm.desktop.large :as large]
             [konserve.core :as k]
             [konserve.metrics :as store]
             [replikativ.logging :as log]
@@ -38,14 +39,12 @@
   [path]
   (let [file ^File (io/file path)] [(.getUsableSpace file) (.getTotalSpace file)]))
 
-(def ^:private least-spare (* 256 1024 1024))
-
 (defn ready? [path]
   (let [[left] (spare path)
         ;; all of them, so that the log names each that fails
         broken (into [] (remove works?) (filter (comp :conn val) @connections/*connections*))]
-    (when (< left least-spare) (log/warn ::full "The disk is almost full" {:bytes left}))
-    (and (empty? broken) (<= least-spare left))))
+    (when (< left large/least-spare) (log/warn ::full "The disk is almost full" {:bytes left}))
+    (and (empty? broken) (<= large/least-spare left))))
 
 (defn- text
   "A file of the system, which has no length. Nil if there is none."

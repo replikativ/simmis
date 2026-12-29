@@ -468,7 +468,9 @@
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
 (defn- google-access [{:keys [google selection] :as source} reply dispatch!]
-  (let [change! #(dispatch! [:google-connection (assoc (select-keys source [:selection :revision]) :action %)])]
+  (let [target (select-keys source [:selection :revision])
+        change! #(dispatch! [:google-connection (assoc target :action %)])
+        refresh (when (and (:refresh? reply) (= selection (:selection reply))) reply)]
     (el/div {}
       (if-let [until (:until google)]
         (el/p {:class "team-note"} (str "Google checks available until " (.toLocaleTimeString (js/Date. until))
@@ -476,16 +478,83 @@
         (el/p {:class "team-note"}
           "Google grants mailbox-wide read access. Simmis checks your identity and primary address. Checking selected messages and mailbox changes requires a separate terminal confirmation. Access lasts up to 15 minutes. Nothing is sent or shared."))
       (cond
-        (:until google) nil
+        (:until google)
+        (when (:refresh google)
+          (el/div {}
+            (el/p {:class "team-note"}
+              "Refresh replaces up to 50 messages and small attachments in a private plaintext file on the host. The file stays after disconnect.")
+            (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                        :on-click #(dispatch! [:refresh-gmail target])}
+              "Refresh from Gmail")))
         (and (:pending google) (:url reply) (= selection (:selection reply)))
         (el/a {:href (:url reply) :target "_blank" :rel "noopener noreferrer"} "Continue to Google")
         :else
         (el/button {:class "thread-action" :disabled (boolean (:pending reply))
                     :on-click #(change! :connect)}
           (if (:pending google) "Restart Google sign-in" "Enable Google checks")))
+      (when refresh
+        (el/p {:role "status" :class "team-note"}
+          (cond
+            (:pending refresh) "Check your paired terminal. Refreshing can take up to two minutes after approval."
+            (= :declined (:error refresh)) "Refresh declined."
+            (:error refresh) "Refresh could not be confirmed. Check Google access and the last copy time."
+            :else (str "Messages copied: " (:count refresh) (when (:partial refresh) " (partial copy)")))))
       (when (or (:pending google) (:until google))
         (el/button {:class "thread-action" :on-click #(change! :remove)}
           (if (:pending google) "Cancel Google sign-in" "End Google access in Simmis"))))))
+
+(defn- telegram-settings [{:keys [phase rooms room handle version reason voice? assistant?]} {:keys [pending error]} dispatch!]
+  (let [request! #(dispatch! [:telegram {:action % :path {:room room :version version}}])]
+    (el/section {:class "telegram-settings"}
+      (el/h3 {} "Telegram")
+      (cond
+        (= phase :locked)
+        (el/p {:role "alert"} "The saved Telegram connection could not be opened. Restore its original host key and restart Simmis.")
+        (= phase :empty)
+        (if (seq rooms)
+          (el/form {:class "settings-password" :autocomplete "off"
+                    :on-submit (fn [e]
+                                 (.preventDefault e)
+                                 (let [node (.-currentTarget e)
+                                       data (js/FormData. node)]
+                                   (when (js/confirm "Start polling this dedicated bot? This consumes updates in ALL its chats, including ignored ones. No group is attached until you approve it.")
+                                     (.reset node)
+                                     (dispatch! [:telegram {:action :connect :room (.get data "room")
+                                                            :hours (js/Number (.get data "hours"))
+                                                            :token (str/trim (.get data "token"))
+                                                            :voice? (.has data "voice") :assistant? (.has data "assistant")}]))))}
+            (el/p {} "Use a dedicated bot with Group Privacy disabled and no webhook. Add it to your group as an ordinary member. Each sender opts in separately.")
+            (el/label {} "Room "
+              (el/element :select {:name "room" :aria-label "Telegram room" :required true}
+                (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id} title)) rooms)))
+            (el/label {} "Keep the last 100 messages for "
+              (el/element :select {:name "hours" :aria-label "Telegram retention"}
+                (el/element :option {:value "24"} "1 day")
+                (el/element :option {:value "1"} "1 hour")
+                (el/element :option {:value "168"} "7 days")))
+            (when voice? (el/label {} (el/input {:type "checkbox" :name "voice"}) " Allow local voice transcription"))
+            (when assistant? (el/label {} (el/input {:type "checkbox" :name "assistant"}) " Allow the local reply agent"))
+            (el/input {:type "password" :name "token" :placeholder "BotFather token" :aria-label "Telegram bot token"
+                       :autocomplete "off" :maxlength 145 :required true})
+            (el/button {:type "submit" :disabled (boolean pending)} (if pending "Checking bot…" "Connect Telegram"))
+            (el/p {:class "team-note"} "One group per host. The connection and encrypted history survive logout and restart until detached."))
+          (el/p {} "Create a room you own to connect Telegram."))
+        :else
+        (el/div {}
+          (el/strong {} handle)
+          (el/span {} (case phase :paused " · Paused. Check the bot settings and membership." :bound " · Connected" " · Pairing"))
+          (el/button {:class "desk-action" :on-click #(dispatch! [:layout :open (layout/pane :room room)])} "Open room")
+          (when (= phase :paused)
+            (el/button {:class "desk-action" :on-click #(request! :resume)} "Reconnect"))
+          (el/button {:class "thread-action" :on-click #(when (js/confirm "Disconnect Telegram and erase its local history for everyone?")
+                                                         (request! :disconnect))} "Disconnect Telegram")))
+      (when (or error (= reason :failed))
+        (el/p {:role "alert"}
+          (case error
+            :privacy "Disable Group Privacy with BotFather and re-add the bot to the group."
+            :webhook "Use a dedicated bot without a webhook."
+            :invalid "Check the bot token, room and retention."
+            "Telegram is unavailable. Check the token, bot configuration and other pollers."))))))
 
 (defn- github-connections [connections {:keys [pending changed error]} dispatch!]
   (let [form (fn [{:keys [id name revision]}]
@@ -594,9 +663,10 @@
         (el/element :code {} (:id personal)))
       (when-let [credit (:credit personal)] (my-credit credit))
       (my-usage (:usage personal))
+      (when (or (:telegram personal) (seq (:mail personal))) (el/h3 {} "Connections"))
+      (when-let [telegram (:telegram personal)] (telegram-settings telegram (:telegram-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
         (el/section {}
-          (el/h3 {} "Connections")
           (el/strong {} "Mail")
           (el/p {:class "team-note"} "Each folder or account copy opens as a private, read-only Memory. Disconnecting closes its tabs. The source keeps its own copy.")
           (mapv (fn [{:keys [selection connected?] :as source}]
@@ -604,7 +674,7 @@
                     (el/p {} (mail/label source))
                     (when (:account source)
                       (el/p {:class "team-note"} "Across Gmail, including sent and archived mail. Drafts, spam and trash are excluded."))
-                    (el/button {:class "desk-action" :disabled (boolean (get-in state [:mail-reply :pending]))
+                    (el/button {:class "desk-action" :disabled (and (get-in state [:mail-reply :pending]) (not (get-in state [:mail-reply :refresh?])))
                                 :on-click #(dispatch! [:mail-connection (assoc (select-keys source [:selection :revision])
                                                                               :connect (not connected?))])}
                       (if connected? "Disconnect mail" "Connect mail"))
@@ -612,7 +682,7 @@
                       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
                         "Open Memory"))
                     (when (:google source) (google-access source (:mail-reply state) dispatch!)))) offers)
-          (when (get-in state [:mail-reply :error])
+          (when (and (get-in state [:mail-reply :error]) (not (get-in state [:mail-reply :refresh?])))
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))
       (when-let [connections (:github personal)]
         (github-connections connections (:github-reply state) dispatch!))
