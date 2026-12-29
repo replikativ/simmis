@@ -36,6 +36,7 @@
             [is.simm.desktop.screens :as screens]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.models :as models]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
@@ -589,20 +590,44 @@
         (catch clojure.lang.ExceptionInfo e
           (when-not (:reason (ex-data e)) (throw e)))))))
 
-(defn- world! [{:keys [live] :as host} ^HttpExchange exchange]
+(defn- preview-assets
+  "An unsaved scene can name media at the revision open in the editor.
+   The published world still follows the live rules."
+  [host actor file {:keys [revision declarations]}]
+  (when (and (string? revision) (string? declarations)
+             (string? (:path file)) (str/ends-with? (:path file) ".model.clj"))
+    (let [target (assoc (select-keys file [:room :memory :generation]) :revision revision :download true)]
+      (assets/bundle
+       (str/replace (:path file) #"\.model\.clj$" "") declarations
+       (fn [path]
+         (when-let [encoded (get-in (ops/invoke! host actor :files (assoc target :path path)) [:document :base64])]
+           (.decode (java.util.Base64/getDecoder) ^String encoded)))))))
+
+(defn- world! [{:keys [live fence] :as host} ^HttpExchange exchange]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
-        {:keys [file viewer]} (payload exchange false)
+        {:keys [file viewer preview]} (payload exchange false)
         actor (:actor (active host token))]
     (cond
       (not actor) (reply! exchange 401 {:error :signed-out})
       (not (and (map? file) (string? viewer) (<= 8 (count viewer) 64))) (reply! exchange 400 {:error :invalid})
       :else
-      (let [source (world-source host token actor file)]
-        (if-let [{:keys [key code]} (source)]
-          (if-let [ticket (live/ticket! @live key {:viewer viewer :actor actor :source source})]
-            (reply! exchange 200 (cond-> ticket code (assoc :code code)))
-            (reply! exchange 409 {}))
-          (reply! exchange 404 {}))))))
+      (let [source (world-source host token actor file)
+            {:keys [key code load-assets]} (source)
+            media (if (contains? file :playtest)
+                    (when load-assets
+                      (try (load-assets)
+                           (catch clojure.lang.ExceptionInfo e
+                             (if (:reason (ex-data e)) ::unavailable (throw e)))))
+                    (when preview (locking fence (preview-assets host actor file preview))))]
+        (cond
+          (not= actor (locking fence (:actor (active host token)))) (reply! exchange 401 {:error :signed-out})
+          (= ::unavailable media) (reply! exchange 404 {})
+          (:problem media) (reply! exchange 200 {:problem (:problem media)})
+          key (if-let [ticket (live/ticket! @live key {:viewer viewer :actor actor :source source})]
+                (reply! exchange 200 (cond-> ticket code (assoc :code code) media (assoc :assets (:items media))))
+                (reply! exchange 409 {}))
+          media (reply! exchange 200 {:assets (:items media)})
+          :else (reply! exchange 404 {}))))))
 
 (defn- local-narrator []
   ;; The Dvergr speech chain tries hosted services first. Do not offer

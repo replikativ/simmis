@@ -724,6 +724,38 @@
                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stale" (read-one)))
                (is (= :stale (refusal owner b)))))))))))
 
+(deftest a-playtest-pins-its-media-and-rechecks-access
+  (c/with-rooms {}
+    (fn [{:keys [open owner]}]
+      (open
+       (fn [host]
+         (let [memory c/memory conn ((:file-conn host) memory)
+               asset "stop/Park.assets/sign.glb"
+               submit (fn [prior text]
+                        (git-server/propose!
+                         host owner memory
+                         (merge {:branch "media" :room c/room :message "Change the sign"
+                                 :author (files/author conn owner) :files {asset (.getBytes ^String text "UTF-8")}}
+                                (if prior {:proposal (:id prior) :from {:oid (:tip prior)}}
+                                    {:from {:revision (files/head conn)}}))))
+               open! (fn [{:keys [id version tip]}]
+                       ((ops/playtest-source host owner
+                                             {:room c/room :memory memory :generation 1 :path "stop/Park.model.clj"
+                                              :playtest {:proposal id :version version :tip tip}})))]
+           (save! host owner memory "stop/Park.model.clj" "rules")
+           (save! host owner memory "stop/Park.scene.js" "// @asset sign.glb")
+           (save! host owner memory asset "original")
+           (let [one (submit nil "a") old (open! one)
+                 two (submit one "b") new (open! two)]
+             (is (= (:code old) (:code new)))
+             (is (= [["sign.glb" "model/gltf-binary" "YQ=="]] (:items ((:load-assets old)))))
+             (is (= [["sign.glb" "model/gltf-binary" "Yg=="]] (:items ((:load-assets new)))))
+             (is (:receipt (arrange/write! conn owner {:op :arrange-files :kind "hide" :command (c/id)
+                                                       :basis (files/head conn) :files [{:path asset}]})))
+             (is (str/includes? (:problem ((:load-assets old))) asset))
+             (is (:receipt (decide host owner two "rejected")))
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stale" ((:load-assets new)))))))))))
+
 (deftest a-draft-is-quiet-until-a-person-proposes-it
   (c/with-rooms {:owner-name "Ada" :peers ["Ben"]}
     (fn [{:keys [open owner] [ben] :peers}]

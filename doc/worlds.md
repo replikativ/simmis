@@ -1,12 +1,13 @@
 # Worlds: shared simulations in 3D
 
 This is an experiment. A world is a simulation or a game that several people
-watch and change together. It consists of two files in a Memory:
+watch and change together. Keep two files and any optional media in a Memory.
 
 * `town.model.clj` holds the rules in Clojure: how it starts, what happens in each
   step and what is shown.
 * `town.scene.js` beside it draws that in 3D with [three.js](https://threejs.org/)
   and passes on what people do.
+* `town.assets/` holds any models, images and sounds the scene declares.
 
 Open the `.scene.js` file to join. **Source** shows its text and **Scene** what comes
 of it, also before you save. Everybody in the room who has it open sees the same
@@ -22,6 +23,59 @@ simulation. It moves while somebody watches. For an example copy
 | **Try something from here** | Goes on in a copy, from the time you look at. The original stays as it is. |
 | Menu | Goes to the original or one of up to 50 copies, by people or agents. Each moves only while somebody looks at it. |
 | **Keep**, name and **Delete** | Appear in a copy. A copy that nobody opens for 30 days is deleted, unless somebody keeps it. Deleting takes it away from everybody at once and cannot be undone. |
+
+## Local media and lighting
+
+For a shelter and paving texture in `town.assets/`, put these declarations
+on separate lines in `town.scene.js`. The default function can be async.
+Await initial loading so an agent's camera sees the complete scene.
+
+```js
+// @asset shelter.glb
+// @asset materials/paving.webp
+import {stage, texture, weather} from 'simmis/scene';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+
+export default async function town(world) {
+  const view = stage({size: 20});
+  const {THREE, scene} = view;
+  const file = await world.file('shelter.glb');
+  const model = await new GLTFLoader().parseAsync(await file.arrayBuffer(), '');
+  scene.add(model.scene);
+  const map = await texture(world, 'materials/paving.webp');
+  const paving = new THREE.MeshStandardMaterial({map, roughness: 0.85});
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), paving);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const apply = weather(view, {surfaces: [paving]});
+  apply({cloud: 0.7, wetness: 1, visibility: 80});
+}
+```
+
+`world.file` returns a Blob for a declared name. The editor uses media at
+the open revision, even while you edit scene text. A Run's camera uses its
+workspace. In a playtest both use the proposal version, even if only an
+asset changed. Missing or invalid declarations stop loading. The scene
+has no filesystem or network access. Closing access prevents future reads.
+Assets already delivered to a viewer can remain in memory.
+
+Use up to 32 ordinary files, 4 MiB each and 8 MiB combined before base64
+encoding. They all load at startup. Large file pointers are unsupported.
+Use paths up to 160 characters with slash-separated parts starting with an
+ASCII letter or digit, followed by letters, digits, underscores, dots or
+hyphens. Extensions give media type hints (glb, webp, png, jpg, jpeg, ktx2,
+ogg, wav, mp3). Decoding depends on the loader and browser. Keep decoded
+images small. Use self-contained models and keep licence and source notes
+in the Memory.
+
+`texture` loads browser images as sRGB. Pass `{data: true}` for normal and
+roughness maps. `weather` records the original light, fog and material values.
+Cloud and wetness range from 0 to 1. Visibility is the positive distance
+in scene units at which fog contributes 95% of the colour. Each call starts
+from the original values, so `apply()` restores them. These are visual cues.
+For weather that affects travel times, model it in the rules and draw from
+the public state.
 
 ## Smooth motion between steps
 

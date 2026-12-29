@@ -30,6 +30,18 @@
       (is (pos? (yellow far)) "ducks")
       (is (> (yellow (take! pond {:from [0 60 1] :at [0 0 0]})) 0) "from above"))))
 
+(deftest a-scene-gets-only-its-declared-assets-before-the-first-frame
+  (when (camera/available?)
+    (let [code (str "export default async function(world) {"
+                    " const a = await world.file('bus.glb');"
+                    " const bytes = new Uint8Array(await a.arrayBuffer());"
+                    " let missing = false; try {await world.file('missing.glb')} catch(e) {missing = true}"
+                    " world.onFrame(f => document.body.textContent ="
+                    " [f.tick, a.type, bytes.join('-'), missing].join(' ')); }")
+          r (take! code {:assets {:items [["bus.glb" "model/gltf-binary" "AP+A"]]}})]
+      (is (empty? (:problems r)))
+      (is (= "20 model/gltf-binary 0-255-128 true" (:html-text r))))))
+
 (deftest a-camera-sample-settles-buffered-motion
   (when (camera/available?)
     (let [code (str "import {follow} from 'simmis/scene';\n"

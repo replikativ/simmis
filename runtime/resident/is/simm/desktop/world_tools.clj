@@ -17,6 +17,7 @@
             [dvergr.tools :as tools]
             [dvergr.tools.llm-call :as llm-call]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.worlds :as worlds]
             [jsonista.core :as json]
             [muschel.fs :as mfs])
@@ -80,10 +81,10 @@
         (catch java.util.concurrent.CancellationException e (throw e))
         (catch Exception e {:unseen (ex-message e) :refused? @refused})))))
 
-(defn- draw [{:keys [from at]} code frames]
+(defn- draw [{:keys [from at]} code frames media]
   (if-let [take-picture @camera]
     (try
-      (let [{:keys [png problems html-text]} (take-picture {:code code :frames frames :from from :at at})
+      (let [{:keys [png problems html-text]} (take-picture {:code code :frames frames :from from :at at :assets media})
             image (when png (ImageIO/read (ByteArrayInputStream. png)))]
         {:png png :image image
          :scene (cond-> {:problems (vec problems)}
@@ -124,10 +125,18 @@
 
 (defn- scene-result [result ctx {:keys [from at question]} base frames]
   (let [code (or (:playtest-code ctx) (text-of ctx (str base ".scene.js")))
+        media (when (and code (seq frames) @camera)
+                (if (:playtest ctx)
+                  (when-let [load! (:load-assets ctx)] (load!))
+                  (assets/bundle base code
+                                 (fn [path]
+                                   (when (tools/workspace-file? ctx path)
+                                     (mfs/read-bytes (:filesystem ctx) (absolute ctx path)))))))
         {:keys [png image scene]}
         (cond (nil? code) {:scene {:problems [(str "There is no file " base ".scene.js")]}}
               (empty? frames) {:scene {:problems ["Not drawn, because the rules gave nothing to show."]}}
-              :else (draw {:from from :at at} code frames))
+              (:problem media) {:scene {:problems [(:problem media)]}}
+              :else (draw {:from from :at at} code frames media))
         {:keys [refused?] :as answer}
         (when (and png (not (str/blank? question))) (look png image question ctx))]
     (cond-> {:type :success
@@ -221,7 +230,7 @@
   (when (map? state)
     (select-keys (json/read-value (json/write-value-as-bytes state)) fields)))
 
-(defn- observe! [{:keys [service key text code]} ctx base {:keys [copy observe picture question recent] :or {copy 0}}]
+(defn- observe! [{:keys [service key text code load-assets]} ctx base {:keys [copy observe picture question recent] :or {copy 0}}]
   (let [message "observe must be a JSON list of 1 to 16 field names from view"
         fields (parsed observe message)]
     (check (or (nil? picture) (boolean? picture)) "picture must be a boolean")
@@ -243,7 +252,7 @@
           content (pr-str result)]
       (check (<= (count content) 4096) "That observation exceeds 4096 characters. Ask for smaller fields.")
       (if (and (not failure) (or picture (not (str/blank? question))))
-        (scene-result result (assoc ctx :playtest-code code) {:question question} base [(json/write-value-as-string frame)])
+        (scene-result result (assoc ctx :playtest-code code :load-assets load-assets) {:question question} base [(json/write-value-as-string frame)])
         {:type :success :content content}))))
 
 (defn- experiment! [{:keys [service key text run] :as place} memory file

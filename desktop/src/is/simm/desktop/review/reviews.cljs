@@ -549,10 +549,13 @@
   (assoc (select-keys mount [:room :memory :generation])
          :playtest {:proposal id :version version :tip tip}))
 
+(defn- playtest-path [{:keys [path]}]
+  (when path
+    (when-let [[_ base] (re-matches #"(.+)\.(?:model\.clj|scene\.js|assets/.+)" path)]
+      (str base ".scene.js"))))
+
 (defn- playtests [{:keys [pane editor]} {:keys [id changes shown] :as proposal} mount dispatch!]
-  (let [paths (into (sorted-set)
-                    (comp (map :path) (filter scene/part?)
-                          (map #(str/replace % #"\.model\.clj$" ".scene.js"))) changes)
+  (let [paths (into (sorted-set) (keep playtest-path) changes)
         target (playtest-target mount id (:number shown) (:oid shown))
         playing (:playtest editor)]
     (when (and (session/pending? proposal) (:room mount) (seq paths))
