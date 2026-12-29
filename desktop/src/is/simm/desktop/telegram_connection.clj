@@ -32,6 +32,22 @@
 (defn- manager? [db person]
   (org/can? db person :manage-people :organization))
 
+(defn- valid-path? [db {:keys [path audience keep?]}]
+  (try
+    (= (:generation path) (:generation (org/conversation-path db (:owner audience)
+                                            (parse-uuid (:memory path)) audience {:standing? keep?})))
+    (catch clojure.lang.ExceptionInfo _ false)))
+
+(defn- heir
+  "The basis on which this person can go on with a kept history that lost its owner, or nil.
+   They have to own the room now and be an admin."
+  [db person {:keys [audience path] :as s}]
+  (when (and (not (valid-path? db s)) (manager? db person)
+             ;; Detached means erased, not handed on.
+             (org/conversation? db (:room audience) (parse-uuid (:memory path))))
+    (try (org/room-audience db person (:room audience) :members)
+         (catch clojure.lang.ExceptionInfo _ nil))))
+
 (defn settings
   "What a person sees of the one connection of this server. Its owner manages it. The readers of
    its room see it once it is attached. Other admins see that it is taken, but not by which room."
@@ -39,23 +55,22 @@
   (when (:managed? external)
     (let [db @organization
           person (parse-uuid actor)
-          {:keys [phase audience handle version reason]} @(:state external)
+          {:keys [phase audience handle version reason keep? token path]} @(:state external)
           room (some-> (:room audience) str)
           manager (manager? db person)
-          by {:phase phase :by (org/person-name organization (str (:owner audience)))}]
+          by {:phase phase :by (org/person-name organization (str (:owner audience)))}
+          kept (when keep? {:keep? true :token? (some? token) :reason reason
+                              ;; The receiver that was told to stop has not finished yet.
+                              :stopping? (and (= :paused phase) (some? @(:worker external)))})]
       (cond
         (= phase :locked) (when manager {:phase :locked})
         (nil? audience) (when (and manager (= phase :empty) (nil? @(:worker external)))
                           {:phase phase :reason reason :voice? (boolean transcribe-file) :assistant? (boolean telegram-agent)})
-        (= person (:owner audience)) (assoc by :owner? true :room room :handle handle :version version)
-        (and (#{:bound :paused} phase) (some #(= room (:id %)) directory)) (assoc by :room room :handle handle)
+        (and keep? path (= :paused phase) (heir db person @(:state external)))
+        (merge by kept {:owner? true :stale? true :room room :handle handle :version version})
+        (and (= person (:owner audience)) (org/can? db person :manage [:room (:room audience)])) (merge by kept {:owner? true :room room :handle handle :version version})
+        (and (#{:bound :paused} phase) (some #(= room (:id %)) directory)) (merge by (select-keys kept [:keep?]) {:room room :handle handle})
         manager by))))
-
-(defn- valid-path? [db {:keys [path audience]}]
-  (try
-    (= (:generation path) (:generation (org/conversation-path db (:owner audience)
-                                            (parse-uuid (:memory path)) audience)))
-    (catch clojure.lang.ExceptionInfo _ false)))
 
 (defn- authorized? [{:keys [external fence] :as host} lease]
   (locking fence
@@ -123,7 +138,9 @@
   (locking fence
     (let [{:keys [state worker]} external]
       (when (= lease (:lease @state))
-        (try (source/withdraw! host reason)
+        (try (if (and (:keep? @state) (:path @state))
+               (source/pause! host)
+               (source/withdraw! host reason))
              (finally (when-let [^Thread thread @worker] (.interrupt thread))))))))
 
 (defn- run-bot! [{:keys [external fence notify!] :as host} lease]
@@ -135,9 +152,8 @@
     (locking fence
       (try
         (when (and (= lease (:lease @state)) (not @stopping))
-          (if (and managed? (:path @state) (= result :failed) (authorized? host lease))
-            (swap! state #(-> % (dissoc :lease :online? :draft :working?)
-                              (assoc :phase :paused :version (str (random-uuid)))))
+          (if (and managed? (:path @state) (or (:keep? @state) (and (= result :failed) (authorized? host lease))))
+            (source/pause! host)
             (source/withdraw! host result)))
         (finally
           (reset! worker nil)
@@ -157,16 +173,17 @@
     {:changed true :room (str (get-in s [:audience :room]))}))
 
 (defn- connect! [{:keys [external organization fence transcribe-file telegram-agent reviewers] :as host}
-                 actor {:keys [room token hours voice? assistant?]} active?]
+                 actor {:keys [room token hours keep? voice? assistant?]} active?]
   (let [owner (parse-uuid actor)
         id (when (string? room) (parse-uuid room))
         {:keys [state now worker]} external
         available? #(and (:managed? external) (active?) (manager? @organization owner)
                          (nil? @worker) (= :empty (:phase @state)))
+        policy (if keep? :members :fixed)
         audience (locking fence (when (and (available?) id)
-                                  (try (org/room-audience @organization owner id)
+                                  (try (org/room-audience @organization owner id policy)
                                        (catch clojure.lang.ExceptionInfo _ nil))))]
-    (if-not (and audience (#{1 24 168} hours)
+    (if-not (and audience (if (true? keep?) (nil? hours) (and (not keep?) (#{1 24 168} hours)))
                  (or (false? voice?) (and (true? voice?) transcribe-file))
                  (or (false? assistant?) (and (true? assistant?) telegram-agent))
                  (string? token) (re-matches #"[0-9]{1,16}:[A-Za-z0-9_-]{12,128}" token))
@@ -180,13 +197,64 @@
             (not= "" (:url (tg/api-call token "getWebhookInfo" {}))) {:error :webhook}
             :else
             (locking fence
-              (if (and (available?) (= audience (org/room-audience @organization owner (:room audience))))
-                (launch! host {:bot id :handle (str "@" username) :token token :hours hours
+              (if (and (available?) (= audience (org/room-audience @organization owner (:room audience) policy)))
+                (launch! host {:bot id :handle (str "@" username) :token token :hours hours :keep? (boolean keep?)
                                :voice? voice? :assistant? assistant? :terminal? (contains? reviewers actor)
                                :active? active? :audience audience :challenge (str (random-uuid))
                                :until (+ (now) 120000)})
                 {:error :changed}))))
         (catch Exception _ {:error :unavailable})))))
+
+(defn- erase! [{:keys [external notify!] :as host}]
+  (when-let [^Thread thread @(:worker external)] (.interrupt thread))
+  (source/withdraw! host)
+  (reset! (:state external) {:phase :empty})
+  (notify!)
+  {:changed true})
+
+(defn- take-over!
+  "The owner of the room goes on with the history. The bot belonged to somebody else, so its token goes."
+  [{:keys [external organization reviewers] :as host} person audience]
+  (let [{:keys [path]} @(:state external)
+        {:keys [room]} audience
+        memory (random-uuid)
+        detached (parse-uuid (:memory path))]
+    (org/change! organization person {:op :attach-conversation :room room :command memory})
+    (let [generation (:generation (org/conversation-path @organization person memory audience {:standing? true}))]
+      (swap! (:state external) assoc :audience audience :terminal? (contains? reviewers (str person))
+             :path {:memory (str memory) :room (str room) :generation generation})
+      (source/pause! host {:forget-token? true})
+      (when (org/conversation? @organization room detached)
+        (org/change! organization person {:op :detach :command (random-uuid) :room room :memory detached}))
+      {:changed true})))
+
+(defn- change-kept!
+  "Stopping the bot and erasing what it received are two decisions."
+  [{:keys [external organization] :as host} actor {:keys [action token message page]} active?]
+  (let [{:keys [state worker]} external
+        {:keys [phase lease bot audience] :as s} @state
+        person (parse-uuid actor)
+        db @organization
+        ;; Not somebody who has handed the room on since.
+        owner? (and (= person (:owner audience)) (org/can? db person :manage [:room (:room audience)]))
+        heir (when (= :paused phase) (heir db person s))
+        again (or (some-> token str/trim) (:token s))]
+    (cond
+      (not (or heir owner?)) {:error :denied}
+      (= action :erase) (erase! host)
+      (= action :take-over) (if heir (take-over! host person heir) {:error :denied})
+      (not owner?) {:error :denied}
+      (= action :disconnect)
+      (do (when lease (end! host lease :cancelled))
+          (source/pause! host {:forget-token? true})
+          {:changed true})
+      (= action :erase-person)
+      (if (valid-path? db s) (telegram/erase-person! host s {:message message :page page}) {:error :denied})
+      (and (= action :resume) (= phase :paused) (nil? @worker) (manager? db person) (valid-path? db s))
+      (if (and (string? again) (re-matches #"[0-9]{1,16}:[A-Za-z0-9_-]{12,128}" again) (str/starts-with? again (str bot ":")))
+        (launch! host (-> s (dissoc :reason) (assoc :token again)))
+        {:error :invalid})
+      :else {:error :denied})))
 
 (defn change! [{:keys [external fence organization] :as host} actor {:keys [action path] :as data} active?]
   (if (= :connect action)
@@ -197,6 +265,10 @@
             owner (or (:owner audience) owner)
             room (or (:room audience) room)]
         (cond
+          (and (:keep? s) (:path s))
+          (if (and (active?) (= path {:room (str room) :version version}))
+            (change-kept! host actor data active?)
+            {:error :denied})
           (not (and (:live? external) (= actor (str owner)) (active?)
                     (= #{:action :path} (set (keys data)))
                     (= path {:room (str room) :version version})))
@@ -224,16 +296,18 @@
           {:keys [lease phase path] :as s} @state]
       (cond
         @(:stopping external) nil
+        ;; Somebody detached the selection or deleted the room, and with it this history.
+        (and (:keep? s) path (not (org/conversation? @organization (get-in s [:audience :room]) (parse-uuid (:memory path)))))
+        (erase! host)
         (and lease (not (authorized? host lease))) (end! host lease :ended)
+        (and (:keep? s) (= :paused phase)) nil
         (and (= :paused phase) (not (and (valid-path? @organization s)
                                          (manager? @organization (get-in s [:audience :owner])))))
         (do (source/withdraw! host) (reset! state {:phase :empty}) (notify!))
         (and path (:managed? external))
         (let [clean (source/prune (now) s)]
           (when (not= s clean)
-            (if (= :bound phase)
-              (source/publish! external clean)
-              (do ((:write! external) clean) (reset! state clean)))
+            (source/publish! external clean)
             (notify!)))))))
 
 (defn start! [{:keys [fence] :as host} ^ExecutorService executor]
@@ -250,10 +324,13 @@
                             (reset! (get-in host [:external :state]) {:phase :locked})
                             nil)))]
         (locking fence
-          (if (and (valid-path? @(:organization host) s)
-                   (manager? @(:organization host) (get-in s [:audience :owner])))
+          (cond
+            (and (valid-path? @(:organization host) s)
+                 (:token s)
+                 (manager? @(:organization host) (get-in s [:audience :owner])))
             (launch! host s)
-            (write! nil))))
+            (:keep? s) (reset! (get-in host [:external :state]) (assoc s :phase :paused :version (str (random-uuid))))
+            :else (write! nil))))
       (.submit executor
                ^Runnable
                (fn []
