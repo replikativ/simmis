@@ -1,6 +1,5 @@
 (ns is.simm.desktop.telegram
-  "Host-only rehearsal of one explicitly paired group. No polling, Telegram
-   credentials or provider writes. Events never enter the agent adapter."
+  "One paired group. No credential, delivery or agent adapter here."
   (:require [clojure.string :as str]
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]))
@@ -27,20 +26,28 @@
                          :audience (org/room-audience @organization owner room)})
           challenge)))))
 
+(defn pair-request? [{:keys [challenge phase]} {:keys [update_id message]} handle]
+  (and (= :waiting phase) (pos-int? update_id)
+       (neg-int? (get-in message [:chat :id])) (pos-int? (get-in message [:from :id]))
+       (contains? #{"group" "supergroup"} (get-in message [:chat :type]))
+       (false? (get-in message [:from :is_bot])) (not (:sender_chat message))
+       (not (:forward_origin message)) (not (:via_bot message)) (not (:business_connection_id message))
+       (= (str "/pair" handle " " challenge) (:text message))))
+
 (defn confirm-group!
-  "Consume the single-use challenge from the simulated admin. Only
-   subsequent events on this bot's stream can enter the selection."
-  [{:keys [external fence notify!]} bot {:keys [update_id message]}]
+  "Consume the challenge after the host has verified the numeric administrator."
+  [{:keys [external fence notify!] :as host} bot {:keys [update_id message] :as update}]
   (locking fence
-    (let [{:keys [state now chat admin]} external
-          {:keys [phase until challenge audience]} @state]
-      (when (and (= :waiting phase) (< (now) until) (= bot (:bot external))
+    (let [{:keys [state now chat admin live? handle]} external
+          pending @state]
+      (when (and (= bot (:bot external))
                  (= chat (get-in message [:chat :id])) (= admin (get-in message [:from :id]))
-                 (contains? #{"group" "supergroup"} (get-in message [:chat :type]))
-                 (false? (get-in message [:from :is_bot])) (not (:sender_chat message))
-                 (not (:business_connection_id message)) (pos-int? update_id)
-                 (= (str "/pair " challenge) (:text message)))
-        (reset! state {:phase :matched :audience audience :floor update_id :version (str (random-uuid))})
+                 (pair-request? pending update (when live? handle))
+                 (source/current? host pending))
+        (reset! state (merge (dissoc pending :challenge :until)
+                             {:phase :matched :floor update_id :version (str (random-uuid))}
+                             (when live? {:chat chat :admin admin :title (get-in message [:chat :title])
+                                          :until (+ (now) 180000)})))
         (notify!)
         true))))
 
@@ -74,22 +81,45 @@
         (-> binding (update :seen conj update-id)
             (assoc :rows (assoc rows (or index (count rows)) row)))))))
 
+(defn- directed [binding group update-id msg edit?]
+  ;; The code only exists after approval. Telegram can also deliver queued,
+  ;; ordinary or forwarded text. Never import those, even as a quoted parent.
+  (let [prefix (str "/share" (:handle group) " " (:share-code binding) " ")
+        sender (get-in msg [:from :id])
+        text (:text msg)
+        forget? (= text (str "/forget" (:handle group)))
+        shared? (and (not (:forward_origin msg)) (not (:via_bot msg)) (string? text) (str/starts-with? text prefix)
+                     (not (str/blank? (subs text (count prefix)))))]
+    (cond
+      shared? (accept binding group update-id (assoc msg :text (subs text (count prefix))) edit?)
+      (or forget? edit?)
+      (let [rows (filterv #(not (and (= sender (:sender %))
+                                     (or forget? (= (:message_id msg) (:remote %))))) (:rows binding))]
+        (when (not= rows (:rows binding))
+          (assoc binding :rows rows)))
+      :else nil)))
+
 (defn receive!
-  "Feed an authenticated Bot API update through its one group binding.
-   Replays, unknown edits, bots and unrelated chats are inert."
+  "Handle one update on the authenticated stream. The live receiver owns the
+   stream for less than a week and accepts only increasing update IDs."
   [{:keys [external fence notify!] :as host} bot {:keys [update_id message edited_message my_chat_member]}]
   (locking fence
-    (let [{:keys [chat state]} external
-          owner (get-in @state [:audience :owner])
+    (let [{:keys [state live?]} external
+          {:keys [audience floor]} @state
+          chat (or (:chat @state) (:chat external))
           msg (or message edited_message)]
-      (when (= bot (:bot external))
+      (when (and (= bot (:bot external)) chat (pos-int? update_id)
+                 (or (not live?) (and floor (> update_id floor))))
         (cond
           (or (= chat (get-in my_chat_member [:chat :id]))
               (and (= chat (get-in msg [:chat :id])) (:migrate_to_chat_id msg)))
           (source/withdraw! host)
           (and (= chat (get-in msg [:chat :id])) (not (and message edited_message)))
-          (when-let [binding (source/admitted host owner)]
-            (when-let [next-state (accept binding external update_id msg (some? edited_message))]
-              (reset! state next-state)
-              (notify!)
-              true)))))))
+          (when-let [binding (source/admitted host (:owner audience))]
+            (let [apply-message (if live? directed accept)]
+              (when-let [next-state (apply-message binding (assoc external :chat chat) update_id msg (some? edited_message))]
+                (if (and live? (>= (count (:seen next-state)) 500))
+                  (source/withdraw! host)
+                  (reset! state (cond-> next-state live? (assoc :floor update_id))))
+                (notify!)
+                true))))))))

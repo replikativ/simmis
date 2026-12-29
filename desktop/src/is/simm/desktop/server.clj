@@ -25,6 +25,7 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.room-client :as client]
             [is.simm.desktop.trusted-review :as review]
+            [is.simm.desktop.telegram-connection :as telegram]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -319,9 +320,9 @@
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
       shared (assoc :room-mail shared)
-      external (assoc :external (-> external
-                                    (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))
-                                    (dissoc :expires)))
+      external (assoc :external (cond-> (dissoc external :expires)
+                                  (:expires external)
+                                  (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))))
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -513,6 +514,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (and (= uri "/conversation-source") (#{:pair :cancel} (:action data)))
+      (respond (telegram/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (= :attach (:action data)))
       (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/google/verify")
@@ -746,6 +749,7 @@
                                       (inc (.getPort (.getAddress server))))
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
+          host (telegram/start! host executor)
           host (cond-> (assoc host :live live)
                  (:google host) (assoc :gmail-connector (google/service host (:google host))))]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
@@ -887,6 +891,7 @@
                                                     (partial ops/receive-recording! instance (partial meeting/conference-id id)))]
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
+                                  :external (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login

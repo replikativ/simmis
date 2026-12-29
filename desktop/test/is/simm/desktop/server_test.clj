@@ -9,6 +9,8 @@
             [datahike.api :as d]
             [jsonista.core :as json]
             [dvergr.system.db :as system]
+            [dvergr.channels.telegram :as bot]
+            [is.simm.desktop.telegram-connection :as telegram-connection]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
@@ -81,6 +83,7 @@
                   (reset! running (assoc host :mail mailbox :controlled-mail (:controlled-mail extra))))
                 (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))
+                                      :external (if-let [setup (:external-setup extra)] (setup conn) (:external extra))
                                       :leases (atom {}) :limiter (accounts/limiter)
                                       :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
                                0 (fn [port] (f (partial request! port) port))))))
@@ -1720,6 +1723,128 @@
           (is (= :denied (:error (post "/conversation-source" ada
                                        {:path path :action :simulate :command (str (random-uuid))
                                         :text "Too late" :reply nil})))))))))
+
+(defn- await-group [view pred]
+  (loop [left 80]
+    (let [v (view)]
+      (if (or (pred v) (zero? left)) v
+          (do (Thread/sleep 40) (recur (dec left)))))))
+
+(deftest live-telegram-is-a-temporary-directed-reader
+  (let [file (java.io.File/createTempFile "telegram" ".txt")
+        room (str (random-uuid))
+        config {:room room :bot 3377 :handle "@FoundersBot" :token-file (.getAbsolutePath file)}
+        queue (java.util.concurrent.LinkedBlockingQueue.)
+        calls (atom []) review (atom nil) state (atom nil)
+        privacy? (atom true)
+        api (fn [_ method params]
+              (swap! calls conj method)
+              (case method
+                "getMe" {:id 3377 :username "FoundersBot" :is_bot true :can_read_all_group_messages (not @privacy?)}
+                "getWebhookInfo" {:url ""}
+                "getChatMember" {:status "member"}
+                "getChatAdministrators" (when (= -99 (:chat_id params))
+                                          [{:status "administrator" :user {:id 88}}])
+                "getUpdates" (or (.poll queue 100 java.util.concurrent.TimeUnit/MILLISECONDS) [])
+                (throw (ex-info "Unexpected provider method" {}))))]
+    (try
+      (Files/setPosixFilePermissions (.toPath file) (java.nio.file.attribute.PosixFilePermissions/fromString "rw-------"))
+      (spit file "3377:fixture_only_123456")
+      (is (thrown? clojure.lang.ExceptionInfo (telegram-connection/configuration nil config)))
+      (with-redefs [bot/api-call api]
+        (with-server
+          (fn [post port]
+            (let [ada (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                  command #(post "/command" ada (assoc % :command (str (random-uuid))))
+                  invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+                  other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+                  _ (is (string? other))
+                  _ (is (= room (get-in (post "/command" ada {:op :create-room :command room :title "Founders"}) [:receipt :id])))
+                  _ (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
+                  read! #(post "/observe" % {:rooms [room]})
+                  view #(:external (read! ada))
+                  call! #(post "/conversation-source" %1 %2)
+                  request (fn [action] {:action action :path (select-keys (view) [:room :version])})
+                  message (fn [id text] {:update_id id :message {:message_id id :date 1700000000
+                                                                  :from {:id 88 :is_bot false :first_name "Sam"}
+                                                                  :chat {:id -99 :title "Founders group" :type "supergroup"}
+                                                                  :text text}})
+                  pair (request :pair)]
+              (is (empty? @calls))
+              (is (nil? (:external (read! other))))
+              (is (= :denied (:error (call! other pair))))
+              (when (Boolean/getBoolean "simmis.test.room-mail")
+                (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "pair")]
+                  (is (zero? exit) err)
+                  (is (= :denied (:error (call! ada pair))))))
+              (is (:changed (call! ada (request :pair))))
+              (let [command (:pair-command (await-group view :pair-command))]
+                (is (str/starts-with? (str command) "/pair@FoundersBot "))
+                (is (nil? (:external (read! other))))
+                (.put queue [(assoc-in (message 1 command) [:message :from :id] 33)
+                             (assoc-in (message 2 command) [:message :chat :id] -44)
+                             (message 3 command) (message 4 "Before review")]))
+              (is (= :matched (:phase (await-group view #(= :matched (:phase %))))))
+              (is (= :denied (:error (call! ada pair))))
+              (is (:memory (call! ada (assoc (request :attach) :mode :mirror))))
+              (is (= {:action "telegram-read-v1" :chat-id -99 :admin-id 88 :bot-id 3377 :storage "memory-only"}
+                     (select-keys @review [:action :chat-id :admin-id :bot-id :storage])))
+              (let [scope (view)
+                    prefix (str (:share-command scope) " ")
+                    edit (fn [id text] {:update_id id :edited_message (:message (message 9 text))})]
+                (is (true? (:live? scope)))
+                (is (empty? (:messages scope)))
+                (is (= :denied (:error (call! ada {:action :simulate :command (str (random-uuid)) :reply nil :text "No"
+                                                   :path (select-keys scope [:room :version :memory :generation])}))))
+                (.put queue [(message 5 "Ordinary conversation")
+                             (message 6 "/share@FoundersBot stale-code Old")
+                             (assoc-in (message 7 (str prefix "Wrong group")) [:message :chat :id] -11)
+                             (assoc-in (message 8 (str prefix "Forwarded")) [:message :forward_origin] {})
+                             (message 9 (str prefix "Tuesday")) (edit 10 (str prefix "Wednesday"))])
+                (let [v (await-group view #(get-in % [:messages 0 :edited?]))]
+                  (is (= ["Wednesday"] (mapv :text (:messages v))))
+                  (let [shared (:external (read! other))]
+                    (is (= (:messages v) (:messages shared)))
+                    (is (nil? (:share-command shared))))
+                  (is (not (str/includes? (pr-str v) "fixture_only")))
+                  (is (not (str/includes? (pr-str (dissoc (read! ada) :external)) "Wednesday"))))
+                (when (Boolean/getBoolean "simmis.test.room-mail")
+                  (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "live")]
+                    (is (zero? exit) err)))
+                (.put queue [(edit 11 "Withdrawn")])
+                (is (empty? (:messages (await-group view #(empty? (:messages %))))))
+                (.put queue [(message 12 (str prefix "Again"))])
+                (is (= ["Again"] (mapv :text (:messages (await-group view #(seq (:messages %)))))))
+                (.put queue [(message 13 "/forget@FoundersBot")])
+                (is (empty? (:messages (await-group view #(empty? (:messages %))))))
+                (.put queue [(message 14 (str prefix "Last"))
+                             {:update_id 15 :my_chat_member {:chat {:id -99} :new_chat_member {:status "left"}}}])
+                (is (= :ready (:phase (await-group view #(= :ready (:phase %))))))
+                (is (not (str/includes? (pr-str @@state) "Last"))))
+              (testing "a new pairing is independent and ends with the initiating session"
+                (is (:changed (call! ada (request :pair))))
+                (let [challenge (:pair-command (await-group view :pair-command))]
+                  (.put queue [(message 16 challenge)])
+                  (is (= :matched (:phase (await-group view #(= :matched (:phase %))))))
+                  (is (:memory (call! ada (assoc (request :attach) :mode :interleaved))))
+                  (.put queue [(message 17 (str (:share-command (view)) " Ephemeral"))])
+                  (is (= ["Ephemeral"] (mapv :text (:messages (await-group view #(seq (:messages %)))))))
+                  (post "/logout" ada {})
+                  (is (nil? (:external (read! other))))
+                  (is (= :ready (:phase (await-group #(deref @state) #(= :ready (:phase %))))))
+                  (is (nil? (:rows @@state)))))
+              (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                    offer #(:external (read! owner))]
+                (reset! privacy? false)
+                (is (:changed (call! owner {:action :pair :path (select-keys (offer) [:room :version])})))
+                (is (= :failed (:reason (await-group offer #(= :failed (:reason %)))))))
+              (is (= #{"getMe" "getWebhookInfo" "getChatMember" "getChatAdministrators" "getUpdates"} (set @calls)))))
+          {:review-setup (paired (atom (fn [prompt] (reset! review (:review prompt)) (:id prompt))))
+           :external-setup (fn [conn]
+                             (let [source (telegram-connection/configuration ((paired (atom :id)) conn) config)]
+                               (reset! state (:state source))
+                               source))}))
+      (finally (io/delete-file file true)))))
 
 (deftest private-replies-are-only-simulated
   (let [file (java.io.File/createTempFile "private-reply" ".json")

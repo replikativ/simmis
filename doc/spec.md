@@ -45,7 +45,7 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
-| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11). |
+| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E12). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
@@ -371,7 +371,23 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/telegram-attachment-ends-with-the-grant`,
   `server_test/telegram-stops-at-source-expiry`,
   `session_test/external-group-stays-with-the-open-room`
-  **Planned** Live group pairing, ingestion and separately authorized delivery.
+* **E12** A paired room owner may start one temporary read-only Telegram
+  connection using a dedicated operator-provisioned bot. Check its identity,
+  privacy setting and webhook status. Require a single-use challenge from a
+  verified administrator of a group where the bot is an ordinary member.
+  The owner separately confirms the exact group, bot, room, fixed readers,
+  display and expiry on the paired terminal. Only then issue a fresh share
+  prefix. Show only directed text and its eligible edits in the E11 displays.
+  An edit removing the prefix withdraws its message. A forget command removes
+  the sender's messages. Ignore ordinary and forwarded text. Never route a
+  group message to an agent or offer a sender, even in Mirror.
+  Keep up to 100 messages in memory for at most 30 minutes from pairing start.
+  Consume updates without retaining an archive. History and deletion notices
+  can be incomplete. End access on loss of the originating session, attachment,
+  reviewed audience or receiver, or a reported bot membership change or group
+  migration. A restart requires new pairing and review.
+  `server_test/live-telegram-is-a-temporary-directed-reader`
+  **Planned** Retained synchronization, general group discussion and delivery.
 
 ## Decisions
 
@@ -711,8 +727,8 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. The Telegram rehearsal uses the same attachment check through `conversation_source/admitted` for all three displays (E11). **Planned** Live sharing and delivery. | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. The operator can offer the paired owner a dedicated read-only Telegram bot (E12). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. The Telegram rehearsal and temporary live view use the same attachment check through `conversation_source/admitted` for all three displays (E11, E12). **Planned** Retained sharing and delivery. | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
