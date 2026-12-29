@@ -261,15 +261,23 @@ file would be exported from, so every part of the tree has a place in the text:
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
+  Before a controlled Gmail read, the owner separately confirms the exact
+  private preview, intended room and fixed readers, access to mailbox-wide
+  change metadata, freshness and retention limits. Rehearsal grants nothing.
+  Reading the provider grants no room access. Only the same verified text
+  can be offered for the room decision. A changed connector grant or roster
+  ends access. Recheck before and after every provider request.
   The Gmail verifier checks the selected IDs directly and follows mailbox
   history between checks, starting before the first read. Leaving the approved
   scope even briefly ends the authorization. Unrelated mail does not change
   the room view. A gap in history, failed or late verification, changed
-  selection or disconnect also ends that authorization. Closing the mailbox
+  selection or disconnect also ends that authorization. An idle selection
+  expires even if a private file read is blocked. Closing the mailbox
   discards verified text and approvals, even during a refresh. A later
   successful check, including after restart, needs a new authorization and
   room decision.
   `mail_import_test/gmail-verifies-the-exact-selection`, `mail_import_test/gmail-history-follows-the-selection`,
+  `server_test/gmail-reads-need-a-separate-decision`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
   `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
   **Planned** A room can attach a live conversation
@@ -569,7 +577,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. Controlled Gmail reads also require `controlled-mail/authorize-gmail!` (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together (E8). **Planned** Show approved sources in rooms (E8–E9). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

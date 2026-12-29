@@ -191,11 +191,16 @@
   "Recheck one fixed set for the controlled reader. Never infer access from
    a page, a previous export or another message in the same thread. Discard
    attachments and require a complete result before publishing any text."
-  [fetch {:keys [provider] :as source} ids cursor]
+  [request! allowed? {:keys [provider] :as source} ids cursor]
   (fmt/selection! source)
   (check (and (= provider "gmail") (vector? ids) (seq ids) (<= (count ids) fmt/max-messages)
               (= (count ids) (count (set ids)))))
-  (let [before-id (profile-cursor fetch source)
+  (let [fetch (fn [path params limit]
+                (check (allowed?))
+                (let [reply (request! path params limit)]
+                  (check (allowed?))
+                  reply))
+        before-id (profile-cursor fetch source)
         start (if (nil? cursor) before-id cursor)
         _ (check (<= (history-number start) (history-number before-id)))
         rows (mapv (fn [id]

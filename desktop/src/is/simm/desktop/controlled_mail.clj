@@ -4,21 +4,22 @@
    cannot supply that authority. Reads run under the desktop fence."
   (:require [hasch.core :as hasch]
             [is.simm.desktop.conversation-selection :as selection]
+            [is.simm.desktop.mail :as mail]
             [is.simm.desktop.mail-format :as fmt :refer [check]]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.trusted-review :as review])
-  (:import [java.util.concurrent ScheduledExecutorService TimeUnit]))
+  (:import [java.util.concurrent Future ScheduledExecutorService TimeUnit]))
 
-(defn gmail-authority
+(defn- gmail-authority
   "One fixed set of candidate messages on a connected Gmail offer. The
    operator's verifier runs outside the desktop fence. A lost verification
    closes this authority permanently, including any refresh in flight."
   [{:keys [organization fence mail]} owner folder ids
-   {:keys [now max-age-ms expires-at purge-by] :as limits}]
+   {:keys [now max-age-ms expires-at purge-by permitted?] :as limits}]
   (let [offer (some #(when (= folder (:id %)) %) (get-in mail [:sources (str owner)]))
         {:keys [connected? revision generation] :as connection} (org/mail-connection @organization owner folder)
-        ^ScheduledExecutorService worker (:worker mail)
-        _ (check (and (not (.isShutdown worker)) connected? (= "gmail" (:provider offer))
+        ^ScheduledExecutorService deadlines (:deadlines mail)
+        _ (check (and (not (.isShutdown deadlines)) connected? (= "gmail" (:provider offer))
                       (vector? ids) (seq ids) (<= (count ids) fmt/max-messages)
                       (= (count ids) (count (set ids)))
                       (pos-int? max-age-ms) (pos-int? expires-at) (pos-int? purge-by)
@@ -30,18 +31,25 @@
         approvals (atom {})
         state (atom :pending)
         writer (Object.)]
-    (letfn [(close! []
+    (letfn [(cancel-timer! []
+              (when-let [timer (:timer @state)] (.cancel ^Future timer false)))
+            (close! []
+              (cancel-timer!)
               (reset! state :closed)
               (swap! (:withdrawals mail) dissoc close!)
               (let [[before _] (reset-vals! approvals {})]
                 (doseq [reader (set (mapcat #(get-in % [:audience :readers]) (vals before)))
-                        :while (not (.isShutdown worker))]
+                        :while (not (.isShutdown deadlines))]
                   ((:wake! mail) (str reader)))))
             (valid? [t start]
-              (and (not= :closed @state) (not (.isShutdown worker)) (<= start t) (< (- t start) max-age-ms)
-                   (< t expires-at) (= connection (org/mail-connection @organization owner folder))))
+              (and (not= :closed @state) (not (.isShutdown deadlines)) (<= start t) (< (- t start) max-age-ms)
+                   (< t expires-at)))
             (active? [t]
-              (if (valid? t (:verified-at @state t)) true (do (close!) false)))
+              (if (and (valid? t (:verified-at @state t))
+                       (= connection (org/mail-connection @organization owner folder))
+                       (permitted?))
+                true
+                (do (close!) false)))
             (expire! [start]
               ;; A previous timer must never remove a newer verification.
               (locking fence
@@ -57,9 +65,10 @@
                       ;; the connection and mailbox lifetime again here.
                       (when (= :pending @state)
                         (swap! (:withdrawals mail) assoc close! [(str owner) (str folder)]))
-                      (.schedule worker ^Runnable #(expire! start)
-                                 (min (- expires-at t) (- max-age-ms (- t start))) TimeUnit/MILLISECONDS)
-                      (reset! state (assoc grant :verified-at start :messages rows :cursor cursor))
+                      (cancel-timer!)
+                      (let [delay (min (- expires-at t) (- max-age-ms (- t start)))
+                            timer (.schedule deadlines ^Runnable #(expire! start) delay TimeUnit/MILLISECONDS)]
+                        (reset! state (assoc grant :verified-at start :messages rows :cursor cursor :timer timer)))
                       true)
                     (do (close!) false)))))
             (refresh! [verify]
@@ -70,7 +79,11 @@
                                               (let [t (now)] (when (active? t) [t (:cursor @state)])))]
                   (try
                     (let [source (select-keys offer [:provider :address :folder :account :google-account])
-                          {:keys [messages cursor]} (verify source ids previous)]
+                          allowed? (fn []
+                                     (locking fence
+                                       (let [t (now)]
+                                         (and (active? t) (valid? t start)))))
+                          {:keys [messages cursor]} (verify allowed? source ids previous)]
                       (check (and (string? cursor) (seq cursor)
                                   (vector? messages) (= (count ids) (count messages))))
                       (publish! start (mapv #(select-keys % [:id :thread :from :to :date :subject :text :partial])
@@ -81,7 +94,57 @@
        :withdraw! (fn [] (locking fence (close!)))
        :current (fn [actor id]
                   (when (and (= owner actor) (= folder id))
-                    (locking fence (when (and (active? (now)) (map? @state)) (dissoc @state :cursor)))))})))
+                    (locking fence (when (and (active? (now)) (map? @state)) (dissoc @state :cursor :timer)))))})))
+
+(defn- connector-plan
+  [{:keys [gmail-connector] :as host} owner data]
+  (let [{:keys [current now verify!]} gmail-connector
+        {:keys [display google-account manifest] :as plan} (mail/review-plan host (str owner) data)]
+    (when (and current now verify! (= :fixed (:audience display))
+               (= "gmail" (get-in display [:source :provider])))
+      (let [folder (parse-uuid (get-in manifest [:source :memory]))
+            {:keys [revision permissions max-age-ms expires-at purge-by] :as grant} (current owner folder)]
+        (when (and (= #{:revision :google-account :permissions :max-age-ms :expires-at :purge-by}
+                      (set (keys grant)))
+                   (uuid? revision) (= google-account (:google-account grant))
+                   (= #{:gmail-read :mailbox-history} permissions)
+                   (pos-int? max-age-ms) (pos-int? expires-at) (pos-int? purge-by)
+                   (< (now) expires-at) (<= expires-at purge-by))
+          (assoc plan :folder folder :grant grant
+                 :display (assoc display :action "gmail-verify-v1"
+                                 :reads [:account-identity :selected-raw-messages :mailbox-wide-change-metadata]
+                                 :retains [:selected-text :history-cursor] :storage :memory-only
+                                 :shares false
+                                 :limits (select-keys grant [:max-age-ms :expires-at :purge-by]))))))))
+
+(defn- start-verifier
+  [{:keys [organization gmail-connector] :as host} owner {:keys [roster grant folder manifest]}]
+  (let [{:keys [current now verify!]} gmail-connector
+        permitted? (fn []
+                     (try (and (= grant (current owner folder))
+                               (= roster (org/room-audience @organization owner (:room roster))))
+                          (catch Exception _ false)))
+        authority (gmail-authority host owner folder (:ids manifest)
+                                   (assoc grant :now now :permitted? permitted?))
+        verify (fn [allowed? source ids cursor]
+                 (let [result (verify! (:revision grant) allowed? source ids cursor)]
+                   ;; Verify the private preview itself, including groups and
+                   ;; text. A replacement cannot become a new review candidate.
+                   (selection/reviewed-messages manifest (:source manifest)
+                                                (mapv fmt/text-message (:messages result)))
+                   result))]
+    (assoc authority :refresh! #((:refresh! authority) verify)
+           :candidate-room (:room roster) :candidate-choice (:choice manifest)
+           :candidate-thread (get-in manifest [:source :thread]))))
+
+(defn authorize-gmail!
+  "Host-only controlled test. Confirm bounded provider reads independently
+   of room disclosure. A successful result stays on the host. The connector
+   supplies a nonblocking grant lookup and a verifier bound to its revision."
+  [host owner data]
+  (review/decide! host (str owner)
+                  #(try (connector-plan host owner data) (catch Exception _ nil))
+                  (partial start-verifier host owner)))
 
 (defn- authorized-copy
   "current is a nonblocking lookup of an immutable, verified snapshot. The
@@ -114,7 +177,10 @@
       ;; Each Gmail verifier follows precisely one selection. Changes to
       ;; unrelated mail cannot affect its validity or visible head.
       (when-let [ids (:candidate-ids controlled-mail)]
-        (check (= ids (get-in result [:selection :ids]))))
+        (check (and (= ids (get-in result [:selection :ids]))
+                    (= room (:candidate-room controlled-mail))
+                    (= thread (:candidate-thread controlled-mail))
+                    (= choice (:candidate-choice controlled-mail)))))
       {:audience audience
        :manifest (selection/manifest result)
        :display {:action "mail-share" :source (:label controlled-mail) :room (org/title db room) :room-id (str room)
@@ -140,7 +206,9 @@
       (if-not (pos? remaining)
         {:error :changed}
         (do
-          (.schedule ^ScheduledExecutorService (:worker mail) ^Runnable forget! remaining TimeUnit/MILLISECONDS)
+          ;; A Gmail authority expires all its approvals with its snapshot.
+          (when-not (:candidate-ids controlled-mail)
+            (.schedule ^ScheduledExecutorService (:deadlines mail) ^Runnable forget! remaining TimeUnit/MILLISECONDS))
           (swap! approvals assoc id (select-keys plan [:manifest :audience]))
           {:room (str room) :memory (str id) :generation (:generation basis) :conversations? true})))))
 
