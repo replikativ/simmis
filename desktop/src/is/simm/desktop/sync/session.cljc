@@ -31,9 +31,11 @@
                           (:opened q) (update :opened dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
             (cond-> (assoc state :layout next-layout)
-              (when-let [room (get-in state [:enquiries :external :room])]
-                (not (some #{(panes/pane :room room)} (panes/showing next-layout))))
-              (update :enquiries dissoc :external)
+              (get-in state [:enquiries :external])
+              (update-in [:enquiries :external]
+                         #(not-empty (select-keys % (for [tab (panes/showing next-layout)
+                                                          :when (and (= :room (panes/kind tab)) (not (panes/resource tab)))]
+                                                      (panes/room tab)))))
               (get-in state [:enquiries :room-mail])
               (update-in [:enquiries :room-mail] select-keys (map panes/route (panes/showing next-layout))))
             removed)))
@@ -412,12 +414,14 @@
   (let [base (panes/interests layout)
         activity (when (some #{:history} (panes/showing layout)) (:request (history-scope enquiries)))
         accounting (when (some #{:accounting} (panes/showing layout)) (:request (book-scope enquiries)))
+        histories (into {} (for [pane (panes/showing layout)
+                                 :let [room (panes/room pane)
+                                       request (get-in enquiries [:editors pane :source-history])]
+                                 :when (and (= :room (panes/kind pane)) (not (panes/resource pane))
+                                            (get-in enquiries [:external room :keep?]) (seq request))]
+                             [room (select-keys request [:page :query])]))
         basic (cond-> base
-                (get-in enquiries [:external :keep?])
-                (assoc :conversation (some (fn [pane]
-                                             (when (= [:room (get-in enquiries [:external :room])] [(first pane) (panes/room pane)])
-                                               (not-empty (select-keys (get-in enquiries [:editors pane :source-history]) [:page :query]))))
-                                           (filter vector? (panes/showing layout))))
+                (seq histories) (assoc :conversations histories)
                 accounting (assoc :accounting accounting)
                 activity (assoc :activity activity)
                 (some #{:feed :inbox} (panes/showing layout))
@@ -510,8 +514,7 @@
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :erasures (get-in q [:settings :personal :erasures])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
-      :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system])
-                     :telegram (get-in q [:settings :telegram]) :directory (:directory q))
+      :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
       :proposal (let [{:keys [request data files effects findings]} (get-in q [:opened pane])]
@@ -535,14 +538,14 @@
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization]))
-               :telegram (get-in q [:settings :telegram]) :telegram-reply (:telegram-reply q))
+               :connection (get-in q [:settings :connections room]) :connection-reply (get-in q [:connection-replies room]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:erasures (get-in q [:settings :personal :erasures])
                                   :drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window
                                   :external (when (and (= :room kind) (not (panes/resource pane))
-                                                       (= room (get-in q [:external :room])))
-                                              (:external q))
+                                                       (= room (get-in q [:external room :room])))
+                                              (get-in q [:external room]))
                                   :room-mail (when (and (= :room kind) (or (:conversations window) (:thread window))
                                                         (= (:request page) (assoc window :room room)))
                                                (get-in q [:room-mail (panes/route pane)]))

@@ -89,7 +89,12 @@
                 (doseq [exercise (remove nil? [f (:again extra)])]
                   (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))
-                                      :external (if-let [setup (:external-setup extra)] (setup conn) (:external extra))
+                                      :channels (if-let [setup (:channels-setup extra)]
+                                                  (setup conn)
+                                                  (when-let [external (if-let [setup (:external-setup extra)]
+                                                                        (setup conn) (:external extra))]
+                                                    [external]))
+                                      :telegram-stores (when-let [setup (:stores-setup extra)] (setup conn))
                                       :leases (atom {}) :limiter (accounts/limiter)
                                       :health (health/service root {:sessions (atom {}) :streams streams} measuring-token))
                                0 (fn [port] (exercise (partial request! port) port)))))))
@@ -1798,7 +1803,8 @@
         answer (atom :id)
         group {:bot 3377 :chat -991133 :admin 8899 :title "Founders group" :handle "@FoundersBot"
                :now #(max @clock (System/currentTimeMillis)) :expires (+ @clock 1800000)}
-        external (telegram/rehearsal group)]
+        room (str (random-uuid))
+        external (assoc (telegram/rehearsal group) :room (parse-uuid room))]
     (with-server
       (fn [post port]
         (let [host (assoc @running :external external :reviewing (atom #{}))
@@ -1807,7 +1813,7 @@
               command #(post "/command" ada (assoc % :command (str (random-uuid))))
               invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
               kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
-              room (get-in (command {:op :create-room :title "Founders"}) [:receipt :id])
+              _ (is (= room (get-in (post "/command" ada {:op :create-room :command room :title "Founders"}) [:receipt :id])))
               member #(command {:op % :room room :person (get-in invite [:receipt :id])})
               _ (member :add-member)
               challenge (telegram/begin! host (parse-uuid actor) (parse-uuid room))
@@ -1817,7 +1823,7 @@
               match! #(telegram/confirm-group! host 3377 %)
               attach! (fn [ask]
                         (reset! answer ask)
-                        (let [offer (:external (post "/observe" ada {:rooms [room]}))]
+                        (let [offer (get-in (post "/observe" ada {:rooms [room]}) [:external :rooms room])]
                           (dissoc (post "/conversation-source" ada
                                         {:action :attach :mode :mirror :path (select-keys offer [:room :version])})
                                   :status)))
@@ -1832,7 +1838,7 @@
    (fn [{:keys [post port host ada kim room member event match! proof attach! command]}]
      (let [receive! #(telegram/receive! host 3377 %)
            page #(post "/observe" % {:rooms [room]})
-           view #(:external (page ada))
+           view #(get-in (page ada) [:external :rooms room])
            apply! #(post "/conversation-source" %1 %2)
            path #(select-keys (view) [:room :memory :generation :version])
            display #(assoc {:path (path) :action :display} :mode %)
@@ -1850,7 +1856,7 @@
        (is (= :declined (:error (attach! (constantly "")))))
        (is (:offer? (view)))
        (is (nil? (:messages (view))))
-       (is (nil? (:external (page kim))))
+       (is (nil? (get-in (page kim) [:external :rooms room])))
        (let [attachment (attach! (fn [{:keys [id review]}] (reset! seen review) id))]
          (is (string? (:memory attachment)))
          (is (= :mirror (:mode @seen)))
@@ -1858,7 +1864,7 @@
          (is (= :denied (:error (attach! :id))))
          (is (= :mirror (:mode (view))))
          (is (nil? (:external (post "/observe" ada {}))))
-         (is (not (:owner? (:external (page kim)))))
+         (is (not (:owner? (get-in (page kim) [:external :rooms room]))))
          (is (= :denied (:error (apply! kim (display :separate)))))
          (is (nil? (telegram/receive! host 44 event)))
          (doseq [other [(assoc event :update_id 10)
@@ -1897,7 +1903,7 @@
              (is (= (:topic (first (messages))) (:topic (last (messages)))))
              (doseq [mode [:separate :interleaved]]
                (is (:changed (apply! ada (display mode))))
-               (is (= mode (:mode (:external (page kim)))))
+               (is (= mode (:mode (get-in (page kim) [:external :rooms room]))))
                (is (= :denied (:error (apply! ada (submit nil))))))
              (is (:changed (apply! ada (display :mirror))))
              (is (= :denied (:error (apply! kim send))))
@@ -1959,7 +1965,7 @@
 (deftest telegram-attachment-ends-with-the-grant
   (with-telegram-offer
     (fn [{:keys [host port post ada kim room command attach! event]}]
-      (let [view #(:external (post "/observe" % {:rooms [room]}))
+      (let [view #(get-in (post "/observe" % {:rooms [room]}) [:external :rooms room])
             offer (view ada)
             request {:action :attach :mode :separate :path (select-keys offer [:room :version])}]
         (is (:offer? offer))
@@ -1979,7 +1985,7 @@
 (deftest telegram-stops-at-source-expiry
   (with-telegram-offer
     (fn [{:keys [host post ada room clock attach! event]}]
-      (let [view #(:external (post "/observe" ada {:rooms [room]}))]
+      (let [view #(get-in (post "/observe" ada {:rooms [room]}) [:external :rooms room])]
         (is (:memory (attach! :id)))
         (let [path (select-keys (view) [:room :memory :generation :version])]
           (is (= "Meet on Tuesday?" (get-in (view) [:messages 0 :text])))
@@ -2043,7 +2049,7 @@
                 invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
                 other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
                 see #(post "/observe" % {:rooms [room]})
-                view #(:external (see ada))
+                view #(get-in (see ada) [:external :rooms room])
                 call! #(post "/conversation-source" %1 %2)
                 request #(assoc % :path (select-keys (view) [:room :version :memory :generation]))
                 pair #(call! ada (request {:action :pair}))
@@ -2079,7 +2085,7 @@
                   rows (:messages current)]
               (is (= :mirror (:mode current)))
               (is (= ["Ready on Friday"] (mapv :text rows)))
-              (is (= rows (get-in (see other) [:external :messages])))
+              (is (= rows (get-in (see other) [:external :rooms room :messages])))
               (is (nil? (:share-command current)))
               (is (not (str/includes? (pr-str current) "fixture-token")))
               (is (not (str/includes? (pr-str (dissoc (see other) :external)) "Ready on Friday")))
@@ -2143,6 +2149,93 @@
          :review-setup (paired answer)})
       (finally (io/delete-file file true)))))
 
+(deftest independent-telegram-pages
+  (let [root (.toFile (Files/createTempDirectory "telegram-pages" (make-array FileAttribute 0)))
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        org (random-uuid)
+        open (:create (telegram-store/stores root key org))
+        a (random-uuid) b (random-uuid)]
+    (try
+      (doseq [[room text] [[a "First"] [b "Second"]]]
+        ((:write-page! (open room)) 1 [{:text text}]))
+      (is (= [{:text "First"}] ((:read-page (open a)) 1)))
+      (is (= [{:text "Second"}] ((:read-page (open b)) 1)))
+      ((:write! (open a)) nil)
+      (is (empty? ((:read-page (open a)) 1)))
+      (is (= [{:text "Second"}] ((:read-page (open b)) 1)))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest independent-room-connections
+  (let [root (.toFile (Files/createTempDirectory "connections" (make-array FileAttribute 0)))
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        rooms (repeatedly 3 #(str (random-uuid)))
+        [a b c] rooms
+        damaged (str (random-uuid))
+        bots {a 101 b 202}
+        queues (zipmap (vals bots) (repeatedly #(java.util.concurrent.LinkedBlockingQueue.)))
+        api (fn [token method _]
+              (let [id (parse-long (first (str/split token #":")))]
+                (case method
+                  "getMe" {:id id :username (str "Team" id "Bot") :is_bot true :can_read_all_group_messages true}
+                  "getWebhookInfo" {:url ""}
+                  "getChatMember" {:status "member"}
+                  "getChatAdministrators" [{:status "administrator" :user {:id 88}}]
+                  "getUpdates" (or (.poll (queues id) 100 java.util.concurrent.TimeUnit/MILLISECONDS) []))))
+        enqueue! (fn [id n text]
+                   (.add (queues id) [{:update_id n :message {:message_id n :date (quot (System/currentTimeMillis) 1000)
+                                                            :from {:id 88 :is_bot false :first_name "Sam"}
+                                                            :chat {:id (- id) :title (str "Group " id) :type "supergroup"}
+                                                            :text text}}]))
+        login #(-> (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}) :token)
+        seen (fn [post owner] (get-in (post "/observe" owner {:rooms (vec rooms)}) [:external :rooms]))
+        path #(select-keys % [:room :version])
+        texts #(mapv :text (:messages %))
+        ready? #(and (= ["First"] (texts (get % a))) (= ["Second"] (texts (get % b)))
+                     (= "Slack" (get-in % [c :provider])))]
+    (try
+      (spit (io/file root (str "telegram-" damaged ".sealed")) "unreadable")
+      (with-redefs [bot/api-call api]
+        (with-server
+          (fn [post _]
+            (let [owner (login post)
+                  read! #(seen post owner)
+                  call! #(post "/conversation-source" owner %)
+                  connect! #(call! {:action :connect :room %1 :token (str %2 ":fixture_only_123456")
+                                    :hours 24 :voice? false :assistant? false})]
+              (doseq [room (conj (vec rooms) damaged)]
+                (is (:receipt (post "/command" owner {:op :create-room :command room :title (str "Team " room)}))))
+              (is (= :locked (get-in (post "/observe" owner {}) [:settings :connections damaged :phase])))
+              (is (= :invalid (:error (connect! damaged 303))))
+              (is (:changed (connect! a (bots a))))
+              (is (= :changed (:error (connect! b (bots a)))))
+              (is (:changed (connect! b (bots b))))
+              (is (not (:changed (connect! c 303))))
+              (doseq [[room id] bots]
+                (let [waiting (await-group #(get (read!) room) :pair-command)]
+                  (enqueue! id 1 (:pair-command waiting))
+                  (let [matched (await-group #(get (read!) room) #(= :matched (:phase %)))]
+                    (is (:memory (call! {:action :attach :mode :mirror :path (path matched)}))))
+                  (enqueue! id 2 (str "/join@Team" id "Bot " (get-in (read!) [room :code])))
+                  (enqueue! id 3 (if (= room a) "First" "Second"))))
+              (let [all (await-group read! ready?)]
+                (is (not= (get-in all [a :memory]) (get-in all [b :memory])))
+                (is (= :denied (:error (call! {:action :disconnect :path (assoc (path (get all a)) :room b)}))))
+                (is (= #{b} (set (keys (get-in (post "/observe" owner {:rooms [b]}) [:external :rooms]))))))))
+          {:stores-setup #(telegram-store/stores root key (organization/id @%))
+           :channels-setup #(vector (slack/configuration ((paired (atom :id)) %)
+                                                         {:room c :workspace "T123" :channel "C123" :token-file "/unused"}))
+           :again (fn [post _]
+                    (let [owner (login post)
+                          read! #(seen post owner)
+                          all (await-group read! ready?)]
+                      (is (:changed (post "/conversation-source" owner {:action :disconnect :path (path (get all a))})))
+                      (is (nil? (get (read!) a)))
+                      (is (= ["Second"] (texts (get (read!) b))))
+                      (is (= :ready (get-in (read!) [c :phase])))
+                      (is (not (.exists (io/file root (str "telegram-" a ".sealed")))))
+                      (is (.exists (io/file root (str "telegram-" b ".sealed"))))))}))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
 (deftest a-standing-telegram-mirror
   (let [root (.toFile (Files/createTempDirectory "group-test" (make-array FileAttribute 0)))
         key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
@@ -2182,13 +2275,13 @@
                     :else (or (.poll queue 100 java.util.concurrent.TimeUnit/MILLISECONDS) [])))
                 (throw (ex-info "Unexpected provider method" {}))))
         login #(-> (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}) :token)
-        view (fn [post owner] (:external (post "/observe" owner {:rooms [room]})))
+        view (fn [post owner] (get-in (post "/observe" owner {:rooms [room]}) [:external :rooms room]))
         scope #(select-keys % [:room :version :memory :generation])
         again
         (fn [post _]
           (let [owner (login post)
                 read! #(view post owner)
-                status #(get-in (post "/observe" owner {}) [:settings :telegram])
+                status #(get-in (post "/observe" owner {}) [:settings :connections room])
                 paused (await-group status #(= :paused (:phase %)))
                 _ (is (= :paused (:phase paused)))
                 _ (is (nil? (read!)))
@@ -2224,7 +2317,7 @@
                     reply (with-redefs [server/encode
                                         (fn [exchange value]
                                           (let [out (encode exchange value)]
-                                            (when (= 1 (get-in value [:external :joined]))
+                                            (when (= 1 (get-in value [:external :rooms room :joined]))
                                               (.put queue [(message 12 "/forget@FoundersBot")
                                                            (message 13 "After withdrawal")])
                                               (await-group state #(= #{} (:members %))))
@@ -2251,7 +2344,7 @@
             (is (:changed (post "/conversation-source" owner {:action :disconnect
                                                               :path (select-keys (read!) [:room :version])})))
             (is (nil? (read!)))
-            (is (not (.exists (io/file root "telegram.sealed"))))))]
+            (is (not (.exists (io/file root (str "telegram-" room ".sealed")))))))]
     (try
       (with-redefs [bot/api-call api]
         (with-server
@@ -2270,7 +2363,7 @@
                 (is (= :invalid (:error (post "/conversation-source" kim request)))))
               (is (= :invalid (:error (call! (assoc request :room (str (random-uuid)))))))
               (is (empty? @calls))
-              (is (= {:phase :empty :voice? true :assistant? true} (into {} (filter val) (get-in (post "/observe" owner {}) [:settings :telegram]))))
+              (is (= {:phase :empty :voice? true :assistant? true} (into {} (filter val) (get-in (post "/observe" owner {}) [:settings :connections room]))))
               (if (Boolean/getBoolean "simmis.test.room-mail")
                 (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "mirror")]
                   (is (zero? exit) err))
@@ -2288,17 +2381,17 @@
                 (is (= ["Coffee tomorrow?" "Sure"] (mapv :text (:messages shared))))
                 (is (not-any? #(contains? shared %) [:code :draft :token :admin]))
                 (testing "the readers of the room see who connected it, and nothing to change it with"
-                  (is (= {:phase :bound :by "Ada" :room room :handle "@FoundersBot"} (get-in (post "/observe" kim {}) [:settings :telegram]))))
-                (testing "an admin who is not in the room sees that the connection is taken, and not where"
+                  (is (= {:phase :bound :by "Ada" :room room :handle "@FoundersBot"} (get-in (post "/observe" kim {}) [:settings :connections room]))))
+                (testing "an admin outside the room sees no connection"
                   (let [eve (post "/command" owner {:op :add-person :command (str (random-uuid)) :name "Eve" :email "eve@example.invalid"})
                         eve-token (:token (post "/join" nil {:invitation (:invitation eve) :password "third member"}))
-                        seen #(get-in (post "/observe" eve-token {}) [:settings :telegram])]
+                        seen #(get-in (post "/observe" eve-token {}) [:settings :connections room])]
                     (is (nil? (seen)))
                     (is (:receipt (post "/command" owner {:op :set-role :command (str (random-uuid)) :person (get-in eve [:receipt :id]) :role "admin"})))
-                    (is (= {:phase :bound :by "Ada"} (seen)))))
+                    (is (nil? (seen)))))
                 (is (= :denied (:error (post "/conversation-source" kim {:action :review :text "No" :path (scope shared)})))))
               (is (not (str/includes? (pr-str (post "/observe" owner {:rooms [room]})) token)))
-              (let [saved (slurp (io/file root "telegram.sealed"))]
+              (let [saved (slurp (io/file root (str "telegram-" room ".sealed")))]
                 (is (not (str/includes? saved token)))
                 (is (not (str/includes? saved "Coffee tomorrow?"))))
               (post "/logout" owner {})
@@ -2308,9 +2401,11 @@
            :telegram-agent (fn [text] (swap! suggested conj text) "How about ten?")
            :telegram-audio (fn [_ _] (byte-array 15))
            :transcribe-file (fn [_] {:chunks [{:text "A voice note"}]})
-           :external-setup (fn [conn]
-                             (reset! external (assoc (telegram-store/store root key (organization/id @conn))
-                                                     :now #(deref now))))}))
+           :stores-setup (fn [conn]
+                           (let [capture #(reset! external (assoc % :now (fn [] @now)))]
+                             (-> (telegram-store/stores root key (organization/id @conn))
+                                 (update :create #(comp capture %))
+                                 (update :saved #(mapv capture %)))))}))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (deftest a-kept-telegram-history
@@ -2339,10 +2434,10 @@
                                (or (.poll queue 100 java.util.concurrent.TimeUnit/MILLISECONDS) []))))
         login (fn [post name password] (:token (post "/login" nil {:email (str name "@example.invalid") :password password})))
         look (fn [post person & [history]]
-               (:external (post "/observe" person {:rooms [room] :conversation history})))
+               (get-in (post "/observe" person {:rooms [room] :conversations {room history}}) [:external :rooms room]))
         texts #(mapv :text (:messages %))
         path #(select-keys % [:room :version])
-        status (fn [post person] (get-in (post "/observe" person {}) [:settings :telegram]))
+        status (fn [post person] (get-in (post "/observe" person {}) [:settings :connections room]))
         act (fn [post person data] (post "/conversation-source" person (assoc data :path (path (status post person)))))
         page (fn [post person n] (texts (:history (look post person {:page n}))))
         found (fn [post person text] (texts (:history (look post person {:query text}))))
@@ -2483,7 +2578,12 @@
                 (is (nil? (:token (state))))
                 (is (= ["Plan A, revised"] (found post ada "plan a"))))))
           {:again again
-           :external-setup (fn [conn] (reset! organization conn) (reset! external (telegram-store/store root key (organization/id @conn))))}))
+           :stores-setup (fn [conn]
+                           (reset! organization conn)
+                           (let [capture #(reset! external %)]
+                             (-> (telegram-store/stores root key (organization/id @conn))
+                                 (update :create #(comp capture %))
+                                 (update :saved #(mapv capture %)))))}))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (deftest live-telegram-is-a-temporary-directed-reader
@@ -2518,7 +2618,7 @@
                   _ (is (= room (get-in (post "/command" ada {:op :create-room :command room :title "Founders"}) [:receipt :id])))
                   _ (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
                   read! #(post "/observe" % {:rooms [room]})
-                  view #(:external (read! ada))
+                  view #(get-in (read! ada) [:external :rooms room])
                   call! #(post "/conversation-source" %1 %2)
                   request (fn [action] {:action action :path (select-keys (view) [:room :version])})
                   message (fn [id text] {:update_id id :message {:message_id id :date 1700000000
@@ -2527,7 +2627,7 @@
                                                                   :text text}})
                   pair (request :pair)]
               (is (empty? @calls))
-              (is (nil? (:external (read! other))))
+              (is (nil? (get-in (read! other) [:external :rooms room])))
               (is (= :denied (:error (call! other pair))))
               (when (Boolean/getBoolean "simmis.test.room-mail")
                 (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "pair")]
@@ -2536,7 +2636,7 @@
               (is (:changed (call! ada (request :pair))))
               (let [command (:pair-command (await-group view :pair-command))]
                 (is (str/starts-with? (str command) "/pair@FoundersBot "))
-                (is (nil? (:external (read! other))))
+                (is (nil? (get-in (read! other) [:external :rooms room])))
                 (.put queue [(assoc-in (message 1 command) [:message :from :id] 33)
                              (assoc-in (message 2 command) [:message :chat :id] -44)
                              (message 3 command) (message 4 "Before review")]))
@@ -2559,7 +2659,7 @@
                              (message 9 (str prefix "Tuesday")) (edit 10 (str prefix "Wednesday"))])
                 (let [v (await-group view #(get-in % [:messages 0 :edited?]))]
                   (is (= ["Wednesday"] (mapv :text (:messages v))))
-                  (let [shared (:external (read! other))]
+                  (let [shared (get-in (read! other) [:external :rooms room])]
                     (is (= (:messages v) (:messages shared)))
                     (is (nil? (:share-command shared))))
                   (is (not (str/includes? (pr-str v) "fixture_only")))
@@ -2586,11 +2686,11 @@
                   (.put queue [(message 17 (str (:share-command (view)) " Ephemeral"))])
                   (is (= ["Ephemeral"] (mapv :text (:messages (await-group view #(seq (:messages %)))))))
                   (post "/logout" ada {})
-                  (is (nil? (:external (read! other))))
+                  (is (nil? (get-in (read! other) [:external :rooms room])))
                   (is (= :ready (:phase (await-group #(deref @state) #(= :ready (:phase %))))))
                   (is (nil? (:rows @@state)))))
               (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
-                    offer #(:external (read! owner))]
+                    offer #(get-in (read! owner) [:external :rooms room])]
                 (reset! privacy? false)
                 (is (:changed (call! owner {:action :pair :path (select-keys (offer) [:room :version])})))
                 (is (= :failed (:reason (await-group offer #(= :failed (:reason %)))))))

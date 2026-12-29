@@ -639,11 +639,16 @@ switches back to the Simmis room. Posting there never forwards a message.
 **Interleaved** also shows labeled group messages among local posts.
 **Separate** puts them in their own view. Only Mirror offers sending.
 
-This is an evaluation feature for one dedicated bot and one group per host.
+This is an evaluation feature for one dedicated bot and one group per room.
 Start with a test group and fictional data. The person setting it up must
 administer Simmis and own an ordinary room. No room ID or terminal is needed
-on the default local launcher. If the operator configured the temporary
-`SIMMIS_TELEGRAM` reader below, remove that setting and restart first.
+on the default local launcher. Use a different bot for each room. An operator
+can reserve a room for a temporary Telegram reader or a public Slack channel.
+You can still connect groups in the other rooms.
+
+If you already connected a group with the single-connection desktop,
+disconnect it there before upgrading. The new desktop reads only per-room
+snapshots. Pair the bot again in its room after upgrading.
 
 #### Pair the group
 
@@ -693,8 +698,8 @@ be withdrawn this way. **Detach** or **Disconnect Telegram** erases the
 host's current snapshot. A changed room audience or ownership ends access.
 Log out without disconnecting to leave the connection active. A failed
 receiver hides the group. Check the bot and choose **Reconnect** in Room settings.
-Everybody in the room sees there who connected the group. Other admins see in
-**System settings** that the connection is taken, but not in which room.
+Room members see who connected the group in **Room settings**. People
+outside the room do not see the connection, even if they are admins.
 
 #### Keep the history
 
@@ -749,10 +754,11 @@ from backups that outlive the agreed retention. In a container the default
 configuration directory is under the server's home. Mount a separate key
 for independent storage. Losing the key makes the snapshot unreadable.
 
-The host replaces one encrypted `telegram.sealed` snapshot in the desktop
-profile. The connection, consent, most recent 100 messages and pending
-attempt status survive restart. A kept history adds one sealed file for each
-further hundred messages in `telegram-history`. Without it text ages out after one hour, one day or
+Each connected room has its own encrypted snapshot in the desktop
+profile. Disconnecting one group leaves the others running. The connection,
+consent, most recent 100 messages and pending attempt status survive restart.
+A kept history adds a sealed page for each further hundred messages in
+`telegram-history-<room UUID>`. With a time limit, text ages out after one hour, one day or
 seven days from receipt. While stopped there is no cleanup. Old messages
 are filtered before display and pruned on recovery. The participant list
 is limited to 200. Telegram may omit updates during outages. Reconnecting
@@ -870,9 +876,8 @@ E13 requires a separate decision for each external message.
 Use a dedicated public channel whose participants expect their posts to be
 shared with these room readers. The host checks the bot's access. It cannot
 check each reader's Slack membership. The room owner must have permission to
-redistribute these messages. Start with synthetic posts. Only one group or
-channel can occupy this host's external conversation slot. Disconnect a
-standing Telegram group first and unset `SIMMIS_TELEGRAM`.
+redistribute these messages. Start with synthetic posts. Use a room without
+a Telegram group. Other rooms can use their own channels or groups.
 
 1. [Pair the room owner](mcp.md#pair-a-local-reviewer) on the Linux desktop.
    Use a nonpersonal room. **Copy link** on a room message gives the room
@@ -887,7 +892,11 @@ standing Telegram group first and unset `SIMMIS_TELEGRAM`.
    export SIMMIS_SLACK='{:room "5253e211-a4b4-4788-a428-52d078c0a4a5" :workspace "T12345678" :channel "C12345678" :token-file "/run/simmis/slack.token"}'
    ```
 
-3. In the room choose **Connect Slack**. The host checks [identity](https://docs.slack.dev/reference/methods/auth.test/)
+   To configure several channels, use an EDN vector of these maps. Give
+   each one a separate room and channel. Allow for the combined API traffic
+   when choosing how many channels to connect in one workspace.
+
+3. In **Room settings** choose **Connect Slack**. The host checks [identity](https://docs.slack.dev/reference/methods/auth.test/)
    and [channel membership](https://docs.slack.dev/reference/methods/conversations.info/).
    Choose Separate, Interleaved or Mirror, then **Attach channel**. Review
    the channel and every reader in the paired terminal. Type `READ` within
