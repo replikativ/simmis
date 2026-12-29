@@ -698,6 +698,11 @@ the others follow. An organization is such a room together with the rooms that f
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
   What different people asked for stays apart in proposals of their own. Where one contains work of
   another, it says that it builds on it. `asking_test/what-people-asked-for-stays-apart`
+  A Run can explicitly include trusted file Memories when loading code in its REPL.
+  The selection lasts for the call. Definitions stay in the workspace. Each source
+  read sees that Run's own edits and checks its current access, also in a helper.
+  Attaching a Memory alone never loads its code.
+  `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
   another image ends what runs. `room_memory_test/the-owner-chooses-an-image`,

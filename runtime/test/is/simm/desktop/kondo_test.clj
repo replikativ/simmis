@@ -51,3 +51,13 @@
                 (art/sheet 8 8 [])"]
     (is (= [[3 :invalid-arity]]
            (mapv (juxt :line :type) (:rows (kondo/lint {"panels.clj" source})))))))
+
+(deftest an-agent-can-discover-the-injected-signatures
+  (let [ctx (sandbox/create-base-ctx)
+        _ (memory/inject! ctx nil)
+        signatures #(-> (sandbox/ns-overview-data ctx :only %) first :sigs)]
+    (is (= '([ids f]) (get-in (signatures 'simmis.memory) ["with-sources" :arglists])))
+    (is (= '([memory name]) (get-in (signatures 'simmis.memory) ["history" :arglists])))
+    (is (= '([raw]) (get-in (signatures 'simmis.office) ["workbook" :arglists])))
+    (is (some #{'[w h columns tiles]} (get-in (signatures 'simmis.art) ["sheet" :arglists])))
+    (is (re-find #"with-sources ids f" (sandbox/ns-doc-md ctx 'simmis.memory)))))
