@@ -313,9 +313,16 @@
       (:simmis.version/base (peek all)) (assoc :base (str (:simmis.version/base (peek all))))
       revision (assoc :revision revision))))
 
+(defn- all-paths
+  "The files that any version of a proposal changed. A person who saves one after
+   the other in a draft makes many versions."
+  [proposal]
+  (let [secret (into #{} (map first) (hidden/pairs (d/entity-db proposal)))]
+    (vec (take 24 (sort (into #{} (comp (mapcat :simmis.version/paths) (remove secret)) (versions proposal)))))))
+
 (defn listing
   "The drafts and open proposals of a Memory and the last decided ones, newest first, each
-   with its `:space`. Never waits, so what a push or decision in progress changes
+   with its `:space`, and as `:paths` what any version changed. Never waits, so what a push or decision in progress changes
    may be missing."
   [service memory]
   (let [pending? (comp #{:draft :open} :status)
@@ -324,7 +331,8 @@
                         :let [db @conn]
                         p (d/q '[:find [?p ...] :where [?p :simmis.proposal/id]] db)]
                     ;; Whether it can be merged depends on what the Memory has now.
-                    (let [row (assoc (summary (d/entity db p)) :space space)]
+                    (let [proposal (d/entity db p)
+                          row (assoc (summary proposal) :space space :paths (not-empty (all-paths proposal)))]
                       (cond-> row (pending? row) (assoc :main (files/head live)))))
                   (sort-by (comp - :updated)))]
     (into (filterv pending? rows)

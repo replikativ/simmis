@@ -65,6 +65,8 @@
               (is (not (contains? (paths owner draft) "Hours.md")))
               (is (:receipt (write! owner draft :arrange-files {:kind "undo" :revision revision})))
               (is (contains? (paths owner draft) "Hours.md"))))
+          (is (= ["Ada.md" "Hours.md" "Prices.md" "Schema/managed.edn" "Staff.md" "Tea/Prices.md"] (:paths (row owner draft)))
+              "a list names what all versions changed")
           (testing "a workbook"
             (is (:receipt (write! owner draft :save-file {:path "Costs.xlsx" :create-only true :edits [{:sheet "Sheet1" :cell "A1" :number 3}]})))
             (is (some? (get-in (look owner draft {:path "Costs.xlsx" :grid true}) [:document :grid]))))
