@@ -66,7 +66,7 @@ if [[ -z ${2:-} || ${2:-} == --units ]]; then
   # CI sets CLJ_CONFIG to libraries compiled for :server. The standalone
   # importer has a different classpath and must load its own dependencies.
   (cd desktop && CLJ_CONFIG="$profile/mail" clojure -M:mail:test -m is.simm.desktop.mail-import-test)
-  (cd desktop && DVERGR_HOME="$profile/server-test" clojure -M:server:test -m is.simm.desktop.server-test)
+  (cd desktop && DVERGR_HOME="$profile/server-test" clojure -J-Dsimmis.test.room-mail=true -M:server:test -m is.simm.desktop.server-test)
   (cd desktop && node test/word.cjs)
 fi
 if [[ ${2:-} == --units ]]; then exit; fi

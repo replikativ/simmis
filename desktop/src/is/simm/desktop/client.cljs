@@ -93,12 +93,6 @@
 ;; without mounting a second world, transport, or page event listener.
 (defonce ^:private refresh-view (atom nil))
 
-(defn- proposal-source [document]
-  (try
-    (let [text (.decode (js/TextDecoder. "utf-8" #js {:fatal true}) (transfer/buffer document))]
-      (if (str/includes? text "\u0000") :binary text))
-    (catch :default _ :binary)))
-
 (defn reload! []
   (when-let [refresh @refresh-view] (refresh)))
 
@@ -116,6 +110,7 @@
         published (volatile! nil)
         visible (volatile! nil)
         sidebar (volatile! nil)
+        mail-expiry (atom nil)
         link (atom nil)
         session-key "simmis.desktop.session"
         dev-login (some-> (.querySelector js/document "meta[name=dev-login]") .-content)
@@ -123,6 +118,7 @@
         joining (second (re-matches #"#join=([A-Za-z0-9_-]+)" (.-hash js/location)))
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
+                 (js/clearTimeout @mail-expiry)
                  (capture/discard! state)
                  (share/discard! state)
                  (when-let [actor (:actor @link)]
@@ -147,9 +143,18 @@
     (letfn [(refresh! []
               ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (session/interests @state) {})
                (fn [result]
+                 (js/clearTimeout @mail-expiry)
+                 (when-let [ms (get-in result [:room-mail :remaining-ms])]
+                   ;; The provider's freshness limit can precede the next poll.
+                   ;; Drop the projection even when the server cannot be reached.
+                   (reset! mail-expiry
+                           (js/setTimeout (fn []
+                                            (swap! state session/forget-room-mail)
+                                            (when (= :online (:status @state)) (refresh!))) ms)))
                  (cond
-                   (= :changed (:error result)) (do ((:reset! previews)) :resync)
-                   (:error result) (swap! state assoc :status :offline :notice "Reconnecting…")
+                   (= :changed (:error result)) (do ((:reset! previews)) (swap! state session/forget-room-mail) :resync)
+                   (:error result) (swap! state #(-> % session/forget-room-mail
+                                                     (assoc :status :offline :notice "Reconnecting…")))
                    (not (vector? (:directory result))) (do ((:stop! transport))
                                                             (swap! state assoc :status :incompatible))
                    (and (some? (:membership-revision @link))
@@ -177,6 +182,7 @@
                                            (call/reconcile (:directory result))
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
+                                                                     :room-mail (get-in result [:room-mail :panes])
                                                                      :proposals (:proposals result)
                                                                      :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
@@ -223,26 +229,33 @@
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
-                             (when (and attached (= :edit-proposal (:op cmd)) (get-in reply [:receipt :proposal])
-                                        (= attached (layout/focused (:layout @state))))
-                               (let [{:keys [memory proposal version]} (:receipt reply)]
-                                 (dispatch! [:layout :open (layout/proposal-files (layout/proposal-tab memory proposal)
-                                                                                version (:path cmd))])))
                              (when (and (not error) (= :import-transcript (:op cmd))
                                         (= (:command cmd) (get-in @state [:capture :ticket])))
                                (swap! state assoc-in [:capture :shared?] true))
-                             (when (and attached (not error) (session/file-writes (:op cmd))
-                                        (not= (:path cmd) (:path (layout/resource attached))))
-                               (if (and (or (:base64 cmd) (:size cmd)) (= :room (layout/kind attached)))
-                                 (when-let [revision (get-in reply [:receipt :revision])]
-                                   (let [target (layout/attachment (:room cmd) {:id (:memory cmd) :generation (:generation cmd)})]
-                                     (dispatch! [:append-file attached
-                                                 (session/reference (get-in @state [:enquiries :directory])
-                                                                    target (:path cmd) revision)])))
-                                 (when (and (not (get-in @state [:enquiries :batch?]))
-                                            (not (get-in @state [:enquiries :editors attached]))
-                                            (= attached (layout/focused (:layout @state))))
-                                   (dispatch! [:follow attached {:path (:path cmd)}])))))
+                             (if-let [tab (when (and attached (not error)) (session/drafted attached cmd (:receipt reply)))]
+                               ;; It is in a draft now, and so is what goes on in the editor.
+                               (when (or (not= :save-draft (:op cmd)) (nil? (get-in @state [:enquiries :editors attached])))
+                                 (swap! state update-in [:enquiries :editors]
+                                        #(cond-> (dissoc % attached) (get % attached) (assoc tab (get % attached))))
+                                 (when (and (= attached (layout/focused (:layout @state))) (not= :arrange-files (:op cmd)))
+                                   (dispatch! [:layout :open tab]))
+                                 ;; Its first tabs would begin another one.
+                                 (when (= "new" (layout/draft attached))
+                                   (doseq [begun [attached (layout/listing attached)]
+                                           :when (nil? (get-in @state [:enquiries :editors begun :draft]))]
+                                     (dispatch! [:layout :close begun]))))
+                               (when (and attached (not error) (session/file-writes (:op cmd))
+                                         (not= (:path cmd) (:path (layout/resource attached))))
+                                (if (and (or (:base64 cmd) (:size cmd)) (= :room (layout/kind attached)))
+                                  (when-let [revision (get-in reply [:receipt :revision])]
+                                    (let [target (layout/attachment (:room cmd) {:id (:memory cmd) :generation (:generation cmd)})]
+                                      (dispatch! [:append-file attached
+                                                  (session/reference (get-in @state [:enquiries :directory])
+                                                                     target (:path cmd) revision)])))
+                                  (when (and (not (get-in @state [:enquiries :batch?]))
+                                             (not (get-in @state [:enquiries :editors attached]))
+                                             (= attached (layout/focused (:layout @state))))
+                                    (dispatch! [:follow attached {:path (:path cmd)}]))))))
                            (when (and (not error) (#{:create-room :create-memory} (:op cmd)))
                              (swap! state assoc :creating nil :filter nil :created [(:command cmd) pane]))
                            (refresh!)
@@ -261,7 +274,7 @@
               (let [ticket (str (random-uuid))]
                 ((:ticket! transport) (:token @link)
                  {:ticket ticket :play play?
-                  :file (if (:proposal target) (select-keys target [:memory :proposal :version :path :side]) (dissoc target :op))}
+                  :file (if (:side target) (select-keys target [:memory :proposal :version :path :side]) (dissoc target :op))}
                  (fn [{:keys [error]}]
                    (if error
                      (swap! state assoc-in [:enquiries :issue] error)
@@ -271,21 +284,21 @@
                 (fn [address]
                   (-> (js/fetch address) (.then #(if (.-ok %) (.blob %) (throw (js/Error. "Not found")))) (.then use!)
                       (.catch (fn [_] (swap! state assoc-in [:enquiries :issue] :unavailable)))))))
-            (read-file! [{:keys [path revision proposal side] :as target} done! & [failed!]]
-              (let [cmd (if proposal
+            (read-file! [{:keys [path revision side] :as target} done! & [failed!]]
+              ;; One side of a proposal, or a file of the Memory, which can be in a draft.
+              (let [cmd (if side
                           (-> (select-keys target [:memory :proposal :version :path :side]) (assoc :op :read-proposal))
                           (assoc target :op :files :download true))]
                 ((:send! transport) (:token @link) cmd
                  (fn [{:keys [document error]}]
                    (if (and (or (:base64 document) (:large document)) (= path (:path document))
-                            (= side (:side document)) (or proposal (nil? revision) (= revision (:revision document))))
+                            (= side (:side document)) (or side (nil? revision) (= revision (:revision document))))
                      (done! document)
                      (if failed! (failed!)
                          (do (swap! state assoc-in [:enquiries :issue] (or error :unavailable))
                              (done! nil))))))))
             (read-proposal! [pane request]
-              ((:send! transport) (:token @link) (cond-> (assoc (dissoc request :row) :op :read-proposal)
-                                                   (layout/resource pane) (assoc :tree true))
+              ((:send! transport) (:token @link) (assoc (dissoc request :row) :op :read-proposal)
                (fn [result]
                  (when (= request (get (session/proposal-requests @state) pane))
                    (swap! state assoc-in [:enquiries :opened pane] {:request request :data result})
@@ -294,18 +307,12 @@
                            put! (fn [k v]
                                   (swap! state update-in [:enquiries :opened pane]
                                          #(cond-> % (= request (:request %)) (assoc k v))))]
-                       (if-let [{:keys [path]} (layout/resource pane)]
-                         ;; Comparison text may be abbreviated or absent. Read the pinned bytes.
-                         (when (and path (not (media/kind path)))
-                           (read-file! (assoc target :path path :side "after")
-                                       #(put! :source (if (:large %) :binary (proposal-source %))) #(put! :source :unavailable)))
-                         (do
-                           ((:send! transport) (:token @link) (assoc target :op :read-proposal :effects true)
-                            (fn [{:keys [effects]}] (put! :effects (or effects :unavailable))))
-                           (when (session/checkable? (:proposal result))
-                             (put! :findings :running)
-                             ((:send! transport) (:token @link) (assoc target :op :read-proposal :findings true)
-                              (fn [{:keys [findings]}] (put! :findings (or findings :unavailable)))))))))))))
+                       ((:send! transport) (:token @link) (assoc target :op :read-proposal :effects true)
+                        (fn [{:keys [effects]}] (put! :effects (or effects :unavailable))))
+                       (when (session/checkable? (:proposal result))
+                         (put! :findings :running)
+                         ((:send! transport) (:token @link) (assoc target :op :read-proposal :findings true)
+                          (fn [{:keys [findings]}] (put! :findings (or findings :unavailable)))))))))))
             (upload! [pane batch]
               (let [token (:token @link)
                     current? #(and token (= token (:token @link)))
@@ -413,8 +420,12 @@
                     (if (some (get-in @state [:enquiries]) [:waiting :upload :working?])
                       (done! {:error :busy})
                       (act! cmd x done!))))
-                :arrange (act! x y (fn [{:keys [error]}] (when (and z (not error))
-                                                               (dispatch! (if (= z :listing) [:layout :open (layout/base y)] [:follow y z])))))
+                :arrange (act! x y (fn [{:keys [error receipt]}]
+                                     (let [tab (when-not error (session/drafted y x receipt))
+                                           there (or tab y)]
+                                       (cond error nil
+                                             (or (= z :listing) (and tab (nil? z))) (dispatch! [:layout :open (layout/listing there)])
+                                             z (dispatch! [:follow there z])))))
                 :forget-undo (swap! state update :enquiries dissoc :undo)
                 :copy (transfer/copies! y read-file! blob! #(upload! x (assoc z :files %)))
                 :ticket ((:ticket! transport) (:token @link) {:ticket x :file y})
@@ -465,7 +476,7 @@
                           (dispatch! [:window x {}])
                           (dispatch! [:layout :open x])))))
                 :follow (dispatch! [:layout :visit (layout/address x y)])
-                :window (swap! state assoc-in [:enquiries :windows x] y)
+                :window (swap! state session/change-window x y)
                 :editor (swap! state assoc-in [:enquiries :editors x] y)
                 :preview-markdown
                 (let [k [:enquiries :editors x :draft]
@@ -581,7 +592,8 @@
             _ (render/render! (.getElementById js/document "app") root
                               (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]
-                       (swap! state dissoc :meeting)
+                       (js/clearTimeout @mail-expiry)
+                       (swap! state #(-> % session/forget-room-mail (dissoc :meeting)))
                        (capture/discard! state)
                        (share/discard! state)
                        (when-not (.-persisted event)

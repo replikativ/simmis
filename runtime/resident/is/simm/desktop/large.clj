@@ -147,3 +147,11 @@
   [a b]
   (let [[a b] (map #(set (some-> % str/split-lines)) [a b])]
     (every? #(re-matches #"/\S+ filter=lfs diff=lfs merge=lfs -text" %) (concat (remove a b) (remove b a)))))
+
+(defn merged-attributes
+  "The text with the lines that both sides wrote or removed, or nil if they did more than that."
+  [base ours theirs]
+  (when (and (only-lines-differ? base ours) (only-lines-differ? base theirs))
+    (let [[base ours theirs] (map #(some-> % str/split-lines) [base ours theirs])
+          added (mapcat #(remove (set base) %) [ours theirs])]
+      (str/join (map #(str % "\n") (distinct (concat (filter (set theirs) (filter (set ours) base)) added)))))))

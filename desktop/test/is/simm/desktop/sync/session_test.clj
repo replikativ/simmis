@@ -1,5 +1,6 @@
 (ns is.simm.desktop.sync.session-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]))
 
@@ -576,28 +577,50 @@
     (is (not= (:id fresh) (:id (session/code-draft {:path "a.clj" :discarded 1} {:text "1"} "r1")))
         "discarding resets the editor")))
 
-(deftest proposal-file-tabs-stay-on-the-selected-version
-  (let [[memory id] (repeatedly #(str (random-uuid)))
-        file (layout/proposal-files (layout/proposal-tab memory id) 1 "Light/Block.scene.js")
-        row {:memory memory :id id :version 2}
-        state {:status :online :layout (layout/step (layout/initial) [:open file])
-               :enquiries {:proposals [row] :editors {file {:version 2}}}}
-        request (get (session/proposal-requests state) file)]
-    (is (= {:memory memory :proposal id :version 1 :row row} request))
-    (is (empty? (:browsers (session/interests state))))
-    (is (= 1 (get-in (session/proposal-requests (assoc-in state [:enquiries :proposals 0 :version] 3))
-                     [file :version])))))
-
-(deftest saving-a-proposed-file-only-retires-the-submitted-draft
-  (let [pane (layout/proposal-files (layout/proposal-tab "m" "id") 2 "City.scene.js")
-        cmd {:op :edit-proposal :command "edit"}
-        submitted {:draft {:text "new" :saved "old"}}
-        q {:editors {pane submitted} :waiting cmd :origin pane :submitted-editor submitted}
-        finish #(session/finish-command % cmd {:receipt {:proposal "child"}} false)]
-    (is (session/unsaved? q pane))
-    (is (not (session/unsaved? (finish q) pane)))
-    (is (session/unsaved? (finish (assoc-in q [:editors pane :draft :text] "more")) pane))
-    (is (session/unsaved? (session/finish-command q cmd {:error :stale} false) pane))))
+(deftest pages-in-a-draft-read-and-write-in-it
+  (let [id (str (random-uuid))
+        notes [:memory "studio" 0 "notes" 2]
+        mounts (fn [permission] [{:id "studio" :memories [{:id "notes" :generation 2 :permission permission}]}])
+        q {:directory (mounts "write") :proposals [{:id id :memory "notes" :status :draft}]
+           :actions ["simmis_run-action" "simmis_save-draft" "simmis_evaluate"]
+           :manage-actions ["simmis_save-file" "simmis_arrange-files" "simmis_save-collection" "simmis_edit-git"]}
+        only-propose (assoc q :directory (mounts "propose"))
+        in-draft (layout/address notes {:path "A.md" :proposal id})
+        named {:memory "notes" :generation 2 :room "studio"}]
+    (is (= named (session/file-request (:directory q) notes)))
+    (is (= (assoc named :proposal id) (session/file-request (:directory q) in-draft)))
+    (is (= (assoc named :proposal "new") (session/file-request (:directory only-propose) notes))
+        "whoever can only propose changes begins a draft")
+    (is (= [false true true] [(session/drafting? q notes) (session/drafting? q in-draft) (session/drafting? only-propose notes)]))
+    (testing "files can be changed as long as the draft can"
+      (is (session/writable? q in-draft))
+      (is (session/writable? only-propose notes))
+      (is (session/writable? (assoc-in q [:proposals 0 :status] :open) in-draft))
+      (is (not (session/writable? (assoc-in q [:proposals 0 :status] :accepted) in-draft)))
+      (is (not (session/writable? (assoc q :proposals []) in-draft)))
+      (is (not (session/writable? (assoc q :directory (mounts "read")) in-draft))))
+    (testing "only changes of files are offered"
+      (is (= #{"simmis_save-draft" "simmis_save-file" "simmis_arrange-files"} (set (session/actions q in-draft))
+             (set (session/actions only-propose notes))))
+      (is (= #{"simmis_save-draft"} (set (session/actions (assoc q :proposals []) in-draft)))))
+    (testing "a save that began another draft leads to the page there"
+      (let [other (str (random-uuid))
+            saved {:revision "r" :proposal other}]
+        (is (= (layout/address notes {:path "A.md" :proposal other})
+               (session/drafted in-draft {:op :save-file :path "A.md"} saved)
+               (session/drafted (layout/address notes {:path "A.md"}) {:op :save-draft :path "A.md"} saved)))
+        (is (= (layout/address notes {:path "B.md" :proposal other}) (session/drafted notes {:op :save-file :path "B.md"} saved)))
+        (is (= (layout/address notes {:proposal other}) (session/drafted notes {:op :arrange-files :kind "move"} saved)))
+        (is (nil? (session/drafted in-draft {:op :save-file :path "A.md"} {:revision "r" :proposal id})))
+        (is (nil? (session/drafted notes {:op :save-file :path "A.md"} {:revision "r"})))
+        (is (nil? (session/drafted (layout/pane :room "studio") {:op :save-file :path "A.md"} saved)))))
+    (testing "the last change of files is taken back in the draft"
+      (let [undo #(get-in (session/finish-command {:waiting %} % {:receipt {:revision "r" :proposal id}} false) [:undo])
+            cmd (assoc named :op :arrange-files :command "1" :proposal id :files [{:path "A.md" :destination "B.md"}])]
+        (is (= (assoc named :op :arrange-files :kind "undo" :revision "r" :basis "r" :proposal id)
+               (:command (undo (assoc cmd :kind "move")))))
+        (is (= "Moved A.md to B.md in the draft" (:label (undo (assoc cmd :kind "move")))))
+        (is (nil? (undo (assoc (dissoc cmd :files) :kind "keep"))))))))
 
 (deftest saving-in-a-draft-keeps-what-was-typed-since
   (let [pane (layout/pane :room "studio")
@@ -606,7 +629,7 @@
         q {:editors {pane submitted} :waiting cmd :origin pane :submitted-editor submitted}
         saved {:receipt {:memory "m" :proposal "d" :title "Hours" :version 1}}
         after #(get-in (session/finish-command %1 cmd %2 false) [:editors pane])]
-    (is (= {:submitted {:memory "m" :proposal "d" :title "Hours"}} (after q saved)))
+    (is (nil? (after q saved)))
     (is (= "more" (get-in (after (assoc-in q [:editors pane :draft :text] "more") saved) [:draft :text])))
     (is (= submitted (after q {:error :conflict})))
     (is (= :drafted (:issue (session/finish-command q cmd {:error :conflict} false))))))
@@ -698,3 +721,25 @@
     (is (= "Draft v3 · 1 of 2 matched" (session/measurement-summary result)))
     (is (= "Draft v3 · draft changed, score discarded"
            (session/measurement-summary (assoc result :phase :stale))))))
+
+(deftest room-mail-is-transient-and-bound-to-the-visible-window
+  (let [room (layout/pane :room "sales")
+        key (layout/route room)
+        window {:conversations true :selection {:memory "approved" :generation 3}}
+        request (assoc window :room "sales")
+        mail {:messages [{:text "Approved text"}]}
+        state {:status :online :layout (layout/step (layout/initial) [:open room])
+               :enquiries {:directory [{:id "sales"}] :windows {room window}
+                           :pages {key {:request request :data {:conversations []}}}
+                           :room-mail {key mail}}}
+        visible #(get-in (session/render-items nil %) [0 :data :room-mail])]
+    (is (= request (get-in (session/interests state) [:windows key])))
+    (is (= mail (visible state)))
+    (is (not (str/includes? (pr-str (session/interests state)) "Approved text")))
+    (is (nil? (visible (assoc-in state [:enquiries :pages key :request :room] "other"))))
+    (is (nil? (visible (assoc-in state [:enquiries :windows room :selection :generation] 4))))
+    (is (nil? (visible (session/forget-room-mail state))))
+    (is (nil? (visible (-> state (session/change-window room {}) (session/change-window room window)))))
+    (is (not (str/includes?
+              (pr-str (session/change-layout state layout/step [:open (layout/pane :room "other")]))
+              "Approved text")))))

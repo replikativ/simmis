@@ -1,5 +1,5 @@
 (ns is.simm.desktop.workspace.mail
-  "Read one private selection. The browser receives text, never remote HTML."
+  "Read a private copy or a separately authorized room selection. The browser receives text, never remote HTML."
   (:require [clojure.string :as str]
             [is.simm.desktop.ui.icons :as icons]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -25,6 +25,42 @@
     (when preview!
       (el/button {:class "thread-action" :on-click #(preview! {:message id})}
         "Preview this message for a room"))))
+
+(defn shared-list [{:keys [rows more?]} show!]
+  (when (seq rows)
+    (el/section {:class "shared-mail" :aria-label "Shared mail"}
+      (el/h3 {} "Shared mail")
+      (mapv (fn [{:keys [selection from date subject count]}]
+              (el/button {:class "conversation-item" :key (:memory selection)
+                          :on-click #(show! {:conversations true :selection selection})}
+                (el/span {:class "conversation-byline"}
+                  (el/strong {} (if (seq from) from "Unknown sender"))
+                  (el/span {} (stamp date)))
+                (el/span {:class "conversation-subject"} (title subject))
+                (el/span {:class "conversation-latest"}
+                  (str count (if (= count 1) " message" " messages") " · Read only"))))
+            rows)
+      (when more? (el/p {} "Showing the 30 most recently attached selections."))
+      (el/h3 {} "Room discussions"))))
+
+(defn shared-detail [{:keys [messages owner?]} loading? waiting show! detach!]
+  (el/div {:class "conversation-list" :role "region" :aria-label "Shared mail"}
+    (el/section {:class "shared-mail"}
+      (el/button {:class "thread-action" :on-click #(show! {:conversations true})}
+        "← All conversations")
+      (cond
+        loading? (el/p {:role "status"} "Loading shared mail…")
+        (empty? messages) (el/p {:role "status"} "This selection is unavailable.")
+        :else
+        (el/div {}
+          (el/h3 {} "Shared mail")
+          (el/p {:class "team-note"} "Read only · Only the approved text is shown. Attachments and later replies are excluded.")
+          (when owner?
+            (el/button {:class "thread-action" :disabled (boolean waiting)
+                        :on-click #(when (js/confirm "Remove this mail selection for everyone in this room?")
+                                     (detach!))}
+              "Remove from room"))
+          (mapv (fn [i message] (letter (assoc message :id i) nil)) (range) messages))))))
 
 (defn- confirmation [{:keys [pending reviewed verified error]} review! verify!]
   (el/div {}

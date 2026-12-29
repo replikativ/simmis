@@ -228,7 +228,17 @@ file would be exported from, so every part of the tree has a place in the text:
   What an agent changes for a person who does not decide about the Memory is a draft of this person.
   For a person who decides, and in recurring work, it is a proposal.
   `asking_test/the-owner-reviews-what-an-agent-wrote-for-somebody-else`
-  **Planned:** forms, tables, new and moved files, and actions in a draft.
+  A draft or an open proposal has the same pages, tables, forms and files as the Memory. They show the
+  Memory as it is now with the proposal in it. What one saves there is its next version, and whoever may
+  not change it gets a draft of their own that builds on it.
+  `draft_pages_test/a-draft-has-the-pages-and-forms-of-the-memory`,
+  `draft_pages_test/who-may-not-change-a-proposal-builds-on-it`, `session_test/pages-in-a-draft-read-and-write-in-it`.
+  Where the Memory changed the same lines, they show those of the proposal and name the file. It can be
+  accepted only after somebody has settled that. Types that both added are combined, and so are the
+  lines that tell Git of large files.
+  `draft_pages_test/a-draft-shows-the-memory-as-it-is-now`, `draft_pages_test/what-others-did-to-the-same-files`,
+  `draft_pages_test/a-large-file-in-a-draft`
+  **Planned:** actions, saved tables and cells in a draft.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
   its own changes since that revision, even when the workspace has a different history.
@@ -274,6 +284,12 @@ file would be exported from, so every part of the tree has a place in the text:
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
+  In that test, the latest Conversations page lists up to 30 authorized
+  mail selections separately from native threads. Check access before
+  showing even a subject or count. Opening a selection shows only approved
+  text, with no composer, attachments or outside actions. The owner can
+  remove the selection from the room. Discard the view when leaving it,
+  on loss of access or when its freshness window ends.
   The paired owner may enable temporary Google checks on one connected
   Gmail Memory. Bind the one-use sign-in to the browser, active Simmis
   session and connection revision. Check the exact read-only grant, account
@@ -305,7 +321,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/gmail-reads-need-a-separate-decision`,
   `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
-  `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
+  `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`,
+  `session_test/room-mail-is-transient-and-bound-to-the-visible-window`
   **Planned** A room can attach a live conversation
   Memory to read selected messages for an approved audience. Review the exact
   selection, future updates and audience policy independently. Adding a reader to
@@ -368,12 +385,9 @@ file would be exported from, so every part of the tree has a place in the text:
   GitHub imports and pulls cannot push. They use no credentials unless the
   owner explicitly chose a personal connection at preview (R10).
   `git_exchange_test/public-github-import`, `git_exchange_test/connected-github-pulls`
-  A link to a proposed file keeps its path and version across pushes. Opening the
-  link reads that version with current permissions. `layout_test/proposed-files-keep-the-path-and-version`,
-  `session_test/proposal-file-tabs-stay-on-the-selected-version`
-  The author or reviewer may revise the current tip. A contributor can build on a
-  visible version in the same repository. The original must be accepted first.
-  `git_server_test/a-person-can-edit-and-build-on-a-pinned-file`
+  A link to a file in a proposal keeps the proposal and the path, and is read with current
+  permissions. It shows the last version. Older ones are compared on the page of the proposal.
+  `layout_test/a-tab-of-a-memory-stays-in-its-draft`
 * **D4** One function answers "Is this decided, and if not, what is missing?". Accepting a proposal, its
   page and the answer to an action all ask it. So far a yes of one person from D2 is enough.
   `decision_test/what-is-missing`, `git_server_test/two-people-with-git-alone`
@@ -635,7 +649,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together (E8). **Planned** Show approved sources in rooms (E8–E9). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). **Planned** Live sharing and local discussion (E8–E9). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

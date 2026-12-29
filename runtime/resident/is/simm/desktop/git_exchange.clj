@@ -21,11 +21,13 @@
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.hidden :as hidden]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.knowledge :as kg]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.search-index :as search]
-            [is.simm.desktop.typed :as typed])
+            [is.simm.desktop.typed :as typed]
+            [is.simm.schema.managed :as managed])
   (:import [java.io ByteArrayOutputStream]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -132,23 +134,52 @@
                                                 (some #(when (= content (get-in % [:tree path :content])) (:db %)) views))))
       merged)))
 
+(defn- combined
+  "The text of a file with what both sides did to it, which `combine` makes of the
+   three texts, or `:conflict` if it cannot. Nil if one side has it so."
+  [child commits path combine]
+  (let [views (map #(if % (repo/source-view child %) {:tree {}}) commits)
+        entries (map (comp :content #(get % path) :tree) views)]
+    (when (and (apply distinct? entries) (every? some? (rest entries)))
+      (let [read-it (fn [{:keys [db]} content] (when content (files/decode (content/read-by-id (atom db) content))))]
+        (or (try (apply combine (map read-it views entries)) (catch clojure.lang.ExceptionInfo _)) :conflict)))))
+
+(defn- merged-schema [& texts]
+  (some-> (apply managed/merged (map #(some-> % managed/submitted-definition) texts)) managed/source-text))
+
 (defn merge!
   "Merge the commit `theirs` into the branch of `child`. `:commit?` makes a merge
-   commit also where main could move to `theirs` itself."
-  [child theirs {:keys [message author commit?]}]
+   commit also where main could move to `theirs` itself. The files `:paths` become
+   those of the `:side`, `:ours` or `:theirs`, whatever the other did to them."
+  [child theirs {:keys [message author commit? side paths]}]
   (let [ours (:geschichte.commit/id (repo/head-commit child))
         base (merge/merge-base child ours theirs)]
     (when-not (= base theirs)
       (if (and (= base ours) (not commit?))
         (repo/fast-forward! child theirs)
-        (let [{:keys [clean? conflicts] :as plan} (plan child base ours theirs)]
-          (check clean? :conflict {:paths (vec (keys conflicts))})
-          (repo/prepare-merge! child plan {:message message})
+        (let [{:keys [conflicts] :as plan} (plan child base ours theirs)
+              conflicts (apply dissoc conflicts paths)
+              texts (into {} (for [[path combine]
+                                   (cond-> []
+                                     ;; Lines that merge can still contradict each other.
+                                     (not (some #{managed/path} paths)) (conj [managed/path merged-schema])
+                                     (contains? conflicts large/attributes-path) (conj [large/attributes-path large/merged-attributes]))
+                                   :let [text (combined child [base ours theirs] path combine)] :when text]
+                               [path text]))
+              open (into (apply dissoc conflicts (keys texts)) (filter (comp #{:conflict} val)) texts)]
+          (check (empty? open) :conflict {:paths (vec (sort (keys open)))})
+          (check (not-any? :moved (:open (repo/prepare-merge! child plan {:message message :keep-conflicts? true}))) :conflict)
+          (when (seq paths)
+            (repo/restore-paths! child paths {:source (case side :ours ours :theirs theirs) :staged? true :worktree? true}))
+          (doseq [[path text] texts]
+            (repo/write! child path (.getBytes ^String text "UTF-8"))
+            (repo/stage! child [path]))
           (repo/commit! child {:message message :author author}))))))
 
 (defn- receive!
-  "Merge the received commits. Returns the id of the last of them."
-  [child {:keys [oid] :as incoming} {:keys [max-objects] :or {max-objects 20000} :as merging}]
+  "Bring in the received commits and call `merge-with!` with the id of the last of
+   them, unless `child` is empty. Returns that id."
+  [child {:keys [oid] :as incoming} {:keys [max-objects] :or {max-objects 20000}} merge-with!]
   (let [empty? (= "empty" (files/head child))
         branch (str "incoming-" (random-uuid))
         ref (if empty? repo/default-branch (str "refs/heads/" branch))
@@ -165,7 +196,7 @@
         (check (= [update] (:updates result)) :invalid)))
     (let [theirs (get (repo/refs child) ref)]
       (when-not empty?
-        (merge! child theirs merging)
+        (merge-with! theirs)
         (repo/delete-branch! child branch {:force? true}))
       theirs)))
 
@@ -278,8 +309,8 @@
 (defn- incoming-facts
   "Check every file that the merge `revision` changes in main, `base`, as a
    user's edit would be. Returns the facts that links, search and records need
-   in the Memory `db`."
-  [child db base theirs revision]
+   in the Memory `db`. The files `kept` are as in `theirs` in any case."
+  [child db base theirs revision & [kept]]
   (let [old (at child base)
         new (at child revision)
         other (if (= theirs revision) new (at child theirs))
@@ -296,7 +327,9 @@
                                (files/check-path! path)
                                (when bytes (files/binary-bytes path bytes))
                                (typed/check-kind! path before text (some? bytes))
-                               (check (or (= content (:content (get (:tree other) path))) (not (typed/whole? path)))
+                               (check (or (= content (:content (get (:tree other) path))) (not (typed/whole? path)) (some #{path} kept)
+                                          ;; `merge!` knows what a schema is.
+                                          (= managed/path path))
                                       :conflict {:paths [path]})
                                (when-not (files/binary? path) [path {:after text :content content}]))
                              (catch clojure.lang.ExceptionInfo e
@@ -307,6 +340,47 @@
             (kg/changes db (update-vals docs (juxt :after :content)))
             (search/changes db (update-vals docs :after)))))
 
+(defn- take-over!
+  "Commit the files `paths` as they are in the commit `theirs`."
+  [child theirs paths options]
+  (let [{:keys [tree] :as view} (at child theirs)]
+    (repo/commit-files! child (into {} (map (fn [path] [path (raw view (tree path))])) paths)
+                        (assoc options :discard-changes? true))))
+
+(defn stage-incoming!
+  "Make `child`, a private fork of a Memory, what the Memory would be with the
+   received commits. Where both changed the same lines, it has the files of the
+   commits, and `:paths` names them. This is for reading, never for publishing."
+  [child incoming merging]
+  (let [db @child
+        before (:geschichte.commit/id (repo/head-commit child))
+        kept (volatile! nil)
+        theirs (receive! child incoming merging
+                         (fn [theirs]
+                           (try (merge! child theirs merging)
+                                (catch clojure.lang.ExceptionInfo e
+                                  (let [{:keys [reason paths]} (ex-data e)]
+                                    (when-not (and (= :conflict reason) (seq paths)) (throw e))
+                                    (vreset! kept paths)
+                                    (merge! child theirs (assoc merging :side :theirs :paths paths)))))))
+        head #(:geschichte.commit/id (repo/head-commit child))
+        ;; No lines of both make one record either.
+        facts (loop []
+                (when-not (= before (head))
+                  (let [{:keys [paths facts]}
+                        (try {:facts (vec (incoming-facts child db before theirs (head) @kept))}
+                             (catch clojure.lang.ExceptionInfo e
+                               (if (= :conflict (:reason (ex-data e))) (select-keys (ex-data e) [:paths]) (throw e))))]
+                    (if paths
+                      (do (take-over! child theirs paths (select-keys merging [:message :author]))
+                          (vswap! kept #(vec (sort (into (set %) paths))))
+                          (recur))
+                      facts))))]
+    (when facts
+      (meaning/index! child)
+      (d/transact child (into [{:kg/cut (str (head))}] facts)))
+    {:revision (str (or (head) "empty")) :paths @kept}))
+
 (defn merge-incoming!
   "Merge received commits into the main branch of `child`, a private fork of a
    Memory, and bring its links, records and search up to date. `:receipt` makes
@@ -314,7 +388,7 @@
   [child incoming {:keys [receipt] :as merging}]
   (let [db @child
         before (:geschichte.commit/id (repo/head-commit child))
-        theirs (receive! child incoming merging)
+        theirs (receive! child incoming merging #(merge! child % merging))
         revision (:geschichte.commit/id (repo/head-commit child))]
     (when-not (= before revision)
       (let [facts (vec (incoming-facts child db before theirs revision))]
