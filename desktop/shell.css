@@ -926,6 +926,10 @@
 .mail-audience { background:var(--mono-bg-elevated); border-left:3px solid var(--mono-border); padding:12px 16px; }
 .mail-audience .activity-links { margin-top:8px; flex-wrap:wrap; }
 .mail-audience button { overflow-wrap:anywhere; max-width:100%; }
+.mail-reply { margin-top:10px; }
+.mail-reply label { display:grid; gap:4px; margin-top:12px; }
+.mail-reply input, .mail-reply textarea { box-sizing:border-box; width:100%; padding:8px; font:inherit; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:5px; }
+.mail-reply textarea { resize:vertical; }
 .mail-body { white-space:pre-wrap; line-height:1.55; margin:16px 0; }
 .mail-excerpt { color:var(--mono-text-secondary); font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .room-calendar input { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:5px; padding:5px; }

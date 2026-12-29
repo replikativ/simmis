@@ -7,7 +7,64 @@
 (defn- stamp [millis] (if (pos? millis) (.toLocaleString (js/Date. millis)) "Date unknown"))
 (defn- title [subject] (if (str/blank? subject) "(No subject)" subject))
 
-(defn- letter [{:keys [id subject from to date text attachments partial?]} preview!]
+(defn- reply-panel [{:keys [request result pane reply-status]} dispatch! {:keys [id subject]}]
+  (let [{:keys [version state to text at observed]} (get-in result [:replies id])
+        busy? (boolean (:pending reply-status))
+        error (when (= id (:message reply-status)) (:error reply-status))
+        change! (fn [action fields]
+                  (dispatch! [:rehearse-reply pane
+                              (merge {:request (dissoc request :query) :message id
+                                      :action action :basis version} fields)]))
+        button (fn [label action]
+                 (el/button {:type "button" :class "thread-action" :disabled busy?
+                             :on-click #(change! action nil)} label))
+        initial (fn [value] (fn [^js node] (when node (set! (.-defaultValue node) (or value ""))) nil))]
+    (el/div {:class "mail-reply"}
+      (if (or (nil? state) (= :empty state))
+        (button "Try a private reply" :edit)
+        (el/div {:class "mail-audience"}
+          (el/strong {} (case state :editing "Private reply · Simulation"
+                                    :review "Review this reply"
+                                    :simulated "Simulated outbox · Nothing was sent"))
+          (when (= :simulated state)
+            (el/p {:class "team-note"} (str "Simulated " (stamp at) " · Copy from " (stamp observed))))
+          (el/p {} (str "From " (:reply-from result)))
+          (el/p {} (str "Subject · " (title subject)))
+          (el/p {:class "team-note"}
+            "Only you can see this. Nothing is sent or shared. No attachments. Changes to the copy or cache expiry clear this reply.")
+          (if (= :editing state)
+            (el/form {:key version :autocomplete "off"
+                      :on-submit (fn [e]
+                                   (.preventDefault e)
+                                   (let [fields (js/FormData. (.-currentTarget e))]
+                                     (change! :review {:to (.get fields "to") :text (.get fields "text")})))}
+              (el/label {} "To"
+                (el/input {:type "email" :required true :name "to" :maxlength 254
+                           :placeholder "One email address" :ref (initial to)}))
+              (el/label {} "Reply"
+                (el/textarea {:rows 5 :required true :name "text" :maxlength 32768
+                              :spellcheck "false" :ref (initial text)}))
+              (el/p {:class "team-note"} "Unsaved edits are lost when you leave this view.")
+              (el/div {:class "activity-links"}
+                (el/button {:class "desk-action" :type "submit" :disabled busy?} "Review reply")
+                (button "Discard reply" :discard)))
+            (el/div {}
+              (el/p {} (str "To " to))
+              (el/div {:class "mail-body"} text)
+              (el/div {:class "activity-links"}
+                (when (= :review state)
+                  (el/button {:class "desk-action" :disabled busy?
+                              :on-click #(change! :simulate nil)} "Simulate reply"))
+                (when (= :review state) (button "Edit reply" :edit))
+                (button (if (= :simulated state) "Clear simulation" "Discard reply") :discard))))))
+      (when error
+        (el/p {:role "alert"}
+          (case error
+            :invalid "Enter one email address and a nonempty reply."
+            :stale "This reply has changed. Check the latest version."
+            "Cannot confirm the simulation. Reopen this conversation to check. Nothing was sent."))))))
+
+(defn- letter [{:keys [id subject from to date text attachments partial?]} preview! & [reply]]
   (el/element :article {:class "mail-letter" :key id}
     (el/h3 {} (title subject))
     (el/strong {} (if (seq from) from "Unknown sender"))
@@ -24,7 +81,8 @@
               (range) attachments)))
     (when preview!
       (el/button {:class "thread-action" :on-click #(preview! {:message id})}
-        "Preview this message for a room"))))
+        "Preview this message for a room"))
+    reply))
 
 (defn shared-list [{:keys [rows more?]} show!]
   (when (seq rows)
@@ -129,7 +187,7 @@
 (defn label [{:keys [address folder provider account]}]
   (str address " · " (if account "Account copy" folder) " · " (if (= provider "gmail") "Gmail" "Briefkasten")))
 
-(defn view [{:keys [request result pane conversation-memory destinations review-status]} dispatch!]
+(defn view [{:keys [request result pane conversation-memory destinations review-status] :as view-data} dispatch!]
   (let [{:keys [query thread preview]} request
         {:keys [rows messages error observed revision partial?]} result
         select! #(dispatch! [:editor pane %])
@@ -182,7 +240,7 @@
                    (when (> (count messages) 1)
                      (el/button {:class "thread-action" :on-click #(preview! {:whole-thread? true})}
                        (str "Preview thread for a room (" (count messages) ")")))
-                   (mapv #(letter % preview!) messages))
+                   (mapv #(letter % preview! (reply-panel view-data dispatch! %)) messages))
           (empty? rows) (el/p {} (if (seq query) "No conversations match this search." "No messages in this copy."))
           :else
           (mapv (fn [{:keys [thread subject from date excerpt attached? count]}]

@@ -23,6 +23,27 @@ the person has to reconnect each one. Previously downloaded files
 remain on the device. The operator must stop any external export and remove
 the copy separately to end retention on the host.
 
+## Simulate a private reply
+
+Open a conversation and choose **Try a private reply** under the message you
+want to answer. Enter one email address and plain text. Simmis leaves **To**
+blank because the copied sender may be a display name or a different address
+from the intended recipient.
+
+Choose **Review reply**. Check the sending account, original message, subject,
+recipient and text. **Edit reply** cancels that review. After reviewing again,
+choose **Simulate reply** to see the result under the original message.
+**Clear simulation** removes it. Nothing is sent to a provider or shared with
+a room. This does not check whether the address works or whether newer mail
+has arrived outside this copy.
+
+Edits you have not reviewed disappear when you leave the view. The host keeps
+one reviewed reply or simulation per message in your private mail cache.
+It can appear on your other signed-in devices. Any change to the copied
+content clears all replies in that copy. A refresh that changes only **Last
+copied** preserves them. Disconnecting, idle cache eviction or restarting the
+host also clears them. Keep important text separately.
+
 ## Preview mail for a room
 
 From the unfiltered list, choose **Preview folder copy for a room** or

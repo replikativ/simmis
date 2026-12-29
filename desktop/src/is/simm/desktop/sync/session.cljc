@@ -553,6 +553,7 @@
           result (get-in q [:browsers (panes/route pane)])]
       {:conversation-memory memory :request request
        :review-status (get-in q [:editors pane :review])
+       :reply-status (get-in q [:editors pane :reply-status])
        :destinations (when (:preview request)
                        (vec (for [room (:directory q)
                                   :when (and (:manage-room? room) (not (:personal? room)))]

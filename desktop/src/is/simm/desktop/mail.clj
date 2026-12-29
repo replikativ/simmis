@@ -70,11 +70,19 @@
      :capabilities [:conversations :search :attachments] :provider provider
      :permission "read" :read-only? true :private? true}))
 
+(defn- private-head [{:keys [snapshot reply-head]} {:keys [thread preview]}]
+  ;; Only an open private thread can observe rehearsals. In particular a
+  ;; reply must not change a room preview or the copied messages themselves.
+  (let [head (:head snapshot)]
+    (if-let [version (when-not preview (get reply-head thread))]
+      [head version]
+      head)))
+
 (defn snapshot-revisions [mail actor browsers]
   (let [cache @(:cache mail)]
     (into {} (for [[pane request] (take 3 (when (map? browsers) browsers))
                    :when (:conversations? request)]
-               [pane (get-in cache [[actor (:memory request)] :snapshot :head])]))))
+               [pane (private-head (get cache [actor (:memory request)]) request)]))))
 
 (defn- preview [db actor offer snapshot {:keys [memory generation thread preview revision query] :as request} previous]
   ;; Scope comes from the host offer, never a union of folders with matching addresses.
@@ -128,13 +136,65 @@
               (let [result (preview @(:organization host) actor offer snapshot request previous)]
                 (cond-> result
                   (and (:readers result) (contains? (:reviewers host) actor)) (assoc :can-review? true)))
-              (and snapshot (= previous (:head snapshot))) {:unchanged? true}
-              :else (page snapshot request)))))))
+              (and snapshot (= previous (private-head entry request))) {:unchanged? true}
+              :else
+              (let [{:keys [messages] :as result} (page snapshot request)]
+                (if (seq messages)
+                  (assoc result :head (private-head entry request) :reply-from (:address offer)
+                         :replies (select-keys (:replies entry) (map :id messages)))
+                  result))))))))
 
 (defn observe
   "Under the host fence. Keep the preview's provider IDs on the host."
   [host actor request previous]
   (dissoc (observe* host actor request previous) :selection))
+
+(defn- reply-fields? [to text]
+  ;; A single explicit address. Never interpret a copied display name,
+  ;; Reply-To header or participant list as an instruction.
+  (and (text? to 254) (re-matches #"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+" to)
+       (text? text 32768) (not (str/blank? text))))
+
+(defn- reply-change [{:keys [state] :as prior} {:keys [action to text]}]
+  (case action
+    :edit (when (#{:empty :review} state) (assoc prior :state :editing))
+    :review (when (= :editing state) {:state :review :to to :text text})
+    :simulate (when (= :review state) (assoc prior :state :simulated :occurrence (:version prior)))
+    :discard (when (not= :empty state) {:state :empty})
+    nil))
+
+(defn rehearse-reply!
+  "Under the desktop fence. One volatile slot per message in this copy.
+   The review version identifies one simulated occurrence. There is no
+   provider dispatch, durable approval or room journal entry."
+  [{:keys [mail] :as host} actor {:keys [request message basis action to text] :as data}]
+  (cond
+    (not mail) {:error :denied}
+    (not (and (map? request)
+              (= #{:memory :generation :thread :revision :conversations?} (set (keys request)))
+              (text? (:thread request) 160) (text? message 160)
+              (= (set (keys data)) (cond-> #{:request :message :basis :action}
+                                     (= action :review) (conj :to :text)))
+              (or (not= action :review) (reply-fields? to text)))) {:error :invalid}
+    :else
+    (let [{:keys [messages replies observed error]} (observe* host actor request nil)
+          prior (get replies message {:state :empty})
+          next-reply (reply-change prior data)]
+      (cond
+        error {:error error}
+        (not (some #(= message (:id %)) messages)) {:error :denied}
+        (and (= :simulate action) (= :simulated (:state prior)) (= basis (:occurrence prior)))
+        {:simulated basis}
+        (or (not= basis (:version prior)) (nil? next-reply)) {:error :stale}
+        :else
+        (let [version (str (random-uuid))
+              reply (cond-> (assoc next-reply :version version)
+                      (= action :simulate) (assoc :observed observed :at (System/currentTimeMillis)))]
+          (swap! (:cache mail) update [actor (:memory request)]
+                 #(-> % (assoc-in [:reply-head (:thread request)] version)
+                      (assoc-in [:replies message] reply)))
+          ((:wake! mail) actor)
+          (if (= action :simulate) {:simulated basis} {:changed true}))))))
 
 (defn review-plan
   "Rebuild the owner's exact preview. Only :display goes to the reviewer.
@@ -216,7 +276,12 @@
             (when (and (= connection (:connection entry) (active))
                        (or (not (contains? entry :snapshot))
                            (not= (:head snapshot) (get-in entry [:snapshot :head]))))
-              (swap! cache assoc-in [k :snapshot] snapshot)
+              ;; Any content change ends the rehearsal, even if a later
+              ;; export restores the old bytes. A new timestamp alone does not.
+              (swap! cache update k
+                     #(cond-> (assoc % :snapshot snapshot)
+                        (not= (:revision snapshot) (get-in % [:snapshot :revision]))
+                        (dissoc :replies :reply-head)))
               (wake! actor))))))))
 
 (defn service [host config wake!]

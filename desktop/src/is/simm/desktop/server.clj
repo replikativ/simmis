@@ -459,6 +459,7 @@
                 "/mcp-client" (client/change! host actor data)
                 "/google/connect" (google-change! host exchange token actor data)
                 "/mail-connection" (mail/change! host actor data)
+                "/mail-reply" (mail/rehearse-reply! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (if (= :discuss-conversation (:op data))
                              (controlled-mail/discuss! host actor (dissoc data :op))

@@ -506,9 +506,26 @@ during replay. Require the file work to continue independently and reject source
 access by default. Use a common action description in a simulation and a draft.
 Only a fresh live decision can release an external effect.
 
-**External action.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
-for the whole lifecycle. Begin with a simulated outbox. A human edits a local
-versioned draft. The sender reviews the sending identity, all recipients,
+**Private reply simulation (E9).** In an owner's [private mail Memory](mail.md#simulate-a-private-reply),
+`mail/rehearse-reply!` checks the current connection, generation, copy revision,
+thread and message under the desktop fence. The actor and account come from
+the session and offer. A review adds one explicit recipient and plain text.
+There is one temporary entry per message in that owner's cache. Only the
+matching private thread projects it. The list, search, room previews, MCP and
+the source copy receive no reply fields.
+
+Each transition replaces the version. Editing retires the old review before
+opening the editor. Simulation uses that exact review version as its occurrence
+ID. Repeated or concurrent confirmations return the same result while it is
+retained. The simulated outbox shows the local time and copy time. There is
+no provider adapter, durable approval or network send. Discard removes the text
+and keeps a new version to reject stale changes. A change anywhere in the
+bounded copy clears all entries, even when the old bytes later return.
+Disconnect, cache eviction and host restart also clear them. This private
+workflow takes no room or shared selection as input.
+
+**Planned external action.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
+for the whole lifecycle. A human edits a local versioned draft. The sender reviews the sending identity, all recipients,
 content, reply target, attachment versions and destination. Only the sender may
 see Bcc and the full delivery envelope.
 Keep private review fields outside room cards. Changing any approved input clears
@@ -606,12 +623,13 @@ is required.
 | 3b. Private preview | Preview a message, thread, folder or account copy with fixed or standing readers. | Test a membership change during response encoding. Exercise a retained selection with a simulated grant only. |
 | 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
-| 5. Draft and simulate | Private human draft, review and simulated outbox. Gate any later agent assistance independently. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
+| 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
 | 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
 and E9 for discussion and delivery. E9 covers local discussion in the controlled
-test. Live sharing, Chat interleaving and external decisions remain planned.
+test and private reply simulation in mail Memories. Live sharing, Chat
+interleaving and external decisions remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a
