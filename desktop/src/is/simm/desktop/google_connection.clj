@@ -1,0 +1,198 @@
+(ns is.simm.desktop.google-connection
+  "Online OAuth for an existing private Gmail selection. Only the paired
+   reviewer can authorize a verifier. No offline access or token storage."
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [is.simm.desktop.google-read :as google]
+            [is.simm.desktop.mail :as mail]
+            [is.simm.desktop.mail-format :refer [check]]
+            [is.simm.desktop.organization :as org]
+            [jsonista.core :as json])
+  (:import [java.net HttpURLConnection URI URLDecoder]
+           [java.nio.charset StandardCharsets]
+           [java.security MessageDigest SecureRandom]
+           [java.util Base64]
+           [java.util.concurrent ScheduledExecutorService TimeUnit]))
+
+(def ^:private scopes ["openid" "email" "https://www.googleapis.com/auth/gmail.readonly"])
+
+(defn- form [params]
+  (str/join "&" (for [[k v] params] (str (name k) "=" (google/encode v)))))
+
+(defn- exchange! [params]
+  (let [^HttpURLConnection conn (.openConnection (.toURL (URI. "https://oauth2.googleapis.com/token")))
+        bytes (.getBytes ^String (form params) StandardCharsets/UTF_8)]
+    (try
+      (doto conn
+        (.setInstanceFollowRedirects false)
+        (.setUseCaches false)
+        (.setConnectTimeout 10000)
+        (.setReadTimeout 10000)
+        (.setRequestMethod "POST")
+        (.setRequestProperty "Content-Type" "application/x-www-form-urlencoded")
+        (.setDoOutput true)
+        (.setFixedLengthStreamingMode (alength bytes)))
+      (with-open [out (.getOutputStream conn)] (.write out bytes))
+      (check (= 200 (.getResponseCode conn)))
+      (with-open [in (.getInputStream conn)]
+        (let [body (.readNBytes in 16385)]
+          (check (<= (alength body) 16384))
+          (json/read-value body json/keyword-keys-object-mapper)))
+      (finally (.disconnect conn)))))
+
+(defn configuration [origin file]
+  (when file
+    (let [{:keys [client-id client-secret] :as config}
+          (try (edn/read-string (slurp (io/file file))) (catch Exception _ nil))]
+      (when-not (and origin (map? config) (= #{:client-id :client-secret} (set (keys config)))
+                     (every? #(and (string? %) (not (str/blank? %))) [client-id client-secret]))
+        (throw (ex-info "Gmail requires SIMMIS_URL and an OAuth client file" {})))
+      {:client-id client-id :exchange! #(exchange! (assoc % :client_secret client-secret))
+       :reader google/gmail-token-reader :now #(System/currentTimeMillis)
+       :verify! (requiring-resolve 'is.simm.desktop.mail-import/verify-gmail)})))
+
+(defn- base64 [^bytes bytes]
+  (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) bytes))
+
+(defn- pkce []
+  (let [bytes (byte-array 32)]
+    (.nextBytes (SecureRandom.) bytes)
+    (base64 bytes)))
+
+(defn- authorize [client-id redirect state verifier]
+  (str "https://accounts.google.com/o/oauth2/v2/auth?"
+       (form {:client_id client-id :redirect_uri redirect :response_type "code"
+              :scope (str/join " " scopes) :access_type "online" :include_granted_scopes "false"
+              :prompt "select_account consent" :state state :code_challenge_method "S256"
+              :code_challenge (base64 (.digest (MessageDigest/getInstance "SHA-256")
+                                               (.getBytes ^String verifier StandardCharsets/US_ASCII)))})))
+
+(defn- parameters [query]
+  (check (and (string? query) (<= (count query) 8192)))
+  (reduce (fn [m field]
+            (let [[k v] (map #(URLDecoder/decode ^String % StandardCharsets/UTF_8)
+                             (str/split field #"=" 2))]
+              (check (and v (not (contains? m k))))
+              (assoc m k v)))
+          {} (str/split query #"&")))
+
+(defn- credential [{:keys [access_token expires_in scope token_type refresh_token]}]
+  ;; Use the exchange response, never scopes supplied in a browser redirect.
+  (check (and (= "Bearer" token_type) (nil? refresh_token)
+              (string? access_token) (re-matches #"[!-~]+" access_token)
+              (pos-int? expires_in) (string? scope)
+              (= (set scopes) (into #{} (replace {"https://www.googleapis.com/auth/userinfo.email" "email"})
+                                    (str/split scope #" +")))))
+  [access_token (* 1000 (min 900 expires_in))])
+
+(defn service
+  "All state changes and grant lookups hold the host fence. Only the
+   pinned transport and verification run outside it. One attempt per
+   person, one independent grant per selected Memory."
+  [{:keys [mail fence organization reviewers origin]}
+   {:keys [client-id exchange! reader now verify!]}]
+  (let [entries (atom {})
+        redirect (str origin "/google/callback")
+        deadlines ^ScheduledExecutorService (:deadlines mail)]
+    (letfn [(remove! [[actor folder :as key]]
+              (when-let [{:keys [close! grant]} (get @entries key)]
+                (swap! entries dissoc key)
+                (swap! (:withdrawals mail) dissoc close!)
+                (when grant (mail/withdraw! mail actor (str folder)))
+                ((:wake! mail) actor)))
+            (lookup [[actor folder :as key]]
+              (when-let [{:keys [live? until connection] :as entry} (get @entries key)]
+                (if (and (< (now) until) (live?)
+                         (= connection (org/mail-connection @organization (parse-uuid actor) folder)))
+                  entry
+                  (do (remove! key) nil))))
+            (current [owner folder]
+              (locking fence (:grant (lookup [(str owner) folder]))))
+            (sweep! []
+              (locking fence (run! lookup (keys @entries))))
+            (change! [actor live? {:keys [selection revision action] :as data}]
+              (let [folder (when (string? selection) (parse-uuid selection))
+                    key [actor folder]
+                    source (some #(when (= folder (:id %)) %) (get-in mail [:sources actor]))
+                    connection (when folder (org/mail-connection @organization (parse-uuid actor) folder))
+                    prior (lookup key)]
+                (check (and (= #{:selection :revision :action} (set (keys data)))
+                            (contains? reviewers actor) (= "gmail" (:provider source))
+                            (:connected? connection) (= revision (str (:revision connection)))))
+                (case action
+                  :remove (do (remove! key) {:changed true})
+                  :connect
+                  (let [state (str (random-uuid))
+                        cookie (str (random-uuid))
+                        verifier (pkce)
+                        close! #(remove! key)]
+                    (check (nil? (:grant prior)))
+                    (doseq [[[who _ :as k] entry] @entries :when (and (= actor who) (not (:grant entry)))]
+                      (remove! k))
+                    (swap! entries assoc key {:state state :cookie cookie :verifier verifier :close! close!
+                                              :live? live? :until (+ (now) 300000) :connection connection
+                                              :source (select-keys source [:address :provider :folder :account :google-account])})
+                    (swap! (:withdrawals mail) assoc close! [actor (str folder)])
+                    ((:wake! mail) actor)
+                    {:url (authorize client-id redirect state verifier) :cookie cookie}))))
+            (claim! [cookie state]
+              (locking fence
+                (when (and (seq cookie) (seq state))
+                  (when-let [key (some (fn [[k e]] (when (and (= cookie (:cookie e)) (= state (:state e))) k))
+                                       @entries)]
+                    (when-let [attempt (lookup key)]
+                      (swap! entries update key dissoc :cookie :verifier)
+                      [key attempt])))))
+            (finish! [cookie query]
+              (try
+                (let [{:strs [code state error iss]} (parameters query)
+                      [key {:keys [verifier source]}] (claim! cookie state)
+                      pending? #(= state (:state (lookup key)))
+                      start (now)]
+                  (check key)
+                  (try
+                    (check (and (not error) (seq code) (or (nil? iss) (= iss "https://accounts.google.com"))))
+                    (let [[token lifetime] (credential (exchange! {:client_id client-id :redirect_uri redirect
+                                                                  :grant_type "authorization_code" :code code
+                                                                  :code_verifier verifier}))
+                          until (+ start lifetime)
+                          fetch (reader token)
+                          valid? #(and (pending?) (< (now) until))
+                          account (google/gmail-account
+                                   (fn [& args] (locking fence (check (valid?))) (apply fetch args))
+                                   (:address source))]
+                      (locking fence
+                        (check (and (valid?) (= account (:google-account source))))
+                        (swap! entries update key
+                               #(-> % (dissoc :state)
+                                    (assoc :until until :fetch fetch
+                                           :grant {:revision (random-uuid) :google-account account
+                                                   :permissions #{:gmail-read :mailbox-history}
+                                                   :max-age-ms 60000 :expires-at until :purge-by until})))
+                        ((:wake! mail) (first key))
+                        true))
+                    (finally (locking fence (when (pending?) (remove! key))))))
+                (catch Exception _ false)))
+            (verify [revision allowed? source ids cursor]
+              (let [key (some (fn [[k e]] (when (= revision (get-in e [:grant :revision])) k)) @entries)
+                    matching? #(= revision (get-in @entries [key :grant :revision]))
+                    request! (fn [& args]
+                               (let [fetch (locking fence
+                                             (check (and (allowed?) (matching?)))
+                                             (let [entry (lookup key)]
+                                               (check (= source (:source entry)))
+                                               (:fetch entry)))]
+                                 (try (apply fetch args)
+                                      (catch Exception e
+                                        ;; A rejected token cannot be reused. Only withdraw
+                                        ;; this revision, even after a late provider error.
+                                        (locking fence (when (matching?) (remove! key)))
+                                        (throw e)))))]
+                (verify! request! allowed? source ids cursor)))]
+      (.scheduleWithFixedDelay deadlines ^Runnable sweep! 1 1 TimeUnit/SECONDS)
+      {:now now :current current :verify! verify :change! change! :finish! finish! :sweep! sweep!
+       :status (fn [actor folder]
+                 (when (contains? reviewers actor)
+                   (let [{:keys [grant state]} (lookup [actor folder])]
+                     (cond grant {:until (:expires-at grant)} state {:pending true} :else {}))))})))

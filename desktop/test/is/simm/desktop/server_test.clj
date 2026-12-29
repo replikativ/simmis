@@ -11,6 +11,7 @@
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.google-read :as google]
+            [is.simm.desktop.google-connection :as connection]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.large :as large]
@@ -757,6 +758,203 @@
                                                    :connection (str (:revision (organization/mail-connection @conn owner folder)))})
                 (f (assoc host :mail mailbox) folder)))))
         (finally (d/release conn))))))
+
+(defn- google-fixture [response calls]
+  {:client-id "synthetic.apps.googleusercontent.com"
+   :now #(System/currentTimeMillis)
+   :exchange! (fn [params] (swap! calls conj params) @response)
+   :reader (fn [token]
+             (is (= "synthetic-access" token))
+             (fn [path _ _]
+               (swap! calls conj path)
+               (json/write-value-as-bytes
+                (case path
+                  "/v1/userinfo" {:sub "synthetic-account" :email_verified true :email (:address sample-mail)}
+                  "/gmail/v1/users/me/profile" {:emailAddress (:address sample-mail)}
+                  "/gmail/v1/users/me/messages/a" {}))))
+   :verify! (fn [fetch allowed? source ids cursor]
+              (is (allowed?))
+              (is (= ["a"] ids))
+              (is (nil? cursor))
+              (is (= "INBOX" (:folder source)))
+              (fetch "/gmail/v1/users/me/messages/a" {} 100)
+              {:cursor "123" :messages [(second (:messages sample-mail))]})})
+
+(def ^:private google-response
+  {:access_token "synthetic-access" :expires_in 3600 :token_type "Bearer"
+   :scope "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly"})
+
+(deftest google-access-is-bound-to-the-connected-account
+  (let [owner (random-uuid) actor (str owner)
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        now (atom 100000) calls (atom []) response (atom google-response)
+        active (atom true)
+        provider (assoc (google-fixture response calls) :now #(deref now))]
+    (try
+      (with-mail-organization config owner (random-uuid)
+        (fn [{:keys [fence organization mail] :as host} folder]
+          (let [{:keys [current finish! change! sweep!]} (connection/service host provider)
+                selection {:selection (str folder) :action :connect
+                           :revision (str (:revision (organization/mail-connection @organization owner folder)))}
+                change #(locking fence (change! actor (fn [] @active) %))
+                start #(let [{:keys [url cookie]} (change selection)]
+                         [cookie (str "code=synthetic&state=" (second (re-find #"[?&]state=([^&]+)" url)))])
+                complete #(apply finish! %)]
+            (is (thrown? Exception (change (assoc selection :scope "send"))))
+            (is (thrown? Exception (change (assoc selection :revision "old"))))
+            (let [[cookie query :as attempt] (start)]
+              (is (false? (finish! "wrong" query)))
+              (is (false? (finish! cookie (str query "&code=other"))))
+              (is (false? (finish! cookie (str query "&state=other"))))
+              (is (false? (finish! cookie (str query "&error=access_denied"))))
+              (is (false? (complete attempt)))
+              (is (empty? @calls)))
+            (let [old (start) attempt (start)]
+              (is (false? (complete old)))
+              (swap! now + 300000)
+              (is (false? (complete attempt)))
+              (is (empty? @calls)))
+            (doseq [patch [{:scope nil} {:scope "openid email"}
+                           {:scope (str (:scope google-response) " https://www.googleapis.com/auth/gmail.send")}
+                           {:expires_in 0} {:token_type "other"} {:refresh_token "unrequested"}]]
+              (reset! response (merge google-response patch))
+              (is (false? (complete (start))))
+              (is (nil? (current owner folder))))
+            (is (every? map? @calls) "no identity requests without the exact scopes")
+            (reset! response google-response)
+            (is (false? (complete (start))) "a different subject at the same address")
+            (is (nil? (current owner folder)))
+            (with-redefs [google/gmail-account (fn [_ _] google-account)]
+              (let [attempt (start)]
+                (is (true? (complete attempt)))
+                (is (false? (complete attempt)))
+                (is (= (+ @now 900000) (:expires-at (current owner folder))))
+                (is (nil? (current (random-uuid) folder)))
+                (is (nil? (current owner (random-uuid))))
+                (swap! now + 900000)
+                (sweep!)
+                (is (empty? @(:withdrawals mail)))
+                (is (nil? (current owner folder))))
+              (reset! response (assoc google-response :expires_in 3))
+              (is (complete (start)))
+              (is (= (+ @now 3000) (:expires-at (current owner folder))))
+              (reset! active false)
+              (is (nil? (current owner folder)))
+              (reset! active true)
+              (is (nil? (current owner folder)))
+              (is (complete (start)))
+              (is (:changed (change (assoc selection :action :remove))))
+              (is (nil? (current owner folder))))
+            (testing "disconnect during account checks wins even if the provider responds late"
+              (let [entered (promise) release (promise)]
+                (with-redefs [google/gmail-account (fn [_ _] (deliver entered true) (deref release 5000 nil) google-account)]
+                  (let [attempt (start)
+                        result (future (complete attempt))]
+                    (is (= true (deref entered 5000 nil)))
+                    (is (false? (complete attempt)))
+                    (locking fence
+                      (is (:changed (mail/change! host actor (assoc (dissoc selection :action) :connect false)))))
+                    (deliver release true)
+                    (is (false? (deref result 5000 nil)))
+                    (is (nil? (current owner folder)))
+                    (is (empty? @(:withdrawals mail))))))))))
+      (finally (d/delete-database config)))))
+
+(defn- proxy-request
+  "Use the configured public Host and Origin through a loopback test proxy."
+  [port path headers data]
+  (with-open [socket (java.net.Socket. "127.0.0.1" (int port))]
+    (.setSoTimeout socket 10000)
+    (let [body (if data (pr-str data) "")
+          request (str (if data "POST " "GET ") path " HTTP/1.1\r\nHost: desk.invalid\r\nConnection: close\r\n"
+                       "Content-Type: application/edn\r\nContent-Length: " (count body) "\r\n"
+                       headers "\r\n\r\n" body)]
+      (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
+      (str/split (slurp (.getInputStream socket)) #"\r\n\r\n" 2))))
+
+(deftest google-check-through-a-private-preview
+  (let [answer (atom (constantly "")) calls (atom [])
+        file (java.io.File/createTempFile "gmail-pilot" ".json")
+        provider (google-fixture (atom google-response) calls)
+        account (google/gmail-account ((:reader provider) "synthetic-access") (:address sample-mail))]
+    (reset! calls [])
+    (try
+      (spit file (json/write-value-as-string (assoc sample-mail :google-account account)))
+      (with-server
+        (fn [post port]
+          (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                settings #(first (get-in (post "/observe" owner {}) [:settings :personal :mail]))
+                select! #(post "/mail-connection" owner (assoc (select-keys (settings) [:selection :revision]) :connect %))
+                begin #(proxy-request port "/google/connect"
+                                      (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " owner)
+                                      (assoc (select-keys (settings) [:selection :revision]) :action :connect))]
+            (is (:changed (select! true)))
+            (is (= {} (:google (settings))))
+            (is (= :denied (:error (post "/google/connect" owner (assoc (settings) :action :connect)))))
+            (let [[headers body] (begin)
+                  cookie (second (re-find #"(__Host-simmis-google=[a-f0-9-]+);" headers))
+                  url (:url (edn/read-string body))
+                  state (second (re-find #"[?&]state=([^&]+)" url))
+                  callback #(first (proxy-request port (str "/google/callback?code=one&state=" state)
+                                                  (str "Cookie: " %) nil))]
+              (is (str/includes? headers "Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300"))
+              (is (str/starts-with? url "https://accounts.google.com/o/oauth2/v2/auth?"))
+              (is (str/includes? url "code_challenge_method=S256"))
+              (is (str/includes? (callback "none") "/google/failed"))
+              (is (empty? @calls))
+              (is (str/includes? (callback cookie) "/google/connected"))
+              (is (str/includes? (callback cookie) "/google/failed"))
+              (is (= 3 (count @calls)))
+              (let [{:keys [code_verifier redirect_uri]} (first @calls)
+                    challenge (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder))
+                                               (.digest (java.security.MessageDigest/getInstance "SHA-256")
+                                                        (.getBytes ^String code_verifier "UTF-8")))]
+                (is (= "https://desk.invalid/google/callback" redirect_uri))
+                (is (str/includes? url (str "code_challenge=" challenge)))
+                (is (not (str/includes? url code_verifier)))))
+            (let [{:keys [selection generation google]} (settings)
+                  room (str (random-uuid))
+                  request {:memory selection :generation generation :conversations? true}
+                  read! #(get-in (post "/observe" owner {:browsers {"p" %}}) [:browsers "p" :data])
+                  revision (loop [n 60]
+                             (if-let [r (:revision (read! request))] r
+                               (when (pos? n) (Thread/sleep 20) (recur (dec n)))))
+                  _ (is (= room (get-in (post "/command" owner {:op :create-room :title "Team" :command room}) [:receipt :id])))
+                  preview (assoc request :revision revision :thread "pair" :preview {:message "a" :room room})
+                  data {:request preview :head (:head (read! preview))}
+                  verify #(post "/google/verify" owner data)]
+              (is (pos-int? (:until google)))
+              (is (not (str/includes? (pr-str (post "/observe" owner {})) "synthetic-access")))
+              (is (= :declined (:error (verify))))
+              (is (= 3 (count @calls)))
+              (reset! answer (fn [prompt]
+                               (is (= "gmail-check-once-v1" (get-in prompt [:review :action])))
+                               (:id prompt)))
+              (is (= {:verified true :status 200} (verify)))
+              (is (= "/gmail/v1/users/me/messages/a" (last @calls)))
+              (is (= 4 (count @calls)))
+              (testing "ending access during trusted review leaves the private copy connected"
+                (reset! answer (fn [prompt]
+                                 (let [[_ result] (proxy-request port "/google/connect"
+                                                                 (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " owner)
+                                                                 (assoc (select-keys (settings) [:selection :revision])
+                                                                        :action :remove))]
+                                   (is (:changed (edn/read-string result))))
+                                 (:id prompt)))
+                (is (= :changed (:error (verify))))
+                (is (= {} (:google (settings))))
+                (is (:connected? (settings))))
+              (is (:changed (select! false)))
+              (is (:changed (select! true)))
+              (is (= {} (:google (settings))))
+              (is (= :denied (:error (verify))))
+              (is (= 4 (count @calls))))))
+        {:review-setup (paired answer) :google provider :origin "https://desk.invalid" :authority "desk.invalid"
+         :mail-sources (fn [conn]
+                         {(str (:id (organization/account @conn "ada@example.invalid")))
+                          [(assoc (select-keys sample-mail [:address :folder :provider])
+                                  :google-account account :file (str file))]})})
+      (finally (io/delete-file file)))))
 
 (defn- mail-grant []
   {:revision (random-uuid) :google-account google-account :permissions #{:gmail-read :mailbox-history}

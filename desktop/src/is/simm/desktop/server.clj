@@ -15,6 +15,7 @@
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.github-credentials :as credentials]
+            [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -403,6 +404,28 @@
       (locking fence (if-let [plan (prepare)] (finish plan) {:error :denied}))
       (review/decide! host actor prepare finish))))
 
+(defn- google-change! [{:keys [origin gmail-connector] :as host} ^HttpExchange exchange token actor data]
+  (try
+    (if (and gmail-connector (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
+      (let [{:keys [cookie] :as result}
+            ((:change! gmail-connector) actor #(= actor (:actor (active host token))) data)]
+        (when cookie
+          (.set (.getResponseHeaders exchange) "Set-Cookie"
+                (str "__Host-simmis-google=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
+        (dissoc result :cookie))
+      {:error :denied})
+    (catch Exception _ {:error :denied})))
+
+(defn- google-callback! [connector ^HttpExchange exchange]
+  (let [cookie (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
+                        (re-find #"(?:^|; *)__Host-simmis-google=([0-9a-f-]{36})(?:;|$)") second)
+        ok? ((:finish! connector) cookie (.getRawQuery (.getRequestURI exchange)))]
+    (doto (.getResponseHeaders exchange)
+      (.set "Referrer-Policy" "no-referrer")
+      (.set "Content-Security-Policy" "default-src 'none'")
+      (.set "Location" (if ok? "/google/connected" "/google/failed")))
+    (respond! exchange 303 "text/plain" (byte-array 0))))
+
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
@@ -424,6 +447,7 @@
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
                 "/mcp-client" (client/change! host actor data)
+                "/google/connect" (google-change! host exchange token actor data)
                 "/mail-connection" (mail/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
@@ -469,6 +493,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (= uri "/google/verify")
+      (respond (controlled-mail/check-once! host signed-in #(= signed-in (:actor (active host token))) data))
       (or (= uri "/mail-review") (and (= uri "/mcp-client") (= "grant" (:action data))))
       (respond (reviewed! host token signed-in uri data))
       (= uri "/logout")
@@ -476,7 +502,8 @@
             (when (and (remember? host exchange) (some? (browser-key exchange))
                        (= (browser-key exchange) (:browser (get @sessions token))))
               (remember! exchange "" 0))
-            (swap! sessions dissoc token))
+            (swap! sessions dissoc token)
+            (when-let [sweep! (get-in host [:gmail-connector :sweep!])] (sweep!)))
           (channel/invalidate! (stream-of host signed-in))
           (reply! exchange 200 {}))
       (= uri "/password")
@@ -597,6 +624,15 @@
         (respond! exchange ((:hear! host) uri #(json/read-value (.readNBytes (.getRequestBody exchange) 65536) json/keyword-keys-object-mapper))
                   "text/plain" (byte-array 0))
         (nil? origin) (reply! exchange 403 {})
+        (and (= method "GET") (:gmail-connector host) (= origin (:origin host))
+             (= uri "/google/callback"))
+        (google-callback! (:gmail-connector host) exchange)
+        (and (= method "GET") (:gmail-connector host) (#{"/google/connected" "/google/failed"} uri))
+        (respond! exchange 200 "text/plain; charset=utf-8"
+                  (.getBytes (if (= uri "/google/connected")
+                               "Google access confirmed. Close this tab and return to your private Memory."
+                               "Google access failed or expired. Return to Settings and try again.")
+                             StandardCharsets/UTF_8))
         ;; Git sends no Origin. A browser does with every push, and must not make
         ;; one with a password that it remembered.
         (str/starts-with? uri (str git-server/prefix "/"))
@@ -685,7 +721,8 @@
                                       (inc (.getPort (.getAddress server))))
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
-          host (assoc host :live live)]
+          host (cond-> (assoc host :live live)
+                 (:google host) (assoc :gmail-connector (google/service host (:google host))))]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
       (.setExecutor server executor)
       (.createContext server "/" (reify HttpHandler (handle [_ request] (handle! host request))))
@@ -822,7 +859,9 @@
                                                   #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing
-                                 {:reviewers reviewers :mail mailbox :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
+                                 {:reviewers reviewers :mail mailbox
+                                  :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
+                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams} metrics-token)})

@@ -27,16 +27,25 @@ def show(tty, review):
         field("Exact path", review["path"])
         field("Duration in minutes", review["minutes"])
         return "Enter the reference from your own room-mcp.py grant terminal", review["reference"]
-    if review["action"] != "mail-rehearsal":
+    verify = review["action"] == "gmail-check-once-v1"
+    if verify:
+        if (review["audience"] != "fixed" or review["shares"] is not False
+                or review["storage"] != "memory-only"
+                or review["retains"] != ["selected-text", "history-cursor"]
+                or review["reads"] != ["account-identity", "selected-raw-messages", "mailbox-wide-change-metadata"]):
+            raise ValueError()
+        print("Check selected mail with Google. Nothing will be shared or sent.", file=tty)
+    elif review["action"] == "mail-rehearsal":
+        print("Private mail rehearsal. No access will be granted. Nothing will be sent.", file=tty)
+    else:
         raise ValueError()
-    print("Private mail rehearsal. No access will be granted. Nothing will be sent.", file=tty)
     field("Source", review["source"])
     field("Selection", review["scope"])
     field("Copied at (Unix milliseconds)", review["observed"])
     field("Partial copy", review["partial"])
     for index, message in enumerate(review["messages"], 1):
         field(f"Message {index}", message)
-    print("End of messages. Attachments, edits and future messages are excluded.", file=tty)
+    print("End of preview. Attachments, edits and future messages are excluded from the preview.", file=tty)
     field("Room", review["room"])
     field("Room ID", review["room-id"])
     for reader in review["readers"]:
@@ -47,6 +56,12 @@ def show(tty, review):
         print("Only these readers. A membership change would require another review.", file=tty)
     else:
         raise ValueError()
+    if verify:
+        print("Read account identity, selected raw messages including attachments, and", file=tty)
+        print("mailbox-wide change metadata, including changes to unrelated mail.", file=tty)
+        print("Retain selected text and history cursor in memory only during this check.", file=tty)
+        field("Access limits (durations and Unix times in milliseconds)", review["limits"])
+        return "Type VERIFY to check this selection with Google", "VERIFY"
     return "Type REHEARSE to finish this private check", "REHEARSE"
 
 

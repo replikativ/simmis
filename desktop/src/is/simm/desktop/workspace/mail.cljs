@@ -26,21 +26,26 @@
       (el/button {:class "thread-action" :on-click #(preview! {:message id})}
         "Preview this message for a room"))))
 
-(defn- confirmation [{:keys [pending reviewed error]} review!]
+(defn- confirmation [{:keys [pending reviewed verified error]} review! verify!]
   (el/div {}
-    (el/p {:class "team-note"} "Start your paired terminal reviewer first. This rehearsal grants no access.")
+    (el/p {:class "team-note"} "Start your paired terminal reviewer first. Rehearsing uses only your private copy.")
     (el/button {:class "thread-action" :disabled (boolean pending) :on-click review!}
       "Rehearse confirmation")
+    (when verify!
+      (el/button {:class "thread-action" :disabled (boolean pending) :on-click verify!}
+        "Check selection with Google"))
     (el/p {:role "status"}
       (cond
-        pending "Waiting for your terminal…"
+        pending "Waiting for confirmation or checking the selection…"
+        verified "The selection matched Gmail at the time of the check. Nothing was shared."
+        (= :unverified error) "Could not verify the selection. Check your copy and Google access."
         reviewed "Rehearsal complete. Nothing was shared."
-        (= :declined error) "Rehearsal declined."
+        (= :declined error) "Review declined."
         (= :unavailable error) "Reviewer unavailable. Check your terminal and try again."
         error "Review cancelled. Check the current preview and try again."))))
 
 (defn- review [destinations {:keys [room scope] :as preview}
-               {:keys [readers messages audience can-review?]} preview! status review!]
+               {:keys [readers messages audience can-review?]} preview! status review! verify!]
   (let [target (some #(when (= room (:id %)) %) destinations)]
     (el/div {:class "mail-review"}
       (el/h3 {} (case scope
@@ -63,7 +68,7 @@
             (if (= :members audience)
               "New members would see these messages, including earlier mail. People who leave would lose access."
               "Only these people. A membership change would close access for everyone until a new review."))
-          (when can-review? (confirmation status review!))
+          (when can-review? (confirmation status review! (when (= :fixed audience) verify!)))
           (el/button {:class "thread-action" :on-click #(preview! (dissoc preview :room :audience))}
             "Choose another room"))
         (if (seq destinations)
@@ -130,7 +135,9 @@
           error (el/p {:role "alert"} "Mail unavailable. Check the selected source in Settings.")
           preview (review destinations preview result preview!
                           (when (= (:head result) (:head review-status)) review-status)
-                          #(dispatch! [:review-mail pane {:request request :head (:head result)}]))
+                          #(dispatch! [:review-mail pane {:request request :head (:head result)}])
+                          (when (:verify-gmail? conversation-memory)
+                            #(dispatch! [:verify-gmail pane {:request request :head (:head result)}])))
           thread (el/div {}
                    (when (> (count messages) 1)
                      (el/button {:class "thread-action" :on-click #(preview! {:whole-thread? true})}
