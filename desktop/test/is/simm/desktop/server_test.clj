@@ -1729,8 +1729,12 @@
 (defn- await-group [view pred]
   (loop [left 80]
     (let [v (view)]
-      (if (or (pred v) (zero? left)) v
-          (do (Thread/sleep 40) (recur (dec left)))))))
+      ;; A concurrent update can return :changed without a group projection.
+      ;; Absence must never pass a withdrawal check or count as an empty group.
+      (cond
+        (and v (pred v)) v
+        (zero? left) (throw (ex-info "Timed out waiting for Telegram group state" {}))
+        :else (do (Thread/sleep 40) (recur (dec left)))))))
 
 (deftest a-standing-telegram-mirror
   (let [root (.toFile (Files/createTempDirectory "group-test" (make-array FileAttribute 0)))
@@ -1788,6 +1792,7 @@
                 call! #(post "/conversation-source" owner (assoc % :path (scope (read!))))
                 rows #(mapv :text (:messages %))]
             (is (= :mirror (:mode seen)))
+            (is (= 1 (:joined seen)))
             (is (= ["Coffee tomorrow?" "Sure"] (rows seen)))
             (is (= 1 (count @sent)))
             (is (= 6 (get-in (first @sent) [:reply_parameters :message_id])))
@@ -1807,8 +1812,20 @@
                 (.put queue [{:update_id 11 :edited_message (:message (message 10 "Changed"))}])
                 (is (nil? (get-in (await-group read! #(= "Changed" (last (rows %)))) [:draft :id])))
                 (is (= :denied (:error (call! {:action :send :draft draft}))))))
-            (.put queue [(message 12 "/forget@FoundersBot") (message 13 "After withdrawal")])
-            (is (= ["Sure"] (rows (await-group read! #(zero? (:joined %))))))
+            (testing "withdrawal during encoding discards the old view before it can reach the reader"
+              (let [encode @#'server/encode
+                    reply (with-redefs [server/encode
+                                        (fn [exchange value]
+                                          (let [out (encode exchange value)]
+                                            (when (= 1 (get-in value [:external :joined]))
+                                              (.put queue [(message 12 "/forget@FoundersBot")
+                                                           (message 13 "After withdrawal")])
+                                              (await-group state #(= #{} (:members %))))
+                                            out))]
+                            (post "/observe" owner {:rooms [room]}))]
+                (is (= :changed (:error reply)))
+                (is (nil? (:external reply)))
+                (is (= ["Sure"] (rows (await-group read! #(= 0 (:joined %))))))))
             (is (:changed (call! {:action :review :text "First"})))
             (let [draft (get-in (read!) [:draft :id])]
               (is (:changed (call! {:action :edit :draft draft})))
@@ -1962,11 +1979,11 @@
                   (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "live")]
                     (is (zero? exit) err)))
                 (.put queue [(edit 11 "Withdrawn")])
-                (is (empty? (:messages (await-group view #(empty? (:messages %))))))
+                (is (= [] (:messages (await-group view #(= [] (:messages %))))))
                 (.put queue [(message 12 (str prefix "Again"))])
                 (is (= ["Again"] (mapv :text (:messages (await-group view #(seq (:messages %)))))))
                 (.put queue [(message 13 "/forget@FoundersBot")])
-                (is (empty? (:messages (await-group view #(empty? (:messages %))))))
+                (is (= [] (:messages (await-group view #(= [] (:messages %))))))
                 (.put queue [(message 14 (str prefix "Last"))
                              {:update_id 15 :my_chat_member {:chat {:id -99} :new_chat_member {:status "left"}}}])
                 (is (= :ready (:phase (await-group view #(= :ready (:phase %))))))
