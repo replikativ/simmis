@@ -5,6 +5,7 @@
             [dvergr.chat.tool-schema :as tool-schema]
             [dvergr.media.vision :as vision]
             [dvergr.model.registry :as registry]
+            [dvergr.sandbox :as sandbox]
             [dvergr.tools :as tools]
             [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.world-tools :as world-tools]
@@ -324,3 +325,49 @@
           (is (= [[4 1 0] [-4 1 0]] (:views (last @jobs))))
           (is (= 1 (count @asked)))
           (is (str/includes? (first @asked) "row order")))))))
+
+(deftest capture-a-draft-from-supplied-data
+  (let [calls (atom [])
+        pixels (png true)
+        code "// @asset tex/a.png\nexport default function () {}"
+        rules (example "clojure")
+        options {:seconds 1 :views [[6 2 0] [0 2 6]] :at [0 1 0]
+                 :assets {"tex/a.png" (byte-array [0 1 2]) "unused.png" (byte-array [3])}}
+        sha (fn [^bytes raw]
+              (.formatHex (java.util.HexFormat/of) (.digest (java.security.MessageDigest/getInstance "SHA-256") raw)))]
+    (with-redefs [world-tools/camera (atom (fn [job] (swap! calls conj job) {:png pixels}))
+                  vision/describe (fn [& _] (throw (AssertionError. "No model call")))]
+      (let [result (world-tools/render rules code options)
+            job (first @calls)]
+        (is (= [200 100 (sha pixels)] ((juxt :width :height :sha256) result)))
+        (is (= (sha (.getBytes code "UTF-8")) (:scene-sha256 result)))
+        (is (= {"tex/a.png" (sha (byte-array [0 1 2]))} (:asset-sha256 result)))
+        (is (identical? pixels (:png result)))
+        (is (= [["tex/a.png" "image/png" "AAEC"]] (get-in job [:assets :items])))
+        (is (= (:views options) (:views job)))
+        (is (= 1.0 (get-in result [:rules :seconds])))
+        (is (seq (:frames job)))
+        (is (not (contains? (:rules result) :frames))))
+      (doseq [bad [{:seconds 601} {:from [1 2 3]} {:at nil} {:views [[1 2 3]]}
+                   {:question "Spend"} {:inputs "invalid"} {:assets {}} {:assets {"tex/a.png" "path.png"}}]]
+        (is (thrown? clojure.lang.ExceptionInfo (world-tools/render rules code (merge options bad)))))
+      (let [bad (world-tools/render "(ns incomplete)" code options)]
+        (is (get-in bad [:rules :failure]))
+        (is (nil? (:png bad))))
+      (is (= 1 (count @calls))))
+    (with-redefs [world-tools/camera (atom nil)]
+      (let [result (world-tools/render rules code options)]
+        (is (re-find #"no browser" (first (get-in result [:scene :problems]))))
+        (is (nil? (:png result)))))))
+
+(deftest the-sandbox-receives-bytes-without-a-file-write
+  (let [ctx (sandbox/create-base-ctx)
+        _ (world-tools/inject! ctx nil)
+        pixels (png true)]
+    (with-redefs [world-tools/camera (atom (fn [_] {:png pixels}))]
+      (let [source (str "(require '[simmis.scene :as scene])"
+                        "(let [r (scene/render " (pr-str (example "clojure")) " \"export default function(){}\" {:seconds 1})]"
+                        "  [(:width r) (:height r) (count (:png r))])")
+            {:keys [value error]} (sandbox/eval-code ctx source)]
+        (is (nil? error))
+        (is (= [200 100 (alength pixels)] value))))))

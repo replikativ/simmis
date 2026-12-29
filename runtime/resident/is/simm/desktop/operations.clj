@@ -1172,6 +1172,7 @@
   (memory-tools/register!)
   (world-tools/register!)
   (sandbox/register-ns-injector! memory-query/inject!)
+  (sandbox/register-ns-injector! world-tools/inject!)
   (let [token (memory-tools/bind! (memory-reader host))
         worlds (world-tools/bind! (simulations host))]
     (try (memory-fs/serve (memory-access host)

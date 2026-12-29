@@ -303,6 +303,13 @@ simulated seconds without an audience. It reports errors with their line, key
 figures over time and how long a step takes, and takes a picture of the scene.
 The agent can ask its model what the picture shows, which costs a model call.
 
+In the agent's REPL, [capture a draft as bytes](../runtime/resident/is/simm/desktop/worlds.md#capture-a-draft-as-bytes)
+with `simmis.scene/render`. Supply source text and the declared assets directly
+to try a new design before saving any files. The result includes the trial
+summary, camera feedback, a PNG if available and hashes of the scene, used
+assets and picture. A Run can compare images locally and choose which ones
+to save or send for visual review. The camera sees no live room state.
+
 ## Ask what would happen
 
 Ask an agent about a simulation that the room already has, for example “What would

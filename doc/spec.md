@@ -748,6 +748,11 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  A Run can also render supplied model and scene text with declared asset bytes
+  through the same trial and camera. It receives the picture and digests for
+  the scene, declared media and PNG without a file write or model call.
+  `world_tools_test/capture-a-draft-from-supplied-data`,
+  `world_tools_test/the-sandbox-receives-bytes-without-a-file-write`
   Scenes can address a region of one loaded image in pixels. A region outside
   the image fails. The viewer and the camera use the same texture coordinates.
   Scenes can smooth motion between public ticks on one live copy. Playback never

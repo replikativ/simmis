@@ -4,7 +4,8 @@
   (:require [clj-kondo.core :as kondo]
             [clojure.string :as str]
             [is.simm.desktop.art :as art]
-            [is.simm.desktop.office-api :as api])
+            [is.simm.desktop.office-api :as api]
+            [is.simm.desktop.world-tools :as world-tools])
   (:import [java.nio ByteBuffer]
            [java.nio.charset CharacterCodingException StandardCharsets]))
 
@@ -23,7 +24,9 @@
                             (pr-str (list* 'defn sym (for [a args] (list (signature a) nil)))))))})
 
 (def ^:private sandbox-sources
-  [(sandbox-source "simmis.office" api/functions) (sandbox-source "simmis.art" art/functions)])
+  [(sandbox-source "simmis.office" api/functions)
+   (sandbox-source "simmis.art" art/functions)
+   (sandbox-source "simmis.scene" world-tools/functions)])
 
 (defn- source [^bytes raw]
   (try (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap raw)))]

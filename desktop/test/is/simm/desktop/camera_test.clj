@@ -12,7 +12,8 @@
 
 (def ^:private guide (:content ((:execute world-tools/tool) {} {})))
 (def ^:private pond (second (re-find #"(?s)```js\n(.*?)```" guide)))
-(def ^:private frames (delay (:frames (worlds/trial (second (re-find #"(?s)```clojure\n(.*?)```" guide)) {:seconds 2}))))
+(def ^:private rules (second (re-find #"(?s)```clojure\n(.*?)```" guide)))
+(def ^:private frames (delay (:frames (worlds/trial rules {:seconds 2}))))
 
 (defn- take! [code & [more]] (camera/picture @#'server/scene-file (merge {:code code :frames @frames} more)))
 (defn- scene [& lines] (str/join "\n" (concat ["import {stage} from 'simmis/scene';" "export default function a(world) {" "  const {scene, each} = stage();"] lines ["}"])))
@@ -32,15 +33,19 @@
 
 (deftest a-scene-gets-only-its-declared-assets-before-the-first-frame
   (when (camera/available?)
-    (let [code (str "export default async function(world) {"
+    (let [code (str "// @asset bus.glb\nexport default async function(world) {"
                     " const a = await world.file('bus.glb');"
                     " const bytes = new Uint8Array(await a.arrayBuffer());"
                     " let missing = false; try {await world.file('missing.glb')} catch(e) {missing = true}"
                     " world.onFrame(f => document.body.textContent ="
                     " [f.tick, a.type, bytes.join('-'), missing].join(' ')); }")
-          r (take! code {:assets {:items [["bus.glb" "model/gltf-binary" "AP+A"]]}})]
-      (is (empty? (:problems r)))
-      (is (= "20 model/gltf-binary 0-255-128 true" (:html-text r))))))
+          r (with-redefs [world-tools/camera (atom (partial camera/picture @#'server/scene-file))]
+              (world-tools/render rules code {:seconds 2 :assets {"bus.glb" (byte-array [0 -1 -128])
+                                                                  "missing.glb" (byte-array [3])}}))]
+      (is (= [1024 640] [(:width r) (:height r)]))
+      (is (bytes? (:png r)))
+      (is (empty? (get-in r [:scene :problems])))
+      (is (= "20 model/gltf-binary 0-255-128 true" (get-in r [:scene :html-text]))))))
 
 (deftest a-camera-can-draw-a-region-of-one-sheet
   (when (camera/available?)

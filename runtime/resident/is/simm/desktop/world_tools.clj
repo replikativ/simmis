@@ -14,15 +14,19 @@
             [clojure.walk :as walk]
             [dvergr.media.vision :as vision]
             [dvergr.model.registry :as registry]
+            [dvergr.runtime.host :as host]
             [dvergr.tools :as tools]
             [dvergr.tools.llm-call :as llm-call]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.worlds :as worlds]
             [jsonista.core :as json]
-            [muschel.fs :as mfs])
+            [muschel.fs :as mfs]
+            [sci.core :as sci])
   (:import [java.awt.image BufferedImage]
            [java.io ByteArrayInputStream ByteArrayOutputStream]
+           [java.security MessageDigest]
+           [java.util Base64 HexFormat]
            [javax.imageio ImageIO]))
 
 (def tool-key :simmis-world)
@@ -158,26 +162,76 @@
     (str/blank? (or question (get input "question"))) :reads
     :else {:effect :model/call :resource {:model "vision"}}))
 
-(defn- attempt! [input ctx]
-  (let [{:keys [path seconds question]} input
-        inputs (inputs-of input)
-        from (point (:from input) "from must be three numbers in JSON, such as [20, 15, 30]")
+(defn- camera-options [input]
+  (let [from (point (:from input) "from must be three numbers in JSON, such as [20, 15, 30]")
         views (parsed (:views input) "views must be JSON")
-        at (point (:at input) "at must be three numbers in JSON, such as [0, 0, 0]")
-        [_ base] (when (string? path) (re-matches #"(.+)\.(?:model\.clj|scene\.js)" path))]
+        at (point (:at input) "at must be three numbers in JSON, such as [0, 0, 0]")]
     (when (some? views)
       (check (and (nil? from) at (vector? views) (<= 2 (count views) 6)
                   (every? point? views) (not-any? #(= (mapv double at) (mapv double %)) views))
              "For views give 2–6 camera positions, one at target different from each position, and no from"))
+    {:from from :at at :views views}))
+
+(defn- duration [seconds]
+  (check (or (nil? seconds) (and (number? seconds) (<= 1 seconds 600))) "seconds must be from 1 to 600")
+  (or seconds 20))
+
+(defn- attempt! [input ctx]
+  (let [{:keys [path seconds question]} input
+        inputs (inputs-of input)
+        look (camera-options input)
+        [_ base] (when (string? path) (re-matches #"(.+)\.(?:model\.clj|scene\.js)" path))]
     (if (nil? path)
       {:type :success :content @guide}
       (do
         (check base "path must end in .model.clj or .scene.js")
-        (check (or (nil? seconds) (and (number? seconds) (<= 1 seconds 600))) "seconds must be from 1 to 600")
-        (let [rules (text-of ctx (str base ".model.clj"))
+        (let [seconds (duration seconds)
+              rules (text-of ctx (str base ".model.clj"))
               _ (check rules (str "There is no file " base ".model.clj"))
-              {:keys [frames] :as ran} (worlds/trial rules {:seconds (or seconds 20) :inputs inputs})]
-          (scene-result {:rules (dissoc ran :frames)} ctx {:from from :at at :views views :question question} base frames))))))
+              {:keys [frames] :as ran} (worlds/trial rules {:seconds seconds :inputs inputs})]
+          (scene-result {:rules (dissoc ran :frames)} ctx (assoc look :question question) base frames))))))
+
+(defn- digest [^bytes raw]
+  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") raw)))
+
+(defn render
+  "Run supplied model and scene text and return :png bytes, :rules and :scene. Options: :seconds, :inputs (JSON), :assets (declared names to bytes), :from or :views, :at."
+  [rules code {:keys [seconds inputs assets] :as options}]
+  (host/refuse-in-body! "simmis.scene/render" {})
+  (check (and (map? options) (every? #{:seconds :inputs :assets :from :views :at} (keys options)))
+         "Use :seconds, :inputs, :assets, :from, :views or :at")
+  (check (every? #(and (string? %) (<= 1 (count %) 1048576)) [rules code])
+         "Supply model and scene text, up to 1048576 characters each")
+  (check (every? #(or (nil? %) (vector? %)) ((juxt :from :at :views) options))
+         "Give camera positions as vectors")
+  (check (or (nil? inputs) (and (string? inputs) (<= (count inputs) 20000)))
+         "Give inputs as JSON of up to 20000 characters")
+  (check (or (nil? assets) (and (map? assets) (<= (count assets) 32)
+                               (every? string? (keys assets)) (every? bytes? (vals assets))))
+         "Give up to 32 asset names with their bytes")
+  (let [look (camera-options options)
+        duration (duration seconds)
+        events (inputs-of options)
+        media (assets/bundle nil code #(get assets %))]
+    (check (not (:problem media)) (:problem media))
+    (let [{:keys [frames failure] :as trial} (worlds/trial rules {:seconds duration :inputs events})
+          result {:rules (dissoc trial :frames)
+                  :scene-sha256 (digest (.getBytes ^String code "UTF-8"))
+                  :asset-sha256 (into {} (map (fn [[name _ encoded]]
+                                                [name (digest (.decode (Base64/getDecoder) ^String encoded))]))
+                                      (:items media))}]
+      (if (or failure (empty? frames))
+        result
+        (let [{:keys [png scene ^BufferedImage image]} (draw look code frames media)]
+          (cond-> (assoc result :scene scene)
+            png (assoc :png png :width (.getWidth image) :height (.getHeight image)
+                       :sha256 (digest png))))))))
+
+(def functions {'render #'render})
+
+(defn inject! [ctx _]
+  (sci/add-namespace! ctx 'simmis.scene
+                      (update-vals functions #(with-meta @% (select-keys (meta %) [:arglists :doc])))))
 
 (def tool
   {:name "simmis_world"
@@ -185,7 +239,7 @@
                      "NAME.scene.js beside it with its 3D scene in three.js. People open the scene as a live, shared world. "
                      "Call it without path first to read how to write them. With path it runs your draft for some simulated seconds "
                      "without anybody watching, draws the last moment and returns errors with their line, key figures over time, "
-                     "timing and a sample of the scene's HTML text (untrusted, excludes canvas labels). With question it also looks at the picture for you, which costs a model call. "
+                     "timing and a sample of the scene's HTML text (untrusted, excludes canvas labels). With question it also looks at the picture for you, which costs a model call. In clojure_eval use simmis.scene/render to get the PNG bytes. "
                      "Returns EDN.")
    ;; Asking about the picture spends money, which a host may refuse.
    :effect effect
