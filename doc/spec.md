@@ -182,7 +182,7 @@ added there.
   in the room and grants no access. With a paired terminal (D1), the owner
   can rehearse confirmation of that preview. A change to the copy, connection,
   room or current readers cancels a pending decision even when following
-  membership. Sharing remains planned (E8).
+  membership. Only a separate review can attach selected Gmail text (E8).
   `organization_test/selected-conversation-reference`,
   `server_test/a-mail-account-copy-is-a-distinct-source`,
   `mail_import_test/gmail-account-is-an-explicit-separate-copy`,
@@ -316,13 +316,13 @@ file would be exported from, so every part of the tree has a place in the text:
   whose visible post arrived last comes first. A reply brings the thread forward even
   if its date is older. Chat and Conversations open the same thread and use the same composer.
   `conversation_test/conversations-by-latest-visible-post`
-* **E8** A private mailbox stays personal. In a controlled source test, a
+* **E8** A private mailbox stays personal. In the opt-in Gmail pilot, a
   separately confirmed selection has its own read-only attachment. It grants
   no file rights. Only the fixed readers can use its exact room path while
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
-  In that test, the latest Conversations page lists up to 30 authorized
+  In the pilot, the latest Conversations page lists up to 30 authorized
   mail selections separately from native threads. Check access before
   showing even a subject or count. Opening a selection shows only approved
   text, with no composer, attachments or outside actions. The owner can
@@ -340,6 +340,17 @@ file would be exported from, so every part of the tree has a place in the text:
   change metadata, freshness and retention limits. Rehearsal grants nothing.
   A desktop check uses one confirmation for one comparison and discards
   the verified text and cursor afterwards. The browser gets only the outcome.
+  The operator may enable sharing per Gmail offer for synthetic mail.
+  One message or the messages in one thread from that copy, up to 50,
+  can be shared with the fixed readers of one room the person owns.
+  The terminal asks separately to verify and then to share. Bind both
+  answers to this attempt and recheck the preview and audience at commit.
+  Only sharing authorizes repeated checks of that selection, about every
+  30 seconds while attached. Each has its own history cursor and a maximum
+  age of one minute. Removing one leaves independent selections alone.
+  Keep verification and approval in memory. End access when either initiating
+  session ends, the grant expires or the host restarts. Shared text grants no access
+  to agents or delegated clients and starts no delivery to other services.
   Reading the provider grants no room access. Only the same verified text
   can be offered for the room decision. A changed connector grant or roster
   ends access. Recheck before and after every provider request.
@@ -356,6 +367,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `mail_import_test/gmail-verifies-the-exact-selection`, `mail_import_test/gmail-history-follows-the-selection`,
   `server_test/google-access-is-bound-to-the-connected-account`,
   `server_test/google-check-through-a-private-preview`,
+  `server_test/gmail-room-checks-follow-only-an-approved-selection`,
+  `server_test/independent-gmail-selections-during-refresh`,
   `server_test/gmail-reads-need-a-separate-decision`,
   `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
@@ -370,7 +383,7 @@ file would be exported from, so every part of the tree has a place in the text:
   Room agents and delegated clients get no automatic access (R5, R9, D1). Withdrawal closes
   the source, including earlier versions. File history, branches, defaults and books apply
   to file Memories only.
-* **E9** In the controlled mail test (E8), a reader who can post in the room can start a
+* **E9** In the Gmail pilot (E8), a reader who can post in the room can start a
   discussion of an approved selection. Each attachment has one room thread, even after a
   retry or restart. Its first post identifies no sender, recipient or message. The source
   and that post start no assistant or paid work. Each reader needs current access to open
@@ -713,8 +726,14 @@ is called a simulation in Simmis becomes a use of these.
   `camera_test/a-scene-gets-only-its-declared-assets-before-the-first-frame`
   `camera_test/a-camera-can-draw-a-region-of-one-sheet`
   `world_tools_test/observing-a-copy-reads-only-its-public-view`
-  A Run can draw a bounded texture sheet from data. Only its existing workspace
-  permissions let it save the bytes. A draft using `stage` can show two to six
+  A Run can measure supplied still images and combine them with shapes on a
+  bounded canvas or texture sheet. It gets the digest and dimensions of each
+  input and the output. These operations cannot open files or URLs. Only the
+  existing workspace permissions let it save the bytes.
+  `art_test/compose-in-the-runs-interpreter`, `art_test/jpeg-and-input-bounds`,
+  `art_test/a-webp-still-goes-into-a-png`, `art_test/check-the-pixel-budget-before-decoding`
+  `run_tools_test/a-run-can-replay-the-picture-recipe`
+  A draft using `stage` can show two to six
   angles in one picture, with one model call only when a question is asked.
   `art_test/a-sheet-in-the-runs-interpreter`, `camera_test/several-angles-of-one-frame`,
   `world_tools_test/several-angles-use-one-question`
@@ -809,7 +828,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `mail_delivery/change!` controls private email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

@@ -492,7 +492,9 @@
     (el/div {}
       (if-let [until (:until google)]
         (el/p {:class "team-note"} (str "Google checks available until " (.toLocaleTimeString (js/Date. until))
-                                        ". Each check requires your paired terminal."))
+                                        (if (:share google)
+                                          ". Start sharing from a message or thread preview using your paired terminal. Ending Google access stops all shared selections from this copy."
+                                          ". Each check requires your paired terminal.")))
         (el/p {:class "team-note"}
           "Google grants mailbox-wide read access. Simmis checks your identity and primary address. Checking selected messages and mailbox changes requires a separate terminal confirmation. Access lasts up to 15 minutes. Nothing is sent or shared."))
       (cond

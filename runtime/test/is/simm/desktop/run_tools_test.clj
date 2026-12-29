@@ -796,3 +796,34 @@
              (join! host))
            (is (= 2 (count @found)))
            (is (every? #(str/includes? % "Trips/Lisbon.md") @found) (pr-str @found))))))))
+
+(deftest a-run-can-replay-the-picture-recipe
+  (let [guide (slurp (io/resource "is/simm/desktop/worlds.md"))
+        recipe (second (re-find #"(?s)## Compose pictures from bytes.*?```clojure\n(.*?)```" guide))
+        seen (atom nil)]
+    (is (some? recipe))
+    (fixture
+     (fn [open req]
+       (open
+        (fn [host call]
+          (with-model
+            (fn [{:keys [step results system]}]
+              (case step
+                0 (do
+                    (is (str/includes? system "art/compose"))
+                    (tool-call "clojure_eval"
+                               {:code "(do (require '[simmis.art :as art] '[babashka.fs :as fs])
+                                          (doseq [p [\"Reference.png\" \"Draft.png\"]]
+                                            (fs/write-bytes p (:png (art/compose 4 4 [] {})))))"} 0))
+                1 (tool-call "clojure_eval" {:code (str "(do " recipe ")")} 1)
+                2 (tool-call "clojure_eval"
+                             {:code "(let [{:keys [recipe paths result]} (read-string (slurp \"Review.edn\"))
+                                           inputs (into {} (map (fn [[k p]] [k (fs/read-all-bytes p)]) paths))
+                                           replay (apply art/compose (conj recipe inputs))]
+                                       [(count (:sources result))
+                                        (= result (dissoc replay :png))
+                                        (= (:sha256 result) (:sha256 (art/inspect (fs/read-all-bytes \"Review.png\"))))])"} 2)
+                (do (reset! seen results) "Reviewed.")))
+            (call :ask-model req)
+            (join! host)
+            (is (= "=> [2 true true]" (last @seen)) (pr-str @seen)))))))))
