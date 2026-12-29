@@ -267,7 +267,8 @@
           (when workspace (el/p {:role "alert"} "Execution unavailable."))))
       (cond
         (:selection window)
-        (mail/shared-detail (:room-mail state) (nil? workspace) waiting show!
+        (mail/shared-detail (:room-mail state) (nil? workspace) waiting show! (:title info)
+                            #(dispatch! [:act (assoc (:selection window) :room id :op :discuss-conversation) pane])
                             #(dispatch! [:act {:op :link-memory :mode "detach" :destination id
                                                :memory (get-in window [:selection :memory])}]))
         (:conversations window) (conversation-list state show! dispatch!)
@@ -386,6 +387,15 @@
           (el/div {:class "thread-root" :tabindex -1}
             (el/strong {} (str (:author root) (when (:assignment root) (str " " (:handle root)))))
             (el/p {} (library/message-body info (:text root)))
+            (when (:source-discussion? root)
+              (el/div {}
+                (if-let [selection (get-in state [:room-mail :selection])]
+                  (el/button {:class "thread-action"
+                              :on-click #(do (dispatch! [:window (layout/base pane) {:conversations true :selection selection}])
+                                             (dispatch! [:layout :open (layout/base pane)]))}
+                    "View shared mail")
+                  (el/span {} "Source unavailable"))
+                (el/p {:class "team-note"} "Comments stay in the room. Nothing is emailed.")))
             (when-let [row (session/thread-proposal state id (:id root))] (reviews/card dispatch! row))
             (library/citation state info (:id root) (:text root) dispatch!)))))]))
 

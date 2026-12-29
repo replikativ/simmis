@@ -11,6 +11,7 @@
             [is.simm.desktop.workspace.preview :as preview]
             [cljs.reader :as edn]
             [is.simm.desktop.workspace.layout :as layout]
+            [is.simm.desktop.review.reviews :as reviews]
             [is.simm.desktop.workspace.navigation :as nav]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.workspace.shell :as shell]
@@ -229,6 +230,11 @@
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)
+                             (when (and attached (= :discuss-conversation (:op cmd)) (get-in reply [:receipt :thread])
+                                        (= attached (layout/focused (:layout @state)))
+                                        (= (select-keys cmd [:memory :generation])
+                                           (get-in @state [:enquiries :windows attached :selection])))
+                               (reviews/open-thread! dispatch! attached (get-in reply [:receipt :thread])))
                              (when (and (not error) (= :import-transcript (:op cmd))
                                         (= (:command cmd) (get-in @state [:capture :ticket])))
                                (swap! state assoc-in [:capture :shared?] true))

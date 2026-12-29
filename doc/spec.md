@@ -332,11 +332,18 @@ file would be exported from, so every part of the tree has a place in the text:
   Room agents and delegated clients get no automatic access (R5, R9, D1). Withdrawal closes
   the source, including earlier versions. File history, branches, defaults and books apply
   to file Memories only.
-* **E9 Planned** People can discuss a source conversation in their room. Each room keeps its
-  own thread. The room remembers people's comments and resolves the source afresh for each
-  reader. Neither a source message nor the card linking it starts an assistant or paid work.
-  A local reply stays in the room. An attachment never forwards posts. Sending outside
-  requires a separate decision for the reviewed sender, audience and content (C4, C5, D8).
+* **E9** In the controlled mail test (E8), a reader who can post in the room can start a
+  discussion of an approved selection. Each attachment has one room thread, even after a
+  retry or restart. Its first post identifies no sender, recipient or message. The source
+  and that post start no assistant or paid work. Each reader needs current access to open
+  the source. Withdrawal removes the link and leaves the room's own comments in place.
+  Comments follow the usual room rules and stay in the room.
+  `conversation_test/a-local-discussion-survives-interruption`,
+  `conversation_test/simultaneous-discussions-share-one-neutral-root`,
+  `upkeep_test/wiki-follows-room-after-activation`, `server_test/controlled-mail-through-one-room`
+  **Planned** Live discussion and external replies. An attachment never forwards posts.
+  Sending outside requires a separate decision for the reviewed sender, audience and
+  content (C4, C5, D8).
 * **E10** A call is written down unless somebody in it turns that off, or the room is set otherwise. Everyone is told
   before they join. The no of one person counts for the whole call, and what is still said is then refused.
   `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`
@@ -643,7 +650,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). **Planned** Live sharing and local discussion (E8–E9). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). **Planned** Live sharing and delivery. | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

@@ -1,9 +1,13 @@
 (ns is.simm.desktop.conversation-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
             [datahike.api :as dh]
             [is.simm.room-query :as room-query]
             [dvergr.discourse :as d]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.maintenance :as maintenance]
+            [is.simm.rooms.journal :as journal]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.speaker :as speaker]))
 
@@ -347,3 +351,85 @@
                 (is (= [conversation/deleted "Offer 50"]
                        ((juxt :text :excerpt) (-> (invoke! :workspace (:older (page))) :conversations first))))))
             (is (= :invalid (:error (invoke! :workspace {:conversations true :thread (str (:id old))}))))))))))
+
+(deftest a-local-discussion-survives-interruption
+  (c/with-rooms {:peers ["Kim"] :rooms [c/room c/other-room]}
+    (fn [{:keys [open owner peers]}]
+      (let [memory (c/id)
+            request {:command (c/id) :room c/room :memory memory :generation 1}
+            discuss #(ops/discuss-conversation! %1 %2 %3 (constantly true))
+            binding (conversation/discussion-key c/room memory 1)
+            root (str (conversation/discussion-root binding))]
+        (open
+         (fn [host]
+           (let [invoke! (c/as host owner)]
+             (is (thrown? Exception (ops/discuss-conversation! host owner request (constantly false))))
+             (is (empty? (journal/events host)))
+             (with-redefs [conversation/ensure-discussion! (fn [& _] (throw (ex-info "interrupted" {})))]
+               (is (thrown? Exception (discuss host owner request))))
+             (is (= [:claim-discussion] (map :op (journal/events host))))
+             (doseq [op [:receipt :recover]]
+               (is (false? (:recorded (invoke! op (select-keys request [:command]))))))
+             (is (empty? (:chat (invoke! :workspace {})))))))
+        (open
+         (fn [host]
+           (let [invoke! (c/as host owner)
+                 record! journal/record!]
+             (is (thrown? Exception (ops/discuss-conversation! host owner request (constantly false))))
+             (is (thrown? Exception (discuss host owner (assoc request :generation 2))))
+             (is (thrown? Exception (discuss host (first peers) request)))
+             (with-redefs [journal/record! (fn [desk f event]
+                                             (if (= :discuss-conversation (:op event))
+                                               (throw (ex-info "lost receipt" {}))
+                                               (record! desk f event)))]
+               (is (thrown? Exception (discuss host owner request))))
+             (is (= [root] (mapv :id (:chat (invoke! :workspace {}))))))))
+        (open
+         (fn [host]
+           (let [invoke! (c/as host owner)
+                 result (discuss host owner request)
+                 events (journal/events host)
+                 rows (conversation/room-batch host 0)]
+             (is (= root (get-in result [:receipt :thread])))
+             (is (= result (discuss host owner request)))
+             (is (= events (journal/events host)))
+             (is (= [:claim-discussion :discuss-conversation] (map :op events)))
+             (is (not (str/includes? (pr-str events) memory)))
+             (is (:recorded (invoke! :receipt (select-keys request [:command]))))
+             (is (= [true] (mapv :generated? rows)))
+             (is (= {:cursor (:cursor (first rows)) :ids []} (maintenance/next-batch @(:state host) rows)))
+             (is (empty? (:turns @(:state host))))
+             (is (:source-discussion? (:root (invoke! :workspace {:thread root}))))
+             (doseq [path [(assoc request :room c/other-room)
+                           (assoc request :command (c/id) :generation 2)]]
+               (let [other (get-in (discuss host owner path) [:receipt :thread])]
+                 (is (string? other))
+                 (is (not= root other))))
+             (is (thrown? Exception (discuss host owner (assoc request :memory (c/id)))))
+             (let [prior (speaker/lookup-message (:control host) (parse-uuid root))]
+               (doseq [object [{:kind :other :id binding} {:kind ::conversation/discussion :id (random-uuid)}]]
+                 (with-redefs [speaker/lookup-message (fn [_ _] (assoc-in prior [:metadata :object] object))]
+                   (is (thrown? Exception (conversation/ensure-discussion! (:control host) binding (parse-uuid root))))))))))))))
+
+(deftest simultaneous-discussions-share-one-neutral-root
+  (c/with-rooms {:peers ["Kim"]}
+    (fn [{:keys [open owner peers]}]
+      (open
+       (fn [host]
+         (let [start (promise)
+               path {:room c/room :memory (c/id) :generation 1}
+               writers (mapv (fn [actor]
+                               (future
+                                 @start
+                                 (let [reply (ops/discuss-conversation! host actor (assoc path :command (c/id)) (constantly true))
+                                       thread (get-in reply [:receipt :thread])]
+                                   [thread ((c/as host actor) :post {:command (c/id) :reply thread :text actor})])))
+                             [owner (first peers)])]
+           (deliver start true)
+           (let [results (mapv #(deref % 30000 nil) writers)
+                 root (ffirst results)
+                 replies (:chat ((c/as host owner) :workspace {:thread root}))]
+             (is (every? (comp :receipt second) results))
+             (is (= [root root] (mapv first results)))
+             (is (= #{owner (first peers)} (set (map :text replies))))
+             (is (= 1 (count (filter #(= :claim-discussion (:op %)) (journal/events host))))))))))))

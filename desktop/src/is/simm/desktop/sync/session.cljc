@@ -518,7 +518,7 @@
                                  {:erasures (get-in q [:settings :personal :erasures])
                                   :drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window
-                                  :room-mail (when (and (= :room kind) (:conversations window)
+                                  :room-mail (when (and (= :room kind) (or (:conversations window) (:thread window))
                                                         (= (:request page) (assoc window :room room)))
                                                (get-in q [:room-mail (panes/route pane)]))
                                   :citation (citation-request q pane)

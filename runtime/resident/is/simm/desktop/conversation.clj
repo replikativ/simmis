@@ -177,6 +177,28 @@
     (when-let [failure (first (into [] (keep attempt) (sort targets)))]
       (throw failure))))
 
+(defn discussion-key
+  "One opaque identity per room attachment. Never derive it from mail content."
+  [room memory generation]
+  (hasch/uuid [::selection room memory generation]))
+
+(defn discussion-root [binding] (hasch/uuid [::discussion binding]))
+
+(defn ensure-discussion!
+  "A generated, neutral room card. Only the explicit local action calls
+   this. No provider text, recipients, attention routing or assistant dispatch."
+  [control binding root]
+  (require! (= root (discussion-root binding)) :conflict)
+  (let [object {:kind ::discussion :id binding}
+        prior (speaker/lookup-message control root)]
+    ;; ensure-post! compares the envelope and text. A matching envelope
+    ;; belonging to some other object must never become this discussion.
+    (when prior (require! (= object (get-in prior [:metadata :object])) :conflict))
+    (speaker/ensure-post! control
+      (assoc (d/message :automation :team "Discussion of shared mail" nil
+                        {:role :assistant :object object})
+             :id root :thread-root-id root))))
+
 (defn comment!
   "A room-visible review comment never dispatches an agent, even with @mentions."
   [{:keys [control notify! discuss!]} actor command {review :id} text]
@@ -595,8 +617,9 @@
         snapshot @state
         people (participants people snapshot)
         loaded (cond-> (set ids) root (conj thread-id))]
-    {:root (when root (assoc (author people (:message/from root))
-                             :id thread :text (:message/content root)))
+    {:root (when root (cond-> (assoc (author people (:message/from root))
+                                     :id thread :text (:message/content root))
+                        (= ::discussion (:message/object-kind root)) (assoc :source-discussion? true)))
      :older (when (> (count rows) limit) (str (first ids)))
      :newer (when (seq ahead) (str (second (last (take limit ahead)))))
      :anchor anchor :chat-limit limit :thread thread
@@ -667,9 +690,9 @@
                     run (or (get-in s [:trigger-run (str id)]) (some-> (:message/run-id row) str))]
                 {:cursor eid :id (str id) :size (count (:message/content row))
                  :day (digest/day (inst-ms (:message/created-at row)))
-                 ;; What Simmis says about a proposal is no evidence.
+                 ;; Generated discussion and proposal cards are not evidence.
                  :generated? (boolean (or (get-in s [:turns run :maintenance])
-                                          (= ::proposal (:message/object-kind row))))})) rows)
+                                          (#{::proposal ::discussion} (:message/object-kind row))))})) rows)
       (or (ffirst rows) 0))))
 
 (defn install-time-index! [conn]
