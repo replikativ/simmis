@@ -5,7 +5,10 @@
             [is.simm.desktop.art :as art]
             [is.simm.desktop.kondo :as kondo]
             [datahike.api :as d]
+            [dvergr.sandbox.mounts :as mounts]
             [dvergr.sandbox.ns.datahike :as sdh]
+            [dvergr.sandbox.workspace :as workspace]
+            [muschel.fs :as mfs]
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
             [is.simm.desktop.memory-fs :as fs]
@@ -57,7 +60,28 @@
         (throw (ex-info "Snapshot unavailable. Reopen the source." {:reason :stale}))
         (throw (ex-info "Database unavailable to this Run" {:reason :denied}))))))
 
-(defn- open-source [memory]
+(defn- with-sources
+  "Call f with trusted Memory IDs added to require's search path in order, after private code. Use :reload after edits."
+  [ids f]
+  (when-not (and (vector? ids) (seq ids) (every? string? ids) (fn? f))
+    (throw (ex-info "Expected a vector of Memory IDs and a zero-argument function" {:reason :invalid})))
+  ;; Resolve in the calling world, including a helper's fork. Keep SystemFS
+  ;; for every lookup so its usual live read check also covers dependencies.
+  (let [world (sp/current-world)
+        run (current-run)
+        mounted (when run (mounts/mounts world (select-keys run [:room-id])))
+        roots (mapv (fn [id]
+                      (let [source (get mounted (str "/memories/" id))]
+                        (when-not (and source (mfs/stat source "/"))
+                          (throw (ex-info "Memory unavailable to this Run" {:reason :denied})))
+                        {:world world :id id :root "/" :fs source}))
+                    ids)]
+    (binding [workspace/*workspace-roots* roots]
+      (f))))
+
+(defn- open-source
+  "Open a read-only snapshot of a published Memory for this Run."
+  [memory]
   (when-not (string? memory) (throw (ex-info "Expected a Memory ID" {:reason :invalid})))
   (let [run (current-run)
         info (resolve! run :query-description {:memory memory})
@@ -71,6 +95,7 @@
     (resolve! (current-run) :code {:memory memory :name name :question question})))
 
 (defn- large-bytes
+  "Read all or a range of a large file at a published revision."
   ([memory revision path] (large-bytes memory revision path 0 nil))
   ([memory revision path offset length]
    (when-not (and (every? string? [memory revision path]) (int? offset) (or (nil? length) (int? length)))
@@ -92,16 +117,24 @@
     (when-not commit (throw (ex-info "Room snapshot unavailable" {:reason :stale})))
     (sdh/query-source #(snapshot-at (resolve! run :room-db {}) commit))))
 
+(defn- exposed [v]
+  ;; Dvergr uses the function metadata for sandbox/doc and sandbox/namespaces.
+  (with-meta @v (select-keys (meta v) [:arglists :doc])))
+
+(defn- query [question]
+  (with-meta (ask question) {:arglists '([memory name])}))
+
 (defn inject! [ctx _]
-  (sci/merge-opts ctx {:namespaces {'simmis.memory {'open open-source
-                                                    'large-bytes large-bytes
-                                                    'lint kondo/lint
-                                                    'definitions (ask "definitions")
-                                                    'uses (ask "uses")
-                                                    'impact (ask "impact")
-                                                    'history (ask "history")}
-                                    'simmis.office (update-vals office-api/functions deref)
-                                    'simmis.art (update-vals art/functions deref)
+  (sci/merge-opts ctx {:namespaces {'simmis.memory {'open (exposed #'open-source)
+                                                    'with-sources (exposed #'with-sources)
+                                                    'large-bytes (exposed #'large-bytes)
+                                                    'lint (exposed #'kondo/lint)
+                                                    'definitions (query "definitions")
+                                                    'uses (query "uses")
+                                                    'impact (query "impact")
+                                                    'history (query "history")}
+                                    'simmis.office (update-vals office-api/functions exposed)
+                                    'simmis.art (update-vals art/functions exposed)
                                     'is.simm.memory-query {'rules memory-query/rules}
                                     'is.simm.room-query {'rules room-query/rules
                                                          'db room-db}}}))
@@ -109,7 +142,7 @@
 (defn guidance [catalog]
   (when-let [memory (some-> catalog :memories first :id)]
     (str " In clojure_eval use (require '[simmis.memory :as mem] '[datahike.api :as d])."
-         " Prefer d/q for structured reads. Define functions, never retain handles in vars, closures or signals."
+         " For signatures use (sandbox/doc 'simmis.memory), (sandbox/doc 'simmis.office) or (sandbox/doc 'simmis.art). Prefer d/q for structured reads. Define functions, never retain handles in vars, closures or signals."
          " On each authorized event or Run open each Memory once and reuse its fixed snapshot for related queries."
          " Example: (defn pages [id] (let [db (:db (mem/open id))] (d/q {:query '[:find ?path :where [_ :kg/page ?path]] :limit 10 :args [db]}))) (pages " (pr-str memory) ")."
          " For a Git LFS pointer use (mem/large-bytes id (:revision (mem/open id)) path offset length) with a Memory-relative path. Omit both numbers for the whole file up to 128 MiB. Use babashka.fs/write-bytes under /scratch/ and return a summary."
@@ -120,7 +153,7 @@
          " (require '[is.simm.memory-query :as wiki]) and use :in $ % with db wiki/rules. Pass :fields as ?fields for (property ?row ?fields :party/name ?name) or (claim-evidence ?claim ?fields ?source ?locator ?revision). Inspect wiki/rules for page, outline and link joins. bound-target matches stored UUID links only."
          " Before changing something others may rely on, ask what breaks: (mem/impact id \"app.model.Task.run\") lists what uses it with :distance 1, what uses that with 2, and so on. Also (mem/uses id name), (mem/definitions id name) and (mem/history id name). Names are \"namespace/name\" in Clojure, \"doc/guide.md#use\" for a section, \"budget.xlsx#Costs!B3\" for a cell, or a path. Cite the :revision or :citation of the answer. No uses found is a hint and no proof."
          " That is about main."
-         " For project code, follow existing conventions or use SPEC.md and test/. Keep a short spec of behavior and edge cases. Link important rules to clojure.test tests. Cover changes, errors and regressions. In clojure_eval load trusted source and tests, then run (clojure.test/run-tests 'example-test) with the actual namespace. Check :test, :pass, :fail and :error. Report what ran and any gaps."
+         " For project code, follow existing conventions or use SPEC.md and test/. Keep a short spec of behavior and edge cases. Link important rules to clojure.test tests. Cover changes, errors and regressions. For trusted project code use (mem/with-sources [id] #(require '[shop.core :as shop] :reload)) before calling shop functions. Reload changed dependencies first. For tests run (clojure.test/run-tests 'example-test) with the actual namespace. Check :test, :pass, :fail and :error. Report what ran and any gaps."
          " Use (mem/lint {\"src/shop.clj\" (slurp \"src/shop.clj\")}) to lint trusted and untrusted source without evaluating it. Include related files in the map for cross-file checks."
          " Code that you change yourself is in your files, where `code` reads it: (require '[code]) (code/affected {:tests? true}) lists the tests to run for what you changed, and (code/check) problems that your changes to Clojure code brought. Do both before you finish, (sandbox/doc 'code) has the rest."
          " To join code with documents and history use wiki/rules in d/q: (defined ?name ?path ?form), (used ?name ?path ?form) and (changed ?name ?commit), with :code.form/text and :code.form/kind of a form and :geschichte.commit/author, /message and /time of a commit. Cells and sections are forms, too."

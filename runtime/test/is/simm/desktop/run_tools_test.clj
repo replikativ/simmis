@@ -827,3 +827,56 @@
             (call :ask-model req)
             (join! host)
             (is (= "=> [2 true true]" (last @seen)) (pr-str @seen)))))))))
+
+(deftest a-run-selects-shared-sources-and-helpers-use-their-own-forks
+  (let [folder (str "/memories/" c/memory)
+        price (fn [n] (str "(ns coast.price) (defn fare [n] (* " n " n))"))
+        routes "(ns coast.routes (:require [coast.price :as p])) (defn total [n] (inc (p/fare n)))"
+        child (fn [access]
+                (let [source (str "(ns helper (:require [simmis.memory :as mem]))
+                                   (defn main [id & _]
+                                     (try "
+                                  (when (= :fork access)
+                                    (str "(spit " (pr-str (str folder "/src/coast/price.cljc")) " " (pr-str (price 5)) ")"))
+                                  "  (mem/with-sources [id] #(require 'coast.routes :reload))
+                                     ((resolve 'coast.routes/total) 4)
+                                     (catch Exception e (:reason (ex-data e)))))")]
+                  (str "(let [team (a/make-agent (a/roster)
+                                    {:id :reader :tools #{} :sandbox #{}
+                                     :program {:kind :sci :entrypoint 'helper/main :timeout-ms 30000
+                                               :source " (pr-str source) "}})]
+                          (:run/value @(a/result (a/hire! team :reader
+                                         {:task id :access " (pr-str (if access {folder access} {})) "
+                                          :settlement :discard}))))")))
+        steps [(str "(do (require '[babashka.fs :as fs] '[simmis.memory :as mem] '[dvergr.agent :as a])
+                         (def id " (pr-str c/memory) ")
+                         (fs/create-dirs \"src/coast\")
+                         (spit \"src/coast/price.cljc\" " (pr-str (price 2)) ")
+                         (spit \"src/coast/routes.clj\" " (pr-str routes) ")
+                         (try (require 'coast.routes) :implicit (catch Exception _ :unloaded)))")
+               "(do (mem/with-sources [id] #(require '[coast.routes :as trips]))
+                    (trips/total 4))"
+               (str "(do (spit \"src/coast/price.cljc\" " (pr-str (price 3)) ")
+                         (mem/with-sources [id] #(require 'coast.price :reload))
+                         (trips/total 4))")
+               "(do (spit \"src/coast/extra.clj\" \"(ns coast.extra)\")
+                    (try (mem/with-sources [id] #(throw (ex-info \"stop\" {}))) (catch Exception _ nil))
+                    (try (require 'coast.extra) :implicit (catch Exception _ :unloaded)))"
+               (child nil) (child :read) (child :fork)
+               "(do (mem/with-sources [id] #(require 'coast.price :reload)) (trips/total 4))"]]
+    (fixture
+     (fn [open req]
+       (open
+        (fn [host call]
+          (let [seen (atom nil)]
+            (with-model
+              (fn [{:keys [step results]}]
+                (reset! seen results)
+                (if-let [code (get steps step)] (tool-call "clojure_eval" {:code code} 0) "Done"))
+              (let [run (get-in (call :ask-model req) [:receipt :run])]
+                (join! host 120000)
+                (is (= :completed (:status (turn/receipt host run))))
+                (is (= ["=> :unloaded" "=> 9" "=> 13" "=> :unloaded" "=> :denied" "=> 13" "=> 21" "=> 13"] @seen))
+                (is (= {"src/coast/price.cljc" (price 3) "src/coast/routes.clj" routes
+                        "src/coast/extra.clj" "(ns coast.extra)"}
+                       (into {} (map (juxt :path :after)) (:changes (proposed host run))))))))))))))

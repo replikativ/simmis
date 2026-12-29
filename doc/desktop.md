@@ -70,8 +70,8 @@ activity, credit and attached Memories. Use the sliders icon for settings.
 ## Telegram
 
 In **Room settings → Telegram**, an admin who owns the room can
-[pair a Telegram group](conversation-memories.md#connect-a-telegram-group-in-room-settings).
-Choose Mirror to open the group first. **Internal chat** stays local.
+[connect a Telegram group](conversation-memories.md#connect-a-telegram-group).
+The main chat and the group are then one conversation. Threads stay in Simmis.
 
 ## Access and sharing
 
@@ -403,9 +403,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |
 | `SIMMIS_GMAIL_OAUTH_FILE` | Optional private OAuth client file for a paired owner to [check selected Gmail messages](mail.md#check-a-selection-with-google). Requires `SIMMIS_URL` and the mail dependencies. |
-| `SIMMIS_TELEGRAM_KEY_FILE` | Optional host key for the [standing group](conversation-memories.md#host-and-recovery). |
-| `SIMMIS_TELEGRAM_REPLY_AGENT` | Optional trusted local helper for explicitly submitted reply drafts. |
-| `SIMMIS_TELEGRAM` | Optional [read-only Telegram group](conversation-memories.md#read-a-live-telegram-group) for one paired room owner. |
+| `SIMMIS_TELEGRAM_KEY_FILE` | Optional host key for [Telegram groups](conversation-memories.md#host-and-recovery). |
 | `SIMMIS_MAIL_SOURCES` | Optional EDN map from person IDs to vectors of [private mail selections](mail.md#offer-the-copy-to-its-owner). |
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 | `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
@@ -497,13 +495,13 @@ forward the port or enable this on a shared machine. The server refuses to start
 this way together with `SIMMIS_URL`, or unless the admin's email ends in `.invalid`. Restart without the
 setting to require passwords again.
 
-A development host can offer **Stay signed in** to selected test accounts
-over HTTPS. The host passes `:remember-actors` (a set of actor IDs) and
-`:remember-until` (a deadline in epoch milliseconds) to `serve!`. The
-standard launcher leaves this off. On a trusted device, check the box at
-sign-in to let new tabs resume the same session. Signing out ends that
-session across tabs. A server restart, loss of access or session expiry
-also ends it. The deadline limits when new tabs can resume.
+## Stay signed in
+
+Under a public https address the sign-in page offers **Stay signed in on this
+device for 30 days**. An update or restart of the server then signs you out of
+nothing you notice: the page loads again and goes on. Use it only on a device
+that is yours. Signing out ends it in every tab, and a new password ends it on
+every device.
 
 ## Develop with a warm REPL and Shadow
 

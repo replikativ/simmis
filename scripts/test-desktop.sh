@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_SLACK SIMMIS_TELEGRAM_KEY_FILE SIMMIS_TELEGRAM_REPLY_AGENT SIMMIS_TELEGRAM SIMMIS_GMAIL_OAUTH_FILE SIMMIS_REVIEW_SOCKET SIMMIS_MAIL_SOURCES SIMMIS_ROOM_CALENDARS SIMMIS_CREDENTIAL_KEY_FILE SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
+unset SIMMIS_SLACK SIMMIS_TELEGRAM_KEY_FILE SIMMIS_GMAIL_OAUTH_FILE SIMMIS_REVIEW_SOCKET SIMMIS_MAIL_SOURCES SIMMIS_ROOM_CALENDARS SIMMIS_CREDENTIAL_KEY_FILE SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
 unset SIMMIS_START_CREDIT SIMMIS_START_ALLOWANCE SIMMIS_URL SIMMIS_ADMIN_EMAIL SIMMIS_ADMIN_NAME
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
@@ -79,6 +79,16 @@ fi
 if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit || ${2:-} == --scene ]]; then
   start
   node desktop/test/browser.cjs "$2"
+  stop
+elif [[ ${2:-} == --company ]]; then
+  # Let the work tests leave their company here, and open it.
+  (cd desktop && DVERGR_HOME="$profile/work" clojure -Sdeps '{:aliases {:work {:extra-paths ["../runtime/test"]}}}' -M:server:test:work \
+    -m is.simm.desktop.left "$XDG_STATE_HOME/simmis/desktop" >"$profile/work.log" 2>&1) || {
+    grep -nE -A6 '^(FAIL|ERROR) in|^Execution error|^Syntax error' "$profile/work.log" >&2 || tail -n 30 "$profile/work.log" >&2
+    exit 1
+  }
+  start
+  node desktop/test/work.cjs
   stop
 elif [[ ${2:-} == --git ]]; then
   export SIMMIS_CREDENTIAL_KEY_FILE="$profile/test-key"

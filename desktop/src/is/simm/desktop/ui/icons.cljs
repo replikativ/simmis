@@ -30,6 +30,7 @@
             :screen "M3 4h18v12H3z M8 20h8 M12 16v4"
             :calendar "M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4"
             :feed "M4 5a15 15 0 0 1 15 15M4 11a9 9 0 0 1 9 9M4 18a1 1 0 1 0 2 0a1 1 0 1 0-2 0"
+            :sent "M21 3 3 10.5l7 3 3 7zM10 13.5 21 3"
             :mail "M3 4h18v16H3z M3 5l9 8 9-8 M3 19l6-8 M21 19l-6-8"
             :inbox "M3 5h18v14H3z M3 6l9 7 9-7"
             :issues "M12 3l10 18H2z M12 10v5 M12 18h.01"
