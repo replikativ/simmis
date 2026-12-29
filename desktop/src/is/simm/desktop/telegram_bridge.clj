@@ -34,8 +34,8 @@
 (defn- forget
   "These files are to be taken away. One that somebody else sent, too, is theirs from then on."
   [s rows]
-  (reduce (fn [{:keys [kept] :as s} {:keys [digest new?] :as row}]
-            (let [other (when new? (first (keep-indexed #(when (= digest (:digest %2)) %1) kept)))]
+  (reduce (fn [{:keys [kept] :as s} {:keys [memory digest new?] :as row}]
+            (let [other (when new? (first (keep-indexed #(when (= [memory digest] ((juxt :memory :digest) %2)) %1) kept)))]
               (-> (cond-> s other (assoc-in [:kept other :new?] true))
                   (update :forget (fnil conj []) (assoc row :id (str (random-uuid)) :new? (and new? (nil? other)))))))
           s rows))
@@ -289,6 +289,10 @@
                                                       (refusals error "That did not work. Please ask in Simmis."))
                                           {:message message :thread thread}))))))))))))
 
+(defn- named "The files that a message names." [words] (distinct (map first (re-seq file-link (or words "")))))
+(defn- names? [words link] (boolean (some #{link} (named words))))
+(defn- parcel [post by link] {:id (str (random-uuid)) :post post :person by :link link})
+
 (defn- pass-on!
   "The next thing that was said aloud in the room, except for what came from the group."
   [{:keys [external] :as host}]
@@ -296,18 +300,17 @@
         {found :posts next-position :position} (ops/said host (str (:owner audience)) (str (:room audience)) position)
         known (into (set passed) (map :post) posts)]
     (if-let [{:keys [id author by text reply agent]} (first (remove (comp known :id) found))]
-      (let [asked (some #(when (= reply (:post %)) %) posts)]
+      (let [asked (some #(when (= reply (:post %)) %) posts)
+            ;; What an assistant names is where it knows something from, not a file that it brings.
+            shared (when by (set (named text)))]
         (send! host {:id id :text (str author ": " text) :message (:remote asked) :thread (:thread asked)
-                     ;; What an assistant names is where it knows something from, not a file that it brings.
-                     :parcels (when by
-                                (map #(hash-map :id (str (random-uuid)) :post id :person by :link %) (take 10 (distinct (map first (re-seq file-link text))))))
-                     :keep {:post id :agent agent :author author :text (hasch/uuid text)}}
+                     :parcels (map #(parcel id by %) (take 10 shared))
+                     :keep {:post id :agent agent :author author :text (hasch/uuid text) :thread (:thread asked) :shares by :shared shared}}
                #(update % :passed (fnil conj #{}) id)))
       ;; The place moves on once nothing before it is left.
       (when (not= position next-position)
         (change-state! host #(-> (assoc % :position next-position) (dissoc :passed)))))))
 
-(defn- names? [words link] (boolean (some #{link} (map first (re-seq file-link (or words ""))))))
 
 (defn- correct!
   "Bring what was sent up to what the room says now, after messages were corrected or deleted there.
@@ -329,8 +332,15 @@
                                (api! token "editMessageText" {:chat_id chat :message_id remote :text (plain (str author ": " words)) :link_preview_options {:is_disabled true}})
                                    (delete! remote)))]
                          (if (or result refused?)
-                           (change-state! host (fn [s] (update s :posts (partial into [] (keep #(cond (not= post (:post %)) % words (-> (assoc % :text (hasch/uuid words))
-                                                                                                                                 (update :files (partial filterv (fn [{:keys [link]}] (names? words link)))))))))))
+                           (change-state! host
+                             (fn [s]
+                               (let [{:keys [shares shared thread]} (some #(when (= post (:post %)) %) (:posts s))
+                                     links (named words) added (when shares (remove (set shared) links))]
+                                 (-> s (update :posts (partial into [] (keep #(cond (not= post (:post %)) %
+                                                                                    words (-> (assoc % :text (hasch/uuid words))
+                                                                                              (cond-> shares (assoc :shared (set links)))
+                                                                                              (update :files (partial filterv (comp (set links) :link))))))))
+                                     (update :parcels (fnil into []) (map #(assoc (parcel post shares %) :message remote :thread thread)) (take 10 added))))))
                            (do (change-state! host assoc :wait-until (+ ((:now external)) (or wait 10000))) nil))))
         stale (for [{:keys [post text] :as row} sent :let [words (get now post)]
                     :when (or (nil? words) (not= text (hasch/uuid words)))] [row words])]
@@ -342,7 +352,7 @@
 (def ^:private problems
   {:too-large "was not taken over, because Telegram gives a bot files of up to 20 MB only. Please attach it in Simmis"
    :limit "was not taken over, because it is too large for a document in Simmis"
-   :denied "was not taken over, because you may not save files in the Memory of this room"
+   :denied "was not taken over, because the owner of this room cannot save files in its Memory"
    :space "was not taken over, because the disk of Simmis is full"
    :erased "was not taken over, because this file was erased for good before"})
 
@@ -369,6 +379,8 @@
 
 (defn- page-command [id] (str (hasch/uuid [::page id])))
 
+(defn- owner-of "Who connected the group, so files are kept with their rights." [{:keys [external]}] (str (get-in @(:state external) [:audience :owner])))
+
 (defn- again!
   "What may work the next time is tried again."
   [{:keys [error] :as came}]
@@ -379,7 +391,7 @@
   (when (and (:path @(:state external)) (not (going? host))) (throw (ex-info "The connection was paused" {:reason :paused}))))
 
 (defn- save-page! [host person room memory id path chunks still?]
-  (let [{:keys [link]} (again! (ops/keep-file! host person {:room room :memory memory :still? still? :command (page-command id) :path (or (writing-down/page-path path) (str path " transcript.md"))
+  (let [{:keys [link]} (again! (ops/keep-file! host (owner-of host) {:author person :room room :memory memory :still? still? :command (page-command id) :path (or (writing-down/page-path path) (str path " transcript.md"))
                                                           :bytes (.getBytes ^String (writing-down/page path chunks) "UTF-8")}))]
     link))
 
@@ -416,12 +428,12 @@
           (let [spoken (when (and (:spoken? file) transcribe-file (not wordless?)) (written-down host bytes))
                 path (str "Telegram/" (.format when-sent (java.time.format.DateTimeFormatter/ISO_LOCAL_DATE)) "/" (file-name file extension author when-sent))
                 command (str (hasch/uuid [::file id]))
-                place (or saving (ops/place-file host person {:room room :path path :bytes bytes}))
+                place (or saving (ops/place-file host (owner-of host) {:room room :path path :bytes bytes}))
                 ;; This is known before the file is there, so that /forget finds it after any interruption.
                 saving (merge place {:entry id :by sender :person person :command command :page (page-command id)})
                 _ (when-not (:error place) (change-state! host entry! id #(assoc % :saving saving)))
                 {:keys [error path] named :link} (if (:error place) place
-                                                   (ops/keep-file! host person (merge place {:room room :command command :path path :bytes bytes :still? still?})))]
+                                                   (ops/keep-file! host (owner-of host) (merge place {:author person :room room :command command :path path :bytes bytes :still? still?})))]
             (when error (paused! host))
             (when (not= :space error) (again! {:error error}))
             (if error
@@ -448,17 +460,19 @@
         spoken (when bytes (written-down host bytes))
         page (when spoken (save-page! host person room memory entry path spoken still?))]
     (when (and spoken (nil? page)) (paused! host))
-    (change-state! host
-      (fn [s]
-        (if (some #(= entry (:entry %)) (:kept s))
-          (update s :kept (partial mapv #(cond-> % (= entry (:entry %)) (dissoc :unwritten))))
-          ;; Forgotten meanwhile, perhaps before the page was there.
-          (cond-> s page (forget [(select-keys row [:memory :person :page])])))))
     (when (and page post)
       (locking (:fence host)
         (when-let [now (get (ops/words host person room [post]) post)]
-          (when-not (:error (ops/invoke! host person :change-message {:room room :command (str (hasch/uuid [::written entry])) :message post :text (lines now page)}))
-            (change-state! host update :posts (partial mapv #(cond-> % (= post (:post %)) (update :rest lines page))))))))))
+          (when-not (names? now page)
+            (again! (ops/invoke! host person :change-message {:room room :command (str (hasch/uuid [::written entry])) :message post :text (lines now page)}))))))
+    ;; Only now is it done.
+    (change-state! host
+      (fn [s]
+        (if (some #(= entry (:entry %)) (:kept s))
+          (-> s (update :kept (partial mapv #(cond-> % (= entry (:entry %)) (dissoc :unwritten))))
+              (update :posts (partial mapv #(cond-> % (and page (= post (:post %)) (not (names? (:rest %) page))) (update :rest lines page)))))
+          ;; Forgotten meanwhile, perhaps before the page was there.
+          (cond-> s page (forget [(select-keys row [:memory :page])])))))))
 
 (defn- forget! [{:keys [external] :as host} {:keys [id] :as row}]
   (let [{:keys [audience]} @(:state external)

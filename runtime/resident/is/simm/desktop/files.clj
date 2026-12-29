@@ -522,7 +522,8 @@
         before (tree (:geschichte.commit/id (first (:geschichte.commit/parents (repo/commit-by-id conn revision)))))]
     (some #(when-not (or (= large/attributes-path %) (contains? before %)) %) (keys (tree revision)))))
 
-(defn saved-revision [conn id] (str (:file-save/revision (d/entity @conn [:file-save/id (parse-uuid id)]))))
+(defn saved-revision "What the command `id` made, whoever gave it, or nil."
+  [conn id] (some-> (:file-save/revision (d/entity @conn [:file-save/id (parse-uuid id)])) str))
 
 (defn replaced?
   "Whether what is at `path` now came there after the file that the command `id` had put there was gone."

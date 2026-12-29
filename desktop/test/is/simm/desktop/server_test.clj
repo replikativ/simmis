@@ -2645,6 +2645,12 @@
                         (is (:receipt (command kim {:op :change-message :room room :message other :text "And not this"})))
                         (wait #(boolean (some #{(+ 5001 n)} (map second @changed))))
                         (wait #(boolean (some #{"Kim: And not this"} (map peek @changed))))))))
+                (testing "a file that an edit adds is sent, too"
+                  (let [n (count @carried) link (re-find #"simmis:memory\S+" (some #(when (str/includes? (:text %) "Our%20%20plan.md") (:text %)) (chat ada)))
+                        plain (write! kim "Nothing yet")]
+                    (went "Kim: Nothing yet")
+                    (is (:receipt (command kim {:op :change-message :room room :message plain :text (str "Here it is\n" link)})))
+                    (wait #(= (inc n) (count @carried)))))
                 (testing "a question from the group is answered in both places"
                   (let [question (message "Ada" "@foundersbot, what is due?" {:message_thread_id 7 :is_topic_message true})]
                     (say! question)

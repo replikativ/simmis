@@ -1635,11 +1635,13 @@
     (first (remove (comp taken? str/lower-case) (cons path (map #(str base " " % extension) (iterate inc 2)))))))
 
 (defn place-file
-  "What `keep-file!` is going to do with these bytes: the `:memory`, which is that of the attachments of the room unless one is
-   given, and of a file beside the history its `:digest`, and that it is `:new?` if the Memory never had it. Write this
+  "What `keep-file!` is going to do with these bytes, for the owner of the room: the `:memory`, which is that of the attachments of
+   the room, or its own if they could not hide files in the other one, and of a file beside the history its `:digest`, and that it is `:new?` if the Memory never had it. Write this
    down first, as nobody can tell afterwards."
-  [{:keys [file-conn] :as host} actor {:keys [room memory path bytes]}]
-  (let [{memory :id :keys [permission]} (memory-of host actor room (if memory #(= memory (:id %)) :default?))]
+  [{:keys [file-conn organization] :as host} owner {:keys [room path bytes]}]
+  (let [can-hide? #(access/memory-can? host owner :hide (:id %))
+        own (str (organization/own-memory @organization (parse-uuid room)))
+        {memory :id :keys [permission]} (or (memory-of host owner room (every-pred :default? can-hide?)) (memory-of host owner room #(= own (:id %))))]
     (cond
       (not= "write" permission) {:error :denied}
       (or (office/office? path) (and (not (files/binary? path)) (some? (files/decode bytes)))) {:memory memory}
@@ -1647,24 +1649,25 @@
               {:memory memory :digest digest :new? (nil? (some-> (large/store (file-conn memory) false) (lfs-store/info digest)))}))))
 
 (defn keep-file!
-  "Save the bytes of a file where `place-file` said, with the rights of this person, near `path` if that is
-   taken. Documents and texts are ordinary files, so that people and assistants can work with them.
+  "Save the bytes of a file where `place-file` said, with the rights of the owner of the room, who let others bring files,
+   and by its `author`, near `path` if that is taken. Documents and texts are ordinary files, so that people and assistants can work with them.
    Others go beside the history, however small they are, so that they can be erased. Asks `still?` under the fence whether it is still
    wanted. Answers the `:path` and a `:link` for a message."
-  [{:keys [fence file-conn] :as host} actor {:keys [room command path memory digest still? ^bytes bytes]}]
-  (let [{:keys [generation permission]} (memory-of host actor room #(= memory (:id %)))]
+  [{:keys [fence file-conn] :as host} owner {:keys [room author command path memory digest still? ^bytes bytes]}]
+  (let [{:keys [generation permission]} (memory-of host owner room #(= memory (:id %)))]
     (if (not= "write" permission)
       {:error :denied}
       (let [conn (file-conn memory)
-            cmd {:room room :memory memory :generation generation :command command :path (free-path conn path) :create-only true}
+            cmd (with-meta {:room room :memory memory :generation generation :command command :path (free-path conn path) :create-only true}
+                  {::files/author (files/author conn author)})
             {:keys [error receipt]}
             (cond
               ;; It was saved before an interruption.
-              (files/receipt conn actor command) {:receipt {:path (files/saved-path conn command)}}
-              digest (upload! host actor cmd (java.io.ByteArrayInputStream. bytes) (alength bytes) still?)
+              (files/saved-revision conn command) {:receipt {:path (files/saved-path conn command)}}
+              digest (upload! host owner cmd (java.io.ByteArrayInputStream. bytes) (alength bytes) still?)
               :else (locking fence
                       (if (still?)
-                        (invoke! host actor :save-file (assoc cmd :basis (files/head conn) :base64 (.encodeToString (java.util.Base64/getEncoder) bytes)))
+                        (invoke! host owner :save-file (assoc cmd :basis (files/head conn) :base64 (.encodeToString (java.util.Base64/getEncoder) bytes)))
                         {:error :denied})))]
         (if error
           {:error error}
@@ -1673,10 +1676,11 @@
                       (str/replace (java.net.URLEncoder/encode ^String (:path receipt) "UTF-8") "+" "%20"))})))))
 
 (defn forget-file!
-  "Take away what `keep-file!` saved for `person` with these commands, for the owner of the room. A
-   `:new?` file beside the history is erased for good. Others are deleted and hidden in all versions. Something else
+  "Take away what `keep-file!` saved with these commands, for the owner of the room. A
+   `:new?` file beside the history is erased for good. Others are deleted and hidden in all versions, also as
+   others changed them. Something else
    that has the same name by now stays, under another one if need be."
-  [{:keys [fence file-conn] :as host} owner {:keys [room memory person digest new? command page]}]
+  [{:keys [fence file-conn] :as host} owner {:keys [room memory digest new? command page]}]
   (try
     (let [{:keys [generation]} (memory-of host owner room #(= memory (:id %)))
           where (if generation {:room room :generation generation} {:generation directory/owned-generation})
@@ -1685,10 +1689,11 @@
           arrange! (fn [kind file]
                      (let [{:keys [error]} (invoke! host owner :arrange-files (merge where {:memory memory :kind kind :files [file] :command (str (random-uuid)) :basis (files/head conn)}))]
                        (require! (nil? error) error)))]
-      (doseq [[id digest erase?] [[command digest new?] [page]] :when (and id (files/receipt conn person id))]
+      (doseq [[id digest erase?] [[command digest new?] [page]] :when (and id (files/saved-revision conn id))]
         (locking fence
           (let [path (files/saved-path conn id) revision (files/head conn)
-                there? (some #(= path (:path %)) (:files (files/tree conn)))
+                ;; A folder can have that name by now.
+                there? (some #(or (= path %) (str/starts-with? % (str path "/"))) (map :path (:files (files/tree conn))))
                 other? (and there? (if digest
                                      (not= digest (:oid (large/pointer (repo/read-at conn (parse-uuid revision) path))))
                                      (files/replaced? conn id path)))]

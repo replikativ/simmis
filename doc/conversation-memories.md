@@ -671,7 +671,7 @@ what is said in the room meanwhile stays in the room. Choose **Reconnect** in Ro
 #### Files and voice messages
 
 When you have linked your account, the files you send to the group are saved in the Memory of
-the room, in `Telegram/<date>`, and your message in Simmis names them. For this you need the right to edit that Memory. Assistants
+the room, in `Telegram/<date>`, and your message in Simmis names them. Everybody in the room can add files this way, also who may not edit that Memory. Assistants
 can read them like every file there. Of people without a link the room only shows that they sent a file.
 
 - **Voice messages** and round video messages are written down on the server, if it can turn [speech into text](desktop.md#speech-recognition).
@@ -682,7 +682,7 @@ can read them like every file there. Of people without a link the room only show
 - **Limits:** a bot gets files of up to [20 MB](https://core.telegram.org/bots/api#getfile) and sends up to
   [50 MB](https://core.telegram.org/bots/api#sending-files). The message says when a file is too large. Attach it in Simmis instead.
 - **`/forget`** erases your pictures, sound, videos and PDFs for good, in all versions. Word, Excel and text files and the pages with what was
-  said are deleted and hidden in all versions, because they are part of the history. While a Memory has hidden files, it
+  said are deleted and hidden in all versions, also as others changed them, because they are part of the history. The owner of the room can show them again. While a Memory has hidden files, it
   [cannot be cloned](memory.md). The bot does not find a file again that somebody moved or copied. A file that somebody else sent, too, stays theirs, and so does
   what has the same name by now. If the Memory cannot be changed at the moment, the bot tries again every hour at the latest.
 
