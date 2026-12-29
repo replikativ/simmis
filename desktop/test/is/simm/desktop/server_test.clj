@@ -32,6 +32,7 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
+            [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.telegram :as telegram]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.sync.channel :as channel]
@@ -2148,6 +2149,22 @@
          :review-setup (paired answer)})
       (finally (io/delete-file file true)))))
 
+(deftest independent-telegram-pages
+  (let [root (.toFile (Files/createTempDirectory "telegram-pages" (make-array FileAttribute 0)))
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        org (random-uuid)
+        open (:create (telegram-store/stores root key org))
+        a (random-uuid) b (random-uuid)]
+    (try
+      (doseq [[room text] [[a "First"] [b "Second"]]]
+        ((:write-page! (open room)) 1 [{:text text}]))
+      (is (= [{:text "First"}] ((:read-page (open a)) 1)))
+      (is (= [{:text "Second"}] ((:read-page (open b)) 1)))
+      ((:write! (open a)) nil)
+      (is (empty? ((:read-page (open a)) 1)))
+      (is (= [{:text "Second"}] ((:read-page (open b)) 1)))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
 (deftest independent-room-connections
   (let [root (.toFile (Files/createTempDirectory "connections" (make-array FileAttribute 0)))
         key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
@@ -2386,6 +2403,184 @@
            :transcribe-file (fn [_] {:chunks [{:text "A voice note"}]})
            :stores-setup (fn [conn]
                            (let [capture #(reset! external (assoc % :now (fn [] @now)))]
+                             (-> (telegram-store/stores root key (organization/id @conn))
+                                 (update :create #(comp capture %))
+                                 (update :saved #(mapv capture %)))))}))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest a-kept-telegram-history
+  (let [root (.toFile (Files/createTempDirectory "history-test" (make-array FileAttribute 0)))
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        room (str (random-uuid))
+        token "3377:fixture_only_123456"
+        queue (java.util.concurrent.LinkedBlockingQueue.)
+        external (atom nil) group (atom -99) organization (atom nil)
+        state #(deref (:state @external))
+        ids (atom 0)
+        message (fn [sender text & [id]]
+                  (let [n (swap! ids inc)]
+                    {:update_id n :message {:message_id (or id n) :date 1700000000
+                                            :from {:id (if (= "Sam" sender) 88 47) :is_bot false :first_name sender}
+                                            :chat {:id @group :title "Founders group" :type "supergroup"} :text text}}))
+        paired (atom false)
+        api (fn [_ method _]
+              (case method
+                "getMe" {:id 3377 :username "FoundersBot" :is_bot true :can_read_all_group_messages true}
+                "getWebhookInfo" {:url ""}
+                "getChatMember" {:status "member"}
+                "getChatAdministrators" [{:status "administrator" :user {:id 88}}]
+                "getUpdates" (if (and (= :waiting (:phase (state))) (compare-and-set! paired false true))
+                               [(message "Sam" (str "/pair@FoundersBot " (:challenge (state))))]
+                               (or (.poll queue 100 java.util.concurrent.TimeUnit/MILLISECONDS) []))))
+        login (fn [post name password] (:token (post "/login" nil {:email (str name "@example.invalid") :password password})))
+        look (fn [post person & [history]]
+               (get-in (post "/observe" person {:rooms [room] :conversations {room history}}) [:external :rooms room]))
+        texts #(mapv :text (:messages %))
+        path #(select-keys % [:room :version])
+        status (fn [post person] (get-in (post "/observe" person {}) [:settings :connections room]))
+        act (fn [post person data] (post "/conversation-source" person (assoc data :path (path (status post person)))))
+        page (fn [post person n] (texts (:history (look post person {:page n}))))
+        found (fn [post person text] (texts (:history (look post person {:query text}))))
+        again
+        (fn [post _]
+          (let [ada (login post "ada" "correct horse") kim (login post "kim" "second member")
+                command #(post "/command" % (assoc %2 :command (str (random-uuid))))]
+            (testing "after a restart without a bot the history can still be read, and the group goes on with the same bot only"
+              (is (= {:phase :paused :token? false} (select-keys (status post ada) [:phase :token?])))
+              (is (= ["Plan A, revised"] (found post kim "plan a")))
+              (is (= :invalid (:error (act post ada {:action :resume}))))
+              (is (= :invalid (:error (act post ada {:action :resume :token "4488:fixture_only_123456"}))))
+              (is (= :denied (:error (act post kim {:action :resume :token token}))))
+              (is (:changed (act post ada {:action :resume :token token})))
+              (is (= :bound (:phase (await-group #(status post ada) #(= :bound (:phase %)))))))
+            (testing "who withdraws disappears from every page, and is no longer shown"
+              (is (seq (found post ada "from lee")))
+              ;; Also when an old message is changed into the request.
+              (.put queue [{:update_id (swap! ids inc) :edited_message (:message (message "Lee" "/forget@FoundersBot" (:from (first (:pages (state))) 2)))}
+                           (message "Lee" "Afterwards, from Lee") (message "Sam" "Still here")])
+              (is (= "Still here" (last (texts (await-group #(look post ada) #(= "Still here" (last (texts %))))))))
+              (is (empty? (found post ada "from lee")))
+              (is (= ["Plan A, revised"] (found post ada "plan a"))))
+            (testing "the owner can do the same for somebody who asks"
+              (let [row (first (:messages (:history (look post ada {:query "plan a"}))))
+                    request {:action :erase-person :message (:id row) :page (:page row)}]
+                (is (= 1 (:page row)))
+                (is (= :denied (:error (act post kim request))))
+                (is (:changed (act post ada request)))
+                (is (empty? (found post ada "sam")))
+                (is (= [] (texts (look post ada)) (page post ada 1)))))
+            (testing "a new owner of the room, who has to be an admin, takes the history over"
+              (let [person (some #(when (= "Kim" (:name %)) (:id %)) (get-in (post "/observe" ada {}) [:settings :people]))]
+                (is (:receipt (command ada {:op :transfer :room room :person person})))
+                (is (= :paused (:phase (await-group state #(= :paused (:phase %))))))
+                (is (nil? (look post kim)))
+                (is (= :denied (:error (act post kim {:action :take-over}))))
+                (testing "and who handed the room on can no longer erase it"
+                  (is (= :denied (:error (post "/conversation-source" ada {:action :erase :path {:room room :version (:version (state))}}))))
+                  (is (nil? (:owner? (status post ada)))))
+                (is (:receipt (command ada {:op :set-role :person person :role "admin"})))
+                (is (true? (:stale? (status post kim))))
+                (is (:changed (act post kim {:action :take-over})))
+                (is (= 1 (:pages (look post kim)) (:pages (look post ada))))
+                (is (= :denied (:error (act post ada {:action :erase}))))
+                (is (false? (:token? (status post kim))))
+                (testing "detaching it erases it, and nobody takes it over after that"
+                  (is (:receipt (command kim {:op :link-memory :mode "detach" :destination room :memory (:memory (look post kim))})))
+                  (is (not= true (:changed (act post kim {:action :take-over}))))
+                  (await-group state #(= :empty (:phase %)))
+                  (is (nil? (look post kim)))
+                  (is (empty? (.listFiles root))))))))]
+    (try
+      (with-redefs [bot/api-call api]
+        (with-server
+          (fn [post port]
+            (let [ada (login post "ada" "correct horse")
+                  read! #(look post ada)
+                  command #(post "/command" ada (assoc % :command (str (random-uuid))))
+                  request {:action :connect :token token :room room :keep? true :voice? false :assistant? false}
+                  after (fn [& messages]
+                          (let [mark (str "Mark " (random-uuid))]
+                            (.put queue (vec (concat messages [(message "Sam" mark)])))
+                            (await-group read! #(= mark (last (texts %))))))]
+              (is (:receipt (post "/command" ada {:op :create-room :command room :title "Founders"})))
+              (is (= :invalid (:error (post "/conversation-source" ada (assoc request :hours 1)))))
+              (is (:changed (post "/conversation-source" ada request)))
+              (let [matched (await-group read! #(= :matched (:phase %)))]
+                (is (true? (:keep? matched)))
+                (is (:memory (post "/conversation-source" ada {:action :attach :mode :mirror :path (path matched)}))))
+              (let [join (str "/join@FoundersBot " (:code (read!)))
+                    first-id (+ 4 @ids)]
+                (after (message "Lee" "Before joining, from Lee") (message "Sam" join) (message "Lee" join)
+                       (message "Sam" "Plan A" first-id) (message "Lee" "Agreed, from Lee"))
+                (dotimes [i 12] (apply after (for [n (range 20)] (message "Sam" (str "Note " i "-" n)))))
+                (testing "older messages move into pages, where they are read and found"
+                  (is (= 1 (:pages (read!))))
+                  (is (= 155 (count (texts (read!)))))
+                  (is (= ["Plan A" "Agreed, from Lee"] (vec (take 2 (page post ada 1)))))
+                  (is (= 100 (count (page post ada 1))))
+                  (is (nil? (:history (look post ada {:page 2}))))
+                  (is (= ["Note 11-7" "Note 0-7"] (filterv #{"Note 11-7" "Note 0-7"} (found post ada "-7"))))
+                  (is (empty? (found post ada "before joining"))))
+                (testing "an old message can still be edited by who wrote it"
+                  (after {:update_id (swap! ids inc) :edited_message (:message (message "Lee" "Not mine" first-id))}
+                         {:update_id (swap! ids inc) :edited_message (:message (message "Sam" "Plan A, revised" first-id))})
+                  (is (= "Plan A, revised" (first (page post ada 1))))))
+              (testing "nothing can be read from the files"
+                (let [files (filter #(.isFile %) (file-seq root))]
+                  (is (= 2 (count files)))
+                  (is (not-any? #(re-find #"Plan A|Note|fixture" (slurp %)) files))))
+              (testing "whoever joins the room reads it, and the connection goes on"
+                (let [invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+                      kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))]
+                  (is (nil? (look post kim)))
+                  (is (empty? (found post kim "plan")))
+                  (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
+                  (is (= ["Plan A, revised"] (found post kim "plan a")))
+                  (after)
+                  (is (nil? (:code (look post kim))))))
+              (when (Boolean/getBoolean "simmis.test.room-mail")
+                (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "history")]
+                  (is (zero? exit) err)))
+              (testing "a group that becomes a supergroup goes on, and its new numbers do not touch what was there"
+                (.put queue [(assoc-in (message "Sam" nil) [:message :migrate_to_chat_id] -1099)])
+                (await-group state #(= -1099 (:chat %)))
+                (reset! group -1099)
+                (after (message "Sam" "A new start" 5))
+                (is (= "Plan A, revised" (first (page post ada 1))))
+                (let [old (some #(when (:moved? %) %) (:messages (read!)))]
+                  (is (some? old))
+                  (is (= :changed (:error (post "/conversation-source" ada {:action :review :text "Late" :reply (:id old)
+                                                                            :path (select-keys (read!) [:room :version :memory :generation])}))))))
+              (testing "what arrives while the bot is being disconnected is not kept, though the history can be read"
+                (let [receive (fn [s]
+                                (telegram/receive! {:external (assoc @external :bot 3377 :handle "@FoundersBot" :state (atom s) :write! identity)
+                                                    :fence (Object.) :organization @organization :notify! (fn [])}
+                                                   3377 (message "Sam" "Too late")))]
+                  (is (true? (receive (state))))
+                  (is (nil? (receive (dissoc (state) :online?))))))
+              (testing "a bot that is removed stops, and the history stays"
+                ;; Telegram sends it again, since nobody asked for a later update.
+                (let [removal {:update_id (swap! ids inc) :my_chat_member {:chat {:id -1099} :new_chat_member {:status "left"}}}]
+                  (.put queue [removal]) (.put queue [removal]))
+                (is (= :removed (:reason (await-group #(status post ada) #(= :paused (:phase %))))))
+                (is (false? (:online? (read!))))
+                (is (= :denied (:error (post "/conversation-source" ada {:action :review :text "Hello" :path (select-keys (read!) [:room :version :memory :generation])}))))
+                (is (:changed (act post ada {:action :resume})))
+                (await-group read! :online?)
+                (after))
+              (testing "a disk that cannot be written stops the bot, and the history keeps its place"
+                (let [write! (:write! @external) broken (atom true) s (state)
+                      copy (assoc @external :state (atom s) :write! (fn [x] (if @broken (throw (ex-info "Full" {})) (write! x))))]
+                  (is (thrown? clojure.lang.ExceptionInfo (source/pause! {:external copy :notify! (fn [])})))
+                  (is (= [:paused (:rows s) (:pages s)] ((juxt :phase :rows :pages) @(:state copy))))))
+              (testing "disconnecting takes the token away and keeps the history"
+                (is (:changed (act post ada {:action :disconnect})))
+                (is (nil? (:token (state))))
+                (is (= ["Plan A, revised"] (found post ada "plan a"))))))
+          {:again again
+           :stores-setup (fn [conn]
+                           (reset! organization conn)
+                           (let [capture #(reset! external %)]
                              (-> (telegram-store/stores root key (organization/id @conn))
                                  (update :create #(comp capture %))
                                  (update :saved #(mapv capture %)))))}))

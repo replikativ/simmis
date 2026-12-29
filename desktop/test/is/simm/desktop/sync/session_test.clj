@@ -764,6 +764,12 @@
                    (session/change-layout layout/step [:alongside other])
                    (update-in [:enquiries :directory] conj {:id "other"})
                    (assoc-in [:enquiries :external "other"] slack))]
+      (let [state (-> both
+                      (assoc-in [:enquiries :external "founders" :keep?] true)
+                      (assoc-in [:enquiries :external "other" :keep?] true)
+                      (assoc-in [:enquiries :editors room :source-history] {:page 3})
+                      (assoc-in [:enquiries :editors other :source-history] {:query "meeting"}))]
+        (is (= {"founders" {:page 3} "other" {:query "meeting"}} (:conversations (session/interests state)))))
       (is (= #{group slack} (set (keep #(get-in % [:data :external]) (session/render-items nil both)))))
       (is (= {"founders" group}
              (get-in (session/change-layout both layout/step [:close other]) [:enquiries :external]))))

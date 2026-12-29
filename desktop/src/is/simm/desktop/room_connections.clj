@@ -86,7 +86,7 @@
                         (selected host (:room path)))]
       (let [host (assoc host :external external)]
         (case action
-          (:connect :pair :cancel :resume :disconnect)
+          (:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over)
           ((if (= "Slack" (:provider external)) slack/change! telegram/change!) host actor data active?)
           (:send :review :edit :discard :suggest :resolve) (delivery/change! host actor data active?)
           :attach (source/attach! host actor data active?)
@@ -111,14 +111,22 @@
                  :when setting]
              [id setting])))))
 
-(defn projections [host actor {:keys [rooms] :as data}]
+(defn prepare! [host actor {:keys [rooms conversations]}]
+  (when (and (vector? rooms) (map? conversations))
+    (doseq [room (distinct rooms)
+            :let [external (selected host room) request (get conversations room)]
+            :when (and external (map? request))]
+      (source/prepare! (assoc host :external external) actor {:conversation request}))))
+
+(defn projections [host actor {:keys [rooms conversations]}]
   (when (vector? rooms)
     (not-empty
      (into {}
            (for [room (distinct rooms)
                  :let [external (selected host room)]
                  :when external
-                 :let [view (source/projection (assoc host :external external) actor data)]
+                 :let [view (source/projection (assoc host :external external) actor
+                                                {:rooms [room] :conversation (get conversations room)})]
                  :when (and view (= room (:room view)))]
              [room view])))))
 

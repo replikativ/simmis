@@ -33,10 +33,15 @@ def show(tty, review):
             field(name, review[name])
         return "Type SEND to send once", "SEND"
     if review["action"] == "telegram-mirror-v1":
-        if (review["audience"] != "fixed" or review["storage"] != "encrypted"
+        kept = review["audience"] == "members"
+        if (review["audience"] not in ("fixed", "members") or review["storage"] != "encrypted"
+                or kept != (review.get("keep?") is True)
                 or review["mode"] not in ("separate", "interleaved", "mirror")):
             raise ValueError()
         print("Keep this group connected after logout and restart. Members opt in individually.", file=tty)
+        if kept:
+            print("KEEP ALL MESSAGES until the owner of the room erases them, also after disconnecting.", file=tty)
+            print("The readers below are those of today. Whoever joins the room later can read everything.", file=tty)
         for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id",
                      "mode", "readers", "hours", "voice?", "assistant?"):
             field(name, review[name])

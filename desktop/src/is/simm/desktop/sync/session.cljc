@@ -414,7 +414,14 @@
   (let [base (panes/interests layout)
         activity (when (some #{:history} (panes/showing layout)) (:request (history-scope enquiries)))
         accounting (when (some #{:accounting} (panes/showing layout)) (:request (book-scope enquiries)))
+        histories (into {} (for [pane (panes/showing layout)
+                                 :let [room (panes/room pane)
+                                       request (get-in enquiries [:editors pane :source-history])]
+                                 :when (and (= :room (panes/kind pane)) (not (panes/resource pane))
+                                            (get-in enquiries [:external room :keep?]) (seq request))]
+                             [room (select-keys request [:page :query])]))
         basic (cond-> base
+                (seq histories) (assoc :conversations histories)
                 accounting (assoc :accounting accounting)
                 activity (assoc :activity activity)
                 (some #{:feed :inbox} (panes/showing layout))

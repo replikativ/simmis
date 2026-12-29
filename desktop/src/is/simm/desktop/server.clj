@@ -550,6 +550,7 @@
         ;; Outside too, since that can take a while.
         (ops/prepare-views! host signed-in (concat (take 3 (when (map? (:browsers data)) (vals (:browsers data))))
                                                    (take 16 (when (map? (:rail data)) (vals (:rail data))))))
+        (connections/prepare! host signed-in data)
         (respond
           (locking fence
             (when-let [{:keys [actor]} (active host token)]

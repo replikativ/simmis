@@ -41,6 +41,42 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (process.argv[3] === 'history') {
+      const kept = page.getByLabel('Kept messages', {exact:true});
+      await visible('Note 11-19');
+      await button('Earlier messages').click();
+      await kept.getByText('Plan A, revised', {exact:true}).waitFor();
+      assert.equal(await field.count(), 0);
+      assert.equal(await page.getByLabel('Group messages', {exact:true}).isVisible(), false);
+      assert.equal(await button('Earlier messages').count(), 0);
+      await button('Later messages').click();
+      await field.waitFor();
+      await page.getByLabel('Search this group').fill('plan a');
+      await page.getByLabel('Search this group').press('Enter');
+      await page.getByText('1 found for “plan a”.').waitFor();
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/history.png'});
+      await button('Show in conversation').click();
+      await kept.getByText('Agreed, from Lee', {exact:true}).waitFor();
+      await button('Latest messages').click();
+      await field.waitFor();
+      assert.equal(await kept.count(), 0);
+      await button('Internal chat').click();
+      await button('Room settings').first().click();
+      const settings = page.locator('.telegram-settings');
+      await settings.getByText(/The history is kept/).waitFor();
+      page.once('dialog', dialog => dialog.dismiss());
+      await button('Erase history').click();
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/history-settings.png'});
+      page.once('dialog', dialog => dialog.accept());
+      await button('Disconnect Telegram').click();
+      await settings.getByText(/Enter its token/).waitFor();
+      await page.getByLabel('Telegram bot token').fill('3377:fixture_only_123456');
+      await button('Reconnect').click();
+      await field.waitFor();
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/history-live.png'});
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv[3] === 'mirror') {
       await button('Room settings').first().click();
       await page.getByLabel('Telegram retention').selectOption('1');

@@ -45,7 +45,7 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
-| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E14). |
+| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E15). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
@@ -441,6 +441,7 @@ file would be exported from, so every part of the tree has a place in the text:
   bot posts and unrelated groups. Forgetting erases that sender's rows
   and consent. Keep the latest 100 rows for one hour, one day or seven
   days. Prune before reading and on the host timer. History is partial.
+  Instead the owner can choose before pairing to keep the history (E15).
   A voice transcript needs separate sender consent and a local transcriber.
   An optional host reply agent gets just one explicitly directed message
   after the owner asks. Its answer is a draft. This grants no room agent
@@ -464,6 +465,21 @@ file would be exported from, so every part of the tree has a place in the text:
   failed revalidation or stale data. Never send, fetch a thread, feed an
   agent or copy these posts into the room record.
   `server_test/a-reviewed-slack-channel`
+* **E15** A kept Telegram history belongs to its room. Its readers are the
+  members of the room at the time, so a person who joins reads it and one who
+  leaves does not. The notice to the group says this, and that messages stay
+  after the bot is gone, before anybody opts in. The owner cannot change a
+  connection with a time limit into a kept one, since nobody agreed to that.
+  Nothing ends a kept history but its owner erasing it, or the end of the room
+  or its attachment. A failure, a removed bot or a disconnection only stops
+  receiving. Disconnecting drops the token. Going on needs the same bot in the
+  same group. If the room or the admin role changes hands, receiving stops. If
+  the room did, nobody reads the history until its new owner, an admin, takes it over.
+  Older messages lie in sealed pages beside the snapshot and outside of all
+  Memories. An edit or a withdrawal reaches them too. The owner can erase
+  everything of one author for a person who cannot ask the bot. No assistant,
+  search of Simmis or export reads it.
+  `server_test/a-kept-telegram-history`
 
 ## Decisions
 
@@ -811,7 +827,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own temporary Telegram reader (E12), standing group (E13) or public Slack channel (E14). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own temporary Telegram reader (E12), standing group (E13, E15) or public Slack channel (E14). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). `mail_delivery/change!` controls private email submission (E9). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
