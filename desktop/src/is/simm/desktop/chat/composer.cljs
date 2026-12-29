@@ -246,4 +246,5 @@
         (el/button {:class "btn desk-action" :disabled (boolean disabled?)
                     :on-click #(dispatch! send)}
           (cond (and direct? revising) "Request changes" (and direct? (not aside?)) (str "Send to " (:name addressed))
+                (:source-discussion? root) (str "Post in " (:title (navigation/room-info (:directory state) (layout/room pane))))
                 :else "Post message"))))))

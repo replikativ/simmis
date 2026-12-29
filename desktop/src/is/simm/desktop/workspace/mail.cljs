@@ -43,7 +43,7 @@
       (when more? (el/p {} "Showing the 30 most recently attached selections."))
       (el/h3 {} "Room discussions"))))
 
-(defn shared-detail [{:keys [messages owner?]} loading? waiting show! detach!]
+(defn shared-detail [{:keys [messages owner?]} loading? waiting show! room-title discuss! detach!]
   (el/div {:class "conversation-list" :role "region" :aria-label "Shared mail"}
     (el/section {:class "shared-mail"}
       (el/button {:class "thread-action" :on-click #(show! {:conversations true})}
@@ -55,6 +55,10 @@
         (el/div {}
           (el/h3 {} "Shared mail")
           (el/p {:class "team-note"} "Read only · Only the approved text is shown. Attachments and later replies are excluded.")
+          (el/p {:class "team-note"}
+            (str "Everyone in " room-title " can see the discussion. Comments remain in the room after removal. Nothing is emailed."))
+          (el/button {:class "thread-action" :disabled (boolean waiting) :on-click discuss!}
+            (str "Discuss in " room-title))
           (when owner?
             (el/button {:class "thread-action" :disabled (boolean waiting)
                         :on-click #(when (js/confirm "Remove this mail selection for everyone in this room?")

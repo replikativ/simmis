@@ -4,6 +4,8 @@
    cannot supply that authority. Reads run under the desktop fence."
   (:require [hasch.core :as hasch]
             [is.simm.desktop.conversation-selection :as selection]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.mail :as mail]
             [is.simm.desktop.mail-format :as fmt :refer [check]]
             [is.simm.desktop.organization :as org]
@@ -283,6 +285,22 @@
         (if (= head previous) {:unchanged? true}
             {:head head :messages visible :valid-until valid-until :expires-at (:expires-at source)})))))
 
+(defn discuss!
+  "Explicit desktop decision. Re-resolve the full selection, including
+   freshness and reviewed audience, inside the room writer on every attempt."
+  [{:keys [organization controlled-mail] :as host} actor request]
+  (if-not controlled-mail
+    {:error :denied}
+    (try
+      (ops/discuss-conversation! host actor request
+        #(try
+           (read-selection @organization controlled-mail (parse-uuid actor)
+                           (assoc (dissoc request :command) :conversations? true) nil)
+           true
+           (catch Exception _ false)))
+      (catch clojure.lang.ExceptionInfo e
+        {:error (case (:reason (ex-data e)) :invalid :invalid :conflict :conflict :denied :denied :unavailable)}))))
+
 (defn observations
   "Only explicit room paths, never the file rail. Recompute the bounded
    response at delivery, including cache hits and expiry without a DB write."
@@ -329,6 +347,20 @@
              :more? (> (count items) 30)
              :valid-until (apply min (map :valid-until items))}))))))
 
+(defn- discussion-page
+  "Resolve a thread's optional back link only for a current source reader.
+   The thread itself carries no mailbox path or provider metadata."
+  [db service person {:keys [room thread]}]
+  (when (and (string? room) (string? thread))
+    (some (fn [[id {:keys [audience generation]}]]
+            (when (and (= room (str (:room audience)))
+                       (= thread (str (conversation/discussion-root
+                                       (conversation/discussion-key room (str id) generation)))))
+              (let [path {:memory (str id) :generation generation}]
+                (when-let [item (room-page db service person {:room room :conversations true :selection path})]
+                  {:selection path :valid-until (:valid-until item)}))))
+          @(:approvals service))))
+
 (defn room-pages
   "Part of the response version. Recompute under the fence after encoding,
    including changes to an approval that do not write the organization."
@@ -338,7 +370,9 @@
           person (parse-uuid actor)]
       (into {} (for [[pane request] (take 3 windows)
                      :when (and (string? pane) (map? request))
-                     :let [page (room-page db controlled-mail person request)]
+                     :let [page (if (:thread request)
+                                  (discussion-page db controlled-mail person request)
+                                  (room-page db controlled-mail person request))]
                      :when page]
                  [pane page])))))
 

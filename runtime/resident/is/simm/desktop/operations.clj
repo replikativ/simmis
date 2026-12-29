@@ -75,6 +75,7 @@
       (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published :model-evaluated) (turn/fold state row)
       (:raise-issue :change-issue :settle-issue) (issues/project s row)
       (:answer-request :request-changed :withdraw-permission) (requests/project s row)
+      :claim-discussion (assoc-in s [:source-discussions (:binding row)] (:root row))
       :change-message (conversation/change s row)
       :refresh-workspace (assoc-in s [:roster (:agent row) :session] command)
       :set-room-model (cond-> (assoc (room-model s row) :model-version position)
@@ -301,6 +302,38 @@
   [host id]
   (when-let [desk (and (string? id) ((:lookup host) id))]
     (access/describe desk)))
+
+(defn discuss-conversation!
+  "Desktop only. The host supplies the current source check, never a
+   capability from the caller. Serialize the claim, Dvergr post and receipt
+   with all other room commands. A retry can resume either interrupted gap."
+  [{:keys [fence] :as host} actor {:keys [command room memory generation] :as request} permitted?]
+  (locking fence
+    (require! (and (= #{:command :room :memory :generation} (set (keys request)))
+                   (every? #(and (access/id %) (= % (str (access/id %)))) [command room memory])
+                   (pos-int? generation)) :invalid)
+    (let [{:keys [state control notify!] :as desk} (room-host host room)]
+      (require! (and desk (can? desk actor :contribute)) :denied)
+      (locking state
+        (require! (permitted?) :denied)
+        (let [binding (conversation/discussion-key room memory generation)
+              root (conversation/discussion-root binding)
+              prior (get-in @state [:receipts command])
+              claimed (get-in @state [:source-discussions binding])
+              claim {:op :claim-discussion :actor actor :command command :binding binding :root root}
+              done (assoc claim :op :discuss-conversation)]
+          (require! (and (not (conversation/message control command))
+                         (or (nil? prior) (#{claim done} (dissoc prior :position)))
+                         (or (nil? claimed) (= claimed root))) :conflict)
+          (if claimed
+            (journal/acknowledge-duplicate! desk)
+            (journal/record! desk fold claim))
+          (require! (permitted?) :denied)
+          (conversation/ensure-discussion! control binding root)
+          (when-not (= :discuss-conversation (:op prior))
+            (journal/record! desk fold done)
+            (notify!))
+          {:receipt {:command command :thread (str root)}})))))
 
 (defn directory-version [{:keys [organization]}] (organization/version @organization))
 
@@ -784,7 +817,7 @@
                   (conversation/post! host actor
                                       (cond-> {:command (:command cmd) :text (:content post)}
                                         (:in-reply-to post) (assoc :reply (str (:in-reply-to post))))))
-                (cond-> {:recorded (boolean mine?)}
+                (cond-> {:recorded (boolean (and mine? (not= :claim-discussion (:op prior))))}
                   (and mine? (= op :receipt) (= :ask-model (:op prior))) (assoc :run (:run prior))))
               :import-transcript
               (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)

@@ -301,7 +301,14 @@
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
                          [pane {:request request :data (ops/invoke! host actor :workspace (dissoc request :selection))}]))
-        shared (controlled-mail/visible-pages (:controlled-mail host) (select-keys room-pages (keys pages)))
+        shared (controlled-mail/visible-pages
+                (:controlled-mail host)
+                (select-keys room-pages
+                             (for [[pane {:keys [request data]}] pages
+                                   :when (or (nil? (:thread request))
+                                             (and (get-in data [:root :source-discussion?])
+                                                  (= (:thread request) (get-in data [:root :id]))))]
+                               pane)))
         requested (when (vector? (:rooms data)) (set (:rooms data)))
         loaded (into {} (for [room rooms :when (contains? requested room)]
                           [room (ops/invoke! host actor :workspace {:room room})]))]
@@ -453,7 +460,9 @@
                 "/google/connect" (google-change! host exchange token actor data)
                 "/mail-connection" (mail/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
-                "/command" (ops/invoke! host actor (:op data) (dissoc data :op))
+                "/command" (if (= :discuss-conversation (:op data))
+                             (controlled-mail/discuss! host actor (dissoc data :op))
+                             (ops/invoke! host actor (:op data) (dissoc data :op)))
                 "/mcp" (mcp/handle! mcp data)
                 {:error :invalid}))
         respond (fn [result]

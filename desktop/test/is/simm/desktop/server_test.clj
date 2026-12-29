@@ -11,6 +11,7 @@
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.controlled-mail :as controlled]
+            [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.google-connection :as connection]
             [is.simm.desktop.health :as health]
@@ -1176,6 +1177,7 @@
               latest {:room room :conversations true}
               open-mail #(assoc latest :selection (select-keys % [:memory :generation]))
               shared #(get-in % [:room-mail :panes "tab"])
+              discuss #(assoc (dissoc % :conversations?) :op :discuss-conversation :command (str (random-uuid)))
               read! #(data (observe kim % nil))
               denied {:error :denied}]
           (is (string? admin))
@@ -1296,6 +1298,7 @@
             (is (:receipt (command (assoc link :mode "detach"))))
             (is (nil? (shared (window kim latest))))
             (is (nil? (shared (window kim (open-mail path)))))
+            (is (= :denied (:error (post "/command" kim (discuss path)))))
             (is (= denied (cached)))
             (let [new-path (approve)]
               (is (not= path new-path))
@@ -1319,10 +1322,33 @@
                     {:keys [exit err]} (shell/sh "node" "test/room-mail.cjs" (str port))]
                 (is (zero? exit) err)
                 (is (= denied (read! shown)))))
-            (let [renewed (approve)]
+            (let [renewed (approve)
+                  cmd (discuss renewed)
+                  start! #(post "/command" %1 %2)]
               (is (:messages (read! renewed)))
-              (connect! true (connect! false connection))
-              (is (= denied (read! renewed)))))))
+              (is (= :denied (:error (start! admin cmd))))
+              (is (= :denied (:error (start! kim (assoc cmd :room other)))))
+              (is (= :denied (:error (start! kim (update cmd :generation inc)))))
+              (is (= :invalid (:error (start! kim (assoc cmd :text "@guide read this")))))
+              (let [binding (conversation/discussion-key room (:memory renewed) (:generation renewed))]
+                (is (nil? (shared (window kim {:room room :thread (str (conversation/discussion-root binding))})))))
+              (let [result (start! kim cmd)
+                    root (get-in result [:receipt :thread])
+                    thread {:room room :thread root}
+                    local #(get-in (window kim thread) [:pages "tab" :data])]
+                (is (string? root))
+                (is (= result (start! kim cmd)))
+                (is (= root (get-in (start! ada (discuss renewed)) [:receipt :thread])))
+                (is (= (select-keys renewed [:memory :generation]) (:selection (shared (window kim thread)))))
+                (is (= "Discussion of shared mail" (get-in (local) [:root :text])))
+                (is (not (str/includes? (pr-str (local)) "Private agenda")))
+                (is (:receipt (start! kim {:op :post :room room :command (str (random-uuid))
+                                           :reply root :text "Check first"})))
+                (connect! true (connect! false connection))
+                (is (= denied (read! renewed)))
+                (is (= :denied (:error (start! kim cmd))))
+                (is (nil? (shared (window kim thread))))
+                (is (= ["Check first"] (mapv :text (:chat (local))))))))))
       {:test-host running
        :controlled-mail {:now #(deref time) :approvals approvals
                          :current (fn [_ id] (when (= folder id) @copy))}})))
