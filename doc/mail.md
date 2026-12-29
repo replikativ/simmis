@@ -12,7 +12,8 @@ pilot, reconnect the folders you want. Links from an earlier connection expire.
 
 Search matches sender, To, subject and message text in the selected copy. Open a conversation to see messages in
 date order and download small attachments. A match can come from an earlier
-message in the conversation. Go back to the list if a new copy arrives.
+message in the conversation. If the visible copy changes, reopen the thread
+from the list. A refresh with the same content updates **Last copied** in place.
 
 **Disconnect mail** removes access to that copy in Simmis. Other connected
 folders stay available. Suspension ends access to every copy. After restoration
@@ -45,6 +46,13 @@ outside the desktop and the output directory. Use the Google label ID, such as
 with that label and checks the label again on each fetched message. It never
 expands a conversation beyond the selected messages.
 
+Each run lists the current first page again. For a message in the previous
+copy the exporter requests [minimal metadata](https://developers.google.com/workspace/gmail/api/guides/sync)
+and rechecks the ID, label and thread before reusing the local body. New
+messages need a raw download. A message outside this page disappears from
+the copy even if it still exists in the mailbox. Use one trusted output file
+per selection. To rebuild from scratch, take the old copy out of service first.
+
 ```sh
 clojure -M:mail -m is.simm.desktop.mail-import gmail \
   ada@example.org INBOX /run/secrets/ada-gmail-token /srv/simmis-mail/ada/inbox.json
@@ -56,8 +64,13 @@ First sync the chosen folder using [Briefkasten](https://github.com/replikativ/b
 Run the exporter while the mirror writer is stopped. Pass the account key without
 the leading colon, the exact folder name and the account's `:data-path` containing
 `datahike/` and `blobs/`. The exporter reads the account address and last folder
-sync time from that database. It needs no IMAP credentials. This adapter targets
-Briefkasten 0.1.3 with its default local blob store.
+sync time from that database. It needs no IMAP credentials. Run the writer
+with the [Briefkasten revision used by the exporter](https://github.com/replikativ/briefkasten/commit/717bbffeba9d46f721bb411d02e5a6420b4b178b)
+or a release containing that change. Complete a successful sync before exporting.
+The previous writer cannot signal an interrupted refresh reliably. Use the
+default local blob store. Pending indexing, missing completion metadata or a
+missing or corrupt selected raw message within the size limit stops export.
+After a mailbox reset, old thread links cannot open a reused Message-ID.
 
 ```sh
 clojure -M:mail -m is.simm.desktop.mail-import briefkasten \
@@ -82,7 +95,9 @@ export SIMMIS_MAIL_SOURCES='{"1a27c604-4b33-42aa-b4cc-3730e9a0d5fb"
     :file "/srv/simmis-mail/ada/orders.json"}]}'
 ```
 
-Re-run the export to refresh. The exporter replaces the file atomically.
+Re-run the export to refresh, manually or from an operator-managed timer.
+A second export to the same path fails while the first holds the adjacent
+`.lock` file. Leave this file in place. The exporter replaces the JSON atomically.
 A failed export leaves the previous copy in place. Check **Last copied** for
 its age. The desktop checks recently opened copies every 30 seconds.
 It drops each idle copy from memory after two minutes at the next check.
@@ -95,7 +110,7 @@ this copy. The operator can still read the files on the host.
 * Up to 50 messages and 4 MiB of JSON. Gmail uses the first page of
   [messages for the label](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list).
   Briefkasten uses its date-ordered folder listing and skips deleted messages.
-  Its local listing can still scan metadata for the entire folder.
+  It scans folder membership and keeps only the leading sort keys and requested rows.
 * Gmail groups by thread ID. Briefkasten uses the first message ID in References,
   then In-Reply-To or Message-ID. Missing headers can split conversations.
 * Messages over 4 MiB of raw MIME or unreadable messages can be skipped.

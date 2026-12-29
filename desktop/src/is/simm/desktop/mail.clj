@@ -4,22 +4,19 @@
   (:require [clojure.string :as str]
             [hasch.core :as hasch]
             [is.simm.desktop.organization :as org]
-            [is.simm.desktop.mail-format :as fmt :refer [check text? max-bytes]]
-            [jsonista.core :as json])
-  (:import [java.nio.file Files Path]
-           [java.util.concurrent Executors TimeUnit]))
+            [is.simm.desktop.mail-format :as fmt :refer [check text?]])
+  (:import [java.util.concurrent Executors TimeUnit]))
 
-(defn load-folder [{:keys [file] :as selection}]
-  (with-open [in (Files/newInputStream (Path/of ^String file (make-array String 0))
-                                       (make-array java.nio.file.OpenOption 0))]
-    (let [bytes (.readNBytes in (inc max-bytes))
-          _ (check (<= (alength bytes) max-bytes))
-          {:keys [observed partial] :as snapshot} (json/read-value bytes json/keyword-keys-object-mapper)
-          rows (fmt/validate selection snapshot)]
-      {:revision (str (hasch/uuid bytes)) :observed observed :partial? (true? partial)
-       :threads (->> rows (group-by :thread) vals
-                     (map #(vec (sort-by (juxt :date :id) %)))
-                     (sort-by (comp :date peek) >) vec)})))
+(defn load-folder [selection]
+  (let [{:keys [observed partial? messages]} (fmt/read-copy selection)
+        rows (sort-by (juxt :date :id) messages)
+        ;; A freshness check changes the subscription head. Only a changed
+        ;; selection or visible content should invalidate an open thread.
+        revision (str (hasch/uuid [(:provider selection) (:address selection)
+                                   (:folder selection) partial? (vec rows)]))]
+    {:revision revision :head [revision observed] :observed observed :partial? partial?
+     :threads (->> rows (group-by :thread) vals
+                   (sort-by (comp (juxt :date :id) peek) #(compare %2 %1)) vec)}))
 
 (defn- page [{:keys [threads revision] :as snapshot} {:keys [thread query] :as request}]
   (cond
@@ -30,7 +27,7 @@
     (let [needle (str/lower-case (str/trim (or query "")))
           matches? (fn [m] (some #(str/includes? (str/lower-case (m %)) needle) [:subject :from :to :text]))
           selected (when thread (some #(when (= thread (:thread (peek %))) %) threads))]
-      (cond-> (select-keys snapshot [:observed :partial? :revision])
+      (cond-> (select-keys snapshot [:observed :partial? :revision :head])
         (and thread (nil? selected)) (assoc :error :changed)
         selected (assoc :messages selected)
         (nil? thread)
@@ -69,7 +66,7 @@
   (let [cache @(:cache mail)]
     (into {} (for [[pane request] (take 3 (when (map? browsers) browsers))
                    :when (:conversations? request)]
-               [pane (get-in cache [[actor (:memory request)] :snapshot :revision])]))))
+               [pane (get-in cache [[actor (:memory request)] :snapshot :head])]))))
 
 (defn observe
   "Under the host fence. Subscribe only to the selected folder."
@@ -91,7 +88,7 @@
         (do (swap! cache assoc-in [k :last-read] (System/currentTimeMillis))
             (cond
               (not (contains? entry :snapshot)) {:error :loading}
-              (and snapshot (= previous (:revision snapshot))) {:unchanged? true}
+              (and snapshot (= previous (:head snapshot))) {:unchanged? true}
               :else (page snapshot request)))))))
 
 (defn change! [{:keys [mail organization] :as host} actor {:keys [selection revision connect]}]
@@ -138,7 +135,7 @@
           (let [entry (get @cache k)]
             (when (and (= connection (:connection entry) (active))
                        (or (not (contains? entry :snapshot))
-                           (not= (:revision snapshot) (get-in entry [:snapshot :revision]))))
+                           (not= (:head snapshot) (get-in entry [:snapshot :head]))))
               (swap! cache assoc-in [k :snapshot] snapshot)
               (wake! actor))))))))
 

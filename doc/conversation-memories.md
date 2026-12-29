@@ -262,12 +262,15 @@ real data. Record explicit consent for the specific data being disclosed. Keep
 sharing disabled wherever policy or account restrictions cannot be satisfied.
 A standing rule for future messages is a separate, deferred decision.
 
-**Briefkasten.** The private pilot pins Briefkasten 0.1.3 (`8a257b0`). The pilot’s fallback
-grouping uses header references without the mailbox validity epoch. Never use that key
-to bind a discussion. The separate Briefkasten repair at `652dd50` still leaves
-IMAP incremental sync collecting all UIDs and changing live state. Test large
-mailboxes and removal across metadata, index and blobs before sharing. Keep
-these fixes in Briefkasten.
+**Private refresh (R13).** The Gmail exporter rechecks membership on the current
+page before reusing bodies. It still makes one request per listed message.
+[Briefkasten](https://github.com/replikativ/briefkasten/pull/2) now withholds
+completion during sync and bounds the metadata pulled for the page. The
+exporter checks raw content IDs and scopes header groups by UIDVALIDITY.
+The desktop keeps a timestamp separate from the visible content revision.
+These bounded personal copies cannot establish complete coverage or authorize
+room reads. IMAP still uses whole-folder UID and flag sets, and both live stores
+can change in place. Keep mailbox-scale indexing, recovery and purge in Briefkasten.
 
 **Publication.** Follow [Connected sources](connected-sources.md#from-a-provider-change-to-a-room-decision).
 A single source writer prepares metadata, blobs and search outside the room lock.

@@ -126,6 +126,12 @@ added there.
   access. Capabilities grant no rights. A private conversation Memory has no file
   operations, room attachment or default. Provider credentials and message bytes
   stay out of the organization database and file Memories.
+  Refresh checks the selection again before reusing a body. A newer copy time
+  alone leaves an open thread readable. A changed copy requires reopening it.
+  An incomplete IMAP sync cannot replace a published copy.
+  `mail_import_test/gmail-rechecks-the-selected-window-before-reusing-bodies`,
+  `mail_import_test/incomplete-mirror-and-missing-or-changed-content-cannot-publish`,
+  `server_test/refresh-discards-an-invalid-or-idle-copy`,
   `discovery_test/conversation-targets-stay-out-of-file-workspaces`,
   `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
   `session_test/mail-is-only-requested-while-visible-and-connected`

@@ -1,5 +1,8 @@
 (ns is.simm.desktop.mail-import-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [datahike.api :as d]
+            [is.simm.desktop.google-read :as google]
             [clojure.test :as t :refer [deftest is]]
             [is.simm.desktop.mail-import :as mi]
             [is.simm.desktop.mail-format :as fmt]
@@ -68,6 +71,87 @@
         (is (= "rw-------" (java.nio.file.attribute.PosixFilePermissions/toString
                             (Files/getPosixFilePermissions (.toPath output) (make-array java.nio.file.LinkOption 0))))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest gmail-rechecks-the-selected-window-before-reusing-bodies
+  (let [root (.toFile (Files/createTempDirectory "gmail-window" (make-array java.nio.file.attribute.FileAttribute 0)))
+        output (io/file root "copy.json")
+        listed (atom ["a" "b"])
+        labels (atom {"a" ["INBOX"] "b" ["INBOX"] "c" ["INBOX"]})
+        calls (atom [])
+        fetch (fn [path params _]
+                (json/write-value-as-bytes
+                 (case path
+                   "/gmail/v1/users/me/profile" {:emailAddress address}
+                   "/gmail/v1/users/me/messages"
+                   (do (is (= "INBOX" (:labelIds params)))
+                       {:messages (mapv #(hash-map :id %) @listed)})
+                   (let [id (last (str/split path #"/"))]
+                     (swap! calls conj [id (:format params)])
+                     (cond-> {:id id :labelIds (get @labels id) :threadId "pair"}
+                       (= "raw" (:format params))
+                       (assoc :internalDate "123" :raw (.encodeToString (Base64/getUrlEncoder) raw)))))))
+        refresh #(mi/refresh! "gmail" address "INBOX" "unused" output)
+        read-copy #(json/read-value (slurp output) json/keyword-keys-object-mapper)]
+    (try
+      (with-redefs [google/gmail-reader (constantly fetch)]
+        (is (= {:count 2 :partial false} (refresh)))
+        (is (= [["a" "raw"] ["b" "raw"]] @calls))
+        (let [before (:messages (read-copy))]
+          (reset! calls [])
+          (refresh)
+          (is (= [["a" "minimal"] ["b" "minimal"]] @calls))
+          (is (= before (:messages (read-copy)))))
+        ;; One ID drops out of the listing and another loses the label
+        ;; between list and get. Neither cached body survives.
+        (reset! calls [])
+        (reset! listed ["b" "c"])
+        (swap! labels assoc "b" ["TRASH"])
+        (is (= {:count 1 :partial true} (refresh)))
+        (is (= [["b" "minimal"] ["c" "raw"]] @calls))
+        (is (= ["c"] (mapv :id (:messages (read-copy)))))
+        (let [previous (slurp output)]
+          (is (thrown? Exception (mi/gmail fetch address "OTHER" output)))
+          (reset! listed ["c" "c"])
+          (is (thrown? Exception (refresh)))
+          (with-open [file (java.io.RandomAccessFile. (str output ".lock") "rw")
+                      lock (.lock (.getChannel file))]
+            (is (thrown? java.nio.channels.OverlappingFileLockException (refresh))))
+          (is (= previous (slurp output))))
+        (reset! listed [])
+        (is (= {:count 0 :partial false} (refresh)))
+        (is (empty? (:messages (read-copy)))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest incomplete-mirror-and-missing-or-changed-content-cannot-publish
+  (let [root (.toFile (Files/createTempDirectory "imap-recovery" (make-array java.nio.file.attribute.FileAttribute 0)))
+        {:keys [conn content-store] :as account}
+        (bk/create-account! {:id :test :email address :data-path (str root)
+                             :imap {:host "test.invalid" :user "demo" :port 993 :pass "demo"}})]
+    (try
+      (let [folder (store/get-or-create-folder! conn :test "INBOX")
+            cid (blob/put-bytes! content-store raw)
+            file (io/file root "blobs" (str cid))
+            read-folder #(mi/mirror @conn content-store :test "INBOX")]
+        (store/store-messages! conn folder [{:uid 1 :raw-blob cid}])
+        (is (thrown? Exception (read-folder)))
+        (store/update-folder-sync-state! conn folder {:uidvalidity 99})
+        (let [old (first (:messages (read-folder)))]
+          (is (= "99/1" (:id old)))
+          (store/update-folder-sync-state! conn folder {:uidvalidity 100})
+          (let [new (first (:messages (read-folder)))]
+            (is (= "100/1" (:id new)))
+            (is (not= (:thread old) (:thread new)))))
+        (d/transact conn [[:db/add folder :mail.folder/unindexed 1]])
+        (is (thrown? Exception (read-folder)))
+        (d/transact conn [[:db/retract folder :mail.folder/unindexed 1]])
+        (spit file "invalid")
+        (is (thrown? Exception (read-folder)))
+        (io/delete-file file)
+        (is (thrown? Exception (read-folder)))
+        (blob/put-bytes! content-store raw)
+        (is (= "Hello" (get-in (read-folder) [:messages 0 :text]))))
+      (finally (bk/close! account)
+               (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (defn -main []
   (let [{:keys [fail error]} (t/run-tests 'is.simm.desktop.mail-import-test)]
