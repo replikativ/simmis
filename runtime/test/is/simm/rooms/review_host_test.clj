@@ -207,3 +207,67 @@
                  (is (= [source] @checks))
                  (is (= [:ask-model :simulation-job :simulation-job] @asks)))
                (finally (batches/close! service)))))))))))
+
+(def ^:private competition
+  "(ns workflow)
+   (require '[dvergr.agent :as a])
+   (defn worker [id n]
+     {:id id :tools #{} :sandbox #{}
+      :program {:kind :sci :entrypoint 'shop/run :timeout-ms 15000
+                :source (str \"(ns shop)(defn run [orders] (min orders \" n \"))\")}})
+   (defn run [{:keys [folder text]}]
+     (let [team (-> (a/roster) (a/make-agent (worker :small 1)) (a/make-agent (worker :large 3)))
+           workers (mapv #(a/hire! team % {:task 2 :access {} :settlement :discard}) [:small :large])
+           shipped (apply max (map #(:run/value @(a/result %)) workers))]
+       (spit (str folder \"/Shop.model.clj\")
+             (str \"(defn init [_] \" shipped \")(defn step [s _ _] s)(defn view [s] {:metrics {:units s}})\"))
+       text))")
+
+(deftest a-reviewed-program-can-run-its-own-team
+  (journal
+   (fn [store]
+     (fixture
+      (fn [open req]
+        (open
+         (fn [host call]
+           (let [service (batches/service nil)
+                 conn ((:file-conn host) c/memory)
+                 owner (:owner host)
+                 _ (doseq [p ["Shop.scene.js" "Shop.model.clj" "Team.clj"]]
+                     (files/save! conn owner {:command (uuid) :basis (files/head conn) :path p :text "Initial"}))
+                 draft (get-in (call :save-draft {:command (uuid) :memory c/memory :basis (files/head conn)
+                                                  :path "Team.clj" :text competition}) [:receipt :proposal])
+                 opts {:invoke! (partial ops/invoke! (assoc host :batches service))
+                       :actor owner :room (:room-id host) :storage store
+                       :experiment experiment :evaluation :capacity :cases 1
+                       :check #(if (.startsWith (String. ^bytes % "UTF-8") "(defn init [_] 2)") 1 0)}
+                 assignment (merge (dissoc req :command) {:memory c/memory :proposal draft :path "Shop.model.clj"})
+                 visit (fn [f] (let [s (review/open! opts)] (try (f s) (finally (review/close! s)))))]
+             (try
+               (let [preview (visit #(review/preview-workflow % assignment "Team.clj" 60000))
+                     workflow (get-in preview [:context :workflow])
+                     ask (assoc req :workflow workflow :review draft :max-microdollars 60000)]
+                 (is (= competition (:source preview)))
+                 (is (= :invalid (:error (call :ask-model ask))) "a preview is mandatory")
+                 (is (= :invalid (:error (call :model-context (dissoc ask :command :max-microdollars)))))
+                 (doseq [edit [(assoc preview :source "Replaced")
+                               (assoc preview :path "Other.model.clj")
+                               (assoc-in preview [:context :workflow :timeout-ms] 90000)
+                               (assoc-in preview [:measurement :experiment :seed] 29)]]
+                   (is (thrown? Exception (visit #(review/start! % edit)))))
+                 (is (= :ready (:phase (visit review/status))))
+                 (is (empty? (:turns @(:state host))))
+                 (let [run (get-in (visit #(review/start! % preview)) [:receipt :run])]
+                   (is run)
+                   (join! host 90000)
+                   (let [{:keys [family]} (call :model-run {:run run :family true})
+                         left (atom 200)
+                         result (visit #(review/follow! % (fn [] (Thread/sleep 50) (pos? (swap! left dec)))))]
+                     (is (= [:discarded :discarded] (mapv :settlement (:children family))))
+                     (is (= workflow (get-in result [:basis :workflow])))
+                     (is (= 2.0 (get-in result [:job :means "units"])))
+                     (is (= :matched (:phase result)))
+                     (is (= result (visit review/advance!)))
+                     (is (thrown? Exception (visit #(review/start! % preview))))
+                     (is (= 1 (count (:turns @(:state host))))))))
+               (finally (batches/close! service)))))))))))

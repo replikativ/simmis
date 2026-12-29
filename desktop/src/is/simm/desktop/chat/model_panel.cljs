@@ -29,8 +29,8 @@
     :room-spent "This room has used its monthly limit for agents. Its owner can raise it in Room settings."
     "The owner of this room has no credit left for agents."))
 
-(defn- summary [{:keys [status handle model charged settled? silent? usage usage-incomplete? accounting execution-status failure]}]
-  (str handle " · " model " · " (name status)
+(defn- summary [{:keys [status handle model context charged settled? silent? usage usage-incomplete? accounting execution-status failure]}]
+  (str handle " · " (if-let [workflow (:workflow context)] (str "Workflow " (:path workflow)) model) " · " (name status)
        (when (and (= :interrupted status) (= :completed execution-status))
          " · execution completed, answer unavailable")
        (when (pos? (:refused accounting 0))
@@ -174,6 +174,9 @@
                          (str " · " label))))
                 (when-let [tree (:family entry)] (family-tree tree))
                 (el/p {} (summary entry))
+                (when-let [{:keys [source-id timeout-ms]} (get-in entry [:context :workflow])]
+                  (el/p {} (str "Source " source-id " · " (/ timeout-ms 1000) " s limit · "
+                                (usd (:budget-at-start entry)) " available at start")))
                 (when-let [{:keys [label path]} (:measurement entry)]
                   (el/p {} (str label " · " path " · " (session/measurement-summary (:measurement entry)))))
                 (el/element :small {}
@@ -220,7 +223,8 @@
                                                              (map #(hash-map :tool %) (:recent-tools entry)))))))
                 (when-let [source (:source entry)]
                   (el/p {} (str "Read · " (:path source) " · " (:revision source))))
-                (when-let [{:keys [estimated-input capacity output-reserve prior-sources tools compact?]} (:context entry)]
+                (when-let [{:keys [estimated-input capacity output-reserve prior-sources tools compact?]}
+                           (when-not (get-in entry [:context :workflow]) (:context entry))]
                   (el/p {} (str "First turn · ≈" estimated-input " of " capacity " input tokens"
                                 (when (pos? output-reserve) (str " · " output-reserve " reserved for output"))
                                 (when (pos? prior-sources)

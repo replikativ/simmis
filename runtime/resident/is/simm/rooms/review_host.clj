@@ -2,7 +2,9 @@
   "Run one approved draft exercise. Only start! can issue an ask-model.
    The caller owns the private journal, the versioned checker and its inputs."
   (:require [clojure.string :as str]
+            [dvergr.agent.sci-program :as sci-program]
             [dvergr.room.resident :as resident]
+            [hasch.core :as hasch]
             [is.simm.desktop.contract :as contract]
             [is.simm.rooms.host :as rooms]))
 
@@ -127,18 +129,48 @@
 (defn close! [{:keys [session]}] (resident/close! session))
 (defn status [{:keys [session]}] (:state (resident/observe session)))
 
+(defn- request [{:keys [experiment]} {:keys [agent route proposal text]} workflow]
+  (cond-> (merge {:agent agent :route route :review proposal :text text}
+                 (select-keys experiment [:max-microdollars]))
+    workflow (assoc :workflow workflow)))
+
+(defn- measurement [env assignment]
+  (assoc (select-keys env [:evaluation :cases :experiment]) :output (:path assignment)))
+
+(defn preview-workflow
+  "Read a proposed program for inspection. No execution or authorization.
+   The owner supplies the assignment, checker, limits and output path."
+  [{:keys [experiment] :as env} assignment path timeout-ms]
+  (let [pin (select-keys assignment [:memory :proposal])
+        {:keys [version tip status]} (draft env pin)
+        doc (:document (call env :read-proposal (assoc pin :version version :path path :side "after")))
+        bytes (some->> (:base64 doc) (.decode (java.util.Base64/getDecoder)))]
+    (when-not (and experiment (= :draft status) bytes
+                   (<= 1 (alength ^bytes bytes) sci-program/max-source-bytes))
+      (throw (ex-info "Expected a draft workflow" {:reason :invalid})))
+    (let [workflow {:path path :source-id (str (hasch/uuid bytes)) :timeout-ms timeout-ms}
+          context (:context (call env :model-context (request env assignment workflow)))]
+      (when-not (and (= workflow (:workflow context)) (= tip (get-in context [:review-basis :tip])))
+        (throw (ex-info "Workflow changed during preview" {:reason :stale})))
+      (assoc assignment :source (String. ^bytes bytes "UTF-8") :context context
+             :measurement (measurement env assignment)))))
+
 (defn start!
   "Approve one exact preview. A lost response is recovered with advance!,
    never by issuing another assignment. The prompt stays out of the journal."
-  [{:keys [session experiment] :as env} {:keys [memory proposal path agent route text context]}]
-  (let [{:keys [digest review-basis]} context
+  [{:keys [session experiment] :as env} {:keys [memory proposal path agent route context source] :as assignment}]
+  (let [{:keys [digest review-basis workflow]} context
         p (draft env {:memory memory :proposal proposal})
-        request (merge {:agent agent :route route :review proposal :text text}
-                       (select-keys experiment [:max-microdollars]))
+        request (request env assignment workflow)
         id (random-uuid)
-        basis {:memory memory :proposal proposal :path path :version (:version p)
-               :tip (:tip p) :agent agent :route route :digest digest}]
+        basis (cond-> {:memory memory :proposal proposal :path path :version (:version p)
+                       :tip (:tip p) :agent agent :route route :digest digest}
+                workflow (assoc :workflow workflow))]
     (when-not (and (string? digest) (string? path) (seq path)
+                   (or (nil? workflow)
+                       (and experiment (string? source)
+                            (= (:source-id workflow) (str (hasch/uuid (.getBytes ^String source "UTF-8"))))
+                            (= (:measurement assignment) (measurement env assignment))))
                    (= :draft (:status p)) (= review-basis (select-keys p [:tip :status]))
                    (or (nil? experiment)
                        (and (str/ends-with? path ".model.clj")

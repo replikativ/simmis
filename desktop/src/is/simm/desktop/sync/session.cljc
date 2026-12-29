@@ -674,12 +674,15 @@
                         (str " · " n " " label)))
            (when (pos? other) (str " · " other " other"))))))
 
+(defn steerable? [{:keys [mine? status context]}]
+  (and mine? (= :running status) (not (:workflow context))))
+
 (defn thread-steering
   "Only an explicit addition in the active request's thread can steer it.
    Replying to a specific message or addressing someone else is separate."
   [{:keys [thread models]} draft recipient]
-  (let [{:keys [mine? status trigger agent] :as current} (first (:runs models))]
-    (when (and thread mine? (= :running status)
+  (let [{:keys [trigger agent] :as current} (first (:runs models))]
+    (when (and thread (steerable? current)
                (= thread (or (:request-thread current) trigger))
                (not (:reply draft))
                (or (nil? recipient) (= agent (:id recipient))))
