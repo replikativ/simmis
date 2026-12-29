@@ -132,10 +132,10 @@
   (or (some-> (repo/head-commit conn) :geschichte.commit/id str) "empty"))
 
 (defn state
-  "What a reader compares to know whether there is anything new: the head, and
-   what is hidden."
+  "What a reader compares to know whether there is anything new: the head, what is
+   hidden and which large files are here."
   [conn]
-  (str/join "/" (remove nil? [(head conn) (hidden/version conn)])))
+  (str/join "/" (remove nil? [(head conn) (hidden/version conn) (large/version conn)])))
 
 (defn revision! [conn revision]
   (let [r (or revision (head conn))]
@@ -513,11 +513,12 @@
   (check (not (office/office? path)) :limit))
 
 (defn- with-attributes
-  "The files to write, with what tells Git clients which of them stand for large ones."
-  [snapshot revision sources]
+  "The files to write, with what tells Git clients which of them stand for large ones.
+   `delete?` says that files may go."
+  [snapshot revision sources delete?]
   (let [path large/attributes-path
         large? #(and (bytes? %) (some? (large/pointer %)))
-        {pointers true ordinary false} (group-by (comp large? val) (remove (comp nil? val) sources))
+        {pointers true ordinary false} (group-by (comp large? val) sources)
         now (if (contains? sources path) (get sources path)
                 (when-not (= revision "empty") (repo/read-at snapshot (parse-uuid revision) path)))
         text (if (bytes? now) (decode now) now)]
@@ -525,7 +526,7 @@
     (check (or (empty? pointers) text (nil? now)) :attributes)
     (if (or (seq pointers) text)
       (let [next-text (large/attributes text (map key pointers) (map key ordinary))]
-        (cond-> sources (not= text next-text) (assoc path next-text)))
+        (cond-> sources (not= text next-text) (assoc path (if (and delete? (= "" next-text)) nil next-text))))
       sources)))
 
 (defn- publish [db plan row facts]
@@ -569,7 +570,7 @@
                     (check (or (= basis "empty") (nil? (get (repo/tree-at conn (parse-uuid basis)) path))) :conflict))
                   (let [snapshot (atom @conn)
                         [sources recorded] (plan! snapshot)
-                        sources (with-attributes snapshot basis sources)
+                        sources (with-attributes snapshot basis sources (= :arrange-files (:op cmd)))
                         writes (into {}
                                      (for [[p value] sources]
                                        [p (cond
@@ -615,6 +616,8 @@
   "Save a file as text. `refuse!` may look at the Memory first, and throws."
   [conn actor {:keys [path text] :as cmd} & [refuse!]]
   (check (utf8? text) :invalid)
+  ;; That would be read as the large file that it stands for.
+  (check (not (large/pointer (.getBytes ^String text StandardCharsets/UTF_8))) :invalid)
   (publish-batch! conn actor cmd (fn [snapshot] (when refuse! (refuse! snapshot)) [{path text}])))
 
 (defn- decode-upload [encoded]

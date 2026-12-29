@@ -70,6 +70,14 @@
                   (is (not (rule?)))
                   (is (map? (arrange! conn "undo" {:revision (files/head conn)})))
                   (is (= [true 8] [(rule?) (:size (shown "Data.csv"))]))))
+              (testing "nor does one that is gone"
+                (put! conn "Brief.webm" (byte-array 7))
+                (is (str/includes? (:text (shown ".gitattributes")) "/Brief.webm "))
+                (is (map? (arrange! conn "undo" {:revision (files/head conn)})))
+                (is (not (str/includes? (:text (shown ".gitattributes")) "/Brief.webm "))))
+              (testing "a pointer is no text to save"
+                (is (= :invalid (why #(files/save! conn "owner" {:command (id) :basis (files/head conn) :path "Pointer.txt"
+                                                                 :text (String. (large/pointer-bytes {:oid oid :size size}))})))))
               (testing "nor can the attributes themselves be large"
                 (is (= :attributes (why #(put! conn ".gitattributes" video)))))
               (testing "moved, with the links to it"

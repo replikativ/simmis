@@ -63,9 +63,9 @@
 
 (defn size
   "The size of a file in the tree of a Memory: that of the large one if it is a
-   pointer. Only files of the length of a pointer are read."
+   pointer. Only files that are about as long as one are read."
   [snapshot {:keys [content size]}]
-  (or (when (<= 126 (or size 0) 142) (:size (pointer (content/read-by-id snapshot content)))) size))
+  (or (when (<= 120 (or size 0) 320) (:size (pointer (content/read-by-id snapshot content)))) size))
 
 (defn room?
   "The disk has room for this many bytes more."
@@ -78,6 +78,12 @@
   (check (and (int? size) (<= 0 size contract/max-large-bytes)) :limit)
   (check (room? conn size) :space))
 
+(defonce ^{:private true :doc "How often the files of a store changed since the server started."} changes (atom {}))
+
+(defn version "Differs once a large file came or went, which makes no revision." [conn] (get @changes (id conn)))
+
+(defn- changed! [conn] (swap! changes update (id conn) (fnil inc 0)))
+
 (defn with-room!
   "Call `f` while `size` bytes are kept for it. What it has written already counts twice,
    so this errs on the side of too much room."
@@ -85,7 +91,7 @@
   (locking reserved
     (room! conn size)
     (swap! reserved + size))
-  (try (f) (finally (swap! reserved - size))))
+  (try (f) (finally (swap! reserved - size) (changed! conn))))
 
 (defn put!
   "Store the `size` bytes of `in`. Returns what `pointer-bytes` takes."
@@ -103,8 +109,7 @@
 
 (defn attributes
   "`text` of `.gitattributes`, with a line for each of `paths` that Git clients need to
-   get the file for the pointer, and none for those that are `ordinary` now. Lines of
-   files that are gone do no harm."
+   get the file for the pointer, and none for those that are `ordinary` now or gone."
   [text paths ordinary]
   (let [old (some-> text str/split-lines)
         kept (remove (set (map line ordinary)) old)
