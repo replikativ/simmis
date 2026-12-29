@@ -38,6 +38,7 @@
     :stale "This changed meanwhile. Look at the latest version first."
     :decided "Someone has already decided this."
     :draft "This is still a draft. Propose it first."
+    :steps "An action in it does not fit the Memory any more. The page of the proposal says which."
     :drafted "This draft already changes the same lines. Open the draft to change them there."
     :busy "An assistant or a program is still running here. Try again when it has finished."
     (str "Action refused · " (name issue))))

@@ -38,9 +38,6 @@
 (defn- uuid [x]
   (ensure! (and (string? x) (= x (str (parse-uuid x))) (parse-uuid x)) :invalid))
 
-(defn- collection? [path]
-  (boolean (re-matches #"Collections/[a-zA-Z0-9][a-zA-Z0-9 _-]{0,79}\.edn" path)))
-
 (defn page-path?
   "Whether an ordinary page can be kept there, which can have types."
   [path]
@@ -48,7 +45,7 @@
                 (not (m/reserved? path)))))
 
 (defn managed? [path]
-  (and path (or (= path m/path) (m/record-id path) (collection? path))))
+  (and path (or (= path m/path) (m/record-id path) (m/view-path? path))))
 
 (def starter
   (-> crm/schema
@@ -122,7 +119,7 @@
   (map #(d/entity db (:e %)) (d/datoms db :avet :simmis.row/type type-id)))
 
 (defn- descriptor [snapshot rev path]
-  (when (collection? path)
+  (when (m/view-path? path)
     (let [bytes (ensure! (hidden/read-at snapshot (parse-uuid rev) path) :missing)]
       (edn/read-string (String. ^bytes bytes StandardCharsets/UTF_8)))))
 
@@ -392,7 +389,7 @@
         (writer/save-page! conn actor (assoc commit :path path)
                            (cond-> record keep? (dissoc :body) (seq card) (assoc :card card))))
       :save-collection
-      (let [_ (ensure! (and prior (collection? path)) :invalid)
+      (let [_ (ensure! (and prior (m/view-path? path)) :invalid)
             role (some #(when (= as-type (name %)) %) (get-in prior [:schema :objects]))
             _ (ensure! role :invalid)
             plan (m/compile-definition prior)

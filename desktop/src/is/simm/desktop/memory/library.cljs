@@ -296,13 +296,13 @@
 
 (defn- draft-band
   "Says that a page is in a draft or an open proposal, and what follows from that."
-  [{:keys [pane files waiting]} row dispatch! keep!]
+  [{:keys [pane files waiting]} row dispatch! {:keys [keep! take-out!]}]
   (let [id (layout/draft pane)
         path (:path (layout/resource pane))
         {:keys [title status mine? decide?]} row
         draft? (= :draft status)
         kind (if draft? "draft" "proposal")
-        {:keys [conflicts error]} files
+        {:keys [conflicts steps error]} files
         here (cond-> {:proposal nil} path (assoc :path path))]
     (el/div {:class "draft-band" :role "note" :aria-label (if (= "new" id) "New draft" (str "In a " kind))}
       (el/div {:class "file-toolbar"}
@@ -330,7 +330,13 @@
                     (str "Show the Memory's " (filename path))))
                 (take 3 conflicts))
           (when keep!
-            (el/button {:disabled (boolean waiting) :on-click keep!} (str "Keep what the " kind " says"))))))))
+            (el/button {:disabled (boolean waiting) :on-click keep!} (str "Keep what the " kind " says")))))
+      (mapv (fn [{:keys [says problem revision]}]
+              (el/div {:key revision :class "file-toolbar draft-conflicts" :role "alert"}
+                (el/span {} (str "“" says "” does not fit the Memory any more. " problem))
+                (when take-out!
+                  (el/button {:disabled (boolean waiting) :on-click #(take-out! revision)} "Take it out"))))
+            steps))))
 
 (defn view [{:keys [pane directory files editor waiting actions] :as state} dispatch!]
   (let [{:keys [path] editing :draft} editor
@@ -424,6 +430,9 @@
         keep! (when (and in-draft (not readonly?) (not (session/changed? draft)))
                 #(dispatch! [:arrange (assoc (session/file-request directory pane) :op :arrange-files :kind "keep" :basis revision)
                              pane (when addressed? {:path path})]))
+        take-out! (when (and in-draft (not readonly?) (not (session/changed? draft)))
+                    #(dispatch! [:arrange (assoc (session/file-request directory pane) :op :arrange-files :kind "undo" :revision % :basis revision)
+                                 pane (when addressed? {:path path})]))
         ready? (and revision (or (not path) (= path (:path document)))
                     (or (not selected) (= selected revision)))]
     (let [edit-body
@@ -508,7 +517,7 @@
              :class (str "file-browser" (when addressed? " open-document") (when in-draft " in-draft"))
              :data-memory-scope (pr-str (merge (session/file-request directory pane) (select-keys editor [:revision])))
              :data-wiki-scope (when (:inline? (or note draft)) (pr-str (dissoc wiki :open! :picture)))}
-      (when in-draft (draft-band state shown-in dispatch! keep!))
+      (when in-draft (draft-band state shown-in dispatch! {:keep! keep! :take-out! take-out!}))
       (el/div {:class (if addressed? "file-toolbar document-heading" "file-toolbar")}
         (when addressed?
           (el/div {:class "document-title" :title path}
@@ -733,7 +742,7 @@
                 (el/div {}
                   (when-not (or readonly? (:entity editor))
                     (page-actions/bar document editor select! open! write! (boolean (or waiting (:refreshing? files)))))
-                  (collections/view document editor select! open! write! readonly? waiting wiki (not drafting?)))))
+                  (collections/view document editor select! open! write! readonly? waiting wiki))))
             document
             (el/div {:class "file-editor"}
               (page-actions/about (:action document))
