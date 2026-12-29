@@ -553,12 +553,15 @@
               card #(some :call (:chat (call :workspace {})))
               _ (ops/call-presence! host c/room (:owner host) :joined)
               _ (ops/call-presence! host c/room (:owner host) :video)
+              _ (is (= {:transcript false :video true} (:call-goes-on (some #(when (= c/room (:id %)) %) (:directory (call :rooms {}))))) "for who joins later")
               start (:start (card)) before (paths)
               found {:conference "sample" :at start :file film}
               deliver! #(ops/receive-recording! host (constantly "sample") %)]
           (is (thrown? Exception (deliver! (assoc found :conference "another"))))
           (is (= before (paths)))
           (ops/call-presence! host c/room (:owner host) :finished)
+          (with-redefs [ops/call-event! (fn [& _] (throw (ex-info "Stopped" {})))]
+            (is (thrown? Exception (deliver! found)) "in the Memory, and not yet on the card"))
           (dotimes [_ 2] (deliver! found))
           (let [[path & more] (:recordings (card))]
             (is (nil? more) "delivered once")

@@ -474,9 +474,29 @@ async function roomCall(page) {
   await emit('video-conference-joined');
   await page.getByText(/Not written down · turned off by/).waitFor();
   await page.getByText('Call in progress',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Recording · shared with room',{exact:true}).count(),0);
   await emit('video-conference-left');
   await page.locator('.room-call iframe').waitFor({state:'detached'});
   await page.locator('.meeting-card').filter({hasText:'Call ended'}).filter({hasText:/Not written down, .* turned it off/}).waitFor();
+  // A room that does not record by default, where somebody records all the same. Who joins later is told.
+  const edn = (path, body, token) => fetch(origin+path, {method:'POST', body, headers:{Origin:origin,'Content-Type':'application/edn',
+    ...(token ? {Authorization:'Bearer '+token} : {})}}).then(r => r.text());
+  const {email, password} = account('account.edn'), called = (reply, key) => reply.match(new RegExp(':'+key+' "([^"]+)"'))[1];
+  const other = called(await edn('/login', `{:email ${JSON.stringify(email)} :password ${JSON.stringify(password)}}`), 'token');
+  const {'call-version':basis} = mcp([['rooms',{}]],true)[0].directory.find(r => r.id===TEAM);
+  assert.ok(mcp([['set-call-default',{room:TEAM,kind:'video',enabled:false,basis,command:crypto.randomUUID()}]],true)[0].receipt);
+  await button('Join room call').click();
+  await frame.getByText('Conference').waitFor();
+  await page.waitForFunction(() => !Array.from(document.querySelectorAll('.call-choice')).find(l => l.textContent.includes('Record video')).querySelector('input').checked);
+  assert.equal(await page.getByText(/This call is recorded/).count(),0);
+  const seat = called(await edn('/meeting', `{:room "${TEAM}"}`, other), 'ticket');
+  const tell = event => edn('/meeting', `{:room "${TEAM}" :ticket "${seat}" :event "${event}"}`, other);
+  await tell('joined'); await tell('video');
+  await page.getByText(/This call is recorded, with pictures and sound/).waitFor();
+  assert.ok(await page.getByLabel('Record video').isChecked());
+  await tell('left');
+  await button('Leave call').click();
+  await page.locator('.room-call iframe').waitFor({state:'detached'});
   await button('Join room call').click();
   await frame.getByText('Conference').waitFor();
   await button('Minimize call').click();

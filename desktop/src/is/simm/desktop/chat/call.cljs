@@ -72,8 +72,8 @@
   "What the room decided about writing its calls down, or recording their video."
   [info kind]
   (case kind
-    :transcript {:here? (:captions? info) :default? (:offer-captions? info) :off (:call-off info)}
-    :video {:here? (:records-calls? info) :default? (:offer-video? info) :off (:video-off info) :busy? (:video-busy? info)}))
+    :transcript {:here? (:captions? info) :runs? (:transcript (:call-goes-on info)) :default? (:offer-captions? info) :off (:call-off info)}
+    :video {:here? (:records-calls? info) :runs? (:video (:call-goes-on info)) :default? (:offer-video? info) :off (:video-off info) :busy? (:video-busy? info)}))
 
 (defn- stopped? [{:keys [off busy?]}] (boolean (or off busy?)))
 
@@ -101,9 +101,9 @@
         joined? (atom false)
         ;; Of each kind: whether this person wants it, whether they said no before joining, whether it is
         ;; stopped for everyone and whether it runs. Only who unticks the box decides for the others. A room
-        ;; that does without by default does not.
-        now (atom (into {} (for [kind kinds :let [{:keys [here? default?] :as facts} (about info kind)]]
-                             [kind {:here? here? :wanted? (boolean (and here? default?)) :refused? false
+        ;; that does without by default does not. What goes on already is ticked, so that nobody joins unaware.
+        now (atom (into {} (for [kind kinds :let [{:keys [here? default? runs?] :as facts} (about info kind)]]
+                             [kind {:here? here? :wanted? (boolean (and here? (or default? runs?))) :refused? false
                                     :stopped? (stopped? facts) :running? false}])))
         put! (fn [kind value] (swap! now update kind merge value))
         command! (fn [kind on?]
@@ -146,7 +146,8 @@
                     ;; Jitsi also sends this when the transcriber comes or goes, for a mode other than file
                     (when (= "file" (.-mode data))
                       (if-let [error (.-error data)]
-                        (do (show! :video {:status :off})
+                        (do (put! :video {:running? false})
+                            (show! :video {:status :off})
                             (signal! (if (#{"busy" "resource-constraint" "service-unavailable"} error) "video-busy" "video-failed")))
                         (when (not= (boolean (.-on data)) (:running? (@now :video)))
                           (ran! :video (boolean (.-on data))))))
@@ -184,6 +185,12 @@
                       (if (and on? (not (:stopped? (@now kind)))) (ask! kind)
                           (signal! (str (name kind) (if on? "-on" "-off")))))
              :decided! (fn [info]
+                         (when-not @joined?
+                           (doseq [kind kinds
+                                   :let [{:keys [wanted? refused? here?]} (@now kind)]
+                                   :when (and here? (:runs? (about info kind)) (not wanted?) (not refused?))]
+                             (put! kind {:wanted? true})
+                             (show! kind {:wanted? true})))
                          (doseq [kind kinds
                                  :let [before (:stopped? (@now kind)) facts (about info kind) after (stopped? facts)]
                                  :when (not= before after)]
@@ -218,7 +225,7 @@
          :transcript (str (if live-speech? "Everyone in this room can read it right away, and its assistants when somebody asks them."
                               "Everyone in this room can read it after the call.")
                           " It may go to an enabled wiki model.")
-         :video "Everyone who can read the room’s Memory can watch it after the call, until somebody deletes it.")
+         :video "Everyone who can read the room’s Memory can watch it after the call. It stays until somebody deletes it, and in the history until an admin erases it for good.")
        " Anyone in the call can turn it off."))
 
 (def ^:private words

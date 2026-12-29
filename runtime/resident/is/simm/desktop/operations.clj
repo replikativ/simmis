@@ -412,7 +412,7 @@
 
 (defn- call-file!
   "Keep what is left of a call in the room's own Memory, once for each `id`, also if
-   somebody moves or deletes it afterwards. Returns its path if it is new."
+   somebody moves or deletes it afterwards. Returns the path that it got."
   [{:keys [file-conn]} desk id at {[kind extension] :file :keys [text large]}]
   (let [conn (file-conn (:native-id desk)) command (str id) actor "calls"
         local (.atZone (java.time.Instant/ofEpochMilli at) (java.time.ZoneId/systemDefault))
@@ -421,11 +421,13 @@
         base (str "Calls/" (written "yyyy-MM-dd") " " room "/" (written "HH.mm") " " kind)
         taken? (into #{} (map :path) (:files (files/tree conn)))
         path (first (remove taken? (cons (str base extension) (map #(str base " " % extension) (iterate inc 2)))))]
-    (when-not (files/receipt conn actor command)
-      (files/save! conn actor (with-meta (cond-> {:command command :basis (files/head conn) :path path} text (assoc :text text))
+    (if (files/receipt conn actor command)
+      (files/saved-path conn command)
+      (do
+       (files/save! conn actor (with-meta (cond-> {:command command :basis (files/head conn) :path path} text (assoc :text text))
                                 (cond-> {::files/author "Calls <calls@agents.simmis.invalid>"} large (assoc ::files/large large))))
-      ((:notify! desk))
-      path)))
+       ((:notify! desk))
+       path))))
 
 (defn receive-recording!
   "The finished video of a call, from the trusted recorder: `file` was begun `at`. It
@@ -439,7 +441,8 @@
         (locking (:state desk)
           (when-let [path (call-file! host desk (hasch/uuid [::recording conference at]) at {:file ["recording" ".mp4"] :large large})]
             (when-let [call (call-at desk at)]
-              (call-event! desk call :recorded {:path path}))))))))
+              (when-not (some #{path} (get-in @(:state desk) [:calls call :recordings]))
+                (call-event! desk call :recorded {:path path})))))))))
 
 (defn receive-meeting!
   "Trusted completed-conference delivery only. No desktop command can
@@ -519,6 +522,9 @@
                                :offer-video? (:offer-video? s true)
                                :video-off (get-in s [:calls (:live-call s) :video-off])
                                :video-busy? (get-in s [:calls (:live-call s) :video-busy?])
+                               ;; For who joins later, whatever the room does by default
+                               :call-goes-on (let [{:keys [captioned? off video? video-off]} (get-in s [:calls (:live-call s)])]
+                                               {:transcript (boolean (and captioned? (not off))) :video (boolean (and video? (not video-off)))})
                                                :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))
