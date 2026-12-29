@@ -3,6 +3,7 @@
    a lint target or read configuration from the project or the host."
   (:require [clj-kondo.core :as kondo]
             [clojure.string :as str]
+            [is.simm.desktop.art :as art]
             [is.simm.desktop.office-api :as api])
   (:import [java.nio ByteBuffer]
            [java.nio.charset CharacterCodingException StandardCharsets]))
@@ -12,14 +13,17 @@
     (cond-> (mapv #(symbol (str "_arg" %)) (range (count fixed)))
       (seq more) (conj '& '_rest))))
 
-(def ^:private office
-  {:filename "sandbox/simmis/office.clj"
-   :source (str "(ns simmis.office)\n"
+(defn- sandbox-source [ns-name functions]
+  {:filename (str "sandbox/" (str/replace ns-name "." "/") ".clj")
+   :source (str "(ns " ns-name ")\n"
                 (str/join "\n"
-                          (for [[sym v] api/functions
+                          (for [[sym v] functions
                                 :let [args (:arglists (meta v))]
                                 :when (seq args)]
                             (pr-str (list* 'defn sym (for [a args] (list (signature a) nil)))))))})
+
+(def ^:private sandbox-sources
+  [(sandbox-source "simmis.office" api/functions) (sandbox-source "simmis.art" art/functions)])
 
 (defn- source [^bytes raw]
   (try (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap raw)))]
@@ -36,8 +40,8 @@
                          (limit! (> (vswap! bytes + (alength ^bytes raw)) 2000000))
                          {:filename path :source (or (source raw)
                                                     (throw (ex-info "Unreadable source" {:kind :unreadable})))})) paths)
-        result (locking office
-                 (kondo/run! {:lint (conj inputs office) :config-dir false :cache false
+        result (locking sandbox-sources
+                 (kondo/run! {:lint (into inputs sandbox-sources) :config-dir false :cache false
                               :config {:linters {:unresolved-var {:level :error}}}}))]
     (for [{:keys [filename row message level type]} (:findings result)
           :when (contains? files filename)]
