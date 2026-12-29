@@ -761,7 +761,8 @@
                   (conversation/post! host actor
                                       (cond-> {:command (:command cmd) :text (:content post)}
                                         (:in-reply-to post) (assoc :reply (str (:in-reply-to post))))))
-                {:recorded (boolean mine?)})
+                (cond-> {:recorded (boolean mine?)}
+                  (and mine? (= op :receipt) (= :ask-model (:op prior))) (assoc :run (:run prior))))
               :import-transcript
               (do (require! (not (contains? (:receipts @state) (:command cmd))) :conflict)
                   (conversation/import-transcript! host actor cmd))

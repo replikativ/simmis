@@ -46,6 +46,29 @@
             (is (= (get-in preview [:context :prompt-id]) (str (get-in (turn/receipt host id) [:harness :prompt-id]))))
             (is (= budget (:microdollars (turn/view host (:owner host))))))))))))
 
+(deftest recover-the-run-id-from-its-command
+  (c/with-rooms {:peers ["Kim"]}
+    (fn [{:keys [owner open] [kim] :peers}]
+      (let [agent (uuid) command (uuid) lookup {:command command}
+            saved (atom nil)]
+        (open
+         (fn [host]
+           (let [call (c/as host owner)]
+             (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada"
+                                             :handle "ada" :persona "reviewer" :policy "manual"})))
+             (is (= {:recorded true} (call :receipt {:command agent})))
+             (is (= {:recorded false} (call :receipt lookup)))
+             (reset! saved (get-in (call :ask-model {:command command :agent agent
+                                                     :route "rehearsal" :text "Check draft"}) [:receipt :run]))
+             (is (string? @saved))
+             (join! host))))
+        (open
+         (fn [host]
+           (let [before @(:state host)]
+             (is (= {:recorded false} ((c/as host kim) :receipt lookup)))
+             (is (= {:recorded true :run @saved} ((c/as host owner) :receipt lookup)))
+             (is (= before @(:state host))))))))))
+
 (deftest governed-replay
   (fixture
    (fn [open request]
@@ -196,6 +219,8 @@
            (open
             (fn [host call]
               (let [receipt (turn/receipt host (get-in @ack [:receipt :run]))]
+                (is (= {:recorded true :run (get-in @ack [:receipt :run])}
+                       (call :receipt (select-keys request [:command]))))
                 (is (= [:interrupted :completed true 300]
                        ((juxt :status :execution-status :settled? :charged) receipt)))
                 (is (= @ack (call :ask-model request)))
