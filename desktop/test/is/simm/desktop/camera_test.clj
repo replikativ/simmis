@@ -110,6 +110,20 @@
       (is (some? png))
       (is (some #(re-find #"load.*resource" %) problems)))))
 
+(deftest several-angles-of-one-frame
+  (when (camera/available?)
+    (let [code (str "import {stage} from 'simmis/scene';"
+                    "export default function(){const {scene,THREE:{Mesh,BoxGeometry,MeshBasicMaterial}}=stage({size:4});"
+                    "const paints=[0xff0000,0x00ff00,0x0000ff,0xffff00,0xff00ff,0x00ffff];"
+                    "scene.add(new Mesh(new BoxGeometry(2,2,2),paints.map(color=>new MeshBasicMaterial({color,toneMapped:false}))));}")
+          views [[5 0 0] [-5 0 0] [0 5 0] [0 -5 0] [0 0 5] [0 0 -5]]
+          {:keys [png problems]} (take! code {:views views :at [0 0 0]})
+          image (ImageIO/read (ByteArrayInputStream. png))]
+      (is (empty? problems))
+      (is (= [0xff0000 0x00ff00 0x0000ff 0xffff00 0xff00ff 0x00ffff]
+             (for [y [160 480] x [170 512 853]]
+               (bit-and 0xffffff (.getRGB image x y))))))))
+
 (deftest there-is-a-camera-where-one-is-needed
   (when (System/getenv "SIMMIS_NEEDS_CAMERA") (is (camera/available?))))
 

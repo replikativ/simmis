@@ -476,7 +476,9 @@
           (str "Sync every 15 minutes until " (stamp until) ". "
                (when last-success (str "Last update " (stamp last-success) (when partial " (partial)") ". "))
                (when failed? "Last sync failed. Check the host credential or mirror."))
-          "Sync every 15 minutes for 7 days, even after signing out. Confirm on your paired terminal. The plaintext copy stays on the host after stopping."))
+          (str "Sync up to " (:window source 50) " messages every 15 minutes for 7 days, even after signing out. "
+               (when (and (= "gmail" (:provider source)) (:window source)) "Check mailbox history for changes. ")
+               "Confirm on your paired terminal. The plaintext copy stays on the host after stopping.")))
       (el/button {:class "thread-action"
                   :disabled (boolean (and pending (not id)))
                   :on-click #(dispatch! [:mail-sync (cond-> (select-keys source [:selection :revision])
@@ -498,7 +500,9 @@
         (when (:refresh google)
           (el/div {}
             (el/p {:class "team-note"}
-              "Refresh replaces up to 50 messages and small attachments in a private plaintext file on the host. The file stays after disconnect.")
+              (str "Refresh replaces up to " (:window source 50) " messages and small attachments in a private plaintext file on the host. "
+                   (when (:window source) "It checks mailbox history for changes. ")
+                   "The file stays after disconnect."))
             (el/button {:class "thread-action" :disabled (boolean (:pending reply))
                         :on-click #(dispatch! [:refresh-gmail target])}
               "Refresh from Gmail")))

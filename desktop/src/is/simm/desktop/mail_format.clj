@@ -5,6 +5,7 @@
 
 (def max-bytes (* 4 1024 1024))
 (def max-messages 50)
+(def max-private-window 200)
 (def max-attachment (* 512 1024))
 
 (defn check [ok]
@@ -12,7 +13,13 @@
 
 (defn text? [s n] (and (string? s) (<= (count s) n)))
 
+(defn window [source]
+  (let [n (get source :window max-messages)]
+    (check (and (pos-int? n) (<= max-messages n max-private-window)))
+    n))
+
 (defn selection! [{:keys [address folder provider account google-account] :as source}]
+  (window source)
   ;; A missing label must never turn a folder request into a mailbox request.
   (check (and (text? address 254) (seq address)
               (if (= "gmail" provider)
@@ -49,7 +56,7 @@
   (selection! selection)
   (let [fields [:address :folder :provider :account :google-account]]
     (check (and (= (select-keys selection fields) (select-keys snapshot fields))
-                (pos-int? observed) (vector? messages) (<= (count messages) max-messages)
+                (pos-int? observed) (vector? messages) (<= (count messages) (window selection))
                 (= (count messages) (count (set (map :id messages))))))
     (mapv message messages)))
 
@@ -62,4 +69,5 @@
           snapshot (json/read-value bytes json/keyword-keys-object-mapper)]
       {:messages (validate selection snapshot)
        :observed (:observed snapshot)
+       :history-id (:history-id snapshot)
        :partial? (true? (:partial snapshot))})))

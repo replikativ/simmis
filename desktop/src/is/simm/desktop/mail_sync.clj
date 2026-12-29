@@ -3,7 +3,7 @@
    only the consent and progress. Credentials remain with the host."
   (:require [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.mail :as mail]
-            [is.simm.desktop.mail-format :refer [check]]
+            [is.simm.desktop.mail-format :as fmt :refer [check]]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.private-store :as private]
             [is.simm.desktop.trusted-review :as review])
@@ -21,7 +21,7 @@
 
 (defn- task [{:keys [mail fence organization reviewers] :as host} actor {:keys [id sync provider] :as offer} stopped now]
   (let [selection (str id)
-        source (select-keys offer [:provider :address :folder :account :google-account])
+        source (select-keys offer [:provider :address :folder :account :google-account :window])
         gmail? (= provider "gmail")
         _ (check (and (contains? reviewers actor) (map? sync)
                       (= (set (keys sync)) (if gmail? #{:credential-file} #{:directory :name}))
@@ -45,7 +45,7 @@
                              (not (valid? @plan)))
                     {:connection c :prior (:id @plan)
                      :display {:action "mail-sync-v1" :source (dissoc source :google-account)
-                               :minutes 15 :days 7 :limit 50 :storage "private-plaintext-file"}})))
+                               :minutes 15 :days 7 :limit (fmt/window source) :storage "private-plaintext-file"}})))
      :start! (fn [{:keys [connection]}]
                (save! {:id (str (random-uuid)) :connection connection :until (+ (now) lifetime) :next (now)})
                {:changed true})

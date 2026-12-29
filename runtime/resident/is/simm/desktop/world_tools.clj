@@ -28,7 +28,7 @@
 (def tool-key :simmis-world)
 (def tool-keys #{tool-key :simmis-simulation})
 
-(defonce ^{:doc "A function of `{:code :frames :from :at}` that returns `{:png bytes :problems [text]}` with optional `:html-text`, or nil."}
+(defonce ^{:doc "A function of `{:code :frames :from :at :views}` that returns `{:png bytes :problems [text]}` with optional `:html-text`, or nil."}
   camera (atom nil))
 
 (def ^:private guide (delay (slurp (io/resource "is/simm/desktop/worlds.md"))))
@@ -81,10 +81,10 @@
         (catch java.util.concurrent.CancellationException e (throw e))
         (catch Exception e {:unseen (ex-message e) :refused? @refused})))))
 
-(defn- draw [{:keys [from at]} code frames media]
+(defn- draw [{:keys [from at views]} code frames media]
   (if-let [take-picture @camera]
     (try
-      (let [{:keys [png problems html-text]} (take-picture {:code code :frames frames :from from :at at :assets media})
+      (let [{:keys [png problems html-text]} (take-picture {:code code :frames frames :from from :at at :views views :assets media})
             image (when png (ImageIO/read (ByteArrayInputStream. png)))]
         {:png png :image image
          :scene (cond-> {:problems (vec problems)}
@@ -106,9 +106,12 @@
     (when-not (str/blank? x) (try (json/read-value x mapper) (catch Exception _ (check false message))))
     x))
 
+(defn- point? [p]
+  (and (vector? p) (= 3 (count p)) (every? #(and (number? %) (Double/isFinite (double %))) p)))
+
 (defn- point [x message]
   (let [p (parsed x message)]
-    (check (or (nil? p) (and (vector? p) (= 3 (count p)) (every? number? p))) message)
+    (check (or (nil? p) (point? p)) message)
     p))
 
 (def ^:private inputs-shape "inputs must be JSON such as [{\"at\": 5, \"value\": {\"type\": \"bread\", \"x\": 3}}], at most 100, with at in seconds")
@@ -123,7 +126,7 @@
 (defn- absolute [{:keys [filesystem cwd]} path]
   (str (mfs/resolve filesystem (if (str/starts-with? path "/") path (str (str/replace (or cwd "/") #"/$" "") "/" path)))))
 
-(defn- scene-result [result ctx {:keys [from at question]} base frames]
+(defn- scene-result [result ctx {:keys [from at views question]} base frames]
   (let [code (or (:playtest-code ctx) (text-of ctx (str base ".scene.js")))
         media (when (and code (seq frames) @camera)
                 (if (:playtest ctx)
@@ -136,9 +139,14 @@
         (cond (nil? code) {:scene {:problems [(str "There is no file " base ".scene.js")]}}
               (empty? frames) {:scene {:problems ["Not drawn, because the rules gave nothing to show."]}}
               (:problem media) {:scene {:problems [(:problem media)]}}
-              :else (draw {:from from :at at} code frames media))
+              :else (draw {:from from :at at :views views} code frames media))
         {:keys [refused?] :as answer}
-        (when (and png (not (str/blank? question))) (look png image question ctx))]
+        (when (and png (not (str/blank? question)))
+          (let [prompt (if views
+                         (str "Requested camera positions in row order, left to right: " (pr-str views)
+                              ". Check which views are actually visible. " question)
+                         question)]
+            (look png image prompt ctx)))]
     (cond-> {:type :success
              :content (pr-str (assoc result :scene (merge scene (dissoc answer :refused?))))}
       refused? (assoc :budget-refused? true))))
@@ -154,8 +162,13 @@
   (let [{:keys [path seconds question]} input
         inputs (inputs-of input)
         from (point (:from input) "from must be three numbers in JSON, such as [20, 15, 30]")
+        views (parsed (:views input) "views must be JSON")
         at (point (:at input) "at must be three numbers in JSON, such as [0, 0, 0]")
         [_ base] (when (string? path) (re-matches #"(.+)\.(?:model\.clj|scene\.js)" path))]
+    (when (some? views)
+      (check (and (nil? from) at (vector? views) (<= 2 (count views) 6)
+                  (every? point? views) (not-any? #(= (mapv double at) (mapv double %)) views))
+             "For views give 2–6 camera positions, one at target different from each position, and no from"))
     (if (nil? path)
       {:type :success :content @guide}
       (do
@@ -164,7 +177,7 @@
         (let [rules (text-of ctx (str base ".model.clj"))
               _ (check rules (str "There is no file " base ".model.clj"))
               {:keys [frames] :as ran} (worlds/trial rules {:seconds (or seconds 20) :inputs inputs})]
-          (scene-result {:rules (dissoc ran :frames)} ctx {:from from :at at :question question} base frames))))))
+          (scene-result {:rules (dissoc ran :frames)} ctx {:from from :at at :views views :question question} base frames))))))
 
 (def tool
   {:name "simmis_world"
@@ -183,6 +196,7 @@
                                       :description (str "What people do meanwhile, as JSON: when in seconds, and the value that the scene sends. "
                                                         "Example: [{\"at\": 5, \"value\": {\"type\": \"bread\", \"x\": 3, \"z\": 3}}]")}
                              :question {:type "string" :maxLength 1000 :description "What to check in the picture."}
+                             :views {:type "string" :maxLength 1000 :description "For stage scenes, 2–6 camera positions as JSON [[6,2,0],[0,2,6]]. Set at, omit from. One picture and at most one vision call."}
                              :from {:type "string" :description "Where the camera stands, x y z in JSON such as [20, 15, 30]. The scene's own view when omitted."}
                              :at {:type "string" :description "Where the camera looks, such as [0, 0, 0]."}}}
    :execute (fn [input ctx]

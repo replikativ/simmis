@@ -305,3 +305,22 @@
     :rules "(ns pond)")
   (with-tool (fn [_] {:png (png false)})
     (fn [attempt! _] (is (false? (get-in (attempt! {:path "pond.model.clj" :seconds 2}) [:scene :drawn?])) "an empty picture"))))
+
+(deftest several-angles-use-one-question
+  (let [asked (atom [])
+        input {:path "pond.scene.js" :seconds 1 :views "[[4,1,0],[-4,1,0]]" :at "[0,0,0]"}]
+    (with-redefs [vision/describe (fn [_ _ opts] (swap! asked conj (:prompt opts)) "Two views.")
+                  registry/supports? (constantly true)]
+      (with-tool (fn [_] {:png (png true)})
+        (fn [attempt! jobs]
+          (doseq [bad [{:from "[0,1,2]"} {:at nil} {:views "[]"} {:views "[[0,0,0],[3,0,0]]"}
+                       {:views "false"} {:views "[[4,0],[5,0]]"} {:views (vec (repeat 7 [1 2 3]))}]]
+            (is (re-find #"views" (attempt! (merge input bad)))))
+          (is (empty? @jobs))
+          (is (get-in (attempt! input) [:scene :drawn?]))
+          (is (empty? @asked))
+          (is (= "Two views." (get-in (attempt! (assoc input :question "Which sides?")) [:scene :seen])))
+          (is (= 2 (count @jobs)))
+          (is (= [[4 1 0] [-4 1 0]] (:views (last @jobs))))
+          (is (= 1 (count @asked)))
+          (is (str/includes? (first @asked) "row order")))))))

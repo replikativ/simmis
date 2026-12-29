@@ -44,3 +44,10 @@
     (is (= :invalid-arity (get-in result [:value :rows 0 :type])) (pr-str result)))
   (is (= :invalid (:refused (kondo/lint {"src/shop.clj" nil}))))
   (is (some #(= :warning (:level %)) (:rows (kondo/lint {"a.clj" "(ns a) (defn f [x] 1)"})))))
+
+(deftest texture-sheet-signature-in-a-recipe
+  (let [source "(ns panels (:require [simmis.art :as art]))
+                (art/sheet 8 8 1 [[\"side\" []]])
+                (art/sheet 8 8 [])"]
+    (is (= [[3 :invalid-arity]]
+           (mapv (juxt :line :type) (:rows (kondo/lint {"panels.clj" source})))))))

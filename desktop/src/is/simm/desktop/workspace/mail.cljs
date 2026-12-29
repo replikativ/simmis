@@ -177,6 +177,8 @@
             (if (= :members audience)
               "New members would see these messages, including earlier mail. People who leave would lose access."
               "Only these people. A membership change would close access for everyone until a new review."))
+          (when (false? can-review?)
+            (el/p {:class "team-note"} "Review covers up to 50 messages. Choose one message or a shorter thread."))
           (when can-review? (confirmation status review! (when (= :fixed audience) verify!)))
           (el/button {:class "thread-action" :on-click #(preview! (dissoc preview :room :audience))}
             "Choose another room"))

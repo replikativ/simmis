@@ -37,17 +37,41 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
   };
   addEventListener('resize', fit); fit();
   const steps = new Set(), clock = new THREE.Clock();
+  // The draft camera may ask for several perspectives of the same frame.
+  // Draw all of them before advancing the scene again.
+  let panels;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
     controls.update();
     steps.forEach(f => f(dt, clock.elapsedTime));
-    renderer.render(scene, camera);
+    if (!panels) return renderer.render(scene, camera);
+    renderer.clear();
+    renderer.setScissorTest(true);
+    for (const {x, y, w, h, eye} of panels) {
+      renderer.setViewport(x, y, w, h);
+      renderer.setScissor(x, y, w, h);
+      renderer.render(scene, eye);
+    }
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, innerWidth, innerHeight);
   });
   // For one picture: let movements come to their end without drawing them.
-  addEventListener('simmis:look', ({detail: {from, at}}) => {
+  addEventListener('simmis:look', ({detail: {from, at, views}}) => {
     for (let i = 1; i <= 60; i++) steps.forEach(f => f(0.05, clock.elapsedTime + i * 0.05));
     if (at) controls.target.set(...at);
     if (from) camera.position.set(...from);
+    if (views) {
+      const cols = Math.ceil(Math.sqrt(views.length)), rows = Math.ceil(views.length / cols);
+      const w = Math.floor(innerWidth / cols), h = Math.floor(innerHeight / rows);
+      panels = views.map((point, i) => {
+        const eye = camera.clone(false);
+        eye.position.set(...point);
+        eye.lookAt(controls.target);
+        eye.aspect = w / h;
+        eye.updateProjectionMatrix();
+        return {x: i % cols * w, y: (rows - 1 - Math.floor(i / cols)) * h, w, h, eye};
+      });
+    }
   });
   const ray = new THREE.Raycaster(), at = new THREE.Vector2();
   const hit = (event, objects) => {
