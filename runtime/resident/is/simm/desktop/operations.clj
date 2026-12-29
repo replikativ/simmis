@@ -680,7 +680,7 @@
       (require! (access/memory-can? host actor :hide memory) :denied))
     ;; Everything else that says so goes through `draft-operation!`.
     (require! (or (nil? proposal) (= :files op)) :invalid)
-    (let [{:keys [conn paths]} (if (and proposal (= :files op) (not= "new" proposal))
+    (let [{:keys [conn paths steps]} (if (and proposal (= :files op) (not= "new" proposal))
                                  (git-server/viewed host actor memory proposal)
                                  {:conn ((:file-conn host) memory)})]
       (case op
@@ -731,9 +731,10 @@
                          people (access/people host)]
                      (cond->> (cond-> found
                                 (seq paths) (assoc :conflicts paths)
+                                (seq steps) (assoc :steps steps)
                                 (and (not managed?) (nil? proposal) (not (:unchanged? found)) (access/memory-can? host actor :hide memory))
                                 (assoc :hidden (mapv #(update % :by people) (hidden/listing conn))))
-                       (and (nil? revision) (nil? proposal)) (actions/offer snapshot)))))
+                       (nil? revision) (actions/offer snapshot)))))
         :file-receipt {:recorded (boolean (or (files/receipt conn actor command) (books/recorded? conn actor command)
                                                (branches/made? (:branches host) memory actor command)))}
         :book-report (books/read-report conn (access/people host) cmd)
@@ -1462,7 +1463,7 @@
          ;; Reading it says why.
          (catch clojure.lang.ExceptionInfo _ nil))))
 
-(def ^:private draft-writes #{:edit-block :arrange-files :save-file :save-entity :install-crm :extend-crm})
+(def ^:private draft-writes #{:edit-block :arrange-files :save-file :save-entity :run-action :install-crm :extend-crm :save-collection})
 
 (defn- begun-title
   "What to call a draft after its first page."
@@ -1498,7 +1499,8 @@
                             (let [keep? (and (= :arrange-files op) (= "keep" (:kind args)))
                                   reply (when-not keep? (write-file! child actor cmd))
                                   path (or path (:destination (first (:files args))) (:path (first (:files args))))]
-                              {:reply reply :keep? keep? :title (if path (begun-title child path) "Changes")}))))))
+                              {:reply reply :keep? keep? :step (::actions/step (meta reply))
+                               :title (or (:said reply) (if path (begun-title child path) "Changes"))}))))))
 
 (defn- suggest!
   "Make a person's edit a proposal. The room checks it, then it is committed to a

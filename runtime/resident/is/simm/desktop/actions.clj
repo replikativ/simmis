@@ -62,7 +62,10 @@
                       (take-while some? (iterate ex-cause error)))]
       (cond (nil? error) value
             (:reason (ex-data known)) (throw known)
-            known (do (.interrupt thread) (refuse "The rules of this action take too long."))
+            known (let [problem "The rules of this action take too long."]
+                    (.interrupt thread)
+                    ;; The next time they may not.
+                    (throw (ex-info problem {:reason :action-refused :problem problem :slow? true})))
             :else (refuse "The rules of this action failed: " (or (ex-message error) (str (class error))))))))
 
 (def ^:private endless
@@ -296,11 +299,11 @@
         _ (when-let [why (problem context values)] (refuse why))
         changes (changes context values)
         docs (edits world command changes)
+        ;; A date that the rules take from the day it is done may be a later one.
+        does (str (hasch/uuid (walk/postwalk #(if (= today %) ::today %) (mapv #(vec (take 3 %)) changes))))
         says (sentence world inputs values says)]
     {:title title :button button :says says :said (sentence world inputs values said) :docs docs :values values
-     :rules (str (hasch/uuid rules))
-     ;; A date that the rules take from the day it is done may be a later one.
-     :digest (str (hasch/uuid [rules says (walk/postwalk #(if (= today %) ::today %) (mapv #(vec (take 3 %)) changes))]))}))
+     :rules (str (hasch/uuid rules)) :does does :digest (str (hasch/uuid [rules says does]))}))
 
 (defn- page-named
   "The ID of the page of a type that `s` names, by its path or a title that no
@@ -342,9 +345,10 @@
    what they return does not fit the types. `:basis` is the revision that the
    person saw: if the rules are different since, nothing happens. With `agreed`,
    the digest of what they saw, nothing happens if anything is different.
-   `asked-by` names the agent that asked for it."
+   `asked-by` names the agent that asked for it. What it did is the `::step` of
+   the result's metadata, for `again`."
   ([conn actor cmd] (run! conn actor cmd nil))
-  ([conn actor {:keys [command basis action today] :as cmd} {:keys [agreed asked-by]}]
+  ([conn actor {:keys [command basis action text today] :as cmd} {:keys [agreed asked-by]}]
    (locking conn
      (if-let [{:keys [said]} (done conn command)]
        ;; Asked again. The digest of the receipt decides whether it is the same request.
@@ -353,7 +357,7 @@
              rules (source world action)
              _ (when-not agreed
                  (check (= rules (when-not (= "empty" basis) (files/source snapshot action basis))) :stale))
-             {:keys [said docs values digest] :as found} (prepared world rules cmd)
+             {:keys [says said docs values digest does] :as found} (prepared world rules cmd)
              _ (when-not (or (nil? agreed) (= agreed digest))
                  (throw (ex-info "changed" {:reason :changed :offer (assoc (select-keys found [:title :button :says :rules :digest])
                                                                           :today (:today world))})))
@@ -362,9 +366,28 @@
                           "\n\nAction: " action "\nInputs: " (binding [*print-length* nil *print-level* nil *print-namespace-maps* false]
                                                                (pr-str (into (sorted-map) values)))
                           (when asked-by (str "\nAsked by: " asked-by)))]
-         (assoc (explained #(files/publish-batch! conn actor (assoc cmd :basis (or basis (:basis world)))
-                                                           (constantly [docs]) :message message :onto (:basis world)))
-                :said said))))))
+         (-> (explained #(files/publish-batch! conn actor (assoc cmd :basis (or basis (:basis world)))
+                                               (constantly [docs]) :message message :onto (:basis world)))
+             (assoc :said said)
+             (with-meta {::step {:action action :text text :today (:today world) :says says :does does}})))))))
+
+(defn again
+  "Why a step that `run!` took elsewhere would not be taken the same way on the
+   Memory as it is at `conn`, as a `:problem` in words, or nil. Nothing is written."
+  [conn {:keys [action text today does]}]
+  (try
+    (let [utc (LocalDate/now ZoneOffset/UTC)
+          ;; Its own day, until it is over everywhere.
+          day (if (<= -1 (.between java.time.temporal.ChronoUnit/DAYS utc (LocalDate/parse today)) 1) today (str utc))
+          world (world conn day)
+          found (prepared world (source world action) {:command (str (random-uuid)) :text text})]
+      (explained #(vec (m/changes (:db world) (:docs found))))
+      (when-not (= does (:does found)) {:problem "It would do something else now."}))
+    (catch clojure.lang.ExceptionInfo e
+      (let [{:keys [reason problem slow?]} (ex-data e)]
+        (when-not reason (throw e))
+        (cond-> {:problem (or problem (if (= :missing reason) "This action is not there any more." "It cannot be done any more."))}
+          slow? (assoc :slow? true))))))
 
 ;; Offering them
 

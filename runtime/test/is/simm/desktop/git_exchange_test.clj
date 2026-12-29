@@ -527,7 +527,8 @@
   (stores
     (fn [live other remote]
       (doseq [[path body reason] [["Entities/00000000-0000-0000-0000-000000000001.md" "Just text" #"Unfit record"]
-                                  ["Collections/People.edn" "{}" #"managed"]]]
+                                  ["Collections/People.edn" "{}" #"Unfit record"]
+                                  ["Schema/people.edn" "{}" #"managed"]]]
         (repo/commit-files! other (assoc {"Note.md" (.getBytes "ordinary" "UTF-8")} path (.getBytes body "UTF-8"))
                             {:message "Typed edit"})
         (is (thrown-with-msg? Exception reason (exchange live remote :pull)))

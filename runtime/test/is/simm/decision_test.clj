@@ -24,6 +24,7 @@
              [:parent :parent {:parent {:title "First" :status :rejected}}]
              [:conflict :conflict {:merge {:state :conflict :reason :conflict :paths ["A.md"]}}]
              [:merged :commits {:merge {:state :merged}}]
+             [:steps :steps {:steps [{:says "Lend Drill" :problem "It is already on loan."}]}]
              [:managed :contents {:merge {:state :refused :reason :managed :paths ["Schema/managed.edn"]}}]
              [:checks :checks {:merge {:state :refused :reason :checks :results [{:id :tests :required true :status :failed}]}}]]
             :let [subject (merge ready change)]]

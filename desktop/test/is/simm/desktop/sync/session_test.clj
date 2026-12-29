@@ -600,7 +600,7 @@
       (is (not (session/writable? (assoc q :proposals []) in-draft)))
       (is (not (session/writable? (assoc q :directory (mounts "read")) in-draft))))
     (testing "only changes of files are offered"
-      (is (= #{"simmis_save-draft" "simmis_save-file" "simmis_arrange-files"} (set (session/actions q in-draft))
+      (is (= #{"simmis_save-draft" "simmis_save-file" "simmis_arrange-files" "simmis_save-collection"} (set (session/actions q in-draft))
              (set (session/actions only-propose notes))))
       (is (= #{"simmis_save-draft"} (set (session/actions (assoc q :proposals []) in-draft)))))
     (testing "a save that began another draft leads to the page there"

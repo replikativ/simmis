@@ -216,8 +216,12 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C4 Planned** What costs money or leaves Simmis always asks, unless a person allowed it with a
   limit, which the server counts.
 * **C5** A yes holds for what was shown. If the same action would now do something else, it
-  shows that and asks again. `requests_test/an-agent-asks-and-a-person-decides`. **Planned:** the same for the
-  actions of a plan that is accepted later.
+  shows that and asks again. `requests_test/an-agent-asks-and-a-person-decides`.
+  The same holds for the actions in a draft. They change its files at once. If the Memory has changed
+  since, the server runs each again after what the draft has before it. When one is refused or would
+  change something else, the proposal says which and why, and it can be accepted only once somebody
+  took that action out. `draft_pages_test/an-action-in-a-draft`,
+  `draft_pages_test/an-action-that-was-overtaken`, `draft_pages_test/an-action-that-would-do-something-else`
 * **C6** A draft becomes a proposal only when a person proposes it. Until then the Memory stays as it
   is, nobody is asked to decide, and the room hears nothing unless somebody writes in the draft's
   thread. Those who could read the proposal can read it. An agent asked there makes its next version,
@@ -238,7 +242,8 @@ file would be exported from, so every part of the tree has a place in the text:
   lines that tell Git of large files.
   `draft_pages_test/a-draft-shows-the-memory-as-it-is-now`, `draft_pages_test/what-others-did-to-the-same-files`,
   `draft_pages_test/a-large-file-in-a-draft`
-  **Planned:** actions, saved tables and cells in a draft.
+  An action in a draft is run again when the Memory has changed and before the draft is accepted (C5).
+  Cells run only in the Memory.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
   its own changes since that revision, even when the workspace has a different history.

@@ -159,7 +159,7 @@
 (defn- merge-state
   "What stands in the way first, or that nothing does."
   [{:keys [missing mine?] {:keys [explanation]} :merge :as proposal}]
-  (when-let [{:keys [need title status]} (first (remove #(= :version (:need %)) missing))]
+  (when-let [{:keys [need title status steps]} (first (remove #(= :version (:need %)) missing))]
     (el/p {:class (when-not (#{:agreement :commits} need) "patch-warning") :role "status"}
       (case need
         :parent (if (= :open status)
@@ -167,6 +167,8 @@
                   (str "This builds on “" title "”, which was not accepted."))
         :agreement "This merges cleanly into the Memory as it is now."
         :commits "The Memory already has these commits."
+        :steps (str (str/join " " (map (fn [{:keys [says problem]}] (str "“" says "”: " problem)) steps))
+                    " The Memory has changed since. Open a file with it to take that out.")
         :proposal (str "Nobody is asked to decide yet. Only " (if mine? "you" (or (:author-name proposal) "its author"))
                        " and those who can change this Memory can read it.")
         explanation))))

@@ -215,11 +215,11 @@
    :save-entity ["Give a Markdown page types and properties, or save the record Entities/<uuid>.md. Text is JSON containing roles (names of types), values (field UUID to string or string array, references use the IDs of pages, files their paths, dates are YYYY-MM-DD, decimals 12.50, yes or no is true or false), and body (Markdown). Without body an ordinary page keeps its text. Get fields from Schema/managed.edn." :admin
                  (assoc (merge collection-command in-proposal) :text (assoc text-field :maxLength 262144))
                  [:memory :generation :path :command :basis :text]]
-   :run-action ["Run an action of this Memory, a file named *.action.clj, on its records as they are now. Text is JSON with a value for each input: page IDs, dates as YYYY-MM-DD, decimals as 12.50, true or false. Basis is the revision in which you read the action, and today your date. Returns the sentence for what was done. Undo it with arrange-files, kind undo and the revision of the receipt." :admin
-                (assoc collection-command :action (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 65536) :today (assoc text-field :maxLength 10))
+   :run-action ["Run an action of this Memory, a file named *.action.clj, on its records as they are now. Text is JSON with a value for each input: page IDs, dates as YYYY-MM-DD, decimals as 12.50, true or false. Basis is the revision in which you read the action, and today your date. In a draft it is run again before the draft is accepted. Returns the sentence for what was done. Undo it with arrange-files, kind undo and the revision of the receipt." :admin
+                (assoc (merge collection-command in-proposal) :action (assoc text-field :maxLength 512) :text (assoc text-field :maxLength 65536) :today (assoc text-field :maxLength 10))
                 [:memory :generation :action :command :basis :text]]
    :save-collection ["Save a named table as Collections/<name>.edn with a role and optional exact property match." :admin
-                     (assoc collection-command :as-type text-field :property text-field :equals text-field)
+                     (assoc (merge collection-command in-proposal) :as-type text-field :property text-field :equals text-field)
                      [:memory :generation :path :command :basis :as-type]]
    :evaluate ["Evaluate an exact saved Clojure unit in your private Room SCI session. Use the unit ID returned by files." :admin
               (assoc collection-command :unit id-field) [:room :memory :generation :path :basis :unit :command]]
