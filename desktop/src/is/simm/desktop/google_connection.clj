@@ -1,12 +1,13 @@
 (ns is.simm.desktop.google-connection
   "Online OAuth for an existing private Gmail selection. Only the paired
-   reviewer can authorize a verifier. No offline access or token storage."
+   reviewer can authorize checks or refreshes. No offline access or token storage."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.mail :as mail]
-            [is.simm.desktop.mail-format :refer [check]]
+            [is.simm.desktop.mail-format :as fmt :refer [check]]
+            [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.organization :as org]
             [jsonista.core :as json])
   (:import [java.net HttpURLConnection URI URLDecoder]
@@ -50,6 +51,7 @@
         (throw (ex-info "Gmail requires SIMMIS_URL and an OAuth client file" {})))
       {:client-id client-id :exchange! #(exchange! (assoc % :client_secret client-secret))
        :reader google/gmail-token-reader :now #(System/currentTimeMillis)
+       :refresh! (requiring-resolve 'is.simm.desktop.mail-import/refresh-gmail!)
        :verify! (requiring-resolve 'is.simm.desktop.mail-import/verify-gmail)})))
 
 (defn- base64 [^bytes bytes]
@@ -88,10 +90,10 @@
 
 (defn service
   "All state changes and grant lookups hold the host fence. Only the
-   pinned transport and verification run outside it. One attempt per
+   pinned transport and copy processing run outside it. One attempt per
    person, one independent grant per selected Memory."
   [{:keys [mail fence organization reviewers origin]}
-   {:keys [client-id exchange! reader now verify!]}]
+   {:keys [client-id exchange! reader now verify! refresh!]}]
   (let [entries (atom {})
         redirect (str origin "/google/callback")
         deadlines ^ScheduledExecutorService (:deadlines mail)]
@@ -174,25 +176,61 @@
                         true))
                     (finally (locking fence (when (pending?) (remove! key))))))
                 (catch Exception _ false)))
-            (verify [revision allowed? source ids cursor]
+            (requests [revision allowed? source]
               (let [key (some (fn [[k e]] (when (= revision (get-in e [:grant :revision])) k)) @entries)
-                    matching? #(= revision (get-in @entries [key :grant :revision]))
-                    request! (fn [& args]
-                               (let [fetch (locking fence
-                                             (check (and (allowed?) (matching?)))
-                                             (let [entry (lookup key)]
-                                               (check (= source (:source entry)))
-                                               (:fetch entry)))]
-                                 (try (apply fetch args)
-                                      (catch Exception e
-                                        ;; A rejected token cannot be reused. Only withdraw
-                                        ;; this revision, even after a late provider error.
-                                        (locking fence (when (matching?) (remove! key)))
-                                        (throw e)))))]
-                (verify! request! allowed? source ids cursor)))]
+                    matching? #(= revision (get-in @entries [key :grant :revision]))]
+                (fn [& args]
+                  (let [fetch (locking fence
+                                (check (and (allowed?) (matching?)))
+                                (let [entry (lookup key)]
+                                  (check (= source (:source entry)))
+                                  (:fetch entry)))]
+                    (try (apply fetch args)
+                         (catch Exception e
+                           ;; An oversized message is skipped by the bounded importer.
+                           ;; A late provider failure may only retire its own revision.
+                           (when-not (= :limit (:reason (ex-data e)))
+                             (locking fence (when (matching?) (remove! key))))
+                           (throw e)))))))
+            (verify [revision allowed? source ids cursor]
+              (verify! (requests revision allowed? source) allowed? source ids cursor))
+            (refresh [revision allowed? source file commit!]
+              (refresh! (requests revision allowed? source) source file commit!))]
       (.scheduleWithFixedDelay deadlines ^Runnable sweep! 1 1 TimeUnit/SECONDS)
-      {:now now :current current :verify! verify :change! change! :finish! finish! :sweep! sweep!
+      {:now now :current current :verify! verify :refresh! (when refresh! refresh)
+       :change! change! :finish! finish! :sweep! sweep!
        :status (fn [actor folder]
                  (when (contains? reviewers actor)
                    (let [{:keys [grant state]} (lookup [actor folder])]
                      (cond grant {:until (:expires-at grant)} state {:pending true} :else {}))))})))
+
+(defn refresh!
+  "Review one replacement of a host-selected private copy. Fetch and stage
+   outside the fence. Recheck authority at each request and at publication."
+  [{:keys [mail fence gmail-connector] :as host} actor active? {:keys [selection revision] :as data}]
+  (let [{:keys [current now] update-copy! :refresh!} gmail-connector
+        offer (some #(when (= selection (str (:id %))) %) (get-in mail [:sources actor]))
+        source (select-keys offer [:provider :address :folder :account :google-account])
+        prepare (fn []
+                  (when (and update-copy! (:refresh offer) (active?)
+                             (= #{:selection :revision} (set (keys data))))
+                    (let [grant (current actor (:id offer))
+                          connection (org/mail-connection @(:organization host) (parse-uuid actor) (:id offer))]
+                      (when (and grant (= revision (str (:revision connection))))
+                        {:grant (:revision grant)
+                         :display {:action "gmail-refresh-v1" :source (dissoc source :google-account)
+                                   :limit fmt/max-messages :storage "private-plaintext-file"}}))))
+        plan (review/decide! host actor prepare identity)]
+    (if (:error plan)
+      plan
+      (let [until (+ (now) 120000)
+            live? #(and (< (now) until) (active?))]
+        (try
+          (update-copy! (:grant plan) live? source (:file offer)
+                        (fn [staged move!]
+                          (let [snapshot (mail/load-folder (assoc source :file staged))]
+                            (locking fence
+                              (check (and (live?) (= plan (prepare))))
+                              (move!)
+                              (mail/published! mail [actor selection] snapshot)))))
+          (catch Exception _ {:error :unavailable}))))))

@@ -384,12 +384,19 @@
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
-                (:mail-connection :google-connection)
-                (let [session (:token @link)]
-                  (swap! state assoc-in [:enquiries :mail-reply] {:pending true})
-                  ((if (= op :google-connection) (:google! transport) (:mail! transport)) session x
-                   #(when (= session (:token @link))
-                      (swap! state assoc-in [:enquiries :mail-reply] (assoc % :selection (:selection x))))))
+                (:mail-connection :google-connection :refresh-gmail)
+                (let [session (:token @link)
+                      location [:enquiries :mail-reply]
+                      pending {:pending true :selection (:selection x) :refresh? (= op :refresh-gmail) :id (random-uuid)}
+                      send! (case op
+                              :refresh-gmail (:refresh-gmail! transport)
+                              :google-connection (:google! transport)
+                              (:mail! transport))]
+                  (swap! state assoc-in location pending)
+                  (send! session x
+                         (fn [reply]
+                           (when (and (= session (:token @link)) (= pending (get-in @state location)))
+                             (swap! state assoc-in location (merge (dissoc pending :pending :id) reply))))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})
                           ((:github! transport) session x

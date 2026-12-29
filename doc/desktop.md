@@ -299,7 +299,9 @@ In **Settings → Connections**, choose **Connect mail** for a
 [private mailbox copy](mail.md) offered by your operator. Each folder appears
 under **Memory** in the sidebar. Open two side by side with Shift-click.
 Search and read each folder independently. **Inbox** tracks work in Simmis.
-These copies stay private and cannot be attached to rooms.
+These copies stay private and cannot be attached to rooms. On a configured
+Gmail copy you can [refresh from Settings](mail.md#refresh-from-gmail) with
+a paired terminal.
 
 ## Calendar
 
