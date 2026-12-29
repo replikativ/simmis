@@ -1,6 +1,6 @@
 # Mail and room conversations
 
-[E7–E9 and E11–E13 in the specification](spec.md#conversation) cover room threads,
+[E7–E9 and E11–E14 in the specification](spec.md#conversation) cover room threads,
 controlled mail access, the [Telegram rehearsal](#try-a-simulated-group),
 [temporary reading](#read-a-live-telegram-group) and [standing Telegram groups](#connect-a-telegram-group-in-settings). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
@@ -18,8 +18,8 @@ selection. The display controls where people see it.
 * **Mail** starts with a private Memory per connected label, account copy
   or folder. Refresh changes that copy. Only a separately reviewed selection
   can enter the controlled room test. The private mailbox stays private.
-* **Slack** is planned. A workspace connection could supply distinct channel
-  selections. Each would need its own reader checks before choosing a display.
+* **Slack** uses the same displays for [one temporary public channel](#read-a-public-slack-channel).
+  Its selection is read-only in every display.
 
 ## One conversation, two audiences
 
@@ -833,12 +833,47 @@ relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
 the routed agent. Keep both out of attached sources. The host checks the sender, destination and current readers at dispatch.
 E13 requires a separate decision for each external message.
 
-Then exercise the same choices with a Slack channel. Bind workspace and channel,
-check [history](https://docs.slack.dev/reference/methods/conversations.history/)
-and [thread access](https://docs.slack.dev/reference/methods/conversations.replies/)
-separately, and preserve parent `thread_ts` and broadcast placement. Test a
-private channel removal and a missing thread permission. Never fill gaps from
-another person's broader authorization.
+### Read a public Slack channel
+
+Use a dedicated public channel whose participants expect their posts to be
+shared with these room readers. The host checks the bot's access. It cannot
+check each reader's Slack membership. The room owner must have permission to
+redistribute these messages. Start with synthetic posts. Only one group or
+channel can occupy this host's external conversation slot. Disconnect a
+standing Telegram group first and unset `SIMMIS_TELEGRAM`.
+
+1. [Pair the room owner](mcp.md#pair-a-local-reviewer) on the Linux desktop.
+   Use a nonpersonal room. **Copy link** on a room message gives the room
+   UUID after `simmis:message/`.
+2. Install a bot with just [channels:read](https://docs.slack.dev/reference/scopes/channels.read/)
+   and [channels:history](https://docs.slack.dev/reference/scopes/channels.history/)
+   in the intended workspace and invite it to the channel. Store its `xoxb-`
+   token in a host-owned regular file, mode 0600 or 0400, outside Memories
+   and the web root. Set the four values and restart the desktop.
+
+   ```sh
+   export SIMMIS_SLACK='{:room "5253e211-a4b4-4788-a428-52d078c0a4a5" :workspace "T12345678" :channel "C12345678" :token-file "/run/simmis/slack.token"}'
+   ```
+
+3. In the room choose **Connect Slack**. The host checks [identity](https://docs.slack.dev/reference/methods/auth.test/)
+   and [channel membership](https://docs.slack.dev/reference/methods/conversations.info/).
+   Choose Separate, Interleaved or Mirror, then **Attach channel**. Review
+   the channel and every reader in the paired terminal. Type `READ` within
+   two minutes. This authorizes up to 30 minutes from the initial check.
+
+The host replaces the visible window about every 65 seconds using the
+[latest 15 entries](https://docs.slack.dev/reference/methods/conversations.history/)
+from the past day. Only short top-level user text appears, with Slack user
+IDs and literal formatting. Edits replace text and removed posts disappear
+on refresh. Access and deletion changes can take a refresh to appear.
+Private and shared channels, files, bots, thread broadcasts and
+[thread replies](https://docs.slack.dev/reference/methods/conversations.replies/)
+are outside this pilot. No writes to Slack. Local chat stays in Simmis.
+
+Choose **Detach** to end the view early. A failed refresh, 90 seconds
+without fresh data, a room audience change, logout or a restart also ends
+access. Reconnecting requires a new review. Unset `SIMMIS_SLACK` and restart
+to restore the Telegram controls.
 
 ## Build and verify in order
 
@@ -859,6 +894,7 @@ is required.
 | 5a. Group rehearsal | Attach one simulated Telegram group (E11). | Switch all three displays on one attachment. Revoke during a read. Confirm no room post, agent request or provider write from incoming text. |
 | 5b. Read a live group | Offer a dedicated bot to one owner and room (E12). | Simulate Bot API calls. Verify group and administrator checks, directed text, edits, withdrawal and logout. |
 | 5c. Standing group | Connect a group in Settings, collect individual opt-ins and review each outbound Telegram message (E13). | Exercise the browser, restart, failed revalidation, withdrawal, opt-in transcription and one-message suggestions, draft edits and uncertain delivery. |
+| 5d. Read a public channel | Reuse all three displays with Slack (E14). | Check public membership, reader review, edits, withdrawal, read-only Mirror and logout. |
 | 6. Deliver mail | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads

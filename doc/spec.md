@@ -45,7 +45,7 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
-| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E13). |
+| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E14). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
@@ -430,6 +430,17 @@ file would be exported from, so every part of the tree has a place in the text:
   never retries itself. The room composer always stays internal.
   `server_test/a-standing-telegram-mirror`
 
+* **E14** A paired room owner can attach one operator-designated public
+  Slack channel for up to 30 minutes. Confirm the workspace, bot, channel,
+  room, fixed readers, display and expiry before reading history. Verify
+  the bot's identity and membership and exclude private, archived and
+  shared channels. Replace a memory-only view of up to 15 recent top-level
+  texts on each refresh. The read path is the same in all three E11 displays.
+  Clear access on lost session, changed readers, detach, restart, expiry,
+  failed revalidation or stale data. Never send, fetch a thread, feed an
+  agent or copy these posts into the room record.
+  `server_test/a-reviewed-slack-channel`
+
 ## Decisions
 
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).
@@ -776,7 +787,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. The host offers a temporary Telegram reader (E12) or a standing group (E13). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. The host offers a temporary Telegram reader (E12), a standing group (E13) or a public Slack channel (E14) through `conversation_source/admitted`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

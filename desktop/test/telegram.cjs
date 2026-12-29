@@ -1,4 +1,4 @@
-// An isolated host supplies synthetic Bot API updates and an approved attachment.
+// An isolated host supplies synthetic channel updates and an approved attachment.
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
 
@@ -25,6 +25,21 @@ async function run() {
     const modes = page.getByLabel('Display in this room');
     const field = page.getByLabel('Telegram message', {exact:true});
     const local = page.getByLabel('Team message', {exact:true});
+    if (process.argv[3] === 'slack') {
+      await button('Connect Slack').click();
+      await button('Attach channel').waitFor();
+      assert.equal(await modes.inputValue(), 'separate');
+      await modes.selectOption('mirror');
+      await button('Attach channel').click();
+      await visible('Ready on Friday');
+      assert.equal(await button('Reply in Slack').count(), 0);
+      assert.equal(await local.count(), 0);
+      await button('Internal chat').click();
+      await local.waitFor();
+      assert.equal(await page.locator('.external-message').count(), 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv[3] === 'mirror') {
       await button('Settings').first().click();
       await page.getByLabel('Telegram room').selectOption({label:'Founders'});
