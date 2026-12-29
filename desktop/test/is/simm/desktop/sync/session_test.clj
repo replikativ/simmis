@@ -1,5 +1,6 @@
 (ns is.simm.desktop.sync.session-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]))
 
@@ -720,3 +721,25 @@
     (is (= "Draft v3 · 1 of 2 matched" (session/measurement-summary result)))
     (is (= "Draft v3 · draft changed, score discarded"
            (session/measurement-summary (assoc result :phase :stale))))))
+
+(deftest room-mail-is-transient-and-bound-to-the-visible-window
+  (let [room (layout/pane :room "sales")
+        key (layout/route room)
+        window {:conversations true :selection {:memory "approved" :generation 3}}
+        request (assoc window :room "sales")
+        mail {:messages [{:text "Approved text"}]}
+        state {:status :online :layout (layout/step (layout/initial) [:open room])
+               :enquiries {:directory [{:id "sales"}] :windows {room window}
+                           :pages {key {:request request :data {:conversations []}}}
+                           :room-mail {key mail}}}
+        visible #(get-in (session/render-items nil %) [0 :data :room-mail])]
+    (is (= request (get-in (session/interests state) [:windows key])))
+    (is (= mail (visible state)))
+    (is (not (str/includes? (pr-str (session/interests state)) "Approved text")))
+    (is (nil? (visible (assoc-in state [:enquiries :pages key :request :room] "other"))))
+    (is (nil? (visible (assoc-in state [:enquiries :windows room :selection :generation] 4))))
+    (is (nil? (visible (session/forget-room-mail state))))
+    (is (nil? (visible (-> state (session/change-window room {}) (session/change-window room window)))))
+    (is (not (str/includes?
+              (pr-str (session/change-layout state layout/step [:open (layout/pane :room "other")]))
+              "Approved text")))))

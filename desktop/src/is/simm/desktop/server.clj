@@ -264,7 +264,7 @@
         (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %))))
     reply))
 
-(defn- snapshot [host actor data cursor controlled]
+(defn- snapshot [host actor data cursor {:keys [controlled room-pages]}]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
                        #(mapv (fn [entry] (cond-> entry
@@ -300,7 +300,8 @@
                                               :else (ops/invoke! host actor :files cmd))}])))
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
-                         [pane {:request request :data (ops/invoke! host actor :workspace request)}]))
+                         [pane {:request request :data (ops/invoke! host actor :workspace (dissoc request :selection))}]))
+        shared (controlled-mail/visible-pages (:controlled-mail host) (select-keys room-pages (keys pages)))
         requested (when (vector? (:rooms data)) (set (:rooms data)))
         loaded (into {} (for [room rooms :when (contains? requested room)]
                           [room (ops/invoke! host actor :workspace {:room room})]))]
@@ -308,6 +309,7 @@
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
+      shared (assoc :room-mail shared)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -435,6 +437,7 @@
                            :access (some->> signed-in parse-uuid (organization/access-revision @organization))}
                    (= uri "/observe")
                    (assoc :controlled (controlled-mail/observations host signed-in data)
+                          :room-pages (controlled-mail/room-pages host signed-in data)
                           :private (when (:mail host)
                                      (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))))
         cut (volatile! nil)
@@ -519,7 +522,7 @@
           (locking fence
             (when-let [{:keys [actor]} (active host token)]
               (vreset! cut (version))
-              (snapshot host actor data cursor (:controlled @cut))))))
+              (snapshot host actor data cursor @cut)))))
       (= uri "/transcribe")
       (respond
         (writing-down/write! host

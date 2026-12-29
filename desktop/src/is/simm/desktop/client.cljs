@@ -110,6 +110,7 @@
         published (volatile! nil)
         visible (volatile! nil)
         sidebar (volatile! nil)
+        mail-expiry (atom nil)
         link (atom nil)
         session-key "simmis.desktop.session"
         dev-login (some-> (.querySelector js/document "meta[name=dev-login]") .-content)
@@ -117,6 +118,7 @@
         joining (second (re-matches #"#join=([A-Za-z0-9_-]+)" (.-hash js/location)))
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
+                 (js/clearTimeout @mail-expiry)
                  (capture/discard! state)
                  (share/discard! state)
                  (when-let [actor (:actor @link)]
@@ -141,9 +143,18 @@
     (letfn [(refresh! []
               ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (session/interests @state) {})
                (fn [result]
+                 (js/clearTimeout @mail-expiry)
+                 (when-let [ms (get-in result [:room-mail :remaining-ms])]
+                   ;; The provider's freshness limit can precede the next poll.
+                   ;; Drop the projection even when the server cannot be reached.
+                   (reset! mail-expiry
+                           (js/setTimeout (fn []
+                                            (swap! state session/forget-room-mail)
+                                            (when (= :online (:status @state)) (refresh!))) ms)))
                  (cond
-                   (= :changed (:error result)) (do ((:reset! previews)) :resync)
-                   (:error result) (swap! state assoc :status :offline :notice "Reconnecting…")
+                   (= :changed (:error result)) (do ((:reset! previews)) (swap! state session/forget-room-mail) :resync)
+                   (:error result) (swap! state #(-> % session/forget-room-mail
+                                                     (assoc :status :offline :notice "Reconnecting…")))
                    (not (vector? (:directory result))) (do ((:stop! transport))
                                                             (swap! state assoc :status :incompatible))
                    (and (some? (:membership-revision @link))
@@ -171,6 +182,7 @@
                                            (call/reconcile (:directory result))
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
+                                                                     :room-mail (get-in result [:room-mail :panes])
                                                                      :proposals (:proposals result)
                                                                      :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
@@ -464,7 +476,7 @@
                           (dispatch! [:window x {}])
                           (dispatch! [:layout :open x])))))
                 :follow (dispatch! [:layout :visit (layout/address x y)])
-                :window (swap! state assoc-in [:enquiries :windows x] y)
+                :window (swap! state session/change-window x y)
                 :editor (swap! state assoc-in [:enquiries :editors x] y)
                 :preview-markdown
                 (let [k [:enquiries :editors x :draft]
@@ -580,7 +592,8 @@
             _ (render/render! (.getElementById js/document "app") root
                               (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]
-                       (swap! state dissoc :meeting)
+                       (js/clearTimeout @mail-expiry)
+                       (swap! state #(-> % session/forget-room-mail (dissoc :meeting)))
                        (capture/discard! state)
                        (share/discard! state)
                        (when-not (.-persisted event)

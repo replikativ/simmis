@@ -3,6 +3,7 @@
   (:require [clojure.core.async]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :as t :refer [deftest is testing]]
             [datahike.api :as d]
@@ -1148,7 +1149,7 @@
         approvals (atom {})
         folder (random-uuid)]
     (with-server
-      (fn [post _]
+      (fn [post port]
         (let [{:keys [organization] :as host} @running
               owner (:id (organization/account @organization "ada@example.invalid"))
               ada (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
@@ -1171,6 +1172,10 @@
               approve #(controlled/confirm! writer owner folder (parse-uuid room) "pair" {:message "a"})
               observe #(post "/observe" %1 {:browsers {"tab" %2} :heads {"tab" %3}})
               data #(get-in % [:browsers "tab" :data])
+              window (fn [token request] (post "/observe" token {:windows {"tab" request}}))
+              latest {:room room :conversations true}
+              open-mail #(assoc latest :selection (select-keys % [:memory :generation]))
+              shared #(get-in % [:room-mail :panes "tab"])
               read! #(data (observe kim % nil))
               denied {:error :denied}]
           (is (string? admin))
@@ -1214,6 +1219,26 @@
             (is (= {:unchanged? true} (cached)))
             (is (not (str/includes? (pr-str snapshot) id)))
             (is (not (str/includes? (pr-str snapshot) "Private agenda")))
+            (testing "only Conversations can discover current approved text, separately from native posts"
+              (let [listing (window kim latest)
+                    detail (window kim (open-mail path))
+                    row (first (:rows (shared listing)))]
+                (is (= {:selection (select-keys path [:memory :generation])
+                        :from "Bob" :subject "Review" :date 1000 :count 1} row))
+                (is (= 30000 (get-in listing [:room-mail :remaining-ms])))
+                (is (not (str/includes? (pr-str listing) "Private agenda")))
+                (is (not (str/includes? (pr-str (:pages detail)) "Private agenda")))
+                (is (= (:messages result) (:messages (shared detail))))
+                (is (false? (:owner? (shared detail))))
+                (is (true? (:owner? (shared (window ada (open-mail path))))))
+                (is (not (str/includes? (pr-str detail) "SGk=")))
+                (is (not (str/includes? (pr-str detail) "Unrelated")))
+                (is (nil? (shared (window admin latest))))
+                (doseq [request [{:room room} (assoc latest :room other) (assoc latest :before id)
+                                 (assoc (open-mail path) :room other)
+                                 (update-in (open-mail path) [:selection :generation] inc)
+                                 (assoc-in (open-mail path) [:selection :thread] "pair")]]
+                  (is (nil? (shared (window kim request)))))))
             (is (not (str/includes? (pr-str @approvals) "Private agenda")))
             (is (= #{:room :command :op}
                    (set (keys (edn/read-string (:simmis.audit/request
@@ -1243,6 +1268,19 @@
                 (reset! copy bad)
                 (is (= denied (cached)))))
             (reset! copy initial)
+            (testing "expiry while encoding a room list or open selection discards the entire reply"
+              (let [encode @#'server/encode]
+                (doseq [request [latest (open-mail path)]]
+                  (reset! time 100000)
+                  (let [reply (with-redefs [server/encode
+                                            (fn [exchange value]
+                                              (let [out (encode exchange value)]
+                                                (when (shared value) (reset! time 130000))
+                                                out))]
+                                (window kim request))]
+                    (is (= :changed (:error reply)))
+                    (is (nil? (:room-mail reply)))))))
+            (reset! time 100000)
             (testing "expiry during encoding discards the response, including a cache hit"
               (let [encode @#'server/encode
                     expire (fn [exchange value]
@@ -1256,6 +1294,8 @@
                     (is (not (:browsers reply)))))))
             (reset! time 100000)
             (is (:receipt (command (assoc link :mode "detach"))))
+            (is (nil? (shared (window kim latest))))
+            (is (nil? (shared (window kim (open-mail path)))))
             (is (= denied (cached)))
             (let [new-path (approve)]
               (is (not= path new-path))
@@ -1272,7 +1312,13 @@
                             (observe kim new-path nil))]
                 (is (= :changed (:error reply)))
                 (is (not (:browsers reply))))
-              (is (= denied (read! new-path))))
+              (is (= denied (read! new-path)))
+              (is (nil? (shared (window kim latest)))))
+            (when (Boolean/getBoolean "simmis.test.room-mail")
+              (let [shown (approve)
+                    {:keys [exit err]} (shell/sh "node" "test/room-mail.cjs" (str port))]
+                (is (zero? exit) err)
+                (is (= denied (read! shown)))))
             (let [renewed (approve)]
               (is (:messages (read! renewed)))
               (connect! true (connect! false connection))

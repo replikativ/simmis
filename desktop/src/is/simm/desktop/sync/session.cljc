@@ -3,6 +3,16 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as panes]))
 
+(defn forget-room-mail [state]
+  (if (get-in state [:enquiries :room-mail])
+    (update state :enquiries dissoc :room-mail)
+    state))
+
+(defn change-window [state pane window]
+  (-> state
+      (assoc-in [:enquiries :windows pane] window)
+      (update-in [:enquiries :room-mail] #(when % (dissoc % (panes/route pane))))))
+
 (defn change-layout
   "Retire editor state only when a pane actually leaves the layout.
    A command and its receipt outlive the editor that issued it."
@@ -22,7 +32,10 @@
                           (:windows q) (update :windows dissoc pane)
                           (:opened q) (update :opened dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
-            (assoc state :layout next-layout) removed)))
+            (cond-> (assoc state :layout next-layout)
+              (get-in state [:enquiries :room-mail])
+              (update-in [:enquiries :room-mail] select-keys (map panes/route (panes/showing next-layout))))
+            removed)))
 
 (defn private-drafts [q directory]
   (let [personal (fn [rows] (some #(when (:personal? %) %) rows))
@@ -505,6 +518,9 @@
                                  {:erasures (get-in q [:settings :personal :erasures])
                                   :drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window
+                                  :room-mail (when (and (= :room kind) (:conversations window)
+                                                        (= (:request page) (assoc window :room room)))
+                                               (get-in q [:room-mail (panes/route pane)]))
                                   :citation (citation-request q pane)
                                   :source-file (get-in q [:sources pane])
                                   :steps (get-in q [:steps pane])

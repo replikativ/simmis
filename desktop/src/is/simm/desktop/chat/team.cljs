@@ -19,6 +19,7 @@
             [is.simm.desktop.ui.markdown :as markdown]
             [is.simm.desktop.ui.syntax :as syntax]
             [is.simm.desktop.workspace.layout :as layout]
+            [is.simm.desktop.workspace.mail :as mail]
             [is.simm.desktop.workspace.navigation :as navigation]
             [is.simm.desktop.workspace.preview :as preview]
             [org.replikativ.spindel.core :as sp :include-macros true]
@@ -163,10 +164,11 @@
       (cond review (reviews/card dispatch! review)
             wiki-run (el/element :small {} "Wiki workflow · See Activity")))))
 
-(defn- conversation-list [{:keys [pane workspace window]} show! dispatch!]
+(defn- conversation-list [{:keys [pane workspace window room-mail]} show! dispatch!]
   (let [{:keys [conversations older stale? new-activity?]} workspace]
     (el/div {:class "conversation-list" :key (or (:before window) "latest")
              :role "region" :aria-label "Room conversations"}
+      (mail/shared-list room-mail show!)
       (when (:before window)
         (el/button {:class "thread-action" :on-click #(show! {:conversations true})}
           (if new-activity? "New activity · Show latest" "Latest conversations")))
@@ -263,8 +265,13 @@
             (syntax/block "clojure" (:code receipt))
             (notebook/output receipt))
           (when workspace (el/p {:role "alert"} "Execution unavailable."))))
-      (if (:conversations window)
-        (conversation-list state show! dispatch!)
+      (cond
+        (:selection window)
+        (mail/shared-detail (:room-mail state) (nil? workspace) waiting show!
+                            #(dispatch! [:act {:op :link-memory :mode "detach" :destination id
+                                               :memory (get-in window [:selection :memory])}]))
+        (:conversations window) (conversation-list state show! dispatch!)
+        :else
         (el/div {:class "conversation-scroll" :aria-label (if root "Thread replies" "Room messages") :role "log"
                :ref timeline/follow! :data-loading (str (nil? workspace))
                :data-cursor (or (:before window) (:anchor window) "live")}
@@ -393,7 +400,10 @@
     (el/div {:class "conversation"}
       (room-content state dispatch!)
       (when (= :full (get-in workspace [:memory-use :heap :level])) (memory-notice workspace))
-      (if (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
+      (cond
+        (get-in state [:window :selection]) nil
+        (or (nil? workspace) (and (layout/thread pane) (not (:root workspace))))
         (el/p {:role "status"} (if (:error workspace) "Thread unavailable" "Loading messages…"))
+        :else
         (let [drafts (iv/get-new (sp/track composer))]
           (composer/view (assoc state :drafts drafts) dispatch!))))))

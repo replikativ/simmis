@@ -257,6 +257,8 @@
 }
 .room-desktop .room-views button[aria-pressed="true"] { color: var(--mono-text-primary); border-bottom-color: currentColor; }
 .conversation-list { overflow-y: auto; padding: 8px var(--room-gutter); min-width: 0; }
+.shared-mail { max-width: var(--page-width); margin: 0 auto; overflow-wrap: anywhere; }
+.shared-mail h3 { margin: 16px 8px 4px; }
 .room-desktop .conversation-list .conversation-item {
   width: 100%; max-width: var(--page-width); margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr);
   gap: 6px; border: none; border-bottom: 1px solid var(--mono-border); background: transparent;
