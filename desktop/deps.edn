@@ -10,7 +10,8 @@
   :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.40"}}}
   ;; Only the offline mail importer needs MIME parsing and Briefkasten.
   :mail {:extra-paths ["mail"]
-         :extra-deps {org.replikativ/briefkasten {:mvn/version "0.1.3"}
+         :extra-deps {org.replikativ/briefkasten {:git/url "https://github.com/replikativ/briefkasten.git"
+                                                   :git/sha "717bbffeba9d46f721bb411d02e5a6420b4b178b"}
                       ;; Match the runtime, including support for compressed mirrors.
                       org.replikativ/datahike {:mvn/version "0.8.2080"}
                       org.replikativ/konserve {:mvn/version "0.9.427"}

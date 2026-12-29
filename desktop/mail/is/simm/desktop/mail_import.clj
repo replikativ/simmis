@@ -3,6 +3,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [datahike.api :as d]
+            [datahike.blob :as dh-blob]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.mail-format :as fmt :refer [check]]
             [jsonista.core :as json]
@@ -95,41 +96,68 @@
 
 (def ^:private me "/gmail/v1/users/me/")
 
-(defn gmail [fetch address folder]
-  (check (= address (:emailAddress (google/request fetch (str me "profile") {}))))
-  (let [path (str me "messages")
-        {:keys [messages nextPageToken]} (google/request fetch path {:labelIds folder :maxResults fmt/max-messages})]
-    (check (or (nil? messages) (and (vector? messages) (<= (count messages) fmt/max-messages))))
-    (collect-folder
-     {:address address :folder folder :provider "gmail" :partial (some? nextPageToken)
-      :observed (System/currentTimeMillis)}
-     messages
-     (fn [{:keys [id]}]
-       (check (and (string? id) (re-matches #"[A-Za-z0-9_-]+" id)))
-       (try
-         (let [reply (fetch (str path "/" id) {:format "raw"} (* 6 1024 1024))
-               {:keys [threadId internalDate labelIds raw] :as m}
-               (json/read-value reply json/keyword-keys-object-mapper)]
-           (check (= id (:id m)))
-           (when (some #{folder} labelIds)
-             (parse-message id threadId (parse-long internalDate) (.decode (Base64/getUrlDecoder) ^String raw))))
-         (catch clojure.lang.ExceptionInfo e
-           (when-not (= :limit (:reason (ex-data e))) (throw e))))))))
+(defn- gmail-message [fetch folder cached {:keys [id]}]
+  (check (and (fmt/text? id 160) (re-matches #"[A-Za-z0-9_-]+" id)))
+  (let [previous (get cached id)
+        path (str me "messages/" id)
+        reply (fetch path {:format (if previous "minimal" "raw")} (* 6 1024 1024))
+        {:keys [threadId internalDate labelIds raw] :as m}
+        (json/read-value reply json/keyword-keys-object-mapper)]
+    (check (and (= id (:id m)) (vector? labelIds)))
+    ;; The list can race a move. A cached body never confers membership.
+    (when (some #{folder} labelIds)
+      (check (and (fmt/text? threadId 160) (seq threadId)))
+      (if previous
+        (do (check (= threadId (:thread previous))) previous)
+        (parse-message id threadId (parse-long internalDate)
+                       (.decode (Base64/getUrlDecoder) ^String raw))))))
+
+(defn- previous-messages [source file]
+  (when (and file (.isFile (io/file file)))
+    (let [rows (:messages (fmt/read-copy (assoc source :file file)))]
+      (into {} (map (fn [m] [(:id m) (-> m (assoc :partial (:partial? m)) (dissoc :partial?))])) rows))))
+
+(defn gmail
+  "Reconcile the current label window. Only reuse bytes from the same private
+   selection after confirming its account, message, label and thread again."
+  ([fetch address folder] (gmail fetch address folder nil))
+  ([fetch address folder file]
+   (check (= address (:emailAddress (google/request fetch (str me "profile") {}))))
+   (let [source {:address address :folder folder :provider "gmail"}
+         cached (previous-messages source file)
+         {:keys [messages nextPageToken]} (google/request fetch (str me "messages")
+                                                         {:labelIds folder :maxResults fmt/max-messages})]
+     (check (or (nil? messages)
+                (and (vector? messages) (<= (count messages) fmt/max-messages)
+                     (= (count messages) (count (set (map :id messages)))))))
+     (collect-folder
+      (assoc source :partial (some? nextPageToken) :observed (System/currentTimeMillis))
+      messages
+      (fn [row]
+        (try (gmail-message fetch folder cached row)
+             (catch clojure.lang.ExceptionInfo e
+               (when-not (= :limit (:reason (ex-data e))) (throw e)))))))))
 
 (defn mirror [db content-store account folder]
   (let [address (:mail.account/email (d/entity db [:mail.account/id account]))
         eid (store/get-folder-eid db account folder)
         {:keys [last-sync uidvalidity]} (store/get-folder-sync-state db account folder)]
-    (check (and (seq address) eid last-sync (pos-int? uidvalidity)))
+    (check (and (seq address) eid last-sync (pos-int? uidvalidity)
+                (empty? (:mail.folder/unindexed (d/entity db eid)))))
     (collect-folder
      {:address address :folder folder :provider "briefkasten" :observed (.getTime last-sync)}
      (store/list-messages db eid :limit (inc fmt/max-messages))
      (fn [{:mail.message/keys [uid flags]}]
        (when-not (some #{:deleted} flags)
-         (when-let [cid (:mail.message/raw-blob (store/read-message db eid {:uid uid}))]
-           (when-let [stream (blob/open-stream content-store cid)]
-             (with-open [in stream]
-               (parse-message (str uidvalidity "/" uid) nil nil (.readNBytes in (inc raw-limit)))))))))))
+         (let [cid (:mail.message/raw-blob (store/read-message db eid {:uid uid}))]
+           (check (uuid? cid))
+           (with-open [in (or (blob/open-stream content-store cid) (check false))]
+             (let [raw (.readNBytes in (inc raw-limit))]
+               (when (<= (alength raw) raw-limit)
+                 (check (= cid (dh-blob/blob-id raw)))
+                 (when-let [m (parse-message (str uidvalidity "/" uid) nil nil raw)]
+                   ;; Reused Message-IDs must not resolve into the prior mailbox.
+                   (update m :thread #(str uidvalidity "/" %))))))))))))
 
 (defn briefkasten [account folder directory]
   ;; Open only the existing database and raw blobs. Creating an account also
@@ -156,14 +184,22 @@
                                                          StandardCopyOption/REPLACE_EXISTING]))
       (finally (Files/deleteIfExists tmp)))))
 
+(defn refresh! [provider account folder input output]
+  ;; Serialize read, fetch and atomic replacement. Lock a separate inode so
+  ;; replacing the snapshot never releases a second writer on the new file.
+  (with-open [lock-file (java.io.RandomAccessFile. (str output ".lock") "rw")
+              lock (or (.tryLock (.getChannel lock-file)) (check false))]
+    (let [snapshot (case provider
+                     "gmail" (gmail (google/gmail-reader input) account folder output)
+                     "briefkasten" (briefkasten account folder input))]
+      (publish! snapshot output)
+      (select-keys (assoc snapshot :count (count (:messages snapshot))) [:count :partial]))))
+
 (defn -main [& [provider account folder input output & extra]]
   (try
     (check (and output (empty? extra) (seq account) (seq folder)))
-    (let [snapshot (case provider
-                     "gmail" (gmail (google/gmail-reader input) account folder)
-                     "briefkasten" (briefkasten account folder input))]
-      (publish! snapshot output)
-      (println "Messages copied" (count (:messages snapshot)) (if (:partial snapshot) "(partial)" "")))
+    (let [{:keys [count partial]} (refresh! provider account folder input output)]
+      (println "Messages copied" count (if partial "(partial)" "")))
     (catch Exception _
       (binding [*out* *err*] (println "Mail export failed. Check the source, selection and output path."))
       (System/exit 1))

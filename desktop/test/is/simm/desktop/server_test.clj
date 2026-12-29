@@ -455,10 +455,22 @@
             (is (= 2 (count (:rows (read-copy)))))
             (refresh)
             (is (= [actor] @wakes))
+            (let [{:keys [head revision]} (read-copy)
+                  detail (assoc request :thread "pair" :revision revision)]
+              (spit file (json/write-value-as-string (assoc sample-mail :observed 2000)))
+              (refresh)
+              (let [fresh (mail/observe host actor detail head)]
+                (is (= 2000 (:observed fresh)))
+                (is (= revision (:revision fresh)))
+                (is (not= head (:head fresh)))
+                (is (= 2 (count (:messages fresh)))))
+              (spit file (json/write-value-as-string (update sample-mail :messages pop)))
+              (refresh)
+              (is (= {:error :changed} (mail/observe host actor detail head))))
             (spit file "{}")
             (refresh)
             (is (= {:error :unavailable} (read-copy)))
-            (is (= [actor actor] @wakes))
+            (is (= (repeat 4 actor) @wakes))
             (swap! (:cache service) assoc-in [k :last-read] 0)
             (refresh)
             (is (empty? @(:cache service))))))
@@ -529,7 +541,7 @@
               (is (= :changed (:error (read-mail (assoc detail :revision "stale")))))
               (is (= :denied (:error (read-mail (update detail :generation inc)))))
               (is (= {:unchanged? true}
-                     (get-in (post "/observe" owner {:browsers {"tab" detail} :heads {"tab" (:revision listing)}}) response)))
+                     (get-in (post "/observe" owner {:browsers {"tab" detail} :heads {"tab" (:head listing)}}) response)))
               (is (= :denied (get-in (observe other detail) (conj response :error))))
               (let [messages (:messages (read-mail detail))]
                 (is (= ["a" "b"] (mapv :id messages)))

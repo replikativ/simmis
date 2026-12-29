@@ -143,12 +143,14 @@ a unique search term. Redefine `index/index-messages!` to throw on the first cal
 restores the hit before declaring the selection complete. Also exercise the reverse
 case of an interrupted index deletion.
 
-**Local repair.** Briefkasten commit `652dd50` records pending indexing UIDs
+**Repair.** [Briefkasten #2](https://github.com/replikativ/briefkasten/pull/2) records pending indexing UIDs
 with message metadata, retries replacement through an authorized refetch, and
 commits index deletion before retracting metadata. Initial batches pin the
-UID namespace. The suite passes on both Datahike 0.8.1733 and 0.8.2078.
-This covers new IMAP batches under one folder writer. Pre-existing gaps,
-a Gmail adapter and atomic publication to Simmis readers remain separate work.
+UID namespace. A folder under refresh loses its completion marker before writes.
+The suite passes on both Datahike 0.8.1733 and 0.8.2080.
+This covers new IMAP batches under one folder writer. Pre-existing gaps, a
+Gmail history adapter and publication of a verified composite snapshot for room
+readers remain separate work. See the [private copy guide](mail.md) for R13.
 
 **Requirements for the mirror.** Record outstanding indexing and deletion work with each metadata
 batch. Give it a deterministic account, selection, item and version key. Use idempotent

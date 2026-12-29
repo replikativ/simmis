@@ -90,9 +90,7 @@
                             (let [result (reuse-browsers (:browsers previous) result)
                                   status (apply! result)
                                   heads (into {} (for [[pane entry] (:browsers result)
-                                                       :let [head (if (get-in entry [:request :conversations?])
-                                                                    (get-in entry [:data :revision])
-                                                                    (or (get-in entry [:data :state]) (get-in entry [:data :head])))]
+                                                       :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
                                                        :when head] [pane head]))]
                               (when (= epoch @generation)
                                 (cond

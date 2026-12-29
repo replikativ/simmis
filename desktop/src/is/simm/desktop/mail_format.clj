@@ -1,5 +1,7 @@
 (ns is.simm.desktop.mail-format
-  "The only data that can cross from an offline mail copy to the desktop.")
+  "The only data that can cross from an offline mail copy to the desktop."
+  (:require [clojure.java.io :as io]
+            [jsonista.core :as json]))
 
 (def max-bytes (* 4 1024 1024))
 (def max-messages 50)
@@ -37,3 +39,14 @@
                 (pos-int? observed) (vector? messages) (<= (count messages) max-messages)
                 (= (count messages) (count (set (map :id messages))))))
     (mapv message messages)))
+
+(defn read-copy
+  "Bound the read before parsing. Return only the fields the reader can use."
+  [{:keys [file] :as selection}]
+  (with-open [in (io/input-stream (io/file file))]
+    (let [bytes (.readNBytes in (inc max-bytes))
+          _ (check (<= (alength bytes) max-bytes))
+          snapshot (json/read-value bytes json/keyword-keys-object-mapper)]
+      {:messages (validate selection snapshot)
+       :observed (:observed snapshot)
+       :partial? (true? (:partial snapshot))})))
