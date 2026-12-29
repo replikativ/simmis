@@ -5,6 +5,8 @@
             [datahike.api :as d]
             [datahike.index.secondary :as sec]
             [dvergr.search.secondary :as secondary]
+            [is.simm.schema.managed :as managed]
+            [lesart.markdown.syntax :as md]
             [scriptum.core :as sc])
   (:import [java.util Locale]))
 
@@ -55,6 +57,8 @@
         ;; case-folded copy whose character offsets may differ.
         matcher (re-matcher (re-pattern (str "(?iu)" (java.util.regex.Pattern/quote (first terms)))) text)
         offset (when (.find matcher) (.start matcher))
+        start (if (managed/record-id path) (or (:to (md/frontmatter text)) 0) 0)
+        excerpt (when offset (max offset start))
         block (when offset
                 (->> (d/datoms db :avet :kg/file path)
                      (map #(d/entity db (:e %)))
@@ -62,7 +66,7 @@
                                    (<= (:kg/from %) offset) (< offset (:kg/to %))))
                      (sort-by #(- (:kg/to %) (:kg/from %))) first :kg/id))]
     (cond-> {:path path :score (double score)}
-      offset (assoc :snippet (str/trim (subs text (max 0 (- offset 32)) (min (count text) (+ offset 88)))))
+      excerpt (assoc :snippet (str/trim (subs text (max start (- excerpt 32)) (min (count text) (+ excerpt 88)))))
       block (assoc :block (str block)))))
 
 (defn find-files [db terms]

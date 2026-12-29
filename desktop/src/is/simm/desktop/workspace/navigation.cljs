@@ -49,7 +49,7 @@
 
 (defn- in-draft [names tab title]
   (when-let [id (layout/draft tab)]
-    (str (if-let [path (:path (layout/resource tab))] (collections/file-label path) title) " · "
+    (str (if-let [path (:path (layout/resource tab))] (or (get names tab) (collections/file-label path)) title) " · "
          (or (some (fn [[k title]] (when (and (= :proposal (layout/kind k)) (= id (:proposal (layout/proposal k)))) title)) names)
              (if (= "new" id) "New draft" "Draft")))))
 
@@ -60,7 +60,7 @@
                (:execution (layout/resource tab)) (str "Execution · " title)
                (layout/thread tab) (str "Thread · " title)
                (layout/draft tab) (in-draft names tab title)
-               (:path (layout/resource tab)) (str (collections/file-label (:path (layout/resource tab)))
+               (:path (layout/resource tab)) (str (or (get names tab) (collections/file-label (:path (layout/resource tab))))
                                                 (when (:revision (layout/resource tab)) " · history"))
                (:revision (layout/resource tab)) (str title " · " (subs (:revision (layout/resource tab)) 0 7))
                :else title) (when (pos? (nth tab 2)) (str " · " (inc (nth tab 2)))))))

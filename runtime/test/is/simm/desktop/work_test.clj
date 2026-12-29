@@ -181,6 +181,8 @@
              (ask! host kim company "Write down the new inquiry" (write-down memory path))
              (let [[{:keys [id status mine?]} & more] (c/proposals host kim)
                    in-draft {:proposal id}]
+               (is (= "Elena Example" (:file-title (first (c/proposals host kim)))))
+               (is (= "Elena Example" (get-in (c/proposal host kim id) [:changes 0 :comparison :properties :record-title])))
                (is (= [:draft true nil] [status mine? more]) "what Kim asked for is Kim's draft")
                (is (= ["Nobody decided: Write down the new inquiry" "Nobody decided: Write down the new inquiry"] (disorder host company [])))
                (is (= "0 customers are called Elena Example" (first (customer-problems host sam place "Elena Example" elena))))
@@ -193,6 +195,12 @@
                  (is (:receipt (c/decide! host sam (c/proposal host sam id) "accepted")))))
              (doseq [actor [sam kim]] (is (= [] (customer-problems host actor place "Elena Example" elena))))
              (is (= ["Needs a [[Drill]]. Prefers calls after 4 pm."] [(:body (ops/invoke! host kim :wiki (assoc place :path path)))]))
+             (let [listed (:files (ops/invoke! host kim :files (assoc place :folder "Entities")))
+                   results (:groups (ops/invoke! host kim :search {:query "Elena"}))
+                   hit (some #(when (= path (:path %)) %) (mapcat :files results))]
+               (is (= "Elena Example" (:title (some #(when (= path (:path %)) %) listed))))
+               (is (= "Elena Example" (:title hit)))
+               (is (= "Needs a [[Drill]]. Prefers calls after 4 pm." (:snippet hit))))
              (in-order host))
            (testing "a tool is lent to this customer"
              (let [[request & more] (:requests (ask! host kim company "Lend the drill to Elena for nine days" (lend-it "Drill")))]
