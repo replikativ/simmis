@@ -61,10 +61,7 @@
     (check (map? result) :invalid)
     result))
 
-(defn gmail-profile
-  "Bind the mailbox to the account returned by Google's fixed UserInfo
-   endpoint. Only the opaque account key may enter the local copy."
-  [fetch address]
+(defn identity-key [fetch address]
   (let [issuer "https://accounts.google.com"
         {:keys [sub email email_verified] :as info} (request fetch userinfo-path {})]
     (check (and (= issuer (:iss info issuer))
@@ -72,10 +69,13 @@
                 (true? email_verified) (string? email) (not (str/blank? email))
                 (= email address))
            :identity)
-    (let [profile (request fetch "/gmail/v1/users/me/profile" {})]
-      (check (= email (:emailAddress profile)) :identity)
-      {:google-account (str (hasch/uuid [issuer sub]))
-       :history-id (:historyId profile)})))
+    (str (hasch/uuid [issuer sub]))))
+
+(defn gmail-profile [fetch address]
+  (let [key (identity-key fetch address)
+        profile (request fetch "/gmail/v1/users/me/profile" {})]
+    (check (= address (:emailAddress profile)) :identity)
+    {:google-account key :history-id (:historyId profile)}))
 
 (defn gmail-account [fetch address]
   (:google-account (gmail-profile fetch address)))

@@ -26,7 +26,7 @@ the copy separately to end retention on the host.
 ## Simulate a private reply
 
 Open a conversation and choose **Try a private reply** under the message you
-want to answer. Enter one email address and plain text. Simmis leaves **To**
+want to answer. On a copy with delivery enabled, choose **Draft a private reply**. Enter one email address and plain text. Simmis leaves **To**
 blank because the copied sender may be a display name or a different address
 from the intended recipient.
 
@@ -43,6 +43,47 @@ It can appear on your other signed-in devices. Any change to the copied
 content clears all replies in that copy. A refresh that changes only **Last
 copied** preserves them. Disconnecting, idle cache eviction or restarting the
 host also clears them. Keep important text separately.
+
+## Send a reviewed reply
+
+This opt-in pilot can submit real messages. Start with test mailboxes.
+Configure the [scheduled reader](#scheduled-private-sync) for the selection,
+including the private host key and paired reviewer. Starting the schedule
+is optional. Sending uses that reader to recheck one message. Add exactly
+one delivery route to the offer and reconnect it.
+
+* Gmail requires a Gmail source and a separate OAuth credential file
+  with the same fields as the read file and exactly `openid`, `email`
+  and `https://www.googleapis.com/auth/gmail.send`. Use
+  `:delivery {:via :gmail :credential-file "/run/simmis/mail-send.edn"}`.
+  Use distinct clients for the two grants. The Google account has to match
+  for both. Simmis submits a [MIME reply](https://developers.google.com/workspace/gmail/api/guides/sending)
+  with the original [thread and subject](https://developers.google.com/workspace/gmail/api/guides/threads).
+* For a submission server supporting implicit TLS, use
+  `:delivery {:via :smtp :host "smtp.example.org" :port 465 :credential-file "/run/simmis/smtp.edn"}`.
+  The private file contains `{:username "…" :password "…"}`. Use a dedicated
+  account authorized to submit as the configured address. The operator
+  chooses the server. The host checks its TLS certificate and hostname and requires authentication.
+
+Choose **Draft a private reply** on one original. Enter one recipient
+and the plain text. Choose **Review reply**. Simulation remains available.
+To send, start the paired reviewer and choose the terminal confirmation
+button. Verify the account, service, original, subject, recipient and
+text in the terminal. It can retain them in scrollback. Type `SEND`
+once. The host checks the original against Gmail or the local Briefkasten
+snapshot. A missing or unsupported Message-ID, changed content or moved
+message can prevent submission. Later incoming messages can still cross
+your reply. The recipient receives the original Message-ID as the only
+reply reference. There are no attachments, Cc or Bcc.
+
+Check **Settings → Connections → Mail** if the result is unclear.
+Acceptance means the provider took the message. A lost acknowledgement
+or restart after claiming a send leaves the outcome uncertain. Check the
+provider and sent mail independently before choosing **Acknowledge in
+terminal** and typing `CHECKED`. This allows a new draft. There is no
+automatic retry. The host keeps the latest encrypted attempt ID, time,
+transport and status per owner and sender address, without a body or recipient.
+Keep these records with the same key when moving hosts.
 
 ## Preview mail for a room
 

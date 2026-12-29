@@ -75,12 +75,13 @@
   (when (and raw (<= (alength raw) raw-limit))
     (try
       (let [m (MimeMessage. session (ByteArrayInputStream. raw))]
-        (merge {:id id :thread (or thread (conversation m id))
+        (with-meta (merge {:id id :thread (or thread (conversation m id))
                 :date (max 0 (or date (some-> (.getSentDate m) .getTime) 0))
                 :from (short-text (str/join ", " (.getFrom m)) 512)
                 :to (short-text (str/join ", " (.getRecipients m Message$RecipientType/TO)) 1024)
                 :subject (short-text (.getSubject m) 512)}
-               (contents m)))
+               (contents m))
+          {::message-id (.getMessageID m)}))
       (catch Exception _ nil))))
 
 (defn- collect-folder [source rows read-one]
@@ -343,3 +344,19 @@
       (binding [*out* *err*] (println "Mail export failed. Check the source, selection and output path."))
       (System/exit 1))
     (finally (shutdown-agents))))
+
+(defn reply-headers
+  "Read the original again. Keep wire identifiers out of the copy and browser."
+  [{:keys [provider address google-account folder sync] :as offer} fetch expected]
+  (let [source (select-keys offer [:provider :address :google-account :folder :account])
+        message (if (= "gmail" provider)
+                  (do (check (= google-account (google/gmail-account fetch address)))
+                      (gmail-message fetch source nil expected))
+                  (some #(when (= (:id %) (:id expected)) %)
+                        (:messages (briefkasten (:name sync) folder (:directory sync) address))))
+        {::keys [message-id]} (meta message)
+        valid #"<[A-Za-z0-9._+%=-]+@[A-Za-z0-9.-]+>"]
+    (check (and message (= (dissoc expected :attachments) (fmt/text-message message))
+                (string? message-id) (re-matches valid message-id) (< (count message-id) 900)
+                (not (re-find #"[\p{Cntrl}]" (:subject message)))))
+    {:parent message-id}))

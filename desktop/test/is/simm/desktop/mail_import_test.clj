@@ -5,6 +5,7 @@
             [is.simm.desktop.google-read :as google]
             [clojure.test :as t :refer [deftest is]]
             [is.simm.desktop.mail-import :as mi]
+            [is.simm.desktop.mail-send :as send]
             [is.simm.desktop.mail-format :as fmt]
             [jsonista.core :as json]
             [org.replikativ.briefkasten.blob :as blob]
@@ -365,6 +366,38 @@
         (is (= prior (slurp file)))
         (is (= #{"copy.json" "copy.json.lock"} (set (.list root)))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest reply-target-and-envelope
+  (let [raw (.getBytes (str "References: <private@prior>\r\n" (String. ^bytes raw "UTF-8")) "UTF-8")
+        fetch (fn [path _ _]
+                (json/write-value-as-bytes
+                 (if (= path "/gmail/v1/users/me/messages/a")
+                   {:id "a" :threadId "t" :labelIds ["INBOX"] :internalDate "123"
+                    :raw (.encodeToString (Base64/getUrlEncoder) raw)}
+                   (identity-reply path))))
+        offer {:address address :google-account account-key :folder "INBOX" :provider "gmail"}
+        expected (fmt/text-message (mi/parse-message "a" "t" 123 raw))
+        headers (mi/reply-headers offer fetch expected)
+        envelope {:from address :to "bob@example.invalid" :subject "Check" :text "Ça va ?"}
+        build #(send/message (javax.mail.Session/getInstance (java.util.Properties.)) % headers)
+        msg (build envelope)]
+    (is (= {:parent "<one@test>"} headers))
+    (is (= "<one@test>" (.getHeader msg "In-Reply-To" " ")))
+    (is (= "<one@test>" (.getHeader msg "References" " ")))
+    (is (= ["bob@example.invalid"] (mapv str (.getAllRecipients msg))))
+    (is (re-matches #"<[0-9a-f-]+@example[.]invalid>" (.getMessageID msg)))
+    (let [submitted (atom false)
+          transport (proxy [com.sun.mail.smtp.SMTPTransport] [(javax.mail.Session/getInstance (java.util.Properties.)) nil]
+                      (supportsExtension [_] false)
+                      (sendMessage [_ _] (reset! submitted true)))]
+      (is (thrown? clojure.lang.ExceptionInfo (#'send/submit! transport msg)))
+      (is (false? @submitted)))
+    (is (= "Check" (.getSubject msg)))
+    (is (= "Ça va ?" (.getContent msg)))
+    (is (thrown? Exception (build (assoc envelope :subject "Check\r\nBcc: bob@example.invalid"))))
+    (doseq [change [{:subject "Edited"} {:thread "other"} {:text "Different body"}]]
+      (is (thrown? Exception (mi/reply-headers offer fetch (merge expected change)))))
+    (is (thrown? Exception (mi/reply-headers (assoc offer :folder "SENT") fetch expected)))))
 
 (defn -main []
   (let [{:keys [fail error]} (t/run-tests 'is.simm.desktop.mail-import-test)]

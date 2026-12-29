@@ -27,6 +27,7 @@
             is.simm.desktop.drive-import-test
             [is.simm.desktop.mail :as mail]
             [is.simm.desktop.mail-sync :as sync]
+            [is.simm.desktop.mail-delivery :as mail-delivery]
             [is.simm.desktop.mail-format :as fmt]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
@@ -834,6 +835,113 @@
                     (is (:changed (mail/change! host actor (assoc request :connect false))))
                     ((tick restarted))
                     (is (= 2 (count @copies))))))))))
+      (finally
+        (d/delete-database config)
+        (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest private-delivery-through-the-desktop
+  (when (Boolean/getBoolean "simmis.test.room-mail")
+    (let [root (.toFile (Files/createTempDirectory "mail-desktop" (make-array FileAttribute 0)))
+          file (io/file root "copy.json")
+          source (assoc (select-keys sample-mail [:address :folder :provider :google-account])
+                        :file (.getAbsolutePath file) :sync {:credential-file "/read"}
+                        :delivery {:via :gmail :credential-file "/send"})
+          reviews (atom [])
+          submitted (atom [])]
+      (try
+        (spit file (json/write-value-as-string sample-mail))
+        (with-server
+          (fn [post port]
+            (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                  item #(first (get-in (post "/observe" owner {}) [:settings :personal :mail]))]
+              (is (:changed (post "/mail-connection" owner (assoc (select-keys (item) [:selection :revision]) :connect true))))
+              (is (= :gmail (get-in (item) [:delivery :via])))
+              (let [{:keys [exit err]} (shell/sh "node" "test/mail-reply.cjs" (str port) "delivery")]
+                (is (zero? exit) err))
+              (is (= ["mail-send-v1"] (mapv :action @reviews)))
+              (is (= [["personal@example.invalid" "sam@example.invalid" "Final text"]]
+                     (mapv (juxt :from :to :text) @submitted)))
+              (is (= @reviews @submitted))
+              (is (= :accepted (get-in (item) [:delivery :outcome])))))
+          {:mail-sources (fn [conn] {(str (:id (organization/account @conn "ada@example.invalid"))) [source]})
+           :mail-root root :organization-id (random-uuid)
+           :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+           :review-setup (paired (atom (fn [{:keys [review id]}] (swap! reviews conj review) id)))
+           :prepare-send! (fn [_ _ envelope allowed?]
+                            (when (allowed?) (fn [] (swap! submitted conj envelope) true)))})
+        (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true)))))))
+
+(deftest reviewed-private-mail-delivery
+  (let [owner (random-uuid) actor (str owner)
+        root (.toFile (Files/createTempDirectory "mail-send" (make-array FileAttribute 0)))
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        sending (atom nil) sends (atom []) check! (atom (fn [])) result (atom false) answer (atom (constantly ""))]
+    (try
+      (with-mail-organization config owner (random-uuid)
+        (fn [{:keys [mail organization] :as host} id]
+          (let [selection (str id)
+                k [actor selection]
+                offer (assoc (get-in mail [:sources actor 0]) :sync {:credential-file "/read"}
+                             :delivery {:via :gmail :credential-file "/send"})
+                h (assoc host :mail (assoc-in mail [:sources actor 0] offer)
+                         :mail-root root :organization-id (random-uuid)
+                         :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+                         :reviewers {actor #(@answer %)}
+                         :mail-sync {:tasks {k {:prepare true}}}
+                         :prepare-send! (fn [_ target envelope allowed?]
+                                          (is (= "a" (:id target)))
+                                          (is (allowed?))
+                                          (@check!)
+                                          (fn [] (when @sending (@sending)) (swap! sends conj envelope) @result)))
+                start #(assoc h :delivery (mail-delivery/service h))
+                host (start)
+                status #(get-in (first (mail/settings % actor)) [:delivery])
+                request {:memory selection :generation 1 :thread "pair" :conversations? true
+                         :revision (get-in @(:cache mail) [k :snapshot :revision])}
+                call (fn [action]
+                       {:action action :request request :message "a"
+                        :basis (get-in @(:cache mail) [k :replies "a" :version])})
+                draft! #(do (is (:changed (mail/rehearse-reply! host actor (call :edit))))
+                            (is (:changed (mail/rehearse-reply! host actor
+                                          (assoc (call :review) :to "bob@example.invalid" :text "Hi Sam")))))
+                send! #(mail-delivery/change! %1 actor (constantly true) %2)]
+            (is (some? (organization/mail-connection @organization owner id)))
+            (draft!)
+            (is (= :declined (:error (send! host (call :send)))))
+            (reset! answer (fn [{:keys [id review]}]
+                             (is (= ["mail-send-v1" "bob@example.invalid" "Hi Sam"]
+                                    ((juxt :action :to :text) review)))
+                             id))
+            (reset! check! #(is (:changed (mail/rehearse-reply! host actor (call :edit)))))
+            (is (= :unavailable (:error (send! host (call :send)))))
+            (is (empty? @sends))
+            (reset! check! (fn []))
+            (is (:changed (mail/rehearse-reply! host actor (call :discard))))
+            (draft!)
+            (let [attempt (call :send)]
+              (let [broken (assoc-in (start) [:delivery k :write!] (fn [_] (throw (java.io.IOException.))))]
+                (is (= :unavailable (:error (send! broken attempt))))
+                (is (= :locked (:outcome (status broken))))
+                (is (= attempt (call :send)))
+                (is (empty? @sends)))
+              (reset! sending #(is (= :sending (:outcome (status host)))))
+              (is (= :unknown (:error (send! host attempt))))
+              (reset! sending nil)
+              (is (= :denied (:error (send! host attempt))))
+              (is (= 1 (count @sends)))
+              (let [again (start)]
+                (is (= :unknown (:outcome (status again))))
+                (is (not (str/includes? (pr-str (status again)) "Hi Sam")))
+                (draft!)
+                (is (= :denied (:error (send! again (call :send)))))
+                (reset! answer :id)
+                (is (:changed (send! again {:action :resolve :attempt (:basis attempt) :selection selection})))
+                (reset! result true)
+                (let [last-send (call :send)]
+                  (is (:accepted (send! again last-send)))
+                  (is (= :denied (:error (send! again last-send))))
+                  (is (= :accepted (:outcome (status (start)))))
+                  (is (= 2 (count @sends)))))))))
       (finally
         (d/delete-database config)
         (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))

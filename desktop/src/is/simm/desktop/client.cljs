@@ -372,10 +372,10 @@
                       location [:enquiries :editors x :reply-status]
                       pending {:message (:message y) :pending (random-uuid)}]
                   (swap! state assoc-in location pending)
-                  ((:mail-reply! transport) session y
-                   (fn [{:keys [error]}]
+                  ((if (= :send (:action y)) (:mail-send! transport) (:mail-reply! transport)) session y
+                   (fn [{:keys [error accepted]}]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                       (swap! state assoc-in location (when error {:message (:message y) :error error}))))))
+                       (swap! state assoc-in location (when (or accepted error) {:message (:message y) :accepted accepted :error error}))))))
                 (:review-mail :verify-gmail)
                 (let [session (:token @link)
                       location [:enquiries :editors x :review]
@@ -385,11 +385,12 @@
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
-                (:mail-connection :google-connection :refresh-gmail :mail-sync)
+                (:mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
                 (let [session (:token @link)
                       location [:enquiries :mail-reply]
                       pending {:pending true :selection (:selection x) :refresh? (= op :refresh-gmail) :id (random-uuid)}
                       send! (case op
+                              :resolve-mail (:mail-send! transport)
                               :mail-sync (:mail-sync! transport)
                               :refresh-gmail (:refresh-gmail! transport)
                               :google-connection (:google! transport)

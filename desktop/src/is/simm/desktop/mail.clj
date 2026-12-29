@@ -44,10 +44,14 @@
     (assoc (select-keys source [:address :folder :provider :account])
            :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
-(defn settings [{:keys [mail organization gmail-connector mail-sync]} actor]
+(defn settings [{:keys [mail organization gmail-connector mail-sync delivery]} actor]
   (when-let [sources (get-in mail [:sources actor])]
     (mapv (fn [source]
             (let [item (offer @organization actor source)
+                  item (if-let [account (and (:connected? item) (get delivery [actor (:selection item)]))]
+                         (assoc item :delivery (cond-> (assoc @(:state account) :via (:via account))
+                                                 (some-> account :busy deref) (assoc :outcome :sending)))
+                         item)
                   item (if-let [status (and (:connected? item) (:status mail-sync))]
                          (if-let [sync (status actor source item)] (assoc item :sync sync) item)
                          item)]
@@ -144,6 +148,7 @@
               (let [{:keys [messages] :as result} (page snapshot request)]
                 (if (seq messages)
                   (assoc result :head (private-head entry request) :reply-from (:address offer)
+                         :send-via (get-in host [:delivery [actor memory] :via])
                          :replies (select-keys (:replies entry) (map :id messages)))
                   result))))))))
 
@@ -152,7 +157,7 @@
   [host actor request previous]
   (dissoc (observe* host actor request previous) :selection))
 
-(defn- reply-fields? [to text]
+(defn reply-fields? [to text]
   ;; A single explicit address. Never interpret a copied display name,
   ;; Reply-To header or participant list as an instruction.
   (and (text? to 254) (re-matches #"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+" to)
@@ -261,7 +266,8 @@
                  (assoc selection :id (hasch/uuid (cond-> [actor address (or folder :account) provider file]
                                                     (:google-account selection) (conj (:google-account selection))
                                                     (:refresh selection) (conj :refresh)
-                                                    (:sync selection) (conj (:sync selection))))))
+                                                    (:sync selection) (conj (:sync selection))
+                                                    (:delivery selection) (conj (:delivery selection))))))
                selections)])
 
 (defn published!
