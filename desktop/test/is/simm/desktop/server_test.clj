@@ -930,6 +930,7 @@
                   data {:request preview :head (:head (read! preview))}
                   verify #(post "/google/verify" owner data)]
               (is (pos-int? (:until google)))
+              (is (= :denied (:error (post "/google/refresh" owner (select-keys (settings) [:selection :revision])))))
               (is (not (str/includes? (pr-str (post "/observe" owner {})) "synthetic-access")))
               (is (= :declined (:error (verify))))
               (is (= 3 (count @calls)))
@@ -961,6 +962,81 @@
                           [(assoc (select-keys sample-mail [:address :folder :provider])
                                   :google-account account :file (str file))]})})
       (finally (io/delete-file file)))))
+
+(deftest refresh-a-private-gmail-copy
+  (let [answer (atom (constantly "")) calls (atom [])
+        file (java.io.File/createTempFile "private-mail" ".json")
+        staged (java.io.File/createTempFile "stage-mail" ".json")
+        before-move (atom (fn []))
+        provider (assoc (google-fixture (atom google-response) calls)
+                        :refresh! (fn [fetch source output commit!]
+                                    (is (= (str file) output))
+                                    (is (= "INBOX" (:folder source)))
+                                    (fetch "/gmail/v1/users/me/messages/a" {} 100)
+                                    (spit staged (json/write-value-as-string (assoc source :messages [] :observed 2000)))
+                                    (@before-move)
+                                    (commit! staged #(spit file (slurp staged)))
+                                    {:count 0 :partial false}))
+        account (google/gmail-account ((:reader provider) "synthetic-access") (:address sample-mail))
+        original (json/write-value-as-string (assoc sample-mail :google-account account))]
+    (try
+      (spit file original)
+      (with-server
+        (fn [post port]
+          (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                invite (post "/command" owner {:op :add-person :command (str (random-uuid))
+                                               :role "admin" :name "Eve" :email "other@example.invalid"})
+                other (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
+                settings #(first (get-in (post "/observe" owner {}) [:settings :personal :mail]))
+                target #(select-keys (settings) [:selection :revision])
+                connect #(post "/mail-connection" owner (assoc (target) :connect %))
+                refresh #(post "/google/refresh" owner (target))]
+            (is (:changed (connect true)))
+            (is (= :denied (:error (refresh))))
+            (let [[headers body] (proxy-request port "/google/connect"
+                                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " owner)
+                                                (assoc (target) :action :connect))
+                  cookie (second (re-find #"(__Host-simmis-google=[a-f0-9-]+);" headers))
+                  state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
+              (is (str/includes? (first (proxy-request port (str "/google/callback?code=one&state=" state)
+                                                       (str "Cookie: " cookie) nil)) "/google/connected")))
+            (is (true? (get-in (settings) [:google :refresh])))
+            (is (not (str/includes? (str (settings)) (str file))))
+            (reset! calls [])
+            (is (= :denied (:error (post "/google/refresh" other (target)))))
+            (doseq [patch [{:revision "old"} {:account true} {:file "/unused"}]]
+              (is (= :denied (:error (post "/google/refresh" owner (merge (target) patch))))))
+            (is (= :declined (:error (refresh))))
+            (is (empty? @calls))
+            (is (= original (slurp file)))
+            (reset! answer (fn [{:keys [id review]}]
+                             (is (= {:action "gmail-refresh-v1" :storage "private-plaintext-file" :limit 50
+                                     :source (select-keys sample-mail [:address :provider :folder])} review))
+                             id))
+            (let [{:keys [selection generation]} (settings)
+                  request {:memory selection :generation generation :conversations? true}
+                  read! #(get-in (post "/observe" owner {:browsers {"p" request}}) [:browsers "p" :data])]
+              (is (= 1000 (loop [n 100]
+                             (or (:observed (read!)) (when (pos? n) (Thread/sleep 20) (recur (dec n)))))))
+              (is (= {:count 0 :partial false :status 200} (refresh)))
+              (is (= ["/gmail/v1/users/me/messages/a"] @calls))
+              (is (= 2000 (:observed (read!))))
+              (is (= [] (:rows (read!)))))
+            (when (Boolean/getBoolean "simmis.test.room-mail")
+              (let [{:keys [exit err]} (shell/sh "node" "test/gmail-refresh.cjs" (str port))]
+                (is (zero? exit) err)))
+            (testing "disconnect after staging prevents replacement"
+              (spit file original)
+              (reset! before-move #(is (:changed (connect false))))
+              (is (= :unavailable (:error (refresh))))
+              (is (= original (slurp file)))
+              (is (not (:connected? (settings)))))))
+        {:review-setup (paired answer) :google provider :origin "https://desk.invalid" :authority "desk.invalid"
+         :mail-sources (fn [conn]
+                         {(str (:id (organization/account @conn "ada@example.invalid")))
+                          [(assoc (select-keys sample-mail [:address :folder :provider])
+                                  :google-account account :file (str file) :refresh true)]})})
+      (finally (io/delete-file file) (io/delete-file staged)))))
 
 (defn- mail-grant []
   {:revision (random-uuid) :google-account google-account :permissions #{:gmail-read :mailbox-history}
@@ -1368,6 +1444,9 @@
       (spit file (json/write-value-as-string sample-mail))
       (testing "an ambiguous offer cannot be configured twice"
         (is (thrown? Exception (mail/service host (update config actor into (config actor)) identity))))
+      (testing "a writable copy belongs to exactly one offer"
+        (is (thrown? Exception (mail/service host (assoc config (str (random-uuid))
+                                                         [(assoc (first (config actor)) :refresh true)]) identity))))
       (with-open [service (mail/service host config #(swap! wakes conj %))]
         (let [host (assoc host :mail service)
               source (str (get-in service [:sources actor 0 :id]))
@@ -1400,6 +1479,12 @@
             (refresh)
             (is (= {:error :unavailable} (read-copy)))
             (is (= (repeat 4 actor) @wakes))
+            (testing "a disk read racing a newer publication cannot restore the old copy"
+              (spit file (json/write-value-as-string sample-mail))
+              (let [latest (mail/load-folder (first (config actor)))]
+                (with-redefs [mail/load-folder (fn [_] (mail/published! service k latest) nil)]
+                  (refresh))
+                (is (= 1000 (:observed (read-copy))))))
             (swap! (:cache service) assoc-in [k :last-read] 0)
             (refresh)
             (is (empty? @(:cache service))))))

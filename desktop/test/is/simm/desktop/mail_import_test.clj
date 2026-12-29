@@ -336,6 +336,34 @@
       (finally (bk/close! account)
                (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
+(deftest refresh-a-pinned-window
+  (let [root (.toFile (Files/createTempDirectory "gmail-refresh" (make-array java.nio.file.attribute.FileAttribute 0)))
+        file (io/file root "copy.json")
+        source {:address address :google-account account-key :account true :provider "gmail"}
+        lists (atom [])
+        fetch (fn [path params _]
+                (json/write-value-as-bytes
+                 (if (= path "/gmail/v1/users/me/messages")
+                   (do (swap! lists conj params) {:messages [] :nextPageToken "more"})
+                   (identity-reply path))))
+        publish (fn [_ move!] (move!))]
+    (try
+      (is (thrown? Exception (mi/refresh-gmail! fetch (assoc source :google-account (str (random-uuid))) file publish)))
+      (is (empty? @lists))
+      (is (not (.exists file)))
+      (is (= {:count 0 :partial true} (mi/refresh-gmail! fetch source file publish)))
+      (is (= [{:includeSpamTrash false :q "-in:drafts" :maxResults 50}] @lists))
+      (is (:partial? (fmt/read-copy (assoc source :file file))))
+      (let [prior (slurp file)
+            reject (fn [tmp _]
+                     (is (.isFile tmp))
+                     (is (thrown? Exception (mi/refresh-gmail! fetch source file publish)))
+                     (fmt/check false))]
+        (is (thrown? Exception (mi/refresh-gmail! fetch source file reject)))
+        (is (= prior (slurp file)))
+        (is (= #{"copy.json" "copy.json.lock"} (set (.list root)))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
 (defn -main []
   (let [{:keys [fail error]} (t/run-tests 'is.simm.desktop.mail-import-test)]
     (System/exit (if (zero? (+ fail error)) 0 1))))

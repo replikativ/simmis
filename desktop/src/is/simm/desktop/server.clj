@@ -519,6 +519,8 @@
       (respond (telegram/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (= :attach (:action data)))
       (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
+      (= uri "/google/refresh")
+      (respond (google/refresh! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/verify")
       (respond (controlled-mail/check-once! host signed-in #(= signed-in (:actor (active host token))) data))
       (or (= uri "/mail-review") (and (= uri "/mcp-client") (= "grant" (:action data))))

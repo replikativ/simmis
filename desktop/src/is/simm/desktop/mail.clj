@@ -50,7 +50,7 @@
             (let [item (offer @organization actor source)]
               (if-let [status (and (:connected? item) (= "gmail" (:provider item))
                                    (when-let [status (:status gmail-connector)] (status actor (:id source))))]
-                (assoc item :google status)
+                (assoc item :google (cond-> status (:refresh source) (assoc :refresh true)))
                 item))) sources)))
 
 (defn- source [mail actor selection]
@@ -253,36 +253,44 @@
   [actor (mapv (fn [{:keys [address folder provider file] :as selection}]
                  (fmt/selection! selection)
                  (check (and (string? file) (.isAbsolute (java.io.File. file))))
+                 (when (contains? selection :refresh)
+                   (check (and (= "gmail" provider) (true? (:refresh selection)))))
                  (assoc selection :id (hasch/uuid (cond-> [actor address (or folder :account) provider file]
-                                                    (:google-account selection) (conj (:google-account selection))))))
+                                                    (:google-account selection) (conj (:google-account selection))
+                                                    (:refresh selection) (conj :refresh)))))
                selections)])
 
+(defn published!
+  "Under the fence, update an open copy. Only a content change ends rehearsals."
+  [{:keys [cache wake!]} [actor _ :as k] snapshot]
+  (when-let [entry (get @cache k)]
+    (when (or (not (contains? entry :snapshot))
+              (not= (:head snapshot) (get-in entry [:snapshot :head])))
+      (swap! cache update k
+             #(cond-> (assoc % :snapshot snapshot)
+                (not= (:revision snapshot) (get-in % [:snapshot :revision]))
+                (dissoc :replies :reply-head)))
+      (wake! actor))))
+
 (defn- refresh! [{:keys [fence mail] :as host} [actor selection :as k]]
-  (let [{:keys [cache wake!]} mail
+  (let [cache (:cache mail)
         active (fn []
                  (let [{:keys [connected? revision]} (current host actor selection)]
                    (when connected? revision)))
-        connection (locking fence
-                     (when-let [{:keys [last-read connection]} (get @cache k)]
-                       (if (and (<= (- (System/currentTimeMillis) last-read) 120000)
-                                (= connection (active)))
-                         connection
-                         (do (swap! cache dissoc k) nil))))]
-    (when connection
+        prior (locking fence
+                (when-let [{:keys [last-read connection] :as entry} (get @cache k)]
+                  (if (and (<= (- (System/currentTimeMillis) last-read) 120000)
+                           (= connection (active)))
+                    entry
+                    (do (swap! cache dissoc k) nil))))]
+    (when prior
       (let [snapshot (try (load-folder (source mail actor selection)) (catch Exception _ nil))]
-        ;; Disconnect or suspension during I/O must win over publication.
+        ;; A disconnect, suspension or direct publication during I/O wins.
         (locking fence
           (let [entry (get @cache k)]
-            (when (and (= connection (:connection entry) (active))
-                       (or (not (contains? entry :snapshot))
-                           (not= (:head snapshot) (get-in entry [:snapshot :head]))))
-              ;; Any content change ends the rehearsal, even if a later
-              ;; export restores the old bytes. A new timestamp alone does not.
-              (swap! cache update k
-                     #(cond-> (assoc % :snapshot snapshot)
-                        (not= (:revision snapshot) (get-in % [:snapshot :revision]))
-                        (dissoc :replies :reply-head)))
-              (wake! actor))))))))
+            (when (and (= (:connection prior) (:connection entry) (active))
+                       (identical? (:snapshot prior) (:snapshot entry)))
+              (published! mail k snapshot))))))))
 
 (defn service [host config wake!]
   (let [sources (into {} (map offers) config)
@@ -292,6 +300,11 @@
         ;; file read stalls. No deadline thread starts until the first grant.
         deadlines (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true))
         refresh (partial refresh! (assoc host :mail {:sources sources :cache cache :wake! wake!}))]
+    ;; A writable offer must never feed another person's copy.
+    (doseq [[_ copies] (group-by #(.getCanonicalPath (java.io.File. ^String (:file %)))
+                                 (mapcat val sources))
+            :when (some :refresh copies)]
+      (check (= 1 (count copies))))
     (when (seq sources)
       (.scheduleWithFixedDelay worker ^Runnable #(run! refresh (keys @cache)) 30 30 TimeUnit/SECONDS))
     (->Mailbox sources cache wake! #(.execute worker ^Runnable (partial refresh %))

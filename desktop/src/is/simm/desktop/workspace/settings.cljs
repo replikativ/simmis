@@ -468,7 +468,9 @@
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
 (defn- google-access [{:keys [google selection] :as source} reply dispatch!]
-  (let [change! #(dispatch! [:google-connection (assoc (select-keys source [:selection :revision]) :action %)])]
+  (let [target (select-keys source [:selection :revision])
+        change! #(dispatch! [:google-connection (assoc target :action %)])
+        refresh (when (and (:refresh? reply) (= selection (:selection reply))) reply)]
     (el/div {}
       (if-let [until (:until google)]
         (el/p {:class "team-note"} (str "Google checks available until " (.toLocaleTimeString (js/Date. until))
@@ -476,13 +478,27 @@
         (el/p {:class "team-note"}
           "Google grants mailbox-wide read access. Simmis checks your identity and primary address. Checking selected messages and mailbox changes requires a separate terminal confirmation. Access lasts up to 15 minutes. Nothing is sent or shared."))
       (cond
-        (:until google) nil
+        (:until google)
+        (when (:refresh google)
+          (el/div {}
+            (el/p {:class "team-note"}
+              "Refresh replaces up to 50 messages and small attachments in a private plaintext file on the host. The file stays after disconnect.")
+            (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                        :on-click #(dispatch! [:refresh-gmail target])}
+              "Refresh from Gmail")))
         (and (:pending google) (:url reply) (= selection (:selection reply)))
         (el/a {:href (:url reply) :target "_blank" :rel "noopener noreferrer"} "Continue to Google")
         :else
         (el/button {:class "thread-action" :disabled (boolean (:pending reply))
                     :on-click #(change! :connect)}
           (if (:pending google) "Restart Google sign-in" "Enable Google checks")))
+      (when refresh
+        (el/p {:role "status" :class "team-note"}
+          (cond
+            (:pending refresh) "Check your paired terminal. Refreshing can take up to two minutes after approval."
+            (= :declined (:error refresh)) "Refresh declined."
+            (:error refresh) "Refresh could not be confirmed. Check Google access and the last copy time."
+            :else (str "Messages copied: " (:count refresh) (when (:partial refresh) " (partial copy)")))))
       (when (or (:pending google) (:until google))
         (el/button {:class "thread-action" :on-click #(change! :remove)}
           (if (:pending google) "Cancel Google sign-in" "End Google access in Simmis"))))))
@@ -604,7 +620,7 @@
                     (el/p {} (mail/label source))
                     (when (:account source)
                       (el/p {:class "team-note"} "Across Gmail, including sent and archived mail. Drafts, spam and trash are excluded."))
-                    (el/button {:class "desk-action" :disabled (boolean (get-in state [:mail-reply :pending]))
+                    (el/button {:class "desk-action" :disabled (and (get-in state [:mail-reply :pending]) (not (get-in state [:mail-reply :refresh?])))
                                 :on-click #(dispatch! [:mail-connection (assoc (select-keys source [:selection :revision])
                                                                               :connect (not connected?))])}
                       (if connected? "Disconnect mail" "Connect mail"))
@@ -612,7 +628,7 @@
                       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
                         "Open Memory"))
                     (when (:google source) (google-access source (:mail-reply state) dispatch!)))) offers)
-          (when (get-in state [:mail-reply :error])
+          (when (and (get-in state [:mail-reply :error]) (not (get-in state [:mail-reply :refresh?])))
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))
       (when-let [connections (:github personal)]
         (github-connections connections (:github-reply state) dispatch!))

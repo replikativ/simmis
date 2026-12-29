@@ -146,6 +146,14 @@ added there.
   Refresh checks the selection again before reusing a body. A newer copy time
   alone leaves an open thread readable. A changed copy requires reopening it.
   An incomplete IMAP sync cannot replace a published copy.
+  A host can separately offer manual Gmail refresh for a dedicated file.
+  The paired owner confirms one replacement of that private copy with up to
+  50 messages and small attachments. Check the active session, connection
+  and temporary Google grant (E8) before each request and at publication.
+  Withdrawal before replacement preserves the old copy. Disconnect ends
+  access but leaves the plaintext file on the host. Refresh grants no
+  scheduled access, room disclosure or sending rights.
+  `server_test/refresh-a-private-gmail-copy`, `mail_import_test/refresh-a-pinned-window`
   The owner may privately preview one message, a thread or the current
   folder or account copy. Show the active readers of a nonpersonal room
   they own. Default to a fixed audience each time a room is chosen. Following

@@ -5,6 +5,22 @@ controlled mail access, the [Telegram rehearsal](#try-a-simulated-group)
 and [live group reading](#read-a-live-telegram-group). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
 
+## What belongs to a room
+
+A connection lets the host reach a provider. A conversation Memory names
+the selected information. An attachment gives a room a read path to one
+selection. The display controls where people see it.
+
+* **Telegram** creates a dedicated selection when the group is attached.
+  Separate, Interleaved and Mirror reuse its identity and readers. The
+  room keeps its own file Memory and internal chat. Sending through a bot
+  requires its own authority.
+* **Mail** starts with a private Memory per connected label, account copy
+  or folder. Refresh changes that copy. Only a separately reviewed selection
+  can enter the controlled room test. The private mailbox stays private.
+* **Slack** is planned. A workspace connection could supply distinct channel
+  selections. Each would need its own reader checks before choosing a display.
+
 ## One conversation, two audiences
 
 Ada connects personal and work folders under **Settings → Connections**. Each
@@ -361,8 +377,8 @@ the derived key goes into the copy and the host configuration. This assumes
 a trusted operator and local file. The file cannot prove current access.
 
 The [desktop pilot](mail.md#check-a-selection-with-google) supplies a
-short-lived online grant for one existing Gmail Memory. It offers just the
-first decision below, for **one** comparison. The terminal distinguishes
+short-lived online grant for one existing Gmail Memory. For room previews it offers
+only the first decision below, for **one** comparison. The terminal distinguishes
 this check from both rehearsal and repeated verification. The desktop
 discards the verifier immediately after the result. It cannot install a
 room attachment. Checking the provider does not update the private file.
@@ -443,7 +459,10 @@ real data. Record explicit consent for the specific data being disclosed. Keep
 sharing disabled wherever policy or account restrictions cannot be satisfied.
 A standing rule for future messages is a separate, deferred decision.
 
-**Private refresh (R13).** The Gmail exporter rechecks membership on the current
+**Private refresh (R13).** On a host-enabled copy the owner can
+[refresh once from Settings](mail.md#refresh-from-gmail). Terminal approval
+covers replacement of one private file. The host checks authority again
+before the atomic rename. The Gmail exporter rechecks membership on the current
 page before reusing bodies. It still makes one request per listed message.
 [Briefkasten](https://github.com/replikativ/briefkasten/pull/2) now withholds
 completion during sync and bounds the metadata pulled for the page. The
