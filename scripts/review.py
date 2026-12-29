@@ -27,48 +27,26 @@ def show(tty, review):
         field("Exact path", review["path"])
         field("Duration in minutes", review["minutes"])
         return "Enter the reference from your own room-mcp.py grant terminal", review["reference"]
-    if review["action"] == "telegram-send-v1":
-        print("Send this message to the whole Telegram group.", file=tty)
-        for name in ("bot", "group", "chat-id", "reply", "text"):
-            field(name, review[name])
-        return "Type SEND to send once", "SEND"
-    if review["action"] == "telegram-mirror-v1":
-        kept = review["audience"] == "members"
-        if (review["audience"] not in ("fixed", "members") or review["storage"] != "encrypted"
-                or kept != (review.get("keep?") is True)
-                or review["mode"] not in ("separate", "interleaved", "mirror")):
+    if review["action"] == "telegram-mirror-v2":
+        if review["audience"] != "members" or review["storage"] != "encrypted" or review["provider"] != "Telegram":
             raise ValueError()
-        print("Keep this group connected after logout and restart. Members opt in individually.", file=tty)
-        if kept:
-            print("KEEP ALL MESSAGES until the owner of the room erases them, also after disconnecting.", file=tty)
-            print("The readers below are those of today. Whoever joins the room later can read everything.", file=tty)
-        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id",
-                     "mode", "readers", "hours", "voice?", "assistant?"):
+        print("Make the main chat of this room and a Telegram group one conversation, also after logout and restart.", file=tty)
+        print("EVERYTHING said in the main chat from now on, also by assistants, is sent to everybody in the group.", file=tty)
+        print("No message is confirmed here. People of the room can ask its assistants from the group.", file=tty)
+        print("What the group writes is kept for the readers below and whoever joins the room later.", file=tty)
+        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id", "readers", "voice?"):
             field(name, review[name])
-        return "Type CONNECT to attach this group", "CONNECT"
+        return "Type CONNECT to connect this group", "CONNECT"
     if review["action"] == "slack-read-v1":
         if (review["audience"] != "fixed" or review["storage"] != "memory-only"
-                or review["provider"] != "Slack" or review["mode"] not in ("separate", "interleaved", "mirror")):
+                or review["provider"] != "Slack"):
             raise ValueError()
         print("Share up to 15 public Slack posts from the past day. Refresh about once a minute.", file=tty)
         print("Only proceed if allowed to share with every reader below. No sending or thread replies.", file=tty)
-        for name in ("workspace", "channel", "group", "bot-id", "room", "room-id", "mode", "readers"):
+        for name in ("workspace", "channel", "group", "bot-id", "room", "room-id", "readers"):
             field(name, review[name])
         field("Expires", time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(review["expires"] / 1000)))
         return "Type READ to attach this channel", "READ"
-    if review["action"] == "telegram-read-v1":
-        if (review["audience"] != "fixed" or review["storage"] != "memory-only"
-                or review["provider"] != "Telegram" or review["mode"] not in ("separate", "interleaved", "mirror")):
-            raise ValueError()
-        print("Show new Telegram /share messages and edits to these readers. No outbound messages.", file=tty)
-        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id", "mode"):
-            field(name, review[name])
-        for reader in review["readers"]:
-            field("Current reader", reader)
-        field("Expires", time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(review["expires"] / 1000)))
-        print("Keep up to 100 messages in memory only. Coverage and deletion notices can be incomplete.", file=tty)
-        print("Tell participants who can read their text, how long, and how to withdraw before sharing.", file=tty)
-        return "Type READ to attach this group", "READ"
     if review["action"] == "mail-send-v1":
         print("Send one real plain text reply. The host rechecks the original first.", file=tty)
         print("The recipient also receives the original Message-ID as the reply reference.", file=tty)
@@ -107,7 +85,12 @@ def show(tty, review):
         print(f"Read up to {review['limit']} messages and replace the private plaintext file on this host.", file=tty)
         print("Text and small attachments remain after disconnect until removed. No sharing or sending.", file=tty)
         return "Type REFRESH to update this copy once", "REFRESH"
-    verify = review["action"] == "gmail-check-once-v1"
+    prepare = review["action"] == "gmail-prepare-v1"
+    share = review["action"] == "gmail-share-v1"
+    verify = prepare or review["action"] == "gmail-check-once-v1"
+    if (share or prepare) and (review["scope"] not in ("message", "thread")
+                               or review["audience"] != "fixed" or not review.get("pair")):
+        raise ValueError()
     if verify:
         if (review["audience"] != "fixed" or review["shares"] is not False
                 or review["storage"] != "memory-only"
@@ -115,14 +98,17 @@ def show(tty, review):
                 or review["reads"] != ["account-identity", "selected-raw-messages", "mailbox-wide-change-metadata"]):
             raise ValueError()
         print("Check selected mail with Google. Nothing will be shared or sent.", file=tty)
+    elif share:
+        print("Share this verified Gmail text with everyone listed below, including quoted mail.", file=tty)
     elif review["action"] == "mail-rehearsal":
         print("Private mail rehearsal. No access will be granted. Nothing will be sent.", file=tty)
     else:
         raise ValueError()
     field("Source", review["source"])
     field("Selection", review["scope"])
-    field("Copied at (Unix milliseconds)", review["observed"])
-    field("Partial copy", review["partial"])
+    if not share:
+        field("Copied at (Unix milliseconds)", review["observed"])
+        field("Partial copy", review["partial"])
     for index, message in enumerate(review["messages"], 1):
         field(f"Message {index}", message)
     print("End of preview. Attachments, edits and future messages are excluded from the preview.", file=tty)
@@ -136,13 +122,64 @@ def show(tty, review):
         print("Only these readers. A membership change would require another review.", file=tty)
     else:
         raise ValueError()
+    if share:
+        print("Readers can copy this text. Room comments can outlive the selection.", file=tty)
+        print("No agent access or sending. Repeat Google checks about every 30 seconds until access ends.", file=tty)
+        field("Access limits (durations and Unix times in milliseconds)", review["limits"])
+        return "Type SHARE to let these readers see the text in Conversations", "SHARE"
     if verify:
         print("Read account identity, selected raw messages including attachments, and", file=tty)
         print("mailbox-wide change metadata, including changes to unrelated mail.", file=tty)
-        print("Retain selected text and history cursor in memory only during this check.", file=tty)
+        if prepare:
+            print("Keep verified text and history cursor in memory for a separate sharing decision.", file=tty)
+            print("Stay here for the second prompt. Only SHARE grants room access and repeated checks.", file=tty)
+        else:
+            print("Retain selected text and history cursor in memory only during this check.", file=tty)
         field("Access limits (durations and Unix times in milliseconds)", review["limits"])
         return "Type VERIFY to check this selection with Google", "VERIFY"
     return "Type REHEARSE to finish this private check", "REHEARSE"
+
+
+def receive(server, tty, keyboard, pair=None):
+    peer, _ = server.accept()
+    with peer:
+        peer.settimeout(120)
+        _, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != os.geteuid():
+            raise PermissionError()
+        with peer.makefile("rb") as incoming:
+            prompt = json.loads(incoming.read(8 * 1024 * 1024 + 1))
+        review = prompt["review"]
+        if pair is None:
+            if review["action"] == "gmail-share-v1":
+                raise ValueError()
+        elif review["action"] != "gmail-share-v1" or pair != (prompt["person"], review["pair"]):
+            raise ValueError()
+        print("Simmis person", json.dumps(prompt["person"]), file=tty)
+        question, expected = show(tty, prompt["review"])
+        expires = prompt["expires"]
+        if pair is not None:
+            expires = min(expires, review["valid-until"])
+        remaining = expires / 1000 - time.time()
+        if remaining <= 0 or not expected:
+            raise ValueError()
+        # Ignore anything entered before the full request was shown.
+        tty.flush()
+        termios.tcflush(keyboard, termios.TCIFLUSH)
+        print(f"{question} or press Enter to decline ({int(remaining)} seconds left).",
+              file=tty, flush=True)
+        if not select.select([keyboard], [], [], remaining)[0]:
+            print("Expired.", file=tty)
+            return
+        answer = keyboard.readline().rstrip("\n")
+        if answer == expected and time.time() * 1000 < expires:
+            peer.sendall(prompt["id"].encode("ascii"))
+            if review["action"] == "gmail-prepare-v1":
+                print("Checking Google. If the check fails, close this reviewer.", file=tty, flush=True)
+                return (prompt["person"], review["pair"])
+            print("Answer returned. Check Simmis for the result.", file=tty)
+        else:
+            print("Declined or expired.", file=tty)
 
 
 def review_once(path, tty, keyboard):
@@ -157,33 +194,10 @@ def review_once(path, tty, keyboard):
             server.listen(1)
             server.settimeout(120)
             print("Ready for one Simmis request. Start it now.", file=tty, flush=True)
-            peer, _ = server.accept()
-            with peer:
-                peer.settimeout(120)
-                _, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-                if uid != os.geteuid():
-                    raise PermissionError()
-                with peer.makefile("rb") as incoming:
-                    prompt = json.loads(incoming.read(8 * 1024 * 1024 + 1))
-                print("Simmis person", json.dumps(prompt["person"]), file=tty)
-                question, expected = show(tty, prompt["review"])
-                remaining = prompt["expires"] / 1000 - time.time()
-                if remaining <= 0 or not expected:
-                    raise ValueError()
-                # Ignore anything entered before the full request was shown.
-                tty.flush()
-                termios.tcflush(keyboard, termios.TCIFLUSH)
-                print(f"{question} or press Enter to decline ({int(remaining)} seconds left).",
-                      file=tty, flush=True)
-                if not select.select([keyboard], [], [], remaining)[0]:
-                    print("Expired.", file=tty)
-                    return
-                answer = keyboard.readline().rstrip("\n")
-                if answer == expected and time.time() * 1000 < prompt["expires"]:
-                    peer.sendall(prompt["id"].encode("ascii"))
-                    print("Answer returned. Check Simmis for the result.", file=tty)
-                else:
-                    print("Declined or expired.", file=tty)
+            pair = receive(server, tty, keyboard)
+            if pair is not None:
+                server.settimeout(65)
+                receive(server, tty, keyboard, pair)
         finally:
             path.unlink(missing_ok=True)
 

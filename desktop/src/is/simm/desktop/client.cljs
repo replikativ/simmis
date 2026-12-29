@@ -51,7 +51,7 @@
         (when (and (not join) (remember-mode))
           (el/label {}
             (el/input {:type "checkbox" :name "remember"})
-            " Stay signed in on this device for this session"))
+            " Stay signed in on this device for 30 days"))
         (when notice (el/p {:role "alert" :class "login-error"} notice))
         (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} (if join "Join" "Sign in"))))))
 
@@ -133,9 +133,10 @@
                  (reset! state {}))
         transport (transport/open!
                     (fn []
-                      ;; A restarted host has discarded the old session. Only
-                      ;; resume the automatic sign-in, never anyone else's.
-                      (let [resume? (and dev-login (:dev? @link))]
+                      ;; A restarted host has discarded the old session. Load the page again
+                      ;; to resume the automatic sign-in, never anyone else's, or a browser
+                      ;; that stays signed in.
+                      (let [resume? (if dev-login (:dev? @link) (remember-mode))]
                         (when (and dev-login (not resume?))
                           (save! js/sessionStorage signed-out-key true))
                         (clear!)
@@ -199,6 +200,7 @@
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
+              (save! js/sessionStorage signed-out-key nil)
               (let [saved (read-item js/localStorage (str "simmis.layout." actor))]
                 (reset! state {:actor name :layout (from-location (layout/restore saved))
                                :status :connecting :enquiries {:waiting (read-item js/sessionStorage (str "simmis.command." (:actor @link)))}}))
@@ -358,16 +360,13 @@
                          (dispatch! [:layout :open (layout/pane :room (:room reply))]))))))
                 :conversation-source
                 (let [session (:token @link)
-                      editor [:enquiries :editors x]
-                      location (conj editor :source-status)
-                      pending (assoc (select-keys (get-in @state location) [:simulated]) :pending (random-uuid))]
+                      location [:enquiries :editors x :source-status]
+                      pending {:pending (random-uuid)}]
                   (swap! state assoc-in location pending)
                   ((:source! transport) session y
                    (fn [result]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                       (swap! state update-in editor
-                              #(cond-> (assoc % :source-status (merge (dissoc pending :pending) result))
-                                 (or (:simulated result) (:sent result) (:changed result)) (dissoc :source-reply)))))))
+                       (swap! state assoc-in location (select-keys result [:error]))))))
                 :rehearse-reply
                 (let [session (:token @link)
                       location [:enquiries :editors x :reply-status]
@@ -377,12 +376,15 @@
                    (fn [{:keys [error accepted]}]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (when (or accepted error) {:message (:message y) :accepted accepted :error error}))))))
-                (:review-mail :verify-gmail)
+                (:review-mail :verify-gmail :share-gmail)
                 (let [session (:token @link)
                       location [:enquiries :editors x :review]
                       pending {:head (:head y) :pending true :id (random-uuid)}]
                   (swap! state assoc-in location pending)
-                  ((if (= op :verify-gmail) (:verify-gmail! transport) (:review-mail! transport)) session y
+                  ((case op
+                     :verify-gmail (:verify-gmail! transport)
+                     :share-gmail (:share-gmail! transport)
+                     (:review-mail! transport)) session y
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))

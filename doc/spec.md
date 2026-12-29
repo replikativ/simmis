@@ -45,7 +45,7 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
-| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11–E15). |
+| Conversation | A room thread or a group of messages at a source. Showing mail together with a room keeps their audiences separate (E7–E9, E14). A Telegram group shares the main chat (E11). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
@@ -182,7 +182,7 @@ added there.
   in the room and grants no access. With a paired terminal (D1), the owner
   can rehearse confirmation of that preview. A change to the copy, connection,
   room or current readers cancels a pending decision even when following
-  membership. Sharing remains planned (E8).
+  membership. Only a separate review can attach selected Gmail text (E8).
   `organization_test/selected-conversation-reference`,
   `server_test/a-mail-account-copy-is-a-distinct-source`,
   `mail_import_test/gmail-account-is-an-explicit-separate-copy`,
@@ -193,6 +193,11 @@ added there.
   `discovery_test/conversation-targets-stay-out-of-file-workspaces`,
   `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
   `session_test/mail-is-only-requested-while-visible-and-connected`
+* **R14** Whoever signs in with a password can stay signed in on that browser for 30 days, also when the
+  server restarts. The organization keeps only a hash of the cookie. It works under the public https
+  address alone. Signing out ends it in all tabs of the browser. A new password or a suspension
+  ends it everywhere, and being active again does not bring it back.
+  `server_test/a-browser-stays-signed-in-over-a-restart`
 
 ## Pages and blocks
 
@@ -318,13 +323,13 @@ file would be exported from, so every part of the tree has a place in the text:
   whose visible post arrived last comes first. A reply brings the thread forward even
   if its date is older. Chat and Conversations open the same thread and use the same composer.
   `conversation_test/conversations-by-latest-visible-post`
-* **E8** A private mailbox stays personal. In a controlled source test, a
+* **E8** A private mailbox stays personal. In the opt-in Gmail pilot, a
   separately confirmed selection has its own read-only attachment. It grants
   no file rights. Only the fixed readers can use its exact room path while
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
-  In that test, the latest Conversations page lists up to 30 authorized
+  In the pilot, the latest Conversations page lists up to 30 authorized
   mail selections separately from native threads. Check access before
   showing even a subject or count. Opening a selection shows only approved
   text, with no composer, attachments or outside actions. The owner can
@@ -342,6 +347,17 @@ file would be exported from, so every part of the tree has a place in the text:
   change metadata, freshness and retention limits. Rehearsal grants nothing.
   A desktop check uses one confirmation for one comparison and discards
   the verified text and cursor afterwards. The browser gets only the outcome.
+  The operator may enable sharing per Gmail offer for synthetic mail.
+  One message or the messages in one thread from that copy, up to 50,
+  can be shared with the fixed readers of one room the person owns.
+  The terminal asks separately to verify and then to share. Bind both
+  answers to this attempt and recheck the preview and audience at commit.
+  Only sharing authorizes repeated checks of that selection, about every
+  30 seconds while attached. Each has its own history cursor and a maximum
+  age of one minute. Removing one leaves independent selections alone.
+  Keep verification and approval in memory. End access when either initiating
+  session ends, the grant expires or the host restarts. Shared text grants no access
+  to agents or delegated clients and starts no delivery to other services.
   Reading the provider grants no room access. Only the same verified text
   can be offered for the room decision. A changed connector grant or roster
   ends access. Recheck before and after every provider request.
@@ -358,6 +374,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `mail_import_test/gmail-verifies-the-exact-selection`, `mail_import_test/gmail-history-follows-the-selection`,
   `server_test/google-access-is-bound-to-the-connected-account`,
   `server_test/google-check-through-a-private-preview`,
+  `server_test/gmail-room-checks-follow-only-an-approved-selection`,
+  `server_test/independent-gmail-selections-during-refresh`,
   `server_test/gmail-reads-need-a-separate-decision`,
   `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
@@ -372,7 +390,7 @@ file would be exported from, so every part of the tree has a place in the text:
   Room agents and delegated clients get no automatic access (R5, R9, D1). Withdrawal closes
   the source, including earlier versions. File history, branches, defaults and books apply
   to file Memories only.
-* **E9** In the controlled mail test (E8), a reader who can post in the room can start a
+* **E9** In the Gmail pilot (E8), a reader who can post in the room can start a
   discussion of an approved selection. Each attachment has one room thread, even after a
   retry or restart. Its first post identifies no sender, recipient or message. The source
   and that post start no assistant or paid work. Each reader needs current access to open
@@ -405,107 +423,57 @@ file would be exported from, so every part of the tree has a place in the text:
   before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
   still said is then refused. Both end as files in the Memory of the room, a recording as one that can be erased (C12).
   `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`, `upkeep_test/a-recording-comes-into-the-memory`
-* **E11** In the Telegram rehearsal, the owner attaches one simulated group as
-  a conversation Memory after a single-use group match and a review of the room
-  and its fixed readers (E8). The owner chooses the display for that attachment.
-  **Separate** opens the group on its own. **Interleaved** also shows labeled
-  messages among the latest room posts. **Mirror** opens the group first and
-  gives it a dedicated simulated composer. **Internal chat** stays local.
-  No mode forwards room posts, grants agent access or contacts Telegram.
-  Only contributors may simulate a send. A change of mode invalidates old
-  composer requests. Edits keep the original message identity. Replays add
-  no duplicate and a topic alone does not mean a reply. Losing the reviewed
-  roster or attachment stops reads, intake and replies. Leave the room or
-  lose the connection and the desktop discards the group view.
-  `server_test/one-telegram-group-three-displays`,
-  `server_test/telegram-attachment-ends-with-the-grant`,
-  `server_test/telegram-stops-at-source-expiry`,
+* **E11** The main chat of a room and its Telegram group are one conversation. What people say
+  in the main chat, and what assistants answer there, goes to the group as "Name: text", with no
+  further step. Threads, cards, notices and work steps stay in the room. Corrections and
+  deletions follow. What anybody in the group writes is shown in the room at once, without joining.
+  The bot tells the group so, and how to be left out. Nothing from before the connection or from
+  while it was interrupted goes out. Each message is recorded before it is sent and never sent
+  twice. One that may not have arrived is listed until the owner has looked. The room keeps its
+  composer. Where a message was written is shown beside it. An assistant that answers in the main chat
+  is told who else reads it.
+  `server_test/a-room-and-its-telegram-group-are-one`,
   `session_test/external-group-stays-with-the-open-room`
-* **E12** A paired room owner may start one temporary read-only Telegram
-  connection using a dedicated operator-provisioned bot. Check its identity,
-  privacy setting and webhook status. Require a single-use challenge from a
-  verified administrator of a group where the bot is an ordinary member.
-  The owner separately confirms the exact group, bot, room, fixed readers,
-  display and expiry on the paired terminal. Only then issue a fresh share
-  prefix. Show only directed text and its eligible edits in the E11 displays.
-  An edit removing the prefix withdraws its message. A forget command removes
-  the sender's messages. Ignore ordinary and forwarded text. Never route a
-  group message to an agent or offer a sender, even in Mirror.
-  Keep up to 100 messages in memory for at most 30 minutes from pairing start.
-  Consume updates without retaining an archive. History and deletion notices
-  can be incomplete. End access on loss of the originating session, attachment,
-  reviewed audience or receiver, or a reported bot membership change or group
-  migration. A restart requires new pairing and review.
-  `server_test/live-telegram-is-a-temporary-directed-reader`
-* **E13** On a host with a key, an admin who owns a nonpersonal room can
-  connect one dedicated polling bot in the settings of that room. Everybody
-  in the room sees who connected it. People outside the room see no
-  connection. Each room can have one Telegram group or Slack channel.
-  Other rooms can connect independently. A bot can poll for only one room
-  on a host. An E12 or E14 configuration reserves only its designated room.
-  Verify the bot, absence of a webhook, ordinary group membership and
-  the pairing administrator. The owner confirms the group,
-  bot, fixed readers, retention, features and display. A paired terminal
-  also confirms. This grant continues after logout. Encrypt one replaceable
-  host snapshot per connected room outside Memories. Recheck the owner,
-  attachment, roster and bot before resuming after restart. Loss of access ends the view. A failed
-  receiver hides the group until verified again.
-  Only opted-in senders' subsequent text and edits appear. Drop forwards,
-  bot posts and unrelated groups. Forgetting erases that sender's rows
-  and consent. Keep the latest 100 rows for one hour, one day or seven
-  days. Prune before reading and on the host timer. History is partial.
-  Instead the owner can choose before pairing to keep the history (E15).
-  A voice transcript needs separate sender consent and a local transcriber.
-  An optional host reply agent gets just one explicitly directed message
-  after the owner asks. Its answer is a draft. Only E16 lets the group ask an agent
-  of the room.
-  Only the owner in Mirror may review and send an external text or reply.
-  Editing retires the reviewed version. A reply requires the same source
-  message revision. Recheck at the decision and record the attempt before
-  dispatch. An uncertain delivery requires a separate acknowledgement and
-  never retries itself. The room composer always stays internal.
-  `server_test/a-standing-telegram-mirror`
-  `server_test/independent-room-connections`
+* **E13** On a host with a key, an admin who owns a nonpersonal room connects it in its settings
+  with a bot of its own. Everybody in the room sees who connected it, people outside do not. A room
+  can have one Telegram group or Slack channel, and a bot serves one room. An administrator of
+  the group adds the bot within ten minutes with a challenge used once. The owner then sees the
+  group and its readers, is told once that everybody in the group will read the main chat, and
+  confirms. A paired terminal also confirms this. What goes wrong is said in Simmis.
+  The connection continues after logout and restart. The bot, its membership and the owner's rights
+  are checked again first. One encrypted snapshot per room lies outside of Memories.
+  `server_test/independent-room-connections`, `server_test/pairing-that-nobody-finishes-says-so`
 
 * **E14** A paired room owner can attach one operator-designated public
   Slack channel per room for up to 30 minutes. Each channel belongs to
-  one room. Confirm the workspace, bot, channel, room, fixed readers,
-  display and expiry before reading history. Verify
+  one room. Confirm the workspace, bot, channel, room, fixed readers
+  and expiry before reading history. Verify
   the bot's identity and membership and exclude private, archived and
   shared channels. Replace a memory-only view of up to 15 recent top-level
-  texts on each refresh. Use `conversation_source/admitted` in all three E11 displays.
+  texts on each refresh, shown among the posts of the main chat. Use `conversation_source/admitted`.
   Clear access on lost session, changed readers, detach, restart, expiry,
   failed revalidation or stale data. Never send, fetch a thread, feed an
   agent or copy these posts into the room record.
   `server_test/a-reviewed-slack-channel`
-* **E15** A kept Telegram history belongs to its room. Its readers are the
-  members of the room at the time, so a person who joins reads it and one who
-  leaves does not. The notice to the group says this, and that messages stay
-  after the bot is gone, before anybody opts in. The owner cannot change a
-  connection with a time limit into a kept one, since nobody agreed to that.
-  Nothing ends a kept history but its owner erasing it, or the end of the room
-  or its attachment. A failure, a removed bot or a disconnection only stops
-  receiving. Disconnecting drops the token. Going on needs the same bot in the
-  same group. If the room or the admin role changes hands, receiving stops. If
-  the room did, nobody reads the history until its new owner, an admin, takes it over.
+* **E15** What came from the group belongs to the room. Its readers are the members of the room at
+  the time, so a person who joins reads it and one who leaves does not. It stays until its owner
+  erases it or the room or its attachment ends. A failure, a removed bot or a disconnection only
+  stops the exchange. Disconnecting drops the token. Going on needs the same bot in the
+  same group. If the room or the admin role changes hands, the exchange stops. If
+  the room did, nobody reads the messages until its new owner, an admin, takes them over.
   Older messages lie in sealed pages beside the snapshot and outside of all
-  Memories. An edit or a withdrawal reaches them too. The owner can erase
-  everything of one author for a person who cannot ask the bot. No assistant,
-  search of Simmis or export reads it.
+  Memories. An edit or a withdrawal reaches them too. Somebody who sends /forget
+  is gone from Simmis and left out until they ask to come back. The owner can do the same for a person
+  who cannot ask the bot. No assistant, search of Simmis or export reads what came from people
+  who have not linked an account.
   `server_test/a-kept-telegram-history`
-* **E16** The owner of a room can let one of its agents answer in the attached Telegram
-  group without a review of each answer. Only a person of the room can ask, after linking their
-  Telegram account with a code that only they see in Simmis. That is their consent to
-  the use of AI, apart from joining. A question names the bot or replies to an answer.
-  It becomes an ordinary request of that person in the room, so A1, A3 and A4 decide who may
-  start the agent, with whose rights and who pays. The agent gets that one message
-  and nothing else of the group. The published answer goes to the whole group. It is
-  recorded before it is sent and never sent twice. Withdrawing, unlinking, leaving the
-  room, choosing another agent or losing the connection ends open questions. A question
-  that waited ten minutes starts nothing. Uncertain answers stay listed until the owner has
-  checked them. A new owner decides again. Not available to who confirms outside actions in
-  a terminal, also if that is set up later.
-  `server_test/asking-an-agent-from-telegram`
+* **E16** A person of the room can link their Telegram account by opening a link that only they
+  see in Simmis, in a private chat with the bot. From then on what they write in the group is said by them in the
+  main chat, with their rights and like every post there read by assistants. That is their
+  consent to the use of AI. A message that names an assistant or the bot, or answers an assistant,
+  is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
+  pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
+  `server_test/a-room-and-its-telegram-group-are-one`
 
 ## Decisions
 
@@ -700,6 +668,11 @@ the others follow. An organization is such a room together with the rooms that f
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
   What different people asked for stays apart in proposals of their own. Where one contains work of
   another, it says that it builds on it. `asking_test/what-people-asked-for-stays-apart`
+  A Run can explicitly include trusted file Memories when loading code in its REPL.
+  The selection lasts for the call. Definitions stay in the workspace. Each source
+  read sees that Run's own edits and checks its current access, also in a helper.
+  Attaching a Memory alone never loads its code.
+  `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
   another image ends what runs. `room_memory_test/the-owner-chooses-an-image`,
@@ -867,8 +840,8 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own temporary Telegram reader (E12), standing group (E13, E15) or public Slack channel (E14). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). `mail_delivery/change!` controls private email submission (E9). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `mail_delivery/change!` controls private email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
@@ -919,7 +892,9 @@ behind it can be replaced.
   script of the agent, so that the same checks can judge a real one (T8).
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
   `work_test/a-colleague-leaves`
-  **Gap:** stock is not ordered yet, and the screen tests don't open the company that is left at the end.
+  The first two leave their company in one folder, and the desktop opens it. Each of its people finds in the browser
+  what they may see, and goes on with the work (`desktop/test/work.cjs`).
+  **Gap:** stock is not ordered yet.
 * **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
   whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
 

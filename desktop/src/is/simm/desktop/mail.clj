@@ -57,7 +57,9 @@
                          item)]
               (if-let [status (and (:connected? item) (= "gmail" (:provider item))
                                    (when-let [status (:status gmail-connector)] (status actor (:id source))))]
-                (assoc item :google (cond-> status (:refresh source) (assoc :refresh true)))
+                (assoc item :google (cond-> status
+                                      (:refresh source) (assoc :refresh true)
+                                      (and (:until status) (:share source)) (assoc :share true)))
                 item))) sources)))
 
 (defn- source [mail actor selection]
@@ -73,6 +75,7 @@
   (for [{:keys [selection generation address folder provider account connected? google]} offers :when connected?]
     {:id selection :generation generation :title (str address " · " (if account "Account copy" folder))
      :verify-gmail? (boolean (:until google))
+     :share-gmail? (true? (:share google))
      :account? (true? account)
      :capabilities [:conversations :search :attachments] :provider provider
      :permission "read" :read-only? true :private? true}))
@@ -262,6 +265,8 @@
   [actor (mapv (fn [{:keys [address folder provider file] :as selection}]
                  (fmt/selection! selection)
                  (check (and (string? file) (.isAbsolute (java.io.File. file))))
+                 (when (contains? selection :share)
+                   (check (and (= "gmail" provider) (true? (:share selection)))))
                  (when (contains? selection :refresh)
                    (check (and (= "gmail" provider) (true? (:refresh selection)))))
                  (assoc selection :id (hasch/uuid (cond-> [actor address (or folder :account) provider file]

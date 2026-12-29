@@ -522,6 +522,43 @@
                  (let [left (when m (- left (count (:text m))))]
                    (if (and m (or (nat-int? left) (empty? taken))) (recur left more (cons m taken)) (vec taken))))}))
 
+(defn- aloud
+  "One post as it is said to everybody: the words of a person that begin a thread, or the answer
+   of an assistant to such words. Threads, cards, notices and unattended work are not."
+  [db chat names snapshot m]
+  (let [id (str (:message/id m)) from (:message/from m)
+        begins? #(= (:message/id %) (or (:message/thread-root-id %) (:message/id %)))
+        turn (get-in snapshot [:turns (answered snapshot id)])
+        asked (some->> (:trigger turn) parse-uuid (public-message db chat))]
+    (cond
+      (deleted? snapshot m) nil
+      turn (when (and asked (begins? asked) (not-any? turn [:thread :review :activation]))
+             {:id id :author (:author (author names from)) :agent (:agent turn) :text (:message/content m) :reply (:trigger turn)})
+      (and (begins? m) (contains? names (some-> from name))
+           (contains? #{nil :is.simm.desktop.model-turn/request} (:message/object-kind m)))
+      {:id id :author (get names (name from)) :text (:message/content m)})))
+
+(defn said
+  "What was said aloud after a position, the oldest first, and the position behind it. Without one
+   only the position of now. `:change` moves whenever a message is corrected or deleted."
+  [{:keys [control conn people state]} after]
+  (let [db @conn snapshot @state
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
+        rows (if after
+               (into [] (take 50) (posts db chat nil after :newer))
+               (into [] (take 1) (posts db chat nil Long/MAX_VALUE :older)))
+        names (participants people snapshot)]
+    {:position (or (:db/id (peek rows)) after 0) :change (:last-message-change snapshot)
+     :posts (when after (into [] (keep (partial aloud db chat names snapshot)) rows))}))
+
+(defn words
+  "The text of these messages as it is now, or nil for one that was deleted."
+  [{:keys [control conn state]} ids]
+  (let [db @conn snapshot @state
+        chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))]
+    (into {} (for [id ids :let [m (public-message db chat (parse-uuid id))]]
+               [id (when (and m (not (deleted? snapshot m))) (:message/content m))]))))
+
 (defn- thread-summary [db chat people id]
   (let [tail (thread-tail db chat id 51)]
     (when-let [last-post (first tail)]

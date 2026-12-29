@@ -418,7 +418,7 @@
                                  :let [room (panes/room pane)
                                        request (get-in enquiries [:editors pane :source-history])]
                                  :when (and (= :room (panes/kind pane)) (not (panes/resource pane))
-                                            (get-in enquiries [:external room :keep?]) (seq request))]
+                                            (get-in enquiries [:external room :managed?]) (seq request))]
                              [room (select-keys request [:page :query])]))
         basic (cond-> base
                 (seq histories) (assoc :conversations histories)

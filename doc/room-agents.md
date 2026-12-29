@@ -255,6 +255,44 @@ without the review that the agent's own changes go through. A helper never gets
 more than the agent has, and only while the agent's Run lives. The name and
 sender that it is given change nothing about that.
 
+### Load a library from a Memory
+
+The agent's REPL starts with a private workspace. Its own `/src/` is already
+on the search path. Relative files usually belong to the project Memory.
+Attaching a Memory, reading a file or accepting a proposal never runs its code.
+
+First inspect the code and its dependencies. To run trusted code, give
+`simmis.memory/with-sources` a vector of Memory IDs and a function of no
+arguments. For example, if `src/coast/routes.clj` declares `coast.routes`
+and requires `coast.price` from `src/coast/price.cljc`, use this in
+`clojure_eval` with the actual ID.
+
+```clojure
+(require '[simmis.memory :as mem])
+(mem/with-sources ["<id>"] #(require '[coast.routes :as trips]))
+(trips/total 4)
+```
+
+Dvergr searches private code first, then the selected Memories in order.
+It tries each root and its `src/` folder, looking for `.clj` and `.cljc`.
+Use distinct namespace names. The search path lasts for the call. As in
+a regular REPL, loaded definitions and aliases remain available afterwards.
+When changing code or switching between sources with the same namespace,
+reload the affected dependencies before their callers.
+
+```clojure
+(mem/with-sources ["<id>"]
+  #(do (require 'coast.price :reload)
+       (require 'coast.routes :reload)))
+```
+
+The Run reads its own working files, including edits it has yet to propose.
+A helper must receive access to each Memory it uses. It reads its own fork
+when given one. Code runs with the Run's authority. For inspection without
+execution, use `mem/lint`. For available functions and signatures use
+`(sandbox/doc 'simmis.memory)`, `(sandbox/doc 'simmis.art)` or
+`(sandbox/doc 'simmis.office)`. Selecting sources installs no packages.
+
 ### Follow and steer a Run
 
 As the room owner, look for helper counts beside the active Run. Expand the

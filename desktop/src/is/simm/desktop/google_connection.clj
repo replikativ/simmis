@@ -202,10 +202,10 @@
                                   (:fetch entry)))]
                     (try (apply fetch args)
                          (catch Exception e
-                           ;; An oversized message is skipped by the bounded importer.
-                           ;; A late provider failure may only retire its own revision.
-                           (when-not (or (= :limit (:reason (ex-data e)))
-                                         (and refresh? (= :expired-history (:reason (ex-data e)))))
+                           ;; A missing message, interrupted read or history gap
+                           ;; closes that verifier. Only a rejected grant retires
+                           ;; other selections sharing the same credential.
+                           (when (= :grant-denied (:reason (ex-data e)))
                              (locking fence (when (matching?) (remove! key))))
                            (throw e)))))))
             (verify [revision allowed? source ids cursor]

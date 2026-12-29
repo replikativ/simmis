@@ -237,17 +237,18 @@
 }
 .active-speaker { display: flex; align-items: center; gap: 4px; }
 .external-controls { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; font-size:var(--text-sm); }
-.external-controls select { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); padding:4px; }
-.conversation-scroll[hidden] { display:none; }
 .erase-author { opacity:0; } :hover > .erase-author, .erase-author:focus-visible { opacity:1; }
 @media (hover:none) { .erase-author { opacity:1; } }
 .external-search input { width:20rem; max-width:100%; box-sizing:border-box; padding:5px 8px; font:inherit; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:var(--radius-sm); }
 .telegram-command { user-select: all; overflow-wrap: anywhere; }
-.external-message { margin:14px 0; padding:6px 12px; border-left:3px solid var(--mono-border); overflow-wrap:anywhere; }
-.external-found, :is(.external-message, .external-composer, .telegram-settings) .team-note { padding:0; background:none; border:0; font-size:var(--text-sm); color:var(--mono-text-secondary); }
+.external-origin { display:inline-flex; vertical-align:-2px; margin-inline:6px 2px; color:var(--mono-text-secondary); }
+.external-message time { margin-left:4px; font-size:12px; color:var(--mono-text-secondary); }
+.external-origin svg { width:13px; height:13px; }
+.conversation-heading summary .external-origin { margin-inline:0 6px; }
+.telegram-about { padding:8px 0 4px; display:grid; gap:8px; max-width:44rem; justify-items:start; }
+.telegram-about :is(p, ol) { margin:0; line-height:1.5; }
+.external-found, .telegram-settings .team-note { padding:0; background:none; border:0; font-size:var(--text-sm); color:var(--mono-text-secondary); }
 .external-text { white-space:pre-wrap; margin-block:5px; }
-.external-composer { padding:12px var(--room-gutter); border-top:1px solid var(--mono-border); overflow-wrap:anywhere; }
-.external-composer textarea { display:block; box-sizing:border-box; width:100%; margin:8px 0; resize:vertical; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); padding:8px; font:inherit; }
 .conversation-heading h2 { font-size: 16px; margin: 0; }
 .conversation-heading span, .conversation-empty p, .conversation-log > span {
   color: var(--mono-text-secondary); font-size: var(--text-sm);
@@ -1282,8 +1283,6 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .workflow-review summary { cursor:pointer; padding-block:4px; }
 .workflow-source { user-select:text; tab-size:2; overflow:auto; }
 .telegram-settings { padding:12px 0; border-block:1px solid var(--mono-border); }
-.telegram-settings select { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); padding:5px; }
 .telegram-help { max-width:44rem; max-height:32vh; overflow:auto; white-space:normal; }
 .telegram-help summary { cursor:pointer; }
 .telegram-help .telegram-command { display:block; margin-block:6px; white-space:normal; user-select:text; }
-.external-composer .external-text { max-height:22vh; overflow:auto; margin-block:8px; }
