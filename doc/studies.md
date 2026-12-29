@@ -113,6 +113,33 @@ a sampled batch measure its variation with the pairing intact. This measures
 disagreement between resolutions. Either resolution can be wrong about
 a real warehouse.
 
+## Read a result
+
+In the synthetic freight forecast, look at `:basis :calibration` for the three
+days used to fit the model. The two runs in `:basis :trial` force the two
+possible schedules at seed 14. Replaying both schedules checks the computation.
+It adds no observations. The posterior has two possible values of the arrival
+probability. These counts answer different questions.
+
+Keep `:inference :contract` with its `:explanation`. Foerster specifies how to
+read the draws, what the model evidence means, and any qualifications about
+weights, adaptation or approximation. Model evidence here means the probability
+the model assigns to the observed data, averaged over its prior. Enumeration
+computes this quantity exactly for this finite model. An unbiased estimate
+would concern evidence on its natural scale. The log of that estimate can
+still be biased. Neither claim measures how well a later prediction will fare.
+
+The shop example records its program ID, input ID, seed, requested particles
+and actual path count. The agent sandbox returns paths and weights without a
+host inference contract. The summary says so even if the program includes a
+claim of its own. An effective sample size describes the weights. It cannot
+supply a missing guarantee.
+
+For [background batches](worlds.md#repeat-a-playtest-in-the-background),
+the host averages final metrics across seeds. No inference contract is implied
+by using Foerster to draw random numbers. Keep the result ID and explanation
+with the sample count and the figures when reporting them in the room.
+
 ## What a stored result can establish
 
 A citation is data in a file. It never opens the source. Keep private

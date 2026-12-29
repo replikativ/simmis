@@ -77,7 +77,7 @@
                  (try
                    (is (deref first-part 10000 false))
                    (is (= 8 (:done (request lookup))))
-                   (is (nil? (:means (request lookup))))
+                   (is (empty? (select-keys (request lookup) [:means :result-id :explanation])))
                    (is (not (:repeatable? (request lookup))))
                    (is (= (:attempt job) (:attempt (request start))))
                    (is (= :busy (:error (request (update start :seed inc)))))
@@ -89,7 +89,7 @@
                    (let [stopped (request stop)]
                      (is (= :cancelled (:status stopped)))
                      (is (= 8 (:done stopped)))
-                     (is (empty? (select-keys stopped [:means :sample-sd :mean-se])))
+                     (is (empty? (select-keys stopped [:means :sample-sd :mean-se :result-id :explanation])))
                      (reset! saved [pin lookup stop]))
                    (finally (deliver gate true))))))))
         (visit
@@ -109,6 +109,9 @@
              (is (= [:completed true 25] ((juxt :status :settled? :done) result)))
              (is (= {"visits" expected} (:means result)))
              (is (true? (:repeatable? result)))
+             (is (string? (:result-id result)))
+             (is (re-find #"25 seeds" (:explanation result)))
+             (is (re-find #"replayed and counted once" (:explanation result)))
              (is (string? (:study-id result)))
              (is (= (:study-id (worlds/trial rules {:seconds 1})) (:study-id result)))
              (is (not (contains? result :study)))
@@ -124,6 +127,8 @@
                    one (await-result #(request {:batch "status" :batch_id (:batch_id single)}))]
                (is (= :completed (:status one)))
                (is (:means one))
+               (is (re-find #"no estimate of spread" (:explanation one)))
+               (is (not (re-find #"replayed" (:explanation one))))
                (is (not (:repeatable? one)))
                (is (not (contains? one :study-id)))
                (is (= one (request (assoc (dissoc start :verify) :repetitions 1))))
@@ -132,6 +137,7 @@
                      replay (await-result #(request {:batch "status" :batch_id (:batch_id checked)}))]
                  (is (not= (:batch_id one) (:batch_id replay)))
                  (is (true? (:repeatable? replay)))
+                 (is (not= (:result-id one) (:result-id replay)))
                  (is (= (:means one) (:means replay)))))
              (is (= result (request start)))
              (let [session (mcp/session h owner)
@@ -142,6 +148,8 @@
                (mcp/handle! session {:jsonrpc "2.0" :method "notifications/initialized"})
                (let [reply (rpc "tools/call" {:name "simmis_simulation-job" :arguments (merge pin lookup)})]
                  (is (false? (get-in reply [:result :isError])))
+                 (is (.contains ^String (get-in reply [:result :content 0 :text]) (:result-id result)))
+                 (is (re-find #"25 seeds" (get-in reply [:result :content 0 :text])))
                  (is (re-find #"visits" (get-in reply [:result :content 0 :text])))
                  (is (re-find #"\"repeatable\?\":true" (get-in reply [:result :content 0 :text])))))
              (is (= :busy (:error (request (assoc stop :batch "resume" :attempt (:attempt result))))))
@@ -204,7 +212,7 @@
                      result (await-result #(request {:batch "status" :batch_id (:batch_id job)}))]
                  (is (= [:failed 8 {:seed 208 :tick 0 :phase :study}]
                         ((juxt :status :done :mismatch) result)))
-                 (is (empty? (select-keys result [:means :study-id])))))
+                 (is (empty? (select-keys result [:means :study-id :result-id :explanation])))))
              (with-redefs [worlds/verified-sample
                            (fn [_ seed _ _] (if (= 109 seed) {:mismatch mismatch} {:metrics {"n" 1.0}}))]
                (let [job (request start)

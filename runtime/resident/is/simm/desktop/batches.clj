@@ -7,6 +7,7 @@
             [dvergr.runtime.host :as host]
             [hasch.core :as hasch]
             [is.simm.desktop.worlds :as worlds]
+            [is.simm.simulation.result :as result]
             [is.simm.simulation.store :as store]
             [org.replikativ.spindel.core :as sp]))
 
@@ -131,7 +132,8 @@
       cleanup-required? (assoc :cleanup-required? true)
       complete? (assoc :means means)
       (and complete? study-id) (assoc :study-id study-id)
-      (and complete? (> done 1)) (merge (sampling-error m2 done)))))
+      (and complete? (> done 1)) (merge (sampling-error m2 done))
+      complete? result/batch)))
 
 (defn execute!
   "Caller checks the pin, human and grant on every request. Start is
