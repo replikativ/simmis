@@ -25,7 +25,7 @@
                              (str/join "\n" (take 20 skipped))
                              (when (> (count skipped) 20) (str "\n… and " (- (count skipped) 20) " more")))))
             (finish! issue))
-          (step [i revision skipped]
+          (step [i revision proposal skipped]
             (let [[name file] (get files i)]
               (cond
                 (or (not file) (not (active?))) (done skipped nil)
@@ -35,7 +35,7 @@
                       replace? (contains? paths path)
                       skip! (fn [issue]
                               (if (next files)
-                                (step (inc i) revision (conj skipped path))
+                                (step (inc i) revision proposal (conj skipped path))
                                 (finish! issue)))]
                   (if (and replace? (not (js/confirm (str "Replace " path " with a new revision?"))))
                     (done skipped nil)
@@ -45,17 +45,19 @@
                         (fn [cmd]
                           (if (active?)
                             (save! (cond-> (merge cmd target {:basis revision :path path})
+                                     proposal (assoc :proposal proposal)
                                      replace? (dissoc :create-only))
                                    (fn [{:keys [error receipt]}]
                                      (cond
-                                       (nil? error) (step (inc i) (:revision receipt) skipped)
+                                       ;; The first file can begin a draft, which gets the others too.
+                                       (nil? error) (step (inc i) (:revision receipt) (:proposal receipt) skipped)
                                        (#{:invalid :limit :conflict} error) (skip! nil)
                                        :else (done skipped nil))))
                             (done skipped nil)))
                         skip!)))))))]
-    (if basis (step 0 basis [])
+    (if basis (step 0 basis nil [])
         (read-head! (assoc target :op :files :folder "/")
-                    (fn [{:keys [revision error]}] (if error (finish! error) (step 0 revision [])))))))
+                    (fn [{:keys [revision error]}] (if error (finish! error) (step 0 revision nil [])))))))
 
 (defn pasted
   "Files on the clipboard as [path file] pairs, such as a screenshot, or nil.

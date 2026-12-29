@@ -18,12 +18,13 @@
 
 (defn mount
   "A room in which this person can open a Memory, with its generation there. It
-   is `room` if possible."
-  [directory room memory]
+   is `room` if possible. One of `owned` Memories also opens without a room."
+  [directory owned room memory]
   (let [in (fn [{:keys [id memories]}]
              (some #(when (= memory (:id %)) {:room id :memory memory :generation (:generation %) :pane (layout/attachment id %)})
                    memories))]
-    (or (in (room-info directory room)) (some in directory))))
+    (or (in (room-info directory room)) (some in directory)
+        (some #(when (= memory (:id %)) {:memory memory :generation (:generation %) :pane (layout/attachment "owned" %)}) owned))))
 
 (defn labels
   "The title of every place by its tab."
@@ -46,15 +47,19 @@
             tab))
         (keys names)))
 
+(defn- in-draft [names tab title]
+  (when-let [id (layout/draft tab)]
+    (str (if-let [path (:path (layout/resource tab))] (collections/file-label path) title) " · "
+         (or (some (fn [[k title]] (when (and (= :proposal (layout/kind k)) (= id (:proposal (layout/proposal k)))) title)) names)
+             (if (= "new" id) "New draft" "Draft")))))
+
 (defn label [names tab]
   (when-let [title (get names (when (vector? tab) (assoc (layout/base tab) 2 0)))]
     (str (cond (:settings (layout/resource tab)) (str title " · Settings")
                (:anchor (layout/resource tab)) (str "Message · " title)
                (:execution (layout/resource tab)) (str "Execution · " title)
                (layout/thread tab) (str "Thread · " title)
-               (:version (layout/resource tab))
-               (str (or (some-> (:path (layout/resource tab)) collections/file-label) title)
-                    " · Proposal v" (:version (layout/resource tab)))
+               (layout/draft tab) (in-draft names tab title)
                (:path (layout/resource tab)) (str (collections/file-label (:path (layout/resource tab)))
                                                 (when (:revision (layout/resource tab)) " · history"))
                (:revision (layout/resource tab)) (str title " · " (subs (:revision (layout/resource tab)) 0 7))

@@ -144,7 +144,7 @@
     (summary-card (update domain :record dissoc :card) open!)
     (markdown/view (get-in domain [:record :body]) wiki)))
 
-(defn- grid [{:keys [roles table]} editor select! open! save! revision writable?]
+(defn- grid [{:keys [roles table]} editor select! open! save! revision views?]
   (let [{:keys [role columns rows next property equals]} table
         change! #(select! (merge (dissoc editor :after-path :property :equals) %))]
     (el/div {:class "property-table collection-grid"}
@@ -179,7 +179,7 @@
                                        (mapv (partial shown (:kind f)) (get cells (:id f))) open!))) columns))) rows))))
       (when (empty? rows) (el/p {} (str "No matching " role " records.")))
       (when next (el/button {:on-click #(select! (assoc editor :after-path next))} "Next 50"))
-      (when writable?
+      (when views?
         (el/form {:class "file-toolbar"
                   :on-submit (fn [e]
                                (.preventDefault e)
@@ -278,7 +278,9 @@
                                                  :path path :page? true :title "Types and properties" :basis revision))}
             (if record "Edit properties" "Add a type")))))))
 
-(defn view [{:keys [domain revision path]} editor select! open! save! readonly? waiting wiki]
+(defn view
+  "A record, or a table of records. A draft has no saved `views?` of its own."
+  [{:keys [domain revision path]} editor select! open! save! readonly? waiting wiki views?]
   (let [{:keys [record table]} domain
         draft (:entity editor)
         stale? (and draft (not= (:basis draft) revision))
@@ -301,4 +303,4 @@
       (cond draft (edit-record domain draft update! save! #(select! (dissoc editor :entity))
                                open! (boolean (or stale? waiting readonly?)))
             record (record-card domain open! wiki)
-            :else (grid domain editor select! open! save! revision writable?)))))
+            :else (grid domain editor select! open! save! revision (and views? writable?))))))

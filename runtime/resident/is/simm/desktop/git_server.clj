@@ -485,25 +485,6 @@
                                               (:space row))))
                  (merge (when enter? (people-and-agents desk actor thread row))))}))))))
 
-(defn edit!
-  [{:keys [fence branches notify!] :as host} actor {:keys [memory proposal mode command] :as request}]
-  (let [{:keys [space author] :as row} (branches/row branches memory proposal)
-        may! #(require! (and row (may-read? host actor memory row)
-                             (access/memory-can? host actor :propose memory)
-                             (or (= mode "child") (= actor author)
-                                 (access/memory-can? host actor :decide memory))) :denied)
-        _ (may!)
-        {:keys [event id version tip] :as made}
-        (branches/edit! (with-checker host memory) memory space actor request
-                        (fn [publish!] (locking fence (may!) (publish!))))]
-    (when-not (= event :current)
-      (locking fence
-        (tell-room! host memory made [event version nil]
-                    (str (person host actor) (if (= event :opened) " opened this proposal."
-                                               (str " saved version " version ".")))))
-      (notify!))
-    {:receipt {:command command :memory memory :proposal id :version version :tip tip}}))
-
 (defn save-draft!
   "Save an edited page in a draft, a new one unless `proposal` names it. The room
    hears nothing. `authorize!` checks the room that the page is open in."
@@ -572,7 +553,7 @@
         own? (boolean (and row (or (= actor (:author row)) (access/memory-can? host actor :decide memory))))
         _ (organization/serve-git! organization (access/id memory))
         reply (volatile! nil)
-        {:keys [id title version tip revision event status]}
+        {:keys [id title version tip revision status]}
         (branches/change! (with-checker host memory) memory actor
                           {:command command :proposal proposal :own? own? :basis basis :room room}
                           (fn [child] (let [made (write! child)] (vreset! reply (:reply made)) made))

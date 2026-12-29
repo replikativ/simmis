@@ -5,7 +5,7 @@
             [is.simm.desktop.workspace.layout :as layout]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn view [{:keys [pane files editor waiting directory actions]} dispatch!]
+(defn view [{:keys [pane files editor waiting directory actions] :as state} dispatch!]
   (when-let [{:keys [from groups items item basis destination before] :as block}
              (some-> (:block editor) (session/follow-block (:revision files) (get-in files [:document :sections])))]
     (let [{:keys [path sections]} (:document files)
@@ -53,12 +53,13 @@
                                          (.catch (fn [] (js/prompt "Copy block reference" link))))
                                      (js/prompt "Copy block reference" link))}
               "Copy block reference")
-            (el/button {:on-click #(js/prompt "Copy revision citation"
-                                               (str js/location.origin js/location.pathname
-                                                    (layout/link (layout/address pane {:path path :block id
-                                                                                       :revision (:revision files)}))))}
-              "Cite revision")))
-        (when (and path (not (:revision editor)) (session/writable? directory pane) (some #{"simmis_edit-block"} actions))
+            (when-not (layout/draft pane)
+              (el/button {:on-click #(js/prompt "Copy revision citation"
+                                                 (str js/location.origin js/location.pathname
+                                                      (layout/link (layout/address pane {:path path :block id
+                                                                                         :revision (:revision files)}))))}
+                "Cite revision"))))
+        (when (and path (not (:revision editor)) (session/writable? state pane) (some #{"simmis_edit-block"} actions))
           (if-not id
             (el/button {:disabled busy? :on-click #(send! {:kind "promote" :position (if chosen item from)})}
               (cond chosen "Make item a block" (seq items) "Make list a block"

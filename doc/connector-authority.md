@@ -119,8 +119,8 @@ Room history and posting (including mentions that start work) need separate perm
 
 **First coding extension.** Let a person assign an existing proposal at a specific tip and
 allow the client to suggest a new version editing selected text files. Narrow the existing
-`read-proposal` and `edit-proposal` operations to the selected room, Memory, proposal,
-version and base. A competing update ends the assignment. Enforce submission limits and D9.
+`read-proposal` and, with `proposal`, `files` and `save-file` to the selected room, Memory,
+proposal, version and base. A competing update ends the assignment. Enforce submission limits and D9.
 Keep merge and Git credentials out of this grant. This gives coding assistants a useful
 next step without first opening the full Git transport.
 

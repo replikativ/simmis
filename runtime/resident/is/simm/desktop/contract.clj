@@ -17,7 +17,7 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
-(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :save-draft :edit-proposal :decide-proposal})
+(def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :save-draft :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
@@ -135,15 +135,10 @@
                             :seconds {:type "integer" :minimum 1 :maximum 60}
                             :inputs (assoc text-field :maxLength 20000)})
                     [:memory :generation :path :proposal :version :tip :batch]]
-   :read-proposal ["Read a proposal to change a Memory, including its versions, commits and changed files, what is missing before it is accepted, and what people say about it. On the latest draft, see proposal.evaluations for the owner’s optional checks by id and file. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. With tree=true, include the visible file paths of the selected version. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first. With findings=true, read instead what checks find in its Clojure code that they did not find before, such as text from a request that names a file. That can take a minute." :signed-in
+   :read-proposal ["Read a proposal to change a Memory, including its versions, commits and changed files, what is missing before it is accepted, and what people say about it. On the latest draft, see proposal.evaluations for the owner’s optional checks by id and file. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. The files command with this proposal reads its files, and everything else in the Memory with it. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first. With findings=true, read instead what checks find in its Clojure code that they did not find before, such as text from a request that names a file. That can take a minute." :signed-in
                    {:memory id-field :proposal id-field :version {:type "integer" :minimum 1}
                      :path (assoc text-field :maxLength 512) :side {:type "string" :enum ["before" "after"]}
-                     :effects {:type "boolean"} :tree {:type "boolean"} :findings {:type "boolean"}} [:memory :proposal]]
-   :edit-proposal ["Edit an existing text file at the exact version and tip of a draft or an open proposal. Use mode version to advance its current head, or child to open a dependent proposal. This never writes main." :signed-in
-                   {:command id-field :memory id-field :proposal id-field :version {:type "integer" :minimum 1}
-                    :tip (assoc text-field :maxLength 40) :mode {:type "string" :enum ["version" "child"]}
-                    :path (assoc text-field :maxLength 512) :text {:type "string" :maxLength 262144}}
-                   [:command :memory :proposal :version :tip :mode :path :text]]
+                     :effects {:type "boolean"} :findings {:type "boolean"}} [:memory :proposal]]
    :save-draft ["Save an edited text file in a draft, which is a proposal that nobody is asked to decide yet. Its author and those who can decide can read it, and the Memory stays as it is. Supply path, the complete text and as basis the revision of the Memory that you edited. Without proposal this begins a draft, which title can name. With the id of a draft it adds to that one. The room is where people discuss it. Propose it with decide-proposal." :signed-in
                 (assoc file-fields :command id-field :room text-field :basis id-field :path (assoc text-field :maxLength 512)
                        :text {:type "string" :maxLength 262144} :proposal id-field :title (assoc text-field :maxLength 200))

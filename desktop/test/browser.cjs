@@ -2262,18 +2262,25 @@ async function team(context, page, button, restored) {
       await source.press(key);
       // Unlike a person, insertText loses a line of the page when the text begins with a line break.
       await peer.keyboard.type(text);
-      assert.equal(await peer.getByRole('button',{name:'Save',exact:true}).count(),0);
     };
+    const save = peer.locator('.code-bar').getByRole('button',{name:'Save',exact:true});
+    const inDraft = peer.getByRole('note',{name:'In a draft',exact:true});
     const proposeDraft = async title => {
-      await peer.getByRole('button',{name:'Open draft',exact:true}).or(peer.getByRole('link',{name:'Open draft',exact:true})).click();
+      await inDraft.getByRole('link',{name:'Compare or propose',exact:true}).click();
       await draftPage.locator('.review-meta').getByText('Draft',{exact:true}).waitFor();
       if (title) await draftPage.getByLabel('Title of the proposal',{exact:true}).fill(title);
       await draftPage.getByRole('button',{name:'Propose',exact:true}).click();
       await draftPage.locator('.review-meta').getByText('Open',{exact:true}).waitFor();
     };
     await typeAt('Control+End','\n\n'+checklist);
+    assert.equal(await save.count(),0);
     await peer.getByRole('button',{name:'Save in a draft',exact:true}).click();
-    await peer.getByText(/^Saved in the draft/).waitFor();
+    // The page goes on in the draft, where a new file is saved too.
+    await inDraft.waitFor();
+    await peer.locator('.source-editor').getByText(checklist).first().waitFor();
+    await peer.getByRole('button',{name:'All files',exact:true}).click();
+    peer.once('dialog',dialog=>dialog.accept('First day'));
+    await peer.getByRole('button',{name:'New file',exact:true}).click();
     await nav(page, 'Proposals');
     await page.locator('.proposal-link:not(.pending-review)').filter({hasText:'AGENTS.md'}).getByText('Draft',{exact:true}).waitFor();
     await proposeDraft('Checklist for new colleagues');
@@ -2323,12 +2330,11 @@ async function team(context, page, button, restored) {
     await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
     await typeAt('Control+End','\nA peer suggestion for review.');
     await peer.getByRole('button',{name:'Save in a draft',exact:true}).click();
-    await peer.getByText(/^Saved in the draft/).waitFor();
-    // The page still shows the Memory. More from it joins the same draft.
+    await inDraft.waitFor();
+    // More of the page joins the same draft.
     await typeAt('Control+Home','Read this first.\n\n');
-    await peer.getByText('Save in a draft',{exact:true}).click();
-    await peer.locator('.code-bar .proposal-popover').getByRole('button',{name:/AGENTS\.md/}).click();
-    await peer.getByText(/^Saved in the draft/).waitFor();
+    await save.click();
+    await peer.locator('.code-bar').getByText('Saved',{exact:true}).waitFor();
     await proposeDraft();
     await nav(page,'Proposals');
     await page.locator('.proposal-link.pending-review').filter({hasText:'AGENTS.md'}).click();

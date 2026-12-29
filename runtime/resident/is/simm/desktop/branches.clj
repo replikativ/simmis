@@ -480,7 +480,7 @@
   "One proposal with its versions, commits, the files that it changes and whether
    it can be accepted. `:version` selects an earlier one. Texts come for the
    first files, others when `:path` asks for one."
-  [service memory id {:keys [version path tree]}]
+  [service memory id {:keys [version path]}]
   (call service memory {:space (space-of service memory id)}
     (fn [{:keys [conn objects] :as repository}]
       (let [proposal (find! repository id)
@@ -502,7 +502,6 @@
                        :commit-count (count commits)
                        :changes (exchange/changes conn base {:after after :strict? false :only path
                                                               :max-text (if path (* 2 1024 1024) shown-text)}))
-          tree (assoc :tree (vec (sort (keys (hidden/tree-at conn after)))))
           (:simmis.proposal/parent proposal)
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))
@@ -616,37 +615,6 @@
     (when (repo/read-at conn before checks/settings)
       (record-checks! repository id before :trial (trial repository tip))))
   recorded)
-
-(defn edit!
-  "Edit in the source repository, so a private proposal stays private. Build
-   the commit outside the host fence, then recheck rights before publishing."
-  [service memory space actor {:keys [proposal version path mode command text] oid :tip} fence!]
-  (call service memory {:space space}
-    (fn [{:keys [conn] :as repository}]
-      (let [prior (find! repository proposal)
-            child? (= mode "child")
-            id (hasch/uuid [::child actor proposal command])
-            parent (:simmis.proposal/id prior)
-            shown (some #(when (= version (:simmis.version/number %)) %) (versions prior))]
-        (check (and shown (= oid (:simmis.version/oid shown))) :stale)
-        (if-let [existing (and child? (proposal-at repository id))]
-          (assoc (summary existing) :event :current)
-          (let [_ (check (pending? prior) :decided)
-                _ (check (or child? (= oid (tip prior))) :stale)
-                from (commit-of conn oid)
-                bytes (files/write-bytes path text)
-                _ (check (hidden/read-at conn (:geschichte.commit/id from) path) :missing)
-                message (str "Edit " path)
-                branch (if child? (free-branch conn (str "edit/" id)) (:simmis.proposal/branch prior))
-                given (when child? {:id id :parent parent :room (:simmis.proposal/room prior)
-                                    :status (:simmis.proposal/status prior) :title (shorten message 100)})
-                draft? (and (not child?) (draft? prior))
-                made (with-commit! repository from (when draft? (:geschichte.commit/id (main conn))) {path bytes}
-                       {:message message :author (files/author conn actor) :basis (when draft? (:geschichte.commit/id from))}
-                       (fn [commit]
-                         (fence! #(record-version! repository actor branch (when-not child? oid) commit given))))]
-            (check made :invalid)
-            (check-submission! repository made)))))))
 
 (defn save-draft!
   "Commit `files`, as somebody edited them on the commit `basis` of the Memory, to

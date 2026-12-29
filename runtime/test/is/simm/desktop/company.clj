@@ -131,6 +131,13 @@
       (or (:proposal reply) reply))
     {:error :denied}))
 
+(defn save-in!
+  "Save a text file in a proposal, on what it has now."
+  [host actor memory proposal path text]
+  (let [scope {:room room :memory memory :generation 1 :proposal proposal}]
+    (:receipt (call! host actor :save-file
+                     (assoc scope :command (id) :basis (:revision (call! host actor :files scope)) :path path :text text)))))
+
 (defn decide!
   "Decide about a proposal as it was read."
   [host actor {:keys [memory tip] :as row} decision]

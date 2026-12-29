@@ -9,10 +9,22 @@ a draft first.
 
 ## Drafts
 
-Edit a page or another text file and choose **Save in a draft**. The Memory stays as it is, and
-nobody is asked to decide yet. If you have drafts in this Memory already, choose
-one to add the page to it, or **New draft**. Whoever may only propose changes to
-a Memory has this instead of **Save**.
+In a Memory, open **Branch · main** and choose **Start a draft**. You see the
+same pages, tables and files as before, with a band at the top. What you save
+there goes into the draft, and the Memory stays as it is. That holds for
+everything: text, forms, workbooks, uploads, and new, moved or deleted files.
+Actions, saved tables and running cells are not part of a draft yet.
+
+You can also edit a page or another text file first and then choose **Save in a
+draft**. If you have drafts in this Memory already, choose one to add the text to
+it, or **New draft**. The page then goes on in the draft. Whoever may only propose
+changes to a Memory begins a draft with the first thing that they save.
+
+A draft shows the Memory as it is now, with your changes in it. If the Memory
+changes the same lines meanwhile, the band names those files. You see what the
+draft says, and can open what the Memory says beside it. Change the text if both
+should count, and then choose **Keep what the draft says**. Until then nobody can
+accept it. Types and properties that both added are combined.
 
 A draft is read by the same people as the proposal that it can become: you and
 those who can change the Memory. The room hears nothing until somebody writes
@@ -25,47 +37,37 @@ An agent keeps what different people asked for apart: your next request goes on
 with your draft, and not with somebody else's proposal. If its change contains
 something that it made for somebody else, the draft says that it builds on that.
 
-Open the draft from the message after saving, or in **Proposals** under **Drafts**.
-**Edit file** changes a file in it further. Each time you save, the draft takes in
-what changed in the Memory meanwhile, unless both changed the same lines. Then
-the page of the draft says where.
+**Compare or propose** in the band opens the page of the draft with everything
+that it changes. You also find it in **Proposals** under **Drafts**.
 
 * **Propose** asks for a decision, under the title that you give it. Checks
   that the Memory requires run now.
 * **Discard** closes the draft. It can still be read.
 
-Records, tables, forms and new files can not be saved in a draft yet.
+## Open the files of a proposal
 
-## Open a file on a branch
+A proposal has pages like a draft. Choose it under **Branch · main**, or **Open its
+files** on its own page, and you see the whole Memory as it would be with it. The
+address of such a page keeps the proposal and the path, and always shows the last
+version. To see an older one, choose its button on the page of the proposal and
+compare. A scene runs as it was saved last, with a history of its own.
 
-In a Memory, open **Branch · main** and choose a proposal. From a file, this
-opens the same path on the selected branch. From the file list, choose a
-filename under **changed files**. If the path is missing or unchanged,
-the list opens so you can pick a file the proposal changed.
+What its author, or somebody who can decide, saves there becomes the next version.
+What others save becomes a draft of their own that builds on it. It has its own
+thread and needs the original accepted first. If somebody saved in the
+proposal while you typed, the page says so and your text stays. None of this
+writes `main`. A shared Git branch is visible to everyone who reads the Memory.
 
-**All files** includes files inherited from the base. A link keeps the proposal, version and path even
-after another push. Use the version buttons to see the same path in another
-version. For an open scene in a room, switch between **Source** and **Playtest**.
-Choose **Review proposal** to see the comparison and decide.
-
-With permission to propose, open **Edit file** on a text file in an open proposal.
-**Build on this** saves the edit in a separate proposal based on exactly the
-version shown. It has its own thread and needs the original accepted first.
-The author and reviewers can also **Save new version** on the latest version.
-If the branch moved while you typed, the save is refused and your text stays
-in its tab. Neither action writes main. Both keep the original repository’s
-visibility rules. A shared Git branch is visible to everyone who reads the Memory.
-
-MCP clients use `simmis_read-proposal` with `tree=true` for paths, then
-`simmis_edit-proposal` with the memory, proposal, version, tip, path,
-replacement text, command UUID and mode `child` or `version`.
+MCP clients do the same: `simmis_files`, `simmis_save-file` and the other commands
+for files take the `id` of a proposal as `proposal`, or `new` to begin a draft.
 
 ## Review
 
 The page of a proposal shows who made it, its commits and versions, the files
 that it changes, and whether it can be merged with the Memory as it is now.
 Under **changed files**, select a filename to open it or **Compare** to jump
-to its changes. **Open proposed file** also appears beside each surviving file.
+to its changes. **Open proposed file** also appears beside each surviving file
+of the last version.
 
 * **Accept** merges the branch and keeps its commits. The merge names the
   proposal.
@@ -98,7 +100,8 @@ result.
 A decision applies to the version you see. If there is a new one meanwhile,
 Simmis asks you to look at that first. If the Memory changed in other places,
 nothing has to be done. If both changed the same lines, the page says where.
-Then ask the agent for a new version, or merge `main` into the branch yourself.
+Then open its files and settle that [as in a draft](#drafts), ask the agent for a
+new version, or merge `main` into the branch yourself.
 
 Whoever may change the Memory may decide. Proposals of agents and those that
 began as drafts can only be read by them and by the person who made or asked for it.

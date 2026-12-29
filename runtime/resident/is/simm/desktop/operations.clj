@@ -1361,7 +1361,6 @@
               offers (when (and manage-agents? room (= (:number shown) version))
                        (assessment/choices (:draft-checks host) room proposal))]
           (cond-> reply (seq offers) (assoc-in [:proposal :evaluations] offers)))
-        :edit-proposal (git-server/edit! host actor args)
         :save-draft
         (git-server/save-draft! host actor (assoc args :room (draft-room host actor (:room args))) #(may-draft! host actor args))
         :decide-proposal (git-server/decide! host actor args)
