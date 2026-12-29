@@ -258,6 +258,9 @@ file would be exported from, so every part of the tree has a place in the text:
   are then gone from every version, and the history says that it was erased. Nobody else, no assistant and no
   single step does it, and the admin sees only what the request says.
   `erasure_test/a-large-file-is-erased-for-good`
+* **C13** With less than 256 MB free on the disk nothing new begins: no messages, files, rooms, proposals or Runs. What makes
+  room, ends work or takes a right away still works, and so does reading. A database that could not write takes nothing any more until the
+  server is started again, so none is to meet a full disk. `large_test/nothing-new-begins-when-the-disk-is-full`
 
 ## Conversation
 

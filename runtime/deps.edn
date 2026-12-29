@@ -26,7 +26,7 @@
                               :extra-deps {org.replikativ/spindel-distributed {:local/root "../../spindel-distributed"}}
                               :main-opts ["-m" "is.simm.desktop.distributed-test"]}
            ;; Programs that keep running, in gVisor.
-           :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.42"}}}
+           :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.43"}}}
            :machines-test {:extra-paths ["optional"]}
            :local-katzen {:override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}
            :raster-test {:extra-paths ["optional"]

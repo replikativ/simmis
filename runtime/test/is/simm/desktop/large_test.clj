@@ -7,8 +7,11 @@
             [geschichte.lfs.store :as store]
             [is.simm.desktop.arrange :as arrange]
             [is.simm.desktop.branches :as branches]
+            [is.simm.desktop.company :as c]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.large :as large])
+            [is.simm.desktop.large :as large]
+            [is.simm.desktop.operations :as ops])
   (:import [java.io ByteArrayInputStream]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -127,3 +130,24 @@
           (is (= 8 (get-in (files/document (lookup memory) {:path "Data.csv"}) [:large :size])))
           (is (nil? (get-in (files/document (lookup memory) {:path "Data.csv"}) [:large :state])) "after a restart")))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))
+
+(deftest nothing-new-begins-when-the-disk-is-full
+  (c/with-company {:prepare c/team}
+    (fn [{:keys [sam room agent open]}]
+      (open
+       (fn [host]
+         (let [mine (c/native host sam room) left (atom 0)
+               write (fn [] {:command (id) :path "Plan.md" :text "Plan" :basis (:revision (c/call! host sam :files mine))})]
+           (is (< 0 (large/left (:organization host))))
+           (is (every? (ops/catalog) contract/always-ops))
+           (with-redefs [large/left (fn [_] @left)]
+             (testing "no messages, files, rooms or Runs"
+               (doseq [[op args] {:post {:room room :text "Hello"} :save-file (merge mine (write)) :create-room {:title "Two"}
+                                  :ask-model {:room room :agent agent :route "rehearsal" :text "Go on"}}]
+                 (is (= :space (c/refused host sam op args)) op)))
+             (testing "but people read, and can make room"
+               (is (seq (c/directory host sam)))
+               (is (:receipt (c/do! host sam :set-programs {:room room :programs []}))))
+             (testing "and it goes on by itself once there is room"
+               (reset! left large/least-spare)
+               (is (:receipt (c/do! host sam :post {:room room :text "Hello"})))))))))))

@@ -1537,6 +1537,7 @@
 (defn invoke! [host actor op args]
   (cond
     (not (and (map? args) (get (catalog) op) (can? host actor :signed-in))) {:error :denied}
+    (and (some #{:command} (last (get (catalog) op))) (not (contract/always-ops op)) (large/full? (:organization host))) {:error :space}
     (contract/organization-ops op) (organize! host actor op args)
     (slow? op args) (proposal-operation! host actor op args)
     (and (#{:receipt :recover} op) (nil? (:room args)))

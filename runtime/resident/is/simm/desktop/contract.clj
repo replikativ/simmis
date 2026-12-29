@@ -17,6 +17,10 @@
   "Changes to who and what exists. They belong to no single room."
   (into people-ops #{:ask-erasure :decide-erasure :create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
+(def always-ops
+  "What works when the disk is full, too: it only asks what became of a command, makes room, ends work or takes a right away."
+  #{:receipt :recover :file-receipt :execution :stop-model :clear-screen :ask-erasure :decide-erasure :set-programs :allow-programs
+    :set-network :set-room-memory :set-agent :set-room-model :set-room-limit :set-status :set-role :remove-member :revoke-token :withdraw-permission})
 (def by-hand-ops "What a person does in the browser, and no program in their name." #{:decide-erasure})
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :save-draft :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection

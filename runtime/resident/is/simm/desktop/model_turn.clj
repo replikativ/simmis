@@ -19,6 +19,7 @@
             [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.coverage :as coverage]
@@ -809,6 +810,7 @@
         :ask-model
         (do
           (check (nil? active) :busy)
+          (check (not (large/full? (:organization host))) :space)
           (check (not @(:blocked? models)) :busy)
           (let [plan (request-context host request)
                 id (random-uuid)
