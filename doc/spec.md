@@ -856,6 +856,11 @@ What makes a simulation something that others can build on:
   output and secrets out of measurements and alerts.
   `server_test/health-and-measurements`, `server_test/warnings-are-counted-by-kind`. **Gap:** the test covers access but there is
   no general check on the labels of libraries.
+* **O5** The server groups Konserve measurements across stores before counting. It samples active
+  top-level model workers, including those waiting for helpers, and rooms blocked for recovery. It reports
+  the longest silence of a worker from the start, a model step, streamed text or a change in helper wait.
+  Silence alone never declares a failure.
+  `server_test/store-measurements-are-grouped-before-export`, `server_test/model-progress-is-sampled-without-room-labels`
 * **O3 Planned** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
   waiting for someone, waiting for a service and blocked on recovery. Distinguish finishing execution from
   recording the result and settling its cost. A scheduled task is overdue only while enabled and due.
@@ -863,7 +868,7 @@ What makes a simulation something that others can build on:
 * **O4 Planned** For an operational failure, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
-  people, files and Runs. **Gap:** existing storage measurements include database and store ids.
+  people, files and Runs. **Gap:** Datahike metrics still include database ids.
   Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
   read rooms, repeat actions or spend money.
 

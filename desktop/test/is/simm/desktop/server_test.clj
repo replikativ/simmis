@@ -8,6 +8,7 @@
             [clojure.test :as t :refer [deftest is testing]]
             [datahike.api :as d]
             [jsonista.core :as json]
+            [konserve.metrics :as store-metrics]
             [dvergr.system.db :as system]
             [dvergr.channels.telegram :as bot]
             [is.simm.desktop.slack :as slack]
@@ -19,6 +20,7 @@
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.google-connection :as connection]
             [is.simm.desktop.health :as health]
+            [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.large :as large]
             is.simm.desktop.live-test
@@ -144,6 +146,50 @@
               "simmis_log_total{kind=\"is.simm.desktop.server-test/odd\",level=\"warn\"} 1"]
              (re-seq #"(?m)^simmis_log_total.*server-test.*$" (text))))
       (finally (trove/set-log-fn! before)))))
+
+(deftest store-measurements-are-grouped-before-export
+  (let [end! (health/measure!)
+        service (health/service "." {:sessions (atom {}) :streams (atom {})} measuring-token)
+        samples #(second (service "/prometheus" (str "Bearer " measuring-token)))
+        pattern #"(?m)^konserve_operation_seconds_count\{backend=\"trial\",level=\"api\",op=\"get\",store_id=\"all\"\} (\d+)"
+        total #(or (some-> (re-find pattern (samples)) second parse-long) 0)
+        before (total)
+        ids (repeatedly 20 random-uuid)]
+    (try
+      (doseq [id ids]
+        (store-metrics/report! @store-metrics/sinks {::store-metrics/backend :trial ::store-metrics/store-id id}
+                               :get :api (System/nanoTime) nil))
+      (is (= (+ before 20) (total)))
+      (let [text (samples)]
+        (is (not-any? #(str/includes? text (str %)) ids)))
+      (finally (end!)))))
+
+(deftest model-progress-is-sampled-without-room-labels
+  (let [active (atom {:run "test" :progress-ns (- (System/nanoTime) 3000000000) :waiting-for-helpers? true})
+        blocked (atom true)
+        desks (constantly {"private" {:models {:active active :blocked? (atom false)}}
+                           "other" {:models {:active (atom nil) :blocked? blocked}}})
+        service (health/service "." {:sessions (atom {}) :streams (atom {}) :desks desks} measuring-token)
+        samples #(second (service "/prometheus" (str "Bearer " measuring-token)))]
+    (let [text (samples)]
+      (is (re-find #"(?m)^simmis_runs_active 1$" text))
+      (is (re-find #"(?m)^simmis_runs_waiting_for_helpers 1$" text))
+      (is (re-find #"(?m)^simmis_rooms_blocked 1$" text))
+      (is (<= 3 (parse-double (second (re-find #"simmis_run_silence_seconds ([0-9.]+)" text))))))
+    (let [host {:models {:active active} :notify! (fn [])}
+          old (:progress-ns @active)]
+      (#'turn/waiting! host "test" true)
+      (#'turn/preview! host "previous" 1 "late")
+      (is (= old (:progress-ns @active)))
+      (#'turn/waiting! host "test" false)
+      (is (< old (:progress-ns @active)))
+      (is (re-find #"(?m)^simmis_runs_waiting_for_helpers 0$" (samples)))
+      (let [before (:progress-ns @active)]
+        (#'turn/preview! host "test" 1 "new text")
+        (is (< before (:progress-ns @active)))))
+    (reset! blocked false)
+    (reset! active nil)
+    (is (= 4 (count (re-seq #"(?m)^simmis_(?:rooms_blocked|runs_active|runs_waiting_for_helpers|run_silence_seconds) 0$" (samples)))))))
 
 (deftest the-limit-of-memory-is-found
   (when (.exists (io/file "/sys/fs/cgroup/cgroup.controllers"))

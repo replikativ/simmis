@@ -160,7 +160,9 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
 `Authorization: Bearer …`. They hold numbers and the ids of databases, and no names or content. Worth an alert:
 
 - `simmis_memory_used_bytes` above 90% of `simmis_memory_limit_bytes` for some minutes. It counts the server and all programs of rooms.
-- `simmis_disk_free_bytes` below 15% of `simmis_disk_size_bytes`.
+- `simmis_disk_free_bytes` below 4 GiB for five minutes (warning) or below 2 GiB (urgent).
+- `simmis_rooms_blocked` above zero for two minutes. Check the logs for interrupted Runs or a failed
+  workspace reset. Confirm pending effects before restarting.
 - `simmis_runs_total` with the status `failed` or `interrupted` growing quickly, for example because a login of a model ran out.
 - `konserve_operation_errors_total` growing at all.
 - `simmis_log_total` with the level `error` growing at all, or `warn` much faster than usual. It counts by kind, such as
@@ -207,8 +209,16 @@ series can mean a missing target. Check that every instance has both entries in 
 
 The computer panels and filesystem alerts describe **the computer running the monitoring stack**.
 For each Simmis instance check `simmis_disk_free_bytes / 1073741824` for GiB left on its own data disk.
-The shipped filesystem alerts do not cover a separate data volume. Readiness can still be green when
-there is too little space to start programs.
+The DataSpace alerts use this gauge independently of the computer alerts. Readiness can still be green
+when there is too little space to start programs.
+
+`simmis_runs_active` includes top-level model workers waiting for helpers. The latter also appear in
+`simmis_runs_waiting_for_helpers`. The longest time since a worker started or last reported a step,
+text or helper wait change is `simmis_run_silence_seconds`. A long tool call can be quiet, so this is
+a clue for investigation. It does not trigger an alert. With no workers it reads zero.
+
+Konserve metrics use `store_id="all"` across the instance. Operation, backend and level still distinguish
+the work. Update any queries that filter individual store ids. Datahike still reports database ids.
 
 On the instance host, use `docker compose logs --since 15m --timestamps simmis`. Keep logs private.
 They can contain customer data or exception text. Share only the event kind, time, impact and action
