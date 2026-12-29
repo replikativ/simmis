@@ -1,0 +1,4 @@
+;; For everybody who uses this image, beside the deps.edn of a project:
+;; clojure -M:test:nrepl &       and then       clj-nrepl-eval --discover-ports
+{:aliases {:nrepl {:extra-deps {nrepl/nrepl {:mvn/version "1.7.0"}}
+                   :main-opts ["-m" "nrepl.cmdline"]}}}

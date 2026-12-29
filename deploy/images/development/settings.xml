@@ -1,0 +1,7 @@
+<settings>
+  <!-- Programs of rooms get libraries through the server, which keeps them for all -->
+  <mirrors>
+    <mirror><id>simmis-central</id><mirrorOf>central</mirrorOf><url>http://127.0.0.1:8899/-/maven/central/</url></mirror>
+    <mirror><id>simmis-clojars</id><mirrorOf>clojars</mirrorOf><url>http://127.0.0.1:8899/-/maven/clojars/</url></mirror>
+  </mirrors>
+</settings>

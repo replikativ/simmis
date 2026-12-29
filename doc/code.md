@@ -122,7 +122,7 @@ a restart. Acceptance remains a separate decision.
 
 ## Python and Node.js checks
 
-First [enable programs](room-agents.md#let-agents-run-python-or-nodejs) in the room
+First [enable programs](room-agents.md#let-agents-run-programs) in the room
 the Memory came with. That room supplies permissions and pays for machine resources
 even when someone proposes from another room. A Memory without an open home room
 cannot run machine checks.

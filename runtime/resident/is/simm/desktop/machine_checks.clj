@@ -8,11 +8,11 @@
            [java.nio.file.attribute FileAttribute]))
 
 (def ^:private commands
-  {"python" ["python" "/usr/bin/python3"]
-   "python3" ["python" "/usr/bin/python3"]
-   "pytest" ["python" "/usr/bin/python3" "-m" "pytest"]
-   "node" ["node" "/usr/bin/node"]
-   "npm" ["node" "/usr/bin/npm"]})
+  {"python" ["python" "python3"]
+   "python3" ["python" "python3"]
+   "pytest" ["python" "python3" "-m" "pytest"]
+   "node" ["node" "node"]
+   "npm" ["node" "npm"]})
 
 (defn program [{:keys [command]}]
   (when (vector? command) (first (commands (first command)))))

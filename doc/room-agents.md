@@ -269,12 +269,13 @@ If you asked the question, type a correction in its thread and choose
 its next model step. Posting a message and asking for a proposal revision
 are separate actions. A Run that finishes first might never use the correction.
 
-## Let agents run Python or Node.js
+## Let agents run programs
 
 An agent can fix a project in a Memory and run its tests before it proposes the
 change. This is off until two people agree. An admin chooses **Allow programs**
 under **People**. Then the owner of a room selects Python, Node.js or both in
-**Room settings**.
+**Room settings**. On a server with [more programs](#choose-an-image), such as Clojure, the
+owner chooses those there too.
 
 The agent uses its shell for this, inside the Memory:
 
@@ -300,7 +301,7 @@ pytest -q                         # or npm test
   that it contains, and how it ended. What ran before the last edit is not there.
   The agent chose these commands, so read them like any other part of its work.
 
-The server needs `python3` or `node` in `/usr/bin` and [gVisor](https://gvisor.dev), in which
+These are programs of the server itself. It needs `python3` or `node` in `/usr/bin` and [gVisor](https://gvisor.dev), in which
 programs talk to a kernel of their own and not to the server's. The [container](deploy.md) for
 servers has all of them. Without gVisor agents run no programs.
 
@@ -320,6 +321,32 @@ the server, from where the last finished Run left them. They end when the owner 
 programs from the room, when an admin stops programs, and with the workspace of the agent.
 After an update of the server they may have to be started again.
 
+### Choose an image
+
+An image has the files that programs run with: a system with languages, compilers and tools. The operator of
+the server [adds images](deploy.md#more-programs-for-rooms), and the owner of a room chooses one in **Room settings**.
+**Standard** stands for the programs of the server. Another choice ends what still runs in the room. When the server no
+longer has the image of a room, agents run nothing there until its owner chooses again.
+
+The image **Development**, which comes with Simmis, has Python, Node.js, Clojure with Java, Babashka, and a C compiler. All
+that is not in the list of **Programs** runs with `machine`, for example `machine gcc hello.c`.
+
+For Clojure the agent keeps an [nREPL](https://nrepl.org) server of the project and evaluates in it with
+[`clj-nrepl-eval`](https://github.com/bhauman/clojure-mcp-light), instead of starting Java for each command:
+
+```bash
+clojure -P -M:test:nrepl                             # get the libraries
+clojure -J-Xmx1g -M:test:nrepl --port 7888 &
+clj-nrepl-eval -p 7888 "(require 'my.shop :reload) (my.shop/total [1 2])"
+```
+
+* The alias `:nrepl` comes with the image. Like other programs, the REPL sees the files of the Memory as the
+  agent has them, and a Run works with a copy of it. Nobody can connect to it from outside.
+* Libraries from Maven Central and Clojars come through the server, which keeps them for all rooms. Those from Git need
+  `github.com` as a [site that you name](#choose-what-programs-reach).
+* Java needs memory. The tests of Simmis itself took 1.9 GB. An admin can
+  [give a room more](desktop.md#limit-the-server-memory-of-a-room) than the usual 1 GB.
+
 ### Choose what programs reach
 
 The owner of a room chooses this under **What programs reach** in **Room settings**. It
@@ -328,7 +355,7 @@ holds at once, also for programs that already run.
 | Choice | What programs reach |
 |---|---|
 | **Nothing** | Nothing outside, and no packages. |
-| **Packages from PyPI and npm** | Packages, to read. This is how a room starts. |
+| **Packages from PyPI, npm, Maven Central and Clojars** | Packages, to read. This is how a room starts. |
 | **Packages, and sites that you name** | Also sites such as `api.example.com`, or `*.example.com` for all below one. |
 | **Any public site** | Every site on the internet, where an admin allows that under **People**. |
 

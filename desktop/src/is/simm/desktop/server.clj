@@ -778,14 +778,14 @@
 
 (defn- keep-programs!
   "Run the programs of rooms in gVisor, where they go on after a command, if SIMMIS_MACHINES has what
-   `ableger.dvergr/open!` takes. Answers with what ends that."
+   `ableger.dvergr/open!` takes, and the directory of `:images` (deploy/add-image.sh). Answers with what ends that."
   []
   (if-let [options (setting "SIMMIS_MACHINES" #(and (map? %) (every? string? (map % [:runsc :store :cgroup])))
                             "a map with the paths :runsc, :store and :cgroup")]
     (let [open! (or (try (requiring-resolve 'ableger.dvergr/open!) (catch java.io.FileNotFoundException _))
                     (throw (ex-info "SIMMIS_MACHINES needs the Ableger library, see the alias :machines" {})))
-          {:keys [close!] :as keeper} (open! options)]
-      (programs/keep-in! keeper)
+          {:keys [close!] :as keeper} (open! (dissoc options :images))]
+      (programs/keep-in! (assoc keeper :images (:images options)))
       (fn [] (programs/keep-in! nil) (close!)))
     (fn [])))
 

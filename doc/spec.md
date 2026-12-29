@@ -540,6 +540,10 @@ the others follow. An organization is such a room together with the rooms that f
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
   What different people asked for stays apart in proposals of their own. Where one contains work of
   another, it says that it builds on it. `asking_test/what-people-asked-for-stays-apart`
+* **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
+  Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
+  another image ends what runs. `room_memory_test/the-owner-chooses-an-image`,
+  `room_memory_test/the-owner-chooses-what-programs-reach`, and with gVisor `machines_test`
 
 ## Money
 

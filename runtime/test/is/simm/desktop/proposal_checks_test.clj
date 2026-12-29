@@ -89,7 +89,7 @@
                              (let [[[root target]] binds]
                                (swap! roots conj root)
                                (is (= ["42" "/project" "/project"] [(slurp (str root "/src/value")) dir target]))
-                               (is (= ["/usr/bin/python3" "-m" "unittest"] argv))
+                               (is (= ["python3" "-m" "unittest"] argv))
                                (is (= 30000 timeout-ms))
                                (is (nil? (get env "HTTPS_PROXY")))
                                (.write err (.getBytes ^String (apply str (repeat 5000 "x")) "UTF-8"))
