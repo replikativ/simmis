@@ -236,6 +236,12 @@
   border-bottom: 1px solid var(--mono-border);
 }
 .active-speaker { display: flex; align-items: center; gap: 4px; }
+.external-controls { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; font-size:var(--text-sm); }
+.external-controls select { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); padding:4px; }
+.external-message { margin:14px 0; padding:6px 12px; border-left:3px solid var(--mono-border); overflow-wrap:anywhere; }
+.external-text { white-space:pre-wrap; margin-block:5px; }
+.external-composer { padding:12px var(--room-gutter); border-top:1px solid var(--mono-border); overflow-wrap:anywhere; }
+.external-composer textarea { display:block; box-sizing:border-box; width:100%; margin:8px 0; resize:vertical; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); padding:8px; font:inherit; }
 .conversation-heading h2 { font-size: 16px; margin: 0; }
 .conversation-heading span, .conversation-empty p, .conversation-log > span {
   color: var(--mono-text-secondary); font-size: var(--text-sm);
