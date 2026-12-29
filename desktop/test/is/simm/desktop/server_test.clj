@@ -1897,11 +1897,16 @@
         room (str (random-uuid))
         config {:room room :channel "C123" :workspace "T123" :token-file (.getAbsolutePath file)}
         now (atom 1700000000000)
+        block (atom nil)
+        external (atom nil)
         team (atom "T123")
         channel (atom {:name "founders" :id "C123" :is_channel true :is_member true
+                       :context_team_id "T123" :shared_team_ids ["T123"] :is_frozen false
+                       :pending_shared [] :pending_connected_team_ids []
                        :is_private false :is_archived false :is_shared false})
         row {:type "message" :user "U123" :ts "1699999999.000123" :text "Ready on Friday"}
         history (atom [row (assoc row :thread_ts "1699999998.000015" :text "Thread only")
+                       (assoc row :files [{:id "F123"}] :text "File")
                        (assoc row :subtype "thread_broadcast") (assoc row :bot_id "B123")
                        (assoc row :ts "1699800000.000000" :text "Old")])
         calls (atom []) review (atom nil) approve? (atom false)
@@ -1913,7 +1918,10 @@
                   (= method "auth.test") {:ok true :team_id @team :bot_id "B123"}
                   (= method "conversations.info?channel=C123") {:ok true :channel @channel}
                   (str/starts-with? method "conversations.history?channel=C123&limit=15&oldest=")
-                  {:ok true :messages @history})))
+                  (do (when-let [[started release] @block]
+                        (deliver started true)
+                        (deref release 10000 nil))
+                      {:ok true :messages @history}))))
         reads #(count (filter (fn [method] (str/starts-with? method "conversations.history")) @calls))]
     (try
       (Files/setPosixFilePermissions (.toPath file) (PosixFilePermissions/fromString "rw-------"))
@@ -1940,10 +1948,13 @@
             (reset! team "T999")
             (is (= :unavailable (:error (pair))))
             (reset! team "T123")
-            (doseq [field [:is_private :is_shared :is_archived :is_ext_shared]]
-              (swap! channel assoc field true)
-              (is (= :unavailable (:error (pair))))
-              (swap! channel assoc field false))
+            (let [original @channel]
+              (doseq [change [{:is_private true} {:is_shared true} {:is_archived true} {:is_ext_shared true}
+                              {:context_team_id "T999"} {:shared_team_ids ["T123" "T999"]}
+                              {:pending_connected_team_ids ["T999"]} {:is_frozen true}]]
+                (reset! channel (merge original change))
+                (is (= :unavailable (:error (pair)))))
+              (reset! channel original))
             (is (:changed (pair)))
             (is (= :declined (:error (attach))))
             (is (= ["slack-read-v1" "T123" "C123" "B123"] ((juxt :action :workspace :channel :bot-id) @review)))
@@ -1984,12 +1995,42 @@
               (is (nil? (:external (see other))))
               (is (= 3 (reads)))
               (swap! channel assoc :is_member true)
-              (is (:changed (pair)))
-              (is (:memory (attach)))
-              (post "/logout" ada {})
-              (is (nil? (:external (see other)))))))
-        {:external-setup (fn [conn] (assoc (slack/configuration ((paired answer) conn) config)
-                                           :request api :now #(deref now)))
+              ;; Membership may change after preflight while history is in flight.
+              (let [started (promise) release (promise)]
+                (reset! history [row])
+                (reset! block [started release])
+                (is (:changed (pair)))
+                (is (:memory (attach)))
+                (is (true? (deref started 5000 false)))
+                (swap! channel assoc :is_member false)
+                (deliver release true)
+                (is (= :failed (:reason (await-group view #(= :ready (:phase %))))))
+                (is (nil? (:external (see other))))
+                (swap! channel assoc :is_member true)
+                (swap! now + 66000))
+              ;; A stalled first history request cannot publish a stale window.
+              (let [started (promise) release (promise)]
+                (reset! block [started release])
+                (is (:changed (pair)))
+                (is (:memory (attach)))
+                (try
+                  (is (true? (deref started 5000 false)))
+                  (swap! now + 91000)
+                  (is (= :ended (:reason (await-group view #(= :ready (:phase %))))))
+                  (finally (deliver release true))))
+              ;; Revocation cannot wait for an in-flight provider call to finish.
+              (let [started (promise) release (promise)]
+                (reset! block [started release])
+                (is (:changed (pair)))
+                (is (:memory (attach)))
+                (try
+                  (is (true? (deref started 5000 false)))
+                  (post "/logout" ada {})
+                  (is (nil? (:external (see other))))
+                  (is (= :ended (:reason (await-group #(deref (:state @external)) #(= :ready (:phase %))))))
+                  (finally (deliver release true)))))))
+        {:external-setup (fn [conn] (reset! external (assoc (slack/configuration ((paired answer) conn) config)
+                                                            :request api :now #(deref now))))
          :review-setup (paired answer)})
       (finally (io/delete-file file true)))))
 

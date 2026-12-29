@@ -43,7 +43,7 @@
       (throw (ex-info "SIMMIS_SLACK needs a paired owner, room UUID, workspace and channel IDs and absolute token-file" {})))
     (assoc config :room (parse-uuid room) :owner (parse-uuid (ffirst reviewers))
            :handle (str workspace " / " channel) :provider "Slack" :live? true
-           :request request :state (atom (ready nil)) :next-read (atom 0) :now #(System/currentTimeMillis))))
+           :request request :freshness-ms 90000 :state (atom (ready nil)) :next-read (atom 0) :now #(System/currentTimeMillis))))
 
 (defn- reader [{:keys [token-file request]}]
   (let [token (bot-token/read-token token-file)]
@@ -59,8 +59,10 @@
     (let [c (:channel (fetch (str "conversations.info?channel=" channel)))]
       (check (and (= channel (:id c)) (true? (:is_channel c)) (true? (:is_member c))
                   (every? #(false? (get c %)) [:is_private :is_archived :is_shared])
-                  (not-any? c [:is_im :is_mpim :is_ext_shared :is_org_shared :is_pending_ext_shared])
-                  (empty? (:pending_shared c))
+                  (= workspace (:context_team_id c))
+                  (not-any? c [:is_im :is_mpim :is_ext_shared :is_org_shared :is_pending_ext_shared :is_frozen])
+                  (every? #(empty? (get c %)) [:pending_shared :pending_connected_team_ids :connected_team_ids])
+                  (every? #(= workspace %) (concat (:shared_team_ids c) (:internal_team_ids c)))
                   (string? (:name c)) (re-matches #"[a-z0-9_-]{1,80}" (:name c))))
       {:title (str "#" (:name c)) :bot bot_id})))
 
@@ -99,6 +101,7 @@
 
 (defn- message [{:keys [workspace channel]} cutoff {:keys [type user text ts thread_ts edited] :as row}]
   (when (and (= type "message") (not-any? row [:subtype :bot_id :app_id :hidden])
+             (empty? (:files row))
              (or (nil? thread_ts) (= ts thread_ts))
              (string? user) (re-matches #"[UW][A-Z0-9]+" user)
              (string? ts) (re-matches #"[0-9]{10}\.[0-9]{6}" ts)
@@ -108,45 +111,54 @@
         {:id (str (hasch/uuid [workspace channel ts])) :time time :author user :text text :edited? (some? edited)}))))
 
 (defn- refresh! [{:keys [external fence notify!] :as host} binding]
-  (let [{:keys [now channel owner state next-read]} external
-        current? #(and (= (:path binding) (:path @state)) (source/admitted host owner))
+  (let [{:keys [now channel owner state next-read freshness-ms stopping]} external
+        current? #(and (not @stopping) (= (:path binding) (:path @state)) (source/admitted host owner))
         identity (select-keys binding [:title :bot])
-        fetch (reader external)]
+        read! (reader external)
+        fetch (fn [method]
+                (locking fence (check (current?)))
+                (read! method))]
     (check (= identity (identify external fetch)))
-    (let [cutoff (- (now) 86400000)]
-      (locking fence
-        (check (current?))
-        (reset! next-read (+ (now) 65000)))
+    (let [start (now)
+          cutoff (- start 86400000)]
+      (reset! next-read (+ start 65000))
       (let [rows (:messages (fetch (str "conversations.history?channel=" channel "&limit=15&oldest=" (quot cutoff 1000))))]
         (check (and (vector? rows) (<= (count rows) 15) (= identity (identify external fetch))))
         (locking fence
-          (check (current?))
+          (check (and (current?) (< (now) (+ start freshness-ms))))
           (swap! state assoc :rows (into [] (keep (partial message external cutoff)) (reverse rows))
-                 :fresh-until (+ (now) 90000))
+                 :fresh-until (+ start freshness-ms))
           (notify!))))))
 
-(defn- tick! [{:keys [external fence] :as host}]
-  (let [{:keys [now owner state next-read]} external]
-    (when-let [binding (locking fence
-                         (case (:phase @state)
-                           :matched (when-not (source/current? host @state) (end! host :ended) nil)
-                           :bound (if (source/admitted host owner)
-                                    (when (>= (now) @next-read) @state)
-                                    (do (end! host :ended) nil))
-                           nil))]
-      (try (refresh! host binding)
-           (catch Exception _
-             (locking fence
-               (when (= (:path binding) (:path @state)) (end! host :failed))))))))
+(defn- tick! [{:keys [external fence] :as host} ^ExecutorService executor busy]
+  ;; Withdrawal must invalidate every reader even if a provider call stalls.
+  (locking fence
+    (let [{:keys [now owner state next-read]} external
+          binding @state]
+      (case (:phase binding)
+        :matched (when-not (source/current? host binding) (end! host :ended))
+        :bound
+        (cond
+          (not (source/admitted host owner)) (end! host :ended)
+          (and (>= (now) @next-read) (compare-and-set! busy false true))
+          (.submit executor ^Runnable
+                   (fn []
+                     (try (refresh! host binding)
+                          (catch Exception _
+                            (locking fence
+                              (when (= (:path binding) (:path @state)) (end! host :failed))))
+                          (finally (reset! busy false))))))
+        nil))))
 
 (defn start! [host ^ExecutorService executor]
   (let [stop (atom false)
+        busy (atom false)
         host (assoc-in host [:external :stopping] stop)]
     (.submit executor ^Runnable
              (fn []
                (try (while (not @stop)
                       (Thread/sleep 500)
-                      (tick! host))
+                      (tick! host executor busy))
                     (catch InterruptedException _ nil)
                     (finally (source/withdraw! host)))))
     host))

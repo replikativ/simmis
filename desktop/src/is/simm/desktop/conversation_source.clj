@@ -73,6 +73,7 @@
           bound (merge (dissoc matched :until)
                        {:phase :bound :path path :mode mode :version (str (random-uuid))
                         :rows [] :seen #{} :commands {}}
+                       (when-let [ttl (:freshness-ms external)] {:fresh-until (+ ((:now external)) ttl)})
                        (when (and (:live? external) (= "Telegram" (:provider external))) {:share-code (subs (str (random-uuid)) 0 8)}))]
       (try
         (publish! external (if (:managed? external)
