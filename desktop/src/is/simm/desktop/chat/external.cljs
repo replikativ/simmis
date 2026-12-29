@@ -78,6 +78,67 @@
             (el/button {:type "button" :class "thread-action" :on-click #(reply! nil)} "Cancel reply"))))
       (when error (el/p {:role "alert"} "Check the current group and draft. The request could not be confirmed.")))))
 
+(defn- connect-form [{:keys [voice? assistant?]} room pending dispatch!]
+  (el/form {:class "settings-password" :autocomplete "off"
+            :on-submit (fn [e]
+                         (.preventDefault e)
+                         (let [node (.-currentTarget e)
+                               data (js/FormData. node)]
+                           (when (js/confirm "Start polling this dedicated bot? This consumes updates in ALL its chats, including ignored ones. No group is attached until you approve it.")
+                             (.reset node)
+                             (dispatch! [:telegram {:action :connect :room room
+                                                    :hours (js/Number (.get data "hours"))
+                                                    :token (str/trim (.get data "token"))
+                                                    :voice? (.has data "voice") :assistant? (.has data "assistant")}]))))}
+    (el/p {} "Use a dedicated bot with Group Privacy disabled and no webhook. Add it to your group as an ordinary member. Each sender opts in separately. Whoever joins or leaves this room later ends the connection.")
+    (el/label {} "Keep the last 100 messages for "
+      (el/element :select {:name "hours" :aria-label "Telegram retention"}
+        (el/element :option {:value "24"} "1 day")
+        (el/element :option {:value "1"} "1 hour")
+        (el/element :option {:value "168"} "7 days")))
+    (when voice? (el/label {} (el/input {:type "checkbox" :name "voice"}) " Allow local voice transcription"))
+    (when assistant? (el/label {} (el/input {:type "checkbox" :name "assistant"}) " Allow the local reply agent"))
+    (el/input {:type "password" :name "token" :placeholder "BotFather token" :aria-label "Telegram bot token"
+               :autocomplete "off" :maxlength 145 :required true})
+    (el/button {:type "submit" :disabled (boolean pending)} (if pending "Checking bot…" "Connect Telegram"))
+    (el/p {:class "team-note"} "One group for this server. The connection and encrypted history survive logout and restart until detached.")))
+
+(defn settings
+  "The Telegram group of this room, for everybody in it. Only its owner changes it."
+  [{:keys [telegram telegram-reply]} {:keys [id manage-room? personal?]} dispatch!]
+  (let [{:keys [phase by room owner? handle version reason]} telegram
+        {:keys [pending error]} telegram-reply
+        here? (and (some? room) (= room id))
+        may? (and manage-room? (not personal?))
+        request! #(dispatch! [:telegram {:action % :path {:room room :version version}}])]
+    (when (and telegram (or here? may?))
+      (el/section {:class "telegram-settings"}
+        (el/h3 {} "Telegram")
+        (cond
+          here?
+          (el/div {}
+            (el/strong {} handle)
+            (el/span {} (str (case phase :paused " · Paused" :bound " · Connected" " · Pairing") " by " by))
+            (when owner?
+              (el/div {}
+                (when (= phase :paused)
+                  (el/p {} "Check the bot settings and its membership of the group."))
+                (when (= phase :paused)
+                  (el/button {:class "desk-action" :disabled (boolean pending) :on-click #(request! :resume)} "Reconnect"))
+                (el/button {:class "thread-action" :on-click #(when (js/confirm "Disconnect Telegram and erase its local history for everyone?")
+                                                               (request! :disconnect))} "Disconnect Telegram"))))
+          (= phase :locked)
+          (el/p {:role "alert"} "The saved Telegram connection could not be opened. Restore its original host key and restart Simmis.")
+          by (el/p {} (str "This server can have one Telegram group. " by " connected it in another room."))
+          :else (connect-form telegram id pending dispatch!))
+        (when (and may? (or error (= reason :failed)))
+          (el/p {:role "alert"}
+            (case error
+              :privacy "Disable Group Privacy with BotFather and re-add the bot to the group."
+              :webhook "Use a dedicated bot without a webhook."
+              :invalid "Check the bot token and retention."
+              "Telegram is unavailable. Check the token, bot configuration and other pollers.")))))))
+
 (defn controls [{:keys [external editor pane] :as state} dispatch!]
   (let [{:keys [provider mode version title owner? memory room live? phase handle reason share-command managed?]} external
         {:keys [pending error]} (:source-status editor)

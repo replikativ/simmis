@@ -330,7 +330,8 @@
       external (assoc :external (cond-> (dissoc external :expires)
                                   (:expires external)
                                   (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))))
-      connection (assoc-in [:settings :personal :telegram] connection)
+      connection (assoc-in [:settings :telegram] connection)
+      (:build host) (assoc :build (:build host))
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -721,12 +722,13 @@
             (doseq [[name value] (policies uri)] (.set (.getResponseHeaders exchange) name value))
             (if (.isFile file)
               (if-let [meta-tag (when (= uri "/")
-                                  (cond
-                                    (and (:dev-login host) (= origin (str "http://" local)))
-                                    (str "<meta name=\"dev-login\" content=\"" (:token (:dev-login host)) "\">")
-                                    (remember? host exchange)
-                                    (str "<meta name=\"simmis-remember\" content=\""
-                                         (if (browser-key exchange) "resume" "offer") "\">")))]
+                                  (str "<meta name=\"simmis-build\" content=\"" (:build host) "\">"
+                                       (cond
+                                         (and (:dev-login host) (= origin (str "http://" local)))
+                                         (str "<meta name=\"dev-login\" content=\"" (:token (:dev-login host)) "\">")
+                                         (remember? host exchange)
+                                         (str "<meta name=\"simmis-remember\" content=\""
+                                              (if (browser-key exchange) "resume" "offer") "\">"))))]
                 (respond! exchange 200 mime
                           (.getBytes (str/replace-first (slurp file :encoding "UTF-8") "<head>"
                                                         (str "<head>" meta-tag))
@@ -777,9 +779,17 @@
         (reply! exchange 500 {:error :unavailable}))
       (finally (.close exchange)))))
 
+(defn- build
+  "Names the program that browsers get, or nil without one. An open page compares it with its own."
+  []
+  (let [file (io/file (second (asset "/js/app.js")))]
+    (when (.isFile file)
+      (subs (.formatHex (java.util.HexFormat/of)
+                        (.digest (java.security.MessageDigest/getInstance "SHA-256") (Files/readAllBytes (.toPath file)))) 0 16))))
+
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (assoc host :reviewing (atom #{}) :clients (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
+    (let [host (assoc host :build (build) :reviewing (atom #{}) :clients (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)

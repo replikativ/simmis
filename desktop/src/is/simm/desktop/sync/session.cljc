@@ -495,7 +495,7 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply :mail-reply :telegram-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
+      :settings (assoc (select-keys q [:password-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
                            :credit (get-in q [:settings :organization :credit])
                            :programs (get-in q [:settings :programs])
@@ -505,7 +505,8 @@
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
                            :erasures (get-in q [:settings :personal :erasures])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
-      :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
+      :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system])
+                     :telegram (get-in q [:settings :telegram]) :directory (:directory q))
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
       :proposals (select-keys q [:proposals :waiting :working? :issue :recovered])
       :proposal (let [{:keys [request data files effects findings]} (get-in q [:opened pane])]
@@ -528,7 +529,8 @@
       (cond-> (assoc (select-keys q [:waiting :working? :issue :problem :recovered :upload :undo]) :actions (actions q pane))
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
-               :admin? (some? (get-in q [:settings :organization])))
+               :admin? (some? (get-in q [:settings :organization]))
+               :telegram (get-in q [:settings :telegram]) :telegram-reply (:telegram-reply q))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:erasures (get-in q [:settings :personal :erasures])
                                   :drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
@@ -619,7 +621,7 @@
           rail (if (and prior (every? #(identical? (get prior %) (get q %)) [:names :directory :trees]))
                  (:rail prior)
                  (rail-requests q))
-          item (assoc (select-keys state [:layout :status :actor :notice :menu? :filter :creating :related])
+          item (assoc (select-keys state [:layout :status :actor :notice :updated? :menu? :filter :creating :related])
                       :enquiries (assoc q :rail rail :browsers (select-keys (:browsers enquiries) (keys rail))))]
       (if (= previous item) previous item))))
 

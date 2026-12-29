@@ -425,7 +425,9 @@ file would be exported from, so every part of the tree has a place in the text:
   migration. A restart requires new pairing and review.
   `server_test/live-telegram-is-a-temporary-directed-reader`
 * **E13** On a host with a key, an admin who owns a nonpersonal room can
-  connect one dedicated polling bot through Settings. E12 configuration
+  connect one dedicated polling bot in the settings of that room. Everybody
+  in the room sees who connected it. Other admins see that the connection of
+  the server is taken, but not by which room. E12 configuration
   takes precedence. Verify the bot, absence of a webhook, ordinary group
   membership and the pairing administrator. The owner confirms the group,
   bot, fixed readers, retention, features and display. A paired terminal

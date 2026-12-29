@@ -69,8 +69,8 @@ activity, credit and attached Memories. Use the sliders icon for settings.
 
 ## Telegram
 
-In **Settings → Connections → Telegram**, an admin can select a room they
-own and [pair a Telegram group](conversation-memories.md#connect-a-telegram-group-in-settings).
+In **Room settings → Telegram**, an admin who owns the room can
+[pair a Telegram group](conversation-memories.md#connect-a-telegram-group-in-room-settings).
 Choose Mirror to open the group first. **Internal chat** stays local.
 
 ## Access and sharing

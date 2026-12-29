@@ -40,22 +40,24 @@
 (defn- manager? [db person]
   (org/can? db person :manage-people :organization))
 
-(defn settings [{:keys [organization external transcribe-file telegram-agent]} actor directory]
+(defn settings
+  "What a person sees of the one connection of this server. Its owner manages it. The readers of
+   its room see it once it is attached. Other admins see that it is taken, but not by which room."
+  [{:keys [organization external transcribe-file telegram-agent]} actor directory]
   (when (:managed? external)
     (let [db @organization
           person (parse-uuid actor)
-          {:keys [phase audience handle version reason]} @(:state external)]
-      (when (manager? db person)
-        (cond
-          (= phase :locked) {:phase :locked}
-          (and (= phase :empty) (nil? @(:worker external)))
-          {:phase phase :reason reason :voice? (boolean transcribe-file) :assistant? (boolean telegram-agent)
-           :rooms (vec (for [{:keys [id title manage-room? personal?]} directory
-                             :when (and manage-room? (not personal?))]
-                         {:id id :title title}))}
-          (= person (:owner audience))
-          {:phase phase :room (str (:room audience)) :handle handle :version version}
-          :else nil)))))
+          {:keys [phase audience handle version reason]} @(:state external)
+          room (some-> (:room audience) str)
+          manager (manager? db person)
+          by {:phase phase :by (org/person-name organization (str (:owner audience)))}]
+      (cond
+        (= phase :locked) (when manager {:phase :locked})
+        (nil? audience) (when (and manager (= phase :empty) (nil? @(:worker external)))
+                          {:phase phase :reason reason :voice? (boolean transcribe-file) :assistant? (boolean telegram-agent)})
+        (= person (:owner audience)) (assoc by :owner? true :room room :handle handle :version version)
+        (and (#{:bound :paused} phase) (some #(= room (:id %)) directory)) (assoc by :room room :handle handle)
+        manager by))))
 
 (defn- valid-path? [db {:keys [path audience]}]
   (try

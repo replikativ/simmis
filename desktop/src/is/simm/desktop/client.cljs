@@ -115,6 +115,7 @@
         link (atom nil)
         session-key "simmis.desktop.session"
         dev-login (some-> (.querySelector js/document "meta[name=dev-login]") .-content)
+        page-build (some-> (.querySelector js/document "meta[name=simmis-build]") .-content)
         ;; After the #, so that it never reaches a server log.
         joining (second (re-matches #"#join=([A-Za-z0-9_-]+)" (.-hash js/location)))
         signed-out-key "simmis.desktop.signed-out"
@@ -179,7 +180,7 @@
                            (when (nil? (:membership-revision @link))
                              (save! js/sessionStorage session-key
                                     (swap! link assoc :membership-revision (:membership-revision result))))
-                           (swap! state #(-> % (assoc :status :online :notice nil)
+                           (swap! state #(-> % (assoc :status :online :notice nil :updated? (and (some? (:build result)) (not= page-build (:build result))))
                                            (call/reconcile (:directory result))
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
